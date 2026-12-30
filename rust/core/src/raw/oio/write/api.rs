@@ -26,17 +26,9 @@ pub type Writer = Box<dyn WriteDyn>;
 
 /// Write is the async sink used by services and layers.
 pub trait Write: Unpin + Send + Sync {
-    /// Return the active session, if initiated and still open.
-    fn resume_token(&self) -> Result<Option<String>> {
+    /// Return a checkpoint of the confirmed prefix, if available.
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         Err(Error::new(ErrorKind::Unsupported, "writer cannot resume"))
-    }
-
-    /// Reconcile a saved session before the first write. Safe to retry on error.
-    fn resume(&mut self) -> impl Future<Output = Result<u64>> + MaybeSend {
-        std::future::ready(Err(Error::new(
-            ErrorKind::Unsupported,
-            "writer cannot resume",
-        )))
     }
 
     /// Write the entire buffer into the writer.
@@ -110,10 +102,8 @@ impl Write for () {
 
 /// WriteDyn is the object-safe version of [`Write`] used by [`Writer`].
 pub trait WriteDyn: Unpin + Send + Sync {
-    /// Return the active session through the type-erased writer.
-    fn resume_token_dyn(&self) -> Result<Option<String>>;
-    /// Reconcile the session through the type-erased writer.
-    fn resume_dyn(&mut self) -> BoxedFuture<'_, Result<u64>>;
+    /// Return the confirmed checkpoint through the type-erased writer.
+    fn resume_token_dyn(&self) -> Result<Option<WriteResumeToken>>;
 
     /// The dyn version of [`Write::write`].
     fn write_dyn(&mut self, bs: Buffer) -> BoxedFuture<'_, Result<()>>;
@@ -147,11 +137,8 @@ pub trait WriteDyn: Unpin + Send + Sync {
 }
 
 impl<T: Write + ?Sized> WriteDyn for T {
-    fn resume_token_dyn(&self) -> Result<Option<String>> {
+    fn resume_token_dyn(&self) -> Result<Option<WriteResumeToken>> {
         self.resume_token()
-    }
-    fn resume_dyn(&mut self) -> BoxedFuture<'_, Result<u64>> {
-        Box::pin(self.resume())
     }
 
     fn write_dyn(&mut self, bs: Buffer) -> BoxedFuture<'_, Result<()>> {
@@ -184,11 +171,8 @@ impl<T: Write + ?Sized> WriteDyn for T {
 }
 
 impl<T: WriteDyn + ?Sized> Write for Box<T> {
-    fn resume_token(&self) -> Result<Option<String>> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         (**self).resume_token_dyn()
-    }
-    async fn resume(&mut self) -> Result<u64> {
-        (**self).resume_dyn().await
     }
 
     async fn write(&mut self, bs: Buffer) -> Result<()> {

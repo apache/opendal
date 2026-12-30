@@ -112,19 +112,15 @@ impl fmt::Debug for Writer {
 }
 
 impl Writer {
-    /// Return the accepted byte count, including buffered bytes and any recovered
-    /// prefix. Append starts at zero. After interruption, seek to the reopened
-    /// writer's position since pending data can be lost.
-    pub fn position(&self) -> u64 {
-        self.inner.position
-    }
-
-    /// Return an opaque checkpoint once the service starts an upload session.
-    /// Fresh writers and successfully closed or aborted sessions return
-    /// `None`. Failed writes can still expose the session for recovery.
-    /// Requires [`crate::Capability::write_with_resume_token`]. Unsupported writers
-    /// return [`ErrorKind::Unsupported`]. Keep the token private.
-    pub fn resume_token(&self) -> Result<Option<String>> {
+    /// Return a checkpoint of the contiguous prefix confirmed so far.
+    ///
+    /// Save updated checkpoints privately as writes progress. Buffered and
+    /// pending bytes must be replayed from [`WriteResumeToken::offset`].
+    /// Returns `None` before a checkpoint is available and after successful
+    /// close or abort. A failed write or close can leave a usable checkpoint.
+    /// Writers without [`Capability::write_with_resume_token`] return
+    /// [`ErrorKind::Unsupported`].
+    pub fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         if !self.ctx.service().capability().write_with_resume_token() {
             return Err(Error::new(ErrorKind::Unsupported, "writer cannot resume"));
         }
@@ -132,12 +128,8 @@ impl Writer {
     }
 
     /// Create a new writer from an `oio::Writer`.
-    pub(crate) async fn new(ctx: WriteContext) -> Result<Self> {
-        let mut inner = WriteState::create(&ctx)?;
-        if ctx.args().resume_token().is_some() {
-            inner.resume(ctx.args()).await?;
-        }
-
+    pub(crate) fn new(ctx: WriteContext) -> Result<Self> {
+        let inner = WriteState::create(&ctx)?;
         Ok(Self { ctx, inner })
     }
 
@@ -661,7 +653,6 @@ mod tests {
             let target = format!("target-{idx}");
             let mut writer = op.writer(&target).await?;
             writer.copy_from_options("source", options).await?;
-            assert_eq!(writer.position(), expected.len() as u64);
             writer.close().await?;
             assert_eq!(
                 op.read(&target).await?.to_vec(),

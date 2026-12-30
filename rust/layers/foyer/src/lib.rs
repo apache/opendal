@@ -911,9 +911,9 @@ impl Service for FoyerService {
         let inner = self.operation_inner(ctx);
         let size_limit = self.size_limit.clone();
         let path = path.to_string();
-        let append = args.append();
+        let evict_only = args.append() || args.resume_token().is_some();
         let w = inner.srv.write(&inner.ctx, &path, args)?;
-        Ok(Writer::new(w, path, inner, size_limit, append))
+        Ok(Writer::new(w, path, inner, size_limit, evict_only))
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {

@@ -378,108 +378,6 @@ impl oio::MultipartWrite for S3Writer {
         self.core.capability.write_with_resume_token()
     }
 
-    fn encode_resume_token(&self, upload_id: &str) -> String {
-        let chunk = self.op.resume_chunk().unwrap_or_default();
-        format!("v1:{chunk}:{upload_id}")
-    }
-
-    async fn list_parts(&self) -> Result<(String, Vec<oio::MultipartPart>)> {
-        let invalid = || Error::new(ErrorKind::ConfigInvalid, "invalid S3 upload checkpoint");
-        let (chunk, upload_id) = self
-            .op
-            .resume_token()
-            .and_then(|token| token.strip_prefix("v1:"))
-            .and_then(|token| token.split_once(':'))
-            .filter(|(_, id)| !id.is_empty())
-            .ok_or_else(invalid)?;
-        let chunk = chunk.parse::<u64>().map_err(|_| invalid())?;
-        let min_size = self.core.capability.write_multi_min_size().ok_or_else(|| {
-            Error::new(ErrorKind::Unsupported, "S3 multipart writes are disabled")
-        })?;
-        if chunk != 0
-            && (chunk < min_size
-                || self
-                    .core
-                    .capability
-                    .write_multi_max_size()
-                    .is_some_and(|max| chunk > max))
-        {
-            return Err(invalid());
-        }
-        self.op
-            .restore_resume_chunk(usize::try_from(chunk).map_err(|_| invalid())?)?;
-        let algorithm = self
-            .verification
-            .as_ref()
-            .map(WriteVerification::algorithm)
-            .or(self.core.checksum_algorithm);
-        let mut parts = Vec::new();
-        let mut marker = None;
-        'pages: loop {
-            let page = self
-                .core
-                .s3_list_parts(&self.ctx, &self.path, upload_id, marker)
-                .await?;
-            for part in page.parts {
-                if part.part_number > parts.len() + 1
-                    || part.size < min_size
-                    || (chunk != 0 && part.size != chunk)
-                {
-                    break 'pages;
-                }
-                if part.part_number != parts.len() + 1
-                    || part.part_number > 10000
-                    || part.etag.is_empty()
-                {
-                    return Err(Error::new(
-                        ErrorKind::Unexpected,
-                        "invalid S3 multipart part record",
-                    ));
-                }
-                let checksum = match algorithm {
-                    Some(ChecksumAlgorithm::Crc32c) => part.checksum_crc32c,
-                    Some(ChecksumAlgorithm::Crc64Nvme) => part.checksum_crc64nvme,
-                    _ => None,
-                };
-                if let Some(algorithm) = algorithm
-                    && checksum
-                        .as_deref()
-                        .and_then(|v| parse_s3_checksum(algorithm.checksum_algo(), v))
-                        .is_none()
-                {
-                    return Err(Error::new(
-                        ErrorKind::Unexpected,
-                        "missing or invalid S3 part checksum",
-                    ));
-                }
-                parts.push(oio::MultipartPart {
-                    part_number: part.part_number,
-                    etag: part.etag,
-                    checksum,
-                    size: Some(part.size),
-                });
-                // With variable boundaries, filling a gap can shift every later
-                // source offset. Only part one always starts at byte zero.
-                if chunk == 0 {
-                    break 'pages;
-                }
-            }
-            if !page.is_truncated {
-                break;
-            }
-            if page.next_part_number_marker != Some(parts.len())
-                || parts.len() <= marker.unwrap_or_default()
-            {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "invalid S3 part number marker",
-                ));
-            }
-            marker = page.next_part_number_marker;
-        }
-        Ok((upload_id.to_owned(), parts))
-    }
-
     fn source_size(&self) -> Option<u64> {
         self.op.source().map(|(size, _)| size)
     }
@@ -875,34 +773,48 @@ mod tests {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
             let query = req.uri().query().unwrap();
             let (status, body) = match (req.method(), query) {
-                (&Method::GET, "uploadId=private") => (
+                (&Method::POST, "uploads") => (
                     200,
-                    "<ListPartsResult><IsTruncated>true</IsTruncated><NextPartNumberMarker>1</NextPartNumberMarker><Part><PartNumber>1</PartNumber><Size>5242880</Size><ETag>first</ETag></Part></ListPartsResult>",
+                    "<InitiateMultipartUploadResult><UploadId>private</UploadId></InitiateMultipartUploadResult>",
                 ),
-                (&Method::GET, "uploadId=private&part-number-marker=1") => (
-                    200,
-                    "<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>2</PartNumber><Size>5242880</Size><ETag>second</ETag></Part><Part><PartNumber>4</PartNumber><Size>5242880</Size><ETag>orphan</ETag></Part></ListPartsResult>",
-                ),
-                (&Method::GET, "uploadId=tail") => (
-                    200,
-                    "<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>1</PartNumber><Size>6291456</Size><ETag>first</ETag></Part><Part><PartNumber>2</PartNumber><Size>5242880</Size><ETag>tail</ETag></Part></ListPartsResult>",
-                ),
-                (&Method::PUT, "partNumber=2&uploadId=tail") => {
-                    assert_eq!(req.body().len(), 6 * 1024 * 1024);
-                    (503, "<Error><Code>SlowDown</Code></Error>")
+                (&Method::PUT, "partNumber=1&uploadId=private")
+                    if req.uri().path().ends_with("/empty") && !req.body().is_empty() =>
+                {
+                    (
+                        503,
+                        "<Error><Code>SlowDown</Code><Message>private</Message></Error>",
+                    )
                 }
-                (&Method::GET, "uploadId=short") => (
-                    200,
-                    "<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>1</PartNumber><Size>1</Size><ETag>tail</ETag></Part></ListPartsResult>",
-                ),
-                (&Method::GET, "uploadId=expired") => (
-                    404,
-                    "<Error><Code>NoSuchUpload</Code><Message>expired</Message></Error>",
-                ),
-                (&Method::PUT, "partNumber=3&uploadId=private") => (
-                    503,
-                    "<Error><Code>SlowDown</Code><Message>private</Message></Error>",
-                ),
+                (&Method::PUT, q) if q.ends_with("&uploadId=private") => {
+                    let number = q
+                        .strip_prefix("partNumber=")
+                        .unwrap()
+                        .split('&')
+                        .next()
+                        .unwrap();
+                    return Ok(Response::builder()
+                        .header(ETAG, format!("part-{number}-{}", req.body().len()))
+                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .unwrap());
+                }
+                (&Method::POST, "uploadId=private") => {
+                    let xml = String::from_utf8(req.body().to_vec()).unwrap();
+                    if req.uri().path().ends_with("/empty") {
+                        assert!(xml.contains("part-1-0"));
+                        (
+                            200,
+                            "<CompleteMultipartUploadResult><ETag>final</ETag></CompleteMultipartUploadResult>",
+                        )
+                    } else {
+                        assert!(xml.contains("part-1-5242880"));
+                        assert!(xml.contains("part-2-6291456"));
+                        assert!(xml.contains("part-3-6291457"));
+                        (
+                            503,
+                            "<Error><Code>SlowDown</Code><Message>private</Message></Error>",
+                        )
+                    }
+                }
                 (&Method::DELETE, "uploadId=private") => (204, ""),
                 _ => panic!("unexpected multipart request"),
             };
@@ -917,6 +829,13 @@ mod tests {
     }
 
     fn resume_operator() -> Result<Operator> {
+        struct EagerExecutor;
+        impl Execute for EagerExecutor {
+            fn execute(&self, future: opendal_core::raw::BoxedStaticFuture<()>) {
+                use futures::FutureExt;
+                future.now_or_never().expect("transport completes inline");
+            }
+        }
         Ok(Operator::new(
             S3Builder::default()
                 .bucket("example")
@@ -924,82 +843,90 @@ mod tests {
                 .skip_signature(),
         )?
         .with_context(
-            OperationContext::new().with_http_transport(HttpTransporter::new(ResumeTransport)),
+            OperationContext::new()
+                .with_http_transport(HttpTransporter::new(ResumeTransport))
+                .with_executor(Executor::with(EagerExecutor)),
         ))
     }
 
     #[tokio::test]
-    async fn resume_restores_chunk_before_replacing_a_short_final_part() -> Result<()> {
+    async fn resume_keeps_variable_parts_and_failed_completion_receipts() -> Result<()> {
         let op = resume_operator()?;
-        let token = "v1:6291456:tail";
-        let mut writer = op.writer_with("key").resume_token(token).await?;
-        assert_eq!(writer.position(), 6 * 1024 * 1024);
-        // A single large write must still send a 6 MiB replacement for part 2.
-        writer.write(vec![0; 6 * 1024 * 1024 + 1]).await?;
-        assert!(writer.close().await.unwrap_err().is_temporary());
-        assert_eq!(writer.resume_token()?.as_deref(), Some(token));
-        Ok(())
-    }
+        let mib = 1024 * 1024;
+        let mut writer = op.writer("key").await?;
+        writer.write(vec![1; 5 * mib]).await?;
+        writer.write(vec![2; 6 * mib]).await?;
+        let first = writer.resume_token()?.unwrap();
+        assert_eq!(first.offset(), 5 * mib as u64);
+        assert!(!format!("{first:?}").contains("private"));
+        drop(writer);
 
-    #[tokio::test]
-    async fn resume_rejects_incompatible_boundaries_before_listing() -> Result<()> {
-        let op = resume_operator()?;
-        for (token, chunk) in [
-            ("v1:6291456:hidden", 5242880),
-            ("v1:6291456:hidden", 0),
-            ("v1:0:hidden", 5242880),
-            ("hidden", 0),
-            ("v1:1:hidden", 1),
-            ("v1:0:", 0),
-        ] {
-            let err = op
-                .writer_with("key")
-                .chunk(chunk)
-                .resume_token(token)
-                .await
-                .unwrap_err();
-            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-            assert!(!format!("{err:?}").contains("hidden"));
-        }
-        Ok(())
-    }
+        let mut writer = op
+            .writer_with("key")
+            .chunk(6 * mib)
+            .resume_token(first)
+            .await?;
+        writer.write(vec![2; 6 * mib]).await?;
+        writer.write(vec![3; 6 * mib + 1]).await?;
+        let second = writer.resume_token()?.unwrap();
+        assert_eq!(second.offset(), 11 * mib as u64);
+        drop(writer);
 
-    #[tokio::test]
-    async fn resume_reconciles_pages_before_writing_and_retains_failed_sessions() -> Result<()> {
-        let op = resume_operator()?;
-        let token = "v1:5242880:private";
-        let mut w = op.writer_with("key").resume_token(token).await?;
-        assert_eq!(w.position(), 10485760);
-        w.write("tail").await?;
-        assert_eq!(w.position(), 10485764);
-        let err = w.close().await.unwrap_err();
+        let mut writer = op.writer_with("key").chunk(0).resume_token(second).await?;
+        writer.write(vec![3; 6 * mib + 1]).await?;
+        let err = writer.close().await.unwrap_err();
         assert!(err.is_temporary());
         assert!(!format!("{err:?}").contains("private"));
-        assert_eq!(w.resume_token()?.as_deref(), Some(token));
-        w.abort().await?;
-        assert!(w.resume_token()?.is_none());
-        let short = op.writer_with("key").resume_token("v1:0:short").await?;
-        assert_eq!(short.position(), 0);
-        let resumed = op.writer_with("key").chunk(1).resume_token(token).await?;
-        assert_eq!(resumed.into_sink().position(), 10485760);
-        let variable = op
-            .writer_with("key")
-            .chunk(0)
-            .resume_token("v1:0:private")
-            .await?;
-        assert_eq!(variable.position(), 5242880);
-        let tail = op
-            .writer_with("key")
-            .resume_token("v1:6291456:private")
-            .await?;
-        assert_eq!(tail.position(), 0);
-        let err = op
-            .writer_with("key")
-            .resume_token("v1:0:expired")
-            .await
-            .unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::NotFound);
-        assert!(!format!("{err:?}").contains("expired"));
+        let token = writer.resume_token()?.unwrap();
+        assert_eq!(token.offset(), 17 * mib as u64 + 1);
+        writer.abort().await?;
+        assert!(writer.resume_token()?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn resume_rejects_malformed_token() -> Result<()> {
+        let op = resume_operator()?;
+        let mut writer = op.writer("key").await?;
+        let chunk = Bytes::from(vec![1; 5 * 1024 * 1024]);
+        writer.write(chunk.clone()).await?;
+        writer.write(chunk).await?;
+        let token = writer.resume_token()?.unwrap();
+        let mut bad: serde_json::Value = serde_json::to_value(&token).unwrap();
+        bad["state"]["Multipart"]["upload_id"] = serde_json::json!("");
+        let bad: WriteResumeToken = serde_json::from_value(bad).unwrap();
+        assert_eq!(
+            op.writer_with("key")
+                .resume_token(bad)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::ConfigInvalid
+        );
+        writer.abort().await
+    }
+
+    #[tokio::test]
+    async fn initiated_upload_without_parts_can_be_closed_or_aborted() -> Result<()> {
+        let op = resume_operator()?;
+        for abort in [true, false] {
+            let mut writer = op.writer("empty").await?;
+            let chunk = Bytes::from(vec![1; 5 * 1024 * 1024]);
+            writer.write(chunk.clone()).await?;
+            let err = writer.write(chunk).await.unwrap_err();
+            assert!(err.is_temporary());
+            assert!(!format!("{err:?}").contains("private"));
+            let token = writer.resume_token()?.unwrap();
+            assert_eq!(token.offset(), 0);
+            drop(writer);
+            let mut writer = op.writer_with("empty").resume_token(token).await?;
+            if abort {
+                writer.abort().await?;
+            } else {
+                assert_eq!(writer.close().await?.content_length(), 0);
+            }
+            assert!(writer.resume_token()?.is_none());
+        }
         Ok(())
     }
 
@@ -1069,7 +996,7 @@ mod tests {
         w.write(vec![0u8; 2 * CHUNK]).await?;
         assert!(w.resume_token()?.is_none());
         w.write("x").await?;
-        assert_eq!(w.resume_token()?.as_deref(), Some("v1:5242880:u1"));
+        assert_eq!(w.resume_token()?.unwrap().offset(), CHUNK as u64);
         assert_eq!(w.close().await?.content_length(), (2 * CHUNK + 1) as u64);
         assert!(w.resume_token()?.is_none());
         Ok(())

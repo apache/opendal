@@ -30,21 +30,23 @@ uses `opendal` 0.60. Keep that pairing until you choose a compatible upgrade.
 
 ## Resume multipart writes in Rust 0.61
 
-Save the opaque value from `Writer::resume_token()` once available. Reopen the
-same path with `writer_with(path).resume_token(token)` and seek the source to
-that new writer's `position()`. Existing writes need no changes. General-purpose
-S3 buckets with no provider set and multipart enabled support resumption.
-Set a nonzero `chunk` before the first write to reuse multiple full S3 parts.
-The default and `chunk(0)` reuse at most the first part. Omit `chunk` on reopen
-to restore the saved setting. A conflicting setting returns `ConfigInvalid`.
-Checkpoints from development builds that returned raw S3 upload IDs cannot
-be reopened. Finish or abort those uploads before upgrading.
+Save the `WriteResumeToken` from `Writer::resume_token()` as writes
+progress. Persist it privately with any `serde` format. Deserialize the
+checkpoint, seek the unchanged source to `token.offset()` and reopen the
+same destination with `writer_with(path).resume_token(token)`. Replay the
+remaining bytes and close. Reopening checks the token locally. A stale
+upload can fail on a later write or close.
 
-Direct implementations of `raw::oio::WriteDyn` must implement `resume_token_dyn`
-and `resume_dyn`. Typed `raw::oio::Write` implementations inherit unsupported
-defaults. Forward `resume_token` and `resume` in transparent wrappers or clear
-`write_with_resume_token`. Reconciliation may be retried. Account for the
-recovered prefix in length checks and count only new bytes in transfer metrics.
+Existing writes without checkpoints need no changes. Only incremental
+writers accept checkpoints. Chunk size and concurrency can change on
+restart.
+
+Direct implementations of `raw::oio::WriteDyn` must implement
+`resume_token_dyn(&self) -> Result<Option<WriteResumeToken>>`. Typed
+`raw::oio::Write` implementations inherit an unsupported default.
+Restore checkpoints in the synchronous write factory. Transparent wrappers
+must forward `resume_token` or clear `write_with_resume_token`. Include the
+saved offset in final size checks and count only new bytes in transfer metrics.
 
 ## Stream writes from Rust readers
 

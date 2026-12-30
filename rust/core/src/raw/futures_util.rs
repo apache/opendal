@@ -255,6 +255,12 @@ impl<I: Send + 'static, O: Send + 'static> ConcurrentTasks<I, O> {
         self.collect_task().await
     }
 
+    /// Pop an already-collected result without waiting or failing.
+    #[inline]
+    pub fn pop_result(&mut self) -> Option<O> {
+        self.results.pop_front()
+    }
+
     async fn collect_task(&mut self) -> Option<Result<O>> {
         if let Some(input) = self.retry_input.take() {
             match self.spawn_task(input.into_inner()) {

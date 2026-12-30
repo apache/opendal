@@ -613,13 +613,8 @@ where
         self.inner.write(bs).await
     }
 
-    fn resume_token(&self) -> Result<Option<String>> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         self.inner.resume_token()
-    }
-
-    async fn resume(&mut self) -> Result<u64> {
-        self.acquire().await;
-        self.inner.resume().await
     }
 
     async fn write_source(

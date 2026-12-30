@@ -32,7 +32,7 @@ pub(crate) struct Writer<W> {
     pub(crate) path: String,
     pub(crate) inner: Arc<Inner>,
     pub(crate) size_limit: std::ops::Range<usize>,
-    /// Appends and pull writes never have a complete cacheable buffer.
+    /// Appends, resumed writes and pull writes never have a complete cacheable buffer.
     evict_only: bool,
     /// Once the buffered bytes can no longer match the object's final size,
     /// the writer stops buffering and stays uncacheable until close.
@@ -45,7 +45,7 @@ impl<W> Writer<W> {
         path: String,
         inner: Arc<Inner>,
         size_limit: std::ops::Range<usize>,
-        append: bool,
+        evict_only: bool,
     ) -> Self {
         Self {
             w,
@@ -53,7 +53,7 @@ impl<W> Writer<W> {
             path,
             inner,
             size_limit,
-            evict_only: append,
+            evict_only,
             skip_cache: false,
         }
     }
@@ -93,13 +93,8 @@ impl<W: oio::Write> oio::Write for Writer<W> {
         Ok(())
     }
 
-    fn resume_token(&self) -> Result<Option<String>> {
+    fn resume_token(&self) -> Result<Option<opendal_core::WriteResumeToken>> {
         self.w.resume_token()
-    }
-
-    async fn resume(&mut self) -> Result<u64> {
-        self.evict_only = true;
-        self.w.resume().await
     }
 
     async fn write_source(

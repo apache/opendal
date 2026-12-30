@@ -322,12 +322,8 @@ impl<R: oio::Write> oio::Write for AwaitTreeWrapper<R> {
             .await
     }
 
-    fn resume_token(&self) -> Result<Option<String>> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         self.inner.resume_token()
-    }
-
-    async fn resume(&mut self) -> Result<u64> {
-        self.inner.resume().instrument_await("opendal::write").await
     }
 
     async fn write_source(

@@ -721,21 +721,18 @@ pub struct StatOptions {
 ///
 /// See the [conditional operation specification][crate::docs::specs::conditional_operations]
 /// for the complete cross-operation contract.
-#[derive(Clone, Default, Eq, PartialEq)]
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct WriteOptions {
-    /// Opaque checkpoint from [`crate::Writer::resume_token`]. Keep it private.
-    /// Reopen the same path with matching options and seek the source to the
-    /// new writer's position. A buffered single-shot write supplies the suffix.
-    /// On S3, omitting [`Self::chunk`] restores the checkpoint's effective chunk
-    /// size. An explicit zero selects variable parts. Any effective size that
-    /// differs from the checkpoint returns [`crate::ErrorKind::ConfigInvalid`].
-    /// Only uploads started with a nonzero chunk can reuse multiple S3 parts.
-    /// Requires [`crate::Capability::write_with_resume_token`]. Missing sessions
-    /// return [`crate::ErrorKind::NotFound`]. Append conflicts with this option
-    /// ([`crate::ErrorKind::ConfigInvalid`]). Presigning and reader inputs
-    /// return [`crate::ErrorKind::Unsupported`].
-    pub resume_token: Option<String>,
+    /// Reopen a writer from a private checkpoint saved with [`crate::Writer::resume_token`].
+    /// Seek the unchanged source to [`crate::WriteResumeToken::offset`] and write
+    /// the remaining bytes. The writer validates the checkpoint locally. A stale
+    /// upload can fail on a later write or close.
+    ///
+    /// Requires [`crate::Capability::write_with_resume_token`]. Append and
+    /// incompatible checkpoints return [`crate::ErrorKind::ConfigInvalid`].
+    /// One-shot writes and presigning return [`crate::ErrorKind::Unsupported`].
+    pub resume_token: Option<crate::WriteResumeToken>,
     /// Sets append mode for this operation.
     ///
     /// ### Capability
@@ -969,7 +966,7 @@ pub struct WriteOptions {
     ///   - Memory usage increases with concurrency level
     /// - If not supported, falls back to sequential writes
     ///
-    /// Without [`Self::resume_token`], [`crate::Operator::write_with`] and [`crate::Operator::write_options`]
+    /// [`crate::Operator::write_with`] and [`crate::Operator::write_options`]
     /// without `chunk` pass the whole buffer to the service writer as one
     /// write. A service that splits the buffer internally, such as `fs` with
     /// `direct_io` on Linux, can write the parts concurrently.
@@ -999,7 +996,7 @@ pub struct WriteOptions {
     ///   [`crate::Capability::write_multi_min_size`] and then writes everything
     ///   buffered at once; a service without that minimum receives each write
     ///   as it arrives
-    /// - Without [`Self::resume_token`], `Some(0)` has the same behavior as `None`
+    /// - `Some(0)` has the same behavior as `None`
     /// - When chunk size is set:
     ///   - Data will be buffered until reaching chunk size
     ///   - Each chunk reaches the service writer as one write; a service may
@@ -1022,34 +1019,6 @@ pub struct WriteOptions {
     /// - Lower operation costs
     /// - Better utilize network bandwidth
     pub chunk: Option<usize>,
-}
-
-impl std::fmt::Debug for WriteOptions {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WriteOptions")
-            .field(
-                "resume_token",
-                &self.resume_token.as_ref().map(|_| "<redacted>"),
-            )
-            .field("append", &self.append)
-            .field("cache_control", &self.cache_control)
-            .field("content_type", &self.content_type)
-            .field("content_disposition", &self.content_disposition)
-            .field("content_encoding", &self.content_encoding)
-            .field("content_language", &self.content_language)
-            .field("user_metadata", &self.user_metadata)
-            .field("expires", &self.expires)
-            .field("checksum", &self.checksum)
-            .field("if_match", &self.if_match)
-            .field("if_none_match", &self.if_none_match)
-            .field("if_version_match", &self.if_version_match)
-            .field("if_version_not_match", &self.if_version_not_match)
-            .field("if_not_exists", &self.if_not_exists)
-            .field("if_not_changed", &self.if_not_changed)
-            .field("concurrent", &self.concurrent)
-            .field("chunk", &self.chunk)
-            .finish()
-    }
 }
 
 /// Options for one complete source object in a composition.

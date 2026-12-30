@@ -542,12 +542,14 @@ pub async fn test_writer_with_resume_token(op: Operator) -> Result<()> {
 
     let mut writer = op.writer_with(&path).chunk(chunk).await?;
     let checkpoint = async {
-        anyhow::ensure!(writer.position() == 0);
+        anyhow::ensure!(writer.resume_token()?.is_none());
         writer.write(content.slice(..interrupted)).await?;
-        anyhow::ensure!(writer.position() == interrupted as u64);
-        writer
+        let token = writer
             .resume_token()?
-            .ok_or_else(|| anyhow::anyhow!("missing upload checkpoint"))
+            .ok_or_else(|| anyhow::anyhow!("missing upload checkpoint"))?;
+        anyhow::ensure!((1..=interrupted as u64).contains(&token.offset()));
+        let saved = serde_json::to_vec(&token)?;
+        Ok::<_, anyhow::Error>(serde_json::from_slice::<WriteResumeToken>(&saved)?)
     }
     .await;
     let token = match checkpoint {
@@ -559,41 +561,58 @@ pub async fn test_writer_with_resume_token(op: Operator) -> Result<()> {
     };
     drop(writer);
 
-    let reopen = || op.writer_with(&path).chunk(chunk).resume_token(&token);
-    let mut resumed = match reopen().await {
-        Ok(writer) => writer,
+    let offset = usize::try_from(token.offset())?;
+    let mut resumed = op.writer_with(&path).resume_token(token.clone()).await?;
+    let finish = async {
+        resumed.write(content.slice(offset..)).await?;
+        resumed.close().await
+    }
+    .await;
+    let committed = match finish {
+        Ok(meta) => meta,
         Err(err) => {
-            // A transient open failure can leave the upload pending.
-            if let Ok(mut writer) = reopen().await {
-                writer.abort().await?;
-            }
+            resumed.abort().await?;
             return Err(err.into());
         }
     };
-    let finish: Result<()> = async {
-        let offset = usize::try_from(resumed.position())?;
-        anyhow::ensure!(offset <= interrupted);
-        resumed.write(content.slice(offset..)).await?;
-        anyhow::ensure!(resumed.position() == content.len() as u64);
-        resumed.close().await?;
-        Ok(())
-    }
-    .await;
-    if let Err(err) = finish {
-        resumed.abort().await?;
-        return Err(err);
-    }
+    assert_eq!(committed.content_length(), content.len() as u64);
     anyhow::ensure!(resumed.resume_token()?.is_none());
+    let before = op.reader(&path).await?;
     anyhow::ensure!(
-        op.read(&path).await?.to_bytes() == content,
+        before.read(..).await?.to_bytes() == content,
         "resumed object differs from the original source"
     );
-    match reopen().await {
-        Err(err) => assert_eq!(err.kind(), ErrorKind::NotFound),
-        Ok(mut writer) => {
-            writer.abort().await?;
-            anyhow::bail!("reopened a completed upload");
+
+    // Saved tokens must be discarded after success. A prefix-only close can get
+    // the original completion back. Its local byte count describes only the prefix.
+    let mut stale = op.writer_with(&path).resume_token(token).await?;
+    let outcome = stale.close().await;
+    let after = op.reader(&path).await?;
+    anyhow::ensure!(
+        after.read(..).await?.to_bytes() == content,
+        "stale close changed the resumed object"
+    );
+    let before = before.metadata();
+    let after = after.metadata();
+    assert_eq!(
+        after.and_then(Metadata::version),
+        before.and_then(Metadata::version)
+    );
+    assert_eq!(
+        after.and_then(Metadata::etag),
+        before.and_then(Metadata::etag)
+    );
+    assert_eq!(
+        after.and_then(Metadata::last_modified),
+        before.and_then(Metadata::last_modified)
+    );
+    match outcome {
+        Ok(ack) => {
+            assert_eq!(ack.version(), committed.version());
+            assert_eq!(ack.etag(), committed.etag());
+            anyhow::ensure!(stale.resume_token()?.is_none());
         }
+        Err(err) => anyhow::ensure!(err.is_permanent(), "stale close failed transiently: {err}"),
     }
     Ok(())
 }

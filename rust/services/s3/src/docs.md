@@ -58,26 +58,22 @@ version.
 
 ## Resume a multipart upload
 
-General-purpose buckets with no `provider` set and multipart writes enabled
-support `write_with_resume_token`. Grant `s3:ListMultipartUploadParts` to
-resume and `s3:AbortMultipartUpload` to discard a session. Configure an
-incomplete-upload lifecycle rule to clean up sessions lost before the caller
-can save a checkpoint.
+S3 supports `write_with_resume_token` whenever multipart writes are enabled.
+The `md5` checksum configuration disables multipart writes. Append writes
+cannot resume.
 
-Save the token once `Writer::resume_token()` returns one. Reopen with the same
-path, options and stable source. S3 lists the uploaded parts before the writer
-returns. Seek to the new writer's `position()` and replay the rest. To discard
-the upload, call `abort()`.
+Save updated checkpoints from `Writer::resume_token()` privately. Each
+checkpoint includes the upload ID and confirmed part receipts. Reopen the
+same bucket and path with matching options (including checksum settings) and
+replay the unchanged source from `token.offset()`. Reopening requires no
+permission to list parts. You can change the chunk size and concurrency. Keep
+the upload within the 10,000-part limit and respect the minimum size for every
+part except the last.
 
-- Set a nonzero `chunk` on the original writer to reuse consecutive full
-  parts from part 1. Replay starts at the first gap or part whose size differs
-  from the effective chunk size, even if the part is at least 5 MiB.
-- With the default settings or `chunk(0)`, only part 1 can be reused, and
-  only if it is at least 5 MiB. Later parts may have shifted source offsets.
-
-Omit `chunk` when reopening to restore the original setting. A different
-effective size or a switch between fixed and variable parts returns
-`ConfigInvalid`. A raw S3 upload ID is not a valid checkpoint.
+After initiation, even a checkpoint with no completed parts can reopen
+the session. Call `abort()` with `s3:AbortMultipartUpload` permission to
+discard it. Configure an incomplete-upload lifecycle rule to clean up
+sessions lost before the caller saves a checkpoint.
 
 ## Write verification
 

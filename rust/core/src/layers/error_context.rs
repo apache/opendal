@@ -108,9 +108,13 @@ impl Service for ErrorContextService {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
+        let processed = args.resume_token().map_or(0, WriteResumeToken::offset);
         self.inner
             .write(ctx, path, args)
-            .map(|w| ErrorContextWrapper::new(self.info().scheme(), path, w))
+            .map(|w| ErrorContextWrapper {
+                processed,
+                ..ErrorContextWrapper::new(self.info().scheme(), path, w)
+            })
             .map_err(|err| {
                 err.with_operation(Operation::Write)
                     .with_context("service", self.info().scheme())
@@ -300,17 +304,8 @@ impl<T: oio::ReadStream> oio::ReadStream for ErrorContextWrapper<T> {
 }
 
 impl<T: oio::Write> oio::Write for ErrorContextWrapper<T> {
-    fn resume_token(&self) -> Result<Option<String>> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         self.inner.resume_token()
-    }
-
-    async fn resume(&mut self) -> Result<u64> {
-        self.processed = self.inner.resume().await.map_err(|err| {
-            err.with_operation(Operation::Write)
-                .with_context("service", self.scheme)
-                .with_context("path", &self.path)
-        })?;
-        Ok(self.processed)
     }
 
     async fn write(&mut self, bs: Buffer) -> Result<()> {

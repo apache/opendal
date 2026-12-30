@@ -61,21 +61,6 @@ pub trait MultipartWrite: Send + Sync + Unpin + 'static {
         false
     }
 
-    /// Encode a service checkpoint without changing the upload ID used on the wire.
-    fn encode_resume_token(&self, upload_id: &str) -> String {
-        upload_id.to_owned()
-    }
-
-    /// List the contiguous, reusable prefix of the requested upload in completion
-    /// order. Stop at the first missing or non-reusable part. Each retained part
-    /// must include its byte length and any required completion checksums.
-    fn list_parts(&self) -> impl Future<Output = Result<(String, Vec<MultipartPart>)>> + MaybeSend {
-        std::future::ready(Err(Error::new(
-            ErrorKind::Unsupported,
-            "multipart writer cannot resume",
-        )))
-    }
-
     /// write_once is used to write the data to underlying storage at once.
     ///
     /// MultipartWriter will call this API when:
@@ -188,7 +173,7 @@ pub trait MultipartWrite: Send + Sync + Unpin + 'static {
 /// - `part_number` is the index of the part, starting from 0.
 /// - `etag` is the `ETag` of the part.
 /// - `checksum` is the optional checksum of the part.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MultipartPart {
     /// The number of the part, starting from 0.
     pub part_number: usize,
@@ -252,7 +237,14 @@ impl<W: MultipartWrite> MultipartWriter<W> {
                 Box::pin({
                     async move {
                         let fut = async {
-                            match &input.input {
+                            let size = match &input.input {
+                                MultipartInput::Source { range, .. } => range.end - range.start,
+                                MultipartInput::Write(bytes) => bytes.len() as u64,
+                                MultipartInput::Copy { range, .. } => {
+                                    range.size().expect("bounded copy")
+                                }
+                            };
+                            let mut part = match &input.input {
                                 MultipartInput::Source { reader, range } => {
                                     input
                                         .w
@@ -270,7 +262,7 @@ impl<W: MultipartWrite> MultipartWriter<W> {
                                         .write_part(
                                             &input.upload_id,
                                             input.part_number,
-                                            bytes.len() as u64,
+                                            size,
                                             bytes.clone(),
                                         )
                                         .await
@@ -287,7 +279,9 @@ impl<W: MultipartWrite> MultipartWriter<W> {
                                         )
                                         .await
                                 }
-                            }
+                            }?;
+                            part.size.get_or_insert(size);
+                            Ok(part)
                         };
                         match input.executor.timeout() {
                             None => {
@@ -312,6 +306,30 @@ impl<W: MultipartWrite> MultipartWriter<W> {
                     }
                 })
             }),
+        }
+    }
+
+    /// Restore confirmed part receipts from a saved checkpoint.
+    pub fn with_resume(mut self, token: Option<&WriteResumeToken>) -> Result<Self> {
+        let Some(token) = token else {
+            return Ok(self);
+        };
+        if !self.w.can_resume() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "multipart writer cannot resume",
+            ));
+        }
+        let (upload_id, parts) = token.multipart_parts()?;
+        self.upload_id = Some(Arc::new(upload_id));
+        self.next_part_number = parts.len();
+        self.parts = parts;
+        Ok(self)
+    }
+
+    fn drain_completed(&mut self) {
+        while let Some(part) = self.tasks.pop_result() {
+            self.parts.push(part);
         }
     }
 
@@ -350,7 +368,7 @@ impl<W> oio::Write for MultipartWriter<W>
 where
     W: MultipartWrite,
 {
-    fn resume_token(&self) -> Result<Option<String>> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         if !self.w.can_resume() {
             return Err(Error::new(
                 ErrorKind::Unsupported,
@@ -360,21 +378,7 @@ where
         Ok(self
             .upload_id
             .as_deref()
-            .map(|id| self.w.encode_resume_token(id)))
-    }
-
-    async fn resume(&mut self) -> Result<u64> {
-        let (upload_id, parts) = self.w.list_parts().await?;
-        let offset = parts.iter().try_fold(0u64, |total, part| {
-            part.size
-                .and_then(|size| total.checked_add(size))
-                .ok_or_else(|| Error::new(ErrorKind::Unexpected, "invalid multipart prefix length"))
-        })?;
-        // A failed or cancelled listing must leave no partial state for a retry.
-        self.upload_id = Some(Arc::new(upload_id));
-        self.next_part_number = parts.len();
-        self.parts = parts;
-        Ok(offset)
+            .map(|upload_id| WriteResumeToken::multipart(upload_id, &self.parts)))
     }
 
     async fn write(&mut self, bs: Buffer) -> Result<()> {
@@ -393,6 +397,7 @@ where
         self.schedule(upload_id, MultipartInput::Write(bytes))
             .await?;
         self.cache = None;
+        self.drain_completed();
         self.fill_cache(bs);
         Ok(())
     }
@@ -437,6 +442,7 @@ where
             self.schedule(upload_id.clone(), MultipartInput::Write(bytes))
                 .await?;
             self.cache = None;
+            self.drain_completed();
         }
         self.schedule(
             upload_id,
@@ -447,6 +453,7 @@ where
             },
         )
         .await?;
+        self.drain_completed();
         Ok(())
     }
 
@@ -475,11 +482,13 @@ where
             self.cache = None;
         }
 
-        loop {
-            let Some(result) = self.tasks.next().await.transpose()? else {
-                break;
-            };
-            self.parts.push(result)
+        // A checkpoint can identify an initiated upload with no accepted parts.
+        if self.parts.is_empty() && self.next_part_number == 0 {
+            self.schedule(upload_id.clone(), MultipartInput::Write(Buffer::new()))
+                .await?;
+        }
+        while let Some(result) = self.tasks.next().await {
+            self.parts.push(result?);
         }
 
         if self.parts.len() != self.next_part_number {
@@ -562,6 +571,10 @@ mod tests {
     }
 
     impl MultipartWrite for Arc<Mutex<TestWrite>> {
+        fn can_resume(&self) -> bool {
+            true
+        }
+
         async fn write_once(&self, size: u64, body: Buffer) -> Result<Metadata> {
             sleep(Duration::from_nanos(50)).await;
 
@@ -801,6 +814,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn multipart_resume_checks_payload_and_prefix_length() -> Result<()> {
+        let inner = TestWrite::new_stable();
+        let mut writer = MultipartWriter::new(Executor::default(), inner.clone(), 1);
+        writer.write(Buffer::from("abc")).await?;
+        writer.write(Buffer::from("def")).await?;
+        let token = writer.resume_token()?.unwrap();
+        assert_eq!(token.offset(), 3);
+        let restored: WriteResumeToken =
+            serde_json::from_slice(&serde_json::to_vec(&token).unwrap()).unwrap();
+        assert_eq!(restored, token);
+
+        let mut empty_upload_id: serde_json::Value = serde_json::to_value(&token).unwrap();
+        empty_upload_id["state"]["Multipart"]["upload_id"] = serde_json::json!("");
+        let mut empty_etag: serde_json::Value = serde_json::to_value(&token).unwrap();
+        empty_etag["state"]["Multipart"]["parts"][0]["etag"] = serde_json::json!("");
+        let block_token = WriteResumeToken::block(&[(uuid::Uuid::new_v4(), 3)]);
+        for bad in [
+            serde_json::from_value::<WriteResumeToken>(empty_upload_id).unwrap(),
+            serde_json::from_value::<WriteResumeToken>(empty_etag).unwrap(),
+            block_token,
+        ] {
+            let err = MultipartWriter::new(Executor::default(), inner.clone(), 1)
+                .with_resume(Some(&bad))
+                .err()
+                .unwrap();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        }
+        writer.abort().await
+    }
+
+    #[tokio::test]
     async fn test_multipart_writer_interleaves_writes_and_copies() -> Result<()> {
         let inner = TestWrite::new_stable();
         let mut writer = MultipartWriter::new(Executor::default(), inner.clone(), 1);
@@ -809,6 +853,12 @@ mod tests {
         writer
             .copy_from("source", OpRead::new(), BytesRange::new(10, Some(11)))
             .await?;
+        let token = writer.resume_token()?.unwrap();
+        assert_eq!(token.offset(), 7 + 11);
+        drop(writer);
+
+        let mut writer = MultipartWriter::new(Executor::default(), inner.clone(), 1)
+            .with_resume(Some(&token))?;
         writer.write(Buffer::from("local-b")).await?;
         writer
             .copy_from("source", OpRead::new(), BytesRange::new(30, Some(13)))

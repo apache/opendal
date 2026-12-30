@@ -27,17 +27,9 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// Return the accepted byte count, including buffered bytes and the recovered prefix.
-    pub fn position(&self) -> u64 {
-        self.inner
-            .as_ref()
-            .expect("writer has been dropped")
-            .position()
-    }
-
     /// Return the active upload checkpoint. See [`crate::Writer::resume_token`]
     /// for session lifetime, capability requirements and errors.
-    pub fn resume_token(&self) -> Result<Option<String>> {
+    pub fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         self.inner
             .as_ref()
             .expect("writer has been dropped")

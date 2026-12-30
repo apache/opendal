@@ -853,13 +853,6 @@ impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
 pub type FutureWrite<F> = OperatorFuture<(options::WriteOptions, WriteInput), Metadata, F>;
 
 impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
-    /// Write the remaining buffered suffix of an upload.
-    /// See [`options::WriteOptions::resume_token`] for constraints and errors.
-    pub fn resume_token(mut self, v: impl Into<String>) -> Self {
-        self.args.0.resume_token = Some(v.into());
-        self
-    }
-
     /// Sets append mode for this write request.
     ///
     /// Refer to [`options::WriteOptions::append`] for more details.
@@ -1231,10 +1224,10 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
 pub type FutureWriter<F> = OperatorFuture<options::WriteOptions, Writer, F>;
 
 impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
-    /// Reconcile an upload before returning the writer.
+    /// Reopen a writer at the checkpoint's confirmed offset.
     /// See [`options::WriteOptions::resume_token`] for constraints and errors.
-    pub fn resume_token(mut self, v: impl Into<String>) -> Self {
-        self.args.resume_token = Some(v.into());
+    pub fn resume_token(mut self, v: WriteResumeToken) -> Self {
+        self.args.resume_token = Some(v);
         self
     }
 

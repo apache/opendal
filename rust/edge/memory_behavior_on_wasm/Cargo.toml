@@ -40,6 +40,7 @@ opendal = { path = "../../opendal", default-features = false, features = [
 ] }
 rand = { workspace = true }
 reqwest = { version = "0.13.2", default-features = false }
+serde_json = { workspace = true }
 sha2 = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
 uuid = { workspace = true, features = ["js", "v4"] }

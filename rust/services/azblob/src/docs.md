@@ -53,10 +53,15 @@ snapshots through separate list options.
 
 ### Resuming block uploads
 
-Save the writer's resume token after it starts staging blocks. Reopen the same
-blob with the same options and seek the unchanged source to the returned
-position. Reopening requires permission to read the uncommitted block list.
-Azure checks write conditions when committing the block list. Append writes
+Save updated checkpoints as the writer confirms contiguous staged blocks.
+Reopen the same blob with matching options and replay the unchanged source
+from `token.offset()`. The writer restores block IDs and sizes locally
+without reading the block list. The resumed commit selects only uncommitted
+blocks from the checkpoint and the new suffix. Other staged blocks are
+ignored. A checkpoint for an already committed upload fails at commit.
+
+Azure checks write conditions when committing the block list. Keep the
+combined prefix and suffix within the 50,000-block limit. Append writes
 cannot resume.
 
 Aborting clears the local checkpoint. Azure has no per-session abort operation

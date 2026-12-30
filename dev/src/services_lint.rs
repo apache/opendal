@@ -26,7 +26,37 @@ use syn::{Attribute, Meta, Token, UseTree};
 use toml_edit::DocumentMut;
 
 const POLICY_CRATES: &[&str] = &["backon", "governor", "tracing", "metrics"];
-type Aliases = HashMap<String, String>;
+
+#[derive(Clone, Default)]
+struct Aliases {
+    common: HashMap<String, String>,
+    conditional: HashMap<String, HashMap<String, String>>,
+}
+
+impl Aliases {
+    // Match syntactically identical cfg predicates. For an unguarded call, check
+    // every possible binding instead of letting import order choose one.
+    fn matches_path(&self, path: String, cfg: Option<&str>, check: impl Fn(&str) -> bool) -> bool {
+        let matches = |mut path: String, bindings: &HashMap<String, String>| {
+            // Bound expansion even for cyclic imports.
+            for _ in 0..self.common.len() + bindings.len() {
+                let root = path.split("::").next().unwrap();
+                let Some(target) = bindings.get(root).or_else(|| self.common.get(root)) else {
+                    break;
+                };
+                path.replace_range(..root.len(), target);
+            }
+            check(&path)
+        };
+        if let Some(bindings) = cfg.and_then(|key| self.conditional.get(key)) {
+            return matches(path, bindings);
+        }
+        self.conditional
+            .values()
+            .any(|bindings| matches(path.clone(), bindings))
+            || matches(path, &HashMap::new())
+    }
+}
 
 fn manifest(
     source: &str,
@@ -34,7 +64,7 @@ fn manifest(
     violations: &mut Vec<String>,
 ) -> Result<Aliases> {
     let doc = source.parse::<DocumentMut>()?;
-    let mut aliases = Aliases::new();
+    let mut aliases = Aliases::default();
     let targets = doc
         .get("target")
         .and_then(|t| t.as_table())
@@ -58,7 +88,9 @@ fn manifest(
                     violations.push(format!("{target}[{section}] {name} ({package})"));
                 }
                 if name != package {
-                    aliases.insert(name.replace('-', "_"), package.to_string());
+                    aliases
+                        .common
+                        .insert(name.replace('-', "_"), package.to_string());
                 }
             }
         }
@@ -150,20 +182,14 @@ impl Source {
         imports.push((alias, path, span.start().line));
     }
 
-    // A cyclic import cannot resolve. Stop after at most one hop per binding.
-    fn resolve(mut path: String, aliases: &Aliases) -> String {
-        for _ in 0..aliases.len() {
-            let root = path.split("::").next().unwrap();
-            let Some(target) = aliases.get(root) else {
-                break;
-            };
-            path.replace_range(..root.len(), target);
-        }
-        path
-    }
-
     // Walk token groups so calls inside macros such as tokio::select! stay visible.
-    fn scan(&mut self, input: ParseStream, inherited: &Aliases) -> syn::Result<()> {
+    fn scan(
+        &mut self,
+        input: ParseStream,
+        inherited: &Aliases,
+        parent_cfg: Option<&str>,
+    ) -> syn::Result<()> {
+        let mut guarded: Option<(_, String)> = None;
         let mut imports = Vec::new();
         let mut paths = Vec::new();
         let mut groups = Vec::new();
@@ -178,6 +204,15 @@ impl Source {
             return Ok(());
         }
         while !input.is_empty() {
+            if let Some((end, _)) = &guarded
+                && input.cursor() >= *end
+            {
+                guarded = None;
+            }
+            let cfg = guarded
+                .as_ref()
+                .map(|(_, predicate)| predicate.as_str())
+                .or(parent_cfg);
             let fork = input.fork();
             if input.peek(Token![#])
                 && input.peek2(syn::token::Bracket)
@@ -195,6 +230,15 @@ impl Source {
                             self.collect_test_modules(&module);
                         }
                         continue;
+                    }
+                }
+                // A cfg applies to the entire statement, including its nested groups.
+                if let Some(attr) = attrs.iter().find(|a| a.path().is_ident("cfg"))
+                    && let Meta::List(list) = &attr.meta
+                {
+                    let stmt = input.fork();
+                    if stmt.parse::<syn::Stmt>().is_ok() {
+                        guarded = Some((stmt.cursor(), list.tokens.to_string()));
                     }
                 }
                 for attr in attrs {
@@ -222,18 +266,24 @@ impl Source {
                     continue;
                 }
                 let body = input.parse::<proc_macro2::Group>()?;
-                groups.push((Some(name.to_string()), body));
+                groups.push((Some(name.to_string()), body, cfg.map(str::to_owned)));
                 continue;
             }
             if input.peek(Token![use])
                 && let Ok(item) = fork.parse::<syn::ItemUse>()
             {
                 input.advance_to(&fork);
-                Self::import(&item.tree, "", &mut imports);
+                let mut bindings = Vec::new();
+                Self::import(&item.tree, "", &mut bindings);
+                imports.extend(
+                    bindings
+                        .into_iter()
+                        .map(|binding| (binding, cfg.map(str::to_owned))),
+                );
                 continue;
             }
             match input.parse::<TokenTree>()? {
-                TokenTree::Group(group) => groups.push((None, group)),
+                TokenTree::Group(group) => groups.push((None, group, cfg.map(str::to_owned))),
                 TokenTree::Ident(ident) => {
                     let mut path = ident.to_string();
                     while input.peek(Token![::]) && input.peek3(syn::Ident) {
@@ -245,7 +295,12 @@ impl Source {
                         && (input.peek2(syn::token::Paren)
                             || input.peek2(syn::token::Brace)
                             || input.peek2(syn::token::Bracket));
-                    paths.push((path, is_macro, ident.span().start().line));
+                    paths.push((
+                        path,
+                        is_macro,
+                        ident.span().start().line,
+                        cfg.map(str::to_owned),
+                    ));
                 }
                 _ => {}
             }
@@ -253,35 +308,47 @@ impl Source {
 
         // Rust imports apply to the whole scope, including earlier uses and imports.
         let mut aliases = std::borrow::Cow::Borrowed(inherited);
-        for (alias, path, _) in &imports {
+        for ((alias, path, _), cfg) in &imports {
             if alias != path && alias != "*" {
-                aliases.to_mut().insert(alias.clone(), path.clone());
+                let aliases = aliases.to_mut();
+                if let Some(cfg) = cfg {
+                    aliases
+                        .conditional
+                        .entry(cfg.clone())
+                        .or_default()
+                        .insert(alias.clone(), path.clone());
+                } else {
+                    for bindings in aliases.conditional.values_mut() {
+                        bindings.remove(alias);
+                    }
+                    aliases.common.insert(alias.clone(), path.clone());
+                }
             }
         }
-        for (_, path, line) in imports {
-            let path = Self::resolve(path, &aliases);
-            if forbidden(&path)
-                || log_macro(&path)
-                || POLICY_CRATES.contains(&path.as_str())
-                || matches!(path.as_str(), "tokio::time::*" | "log::*")
-            {
+        for ((_, path, line), cfg) in imports {
+            if aliases.matches_path(path, cfg.as_deref(), |path| {
+                forbidden(path)
+                    || log_macro(path)
+                    || POLICY_CRATES.contains(&path)
+                    || matches!(path, "tokio::time::*" | "log::*")
+            }) {
                 self.lines.push(line);
             }
         }
-        for (path, is_macro, line) in paths {
-            let path = Self::resolve(path, &aliases);
-            if forbidden(&path)
-                || is_macro
-                    && (log_macro(&path) || matches!(path.as_str(), "info" | "warn" | "error"))
-            {
+        for (path, is_macro, line, cfg) in paths {
+            if aliases.matches_path(path, cfg.as_deref(), |path| {
+                forbidden(path)
+                    || is_macro && (log_macro(path) || matches!(path, "info" | "warn" | "error"))
+            }) {
                 self.lines.push(line);
             }
         }
-        for (module, group) in groups {
+        for (module, group, cfg) in groups {
             if let Some(name) = &module {
                 self.module_dir.push(name);
             }
-            (|inner: ParseStream| self.scan(inner, &aliases)).parse2(group.stream())?;
+            (|inner: ParseStream| self.scan(inner, &aliases, cfg.as_deref()))
+                .parse2(group.stream())?;
             if module.is_some() {
                 self.module_dir.pop();
             }
@@ -337,7 +404,7 @@ fn check_service(root: &Path, workspace_deps: &toml_edit::Table) -> Result<Vec<S
             module_dir,
             ..Source::default()
         };
-        (|input: ParseStream| scan.scan(input, &aliases))
+        (|input: ParseStream| scan.scan(input, &aliases, None))
             .parse_str(&source)
             .with_context(|| path.display().to_string())?;
         tests.extend(scan.test_modules);
@@ -547,9 +614,32 @@ mod tests {
             use rt::time as clock;
             use tokio as rt;"#;
         let mut scan = Source::default();
-        (|input: ParseStream| scan.scan(input, &Aliases::new())).parse_str(source)?;
+        (|input: ParseStream| scan.scan(input, &Aliases::default(), None)).parse_str(source)?;
         scan.lines.sort_unstable();
         assert_eq!(scan.lines, [2, 7]);
+        Ok(())
+    }
+
+    #[test]
+    fn conditional_imports_follow_the_call_site() -> Result<()> {
+        let unix = "#[cfg(unix)] use tokio::time as clock;";
+        let other = "#[cfg(not(unix))] use std::thread as clock;";
+        for (first, second) in [(unix, other), (other, unix)] {
+            let allowed = format!(
+                "{first}\n{second}\n\
+                 #[cfg(not(unix))] fn pause(d: std::time::Duration) {{ clock::sleep(d); }}\n\
+                 #[cfg(unix)] async fn limit(d: std::time::Duration) {{ clock::timeout(d, async {{}}).await.unwrap(); }}"
+            );
+            let violation = format!(
+                "{allowed}\n#[cfg(unix)] async fn wait(d: std::time::Duration) {{\n    clock::sleep(d).await;\n}}"
+            );
+            for (source, expected) in [(violation, vec![6]), (allowed, vec![])] {
+                let mut scan = Source::default();
+                (|input: ParseStream| scan.scan(input, &Aliases::default(), None))
+                    .parse_str(&source)?;
+                assert_eq!(scan.lines, expected, "{source}");
+            }
+        }
         Ok(())
     }
 
@@ -563,7 +653,7 @@ mod tests {
                 time::timeout(Duration::ZERO, async {}).await.unwrap();
             }"#;
         let mut scan = Source::default();
-        (|input: ParseStream| scan.scan(input, &Aliases::new())).parse_str(source)?;
+        (|input: ParseStream| scan.scan(input, &Aliases::default(), None)).parse_str(source)?;
         assert_eq!(scan.lines, [5]);
         Ok(())
     }
@@ -581,7 +671,7 @@ mod tests {
                 if info { info!("info"); }
             }"#;
         let mut scan = Source::default();
-        (|input: ParseStream| scan.scan(input, &Aliases::new())).parse_str(source)?;
+        (|input: ParseStream| scan.scan(input, &Aliases::default(), None)).parse_str(source)?;
         assert_eq!(scan.lines, [1, 2, 2, 3, 6, 7, 8, 9]);
         Ok(())
     }
@@ -606,7 +696,7 @@ mod tests {
             "#[tracing::instrument] fn f() {}",
         ] {
             let mut scan = Source::default();
-            (|input: ParseStream| scan.scan(input, &Aliases::new())).parse_str(source)?;
+            (|input: ParseStream| scan.scan(input, &Aliases::default(), None)).parse_str(source)?;
             assert_eq!(scan.lines, [1], "{source}");
         }
         Ok(())
@@ -628,7 +718,7 @@ mod tests {
                 tokio::time::timeout(delay, future).await;
             }"#;
         let mut scan = Source::default();
-        (|input: ParseStream| scan.scan(input, &Aliases::new())).parse_str(source)?;
+        (|input: ParseStream| scan.scan(input, &Aliases::default(), None)).parse_str(source)?;
         assert!(scan.lines.is_empty());
         Ok(())
     }

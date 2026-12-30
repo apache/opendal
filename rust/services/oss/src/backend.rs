@@ -364,7 +364,7 @@ impl OssBuilder {
     ///
     /// The last call wins and replaces all built-in providers, including explicit
     /// access keys, OIDC, ECS RAM Role, and AssumeRole. Use the types from
-    /// [`opendal_core::reqsign_core`] and [`crate::reqsign_aliyun_oss`].
+    /// [`opendal_reqsign::reqsign_core`] and [`crate::reqsign_aliyun_oss`].
     ///
     /// Set [`Credential::expires_in`] for temporary credentials. The reqsign
     /// signer caches credentials and calls the provider again as they approach
@@ -485,7 +485,7 @@ impl Builder for OssBuilder {
         // Alibaba Cloud files) and ambient environment variables through this
         // context. `OperationContext` supplies the HTTP sender for STS and
         // metadata requests when requests are signed.
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
 
@@ -1107,7 +1107,7 @@ mod tests {
                 ]);
             }
             let http = CredentialHttpSend::default();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(StaticEnv {
                     home_dir: None,
                     envs,
@@ -1204,7 +1204,7 @@ mod tests {
             ),
         ]);
         let http = CredentialHttpSend::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs,
@@ -1431,7 +1431,7 @@ mod tests {
         // No `ALIBABA_CLOUD_OIDC_*` or `ALIBABA_CLOUD_ROLE_ARN` variables: the
         // STS request can only be built when every OIDC option comes from the
         // builder.
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([(
@@ -1479,7 +1479,7 @@ mod tests {
             "/mock/oss-credentials",
             "[default]\naccess_key_id = profile-ak\naccess_key_secret = profile-secret\nsecurity_token = profile-token\n",
         )]);
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([
@@ -1514,7 +1514,7 @@ mod tests {
 
         // Explicit access keys still take precedence over the profile file.
         let static_file_read = TestFileRead::new([]);
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([
@@ -1557,7 +1557,7 @@ mod tests {
             "[default]\naccess_key_id = profile-ak\naccess_key_secret = profile-secret\n",
         )]);
         let http = CredentialHttpSend::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([

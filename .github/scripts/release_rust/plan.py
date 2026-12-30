@@ -29,6 +29,7 @@ PROJECT_DIR = SCRIPT_PATH.parents[3]
 PUBLISH_GLOBS = (
     "rust/opendal/Cargo.toml",
     "rust/core/Cargo.toml",
+    "rust/reqsign/Cargo.toml",
     "rust/testkit/Cargo.toml",
     "rust/executors/*/Cargo.toml",
     "rust/http-transports/*/Cargo.toml",

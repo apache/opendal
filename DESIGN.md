@@ -9,6 +9,7 @@ OpenDAL separates storage access into explicit layers of ownership so each conce
 | Boundary | Owns | Excludes |
 | :------- | :--- | :------- |
 | `opendal-core` | Public API types, `raw` extension traits, default core layers, the built-in `memory` service, and portable storage semantics | Provider wire protocols, optional layers, concrete HTTP clients, and async runtimes |
+| `opendal-reqsign` | Reqsign contexts, crypto provider selection, HTTP transport adapters, and signing error mapping | Credential discovery and signing algorithms |
 | `opendal` facade | Re-exporting core, feature-gated wiring of services and layers, and opt-in process defaults | Core storage semantics and backend protocol logic |
 | Services (`rust/services/*`) | Provider protocols, request construction, response and error parsing, native limits, and typed builders and configs | Shared path normalization, capability gating, credential chains, and request-signing algorithms |
 | Layers (`rust/layers/*`) | Independently composable cross-cutting policy over operations and runtime resources | Provider-specific protocol quirks |

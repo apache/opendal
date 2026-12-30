@@ -22,8 +22,9 @@ use http::Request;
 use http::Response;
 use http::header;
 use opendal_core::raw::*;
-use opendal_core::reqsign_core::{ErrorKind as ReqsignErrorKind, Signer};
 use opendal_core::*;
+use opendal_reqsign::new_request_sign_error;
+use opendal_reqsign::reqsign_core::{ErrorKind as ReqsignErrorKind, Signer};
 use reqsign_upyun::Credential;
 use serde::Deserialize;
 

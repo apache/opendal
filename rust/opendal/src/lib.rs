@@ -23,6 +23,14 @@
 
 pub use opendal_core::*;
 
+/// Re-export of the [`reqsign_core`] crate that services sign requests with.
+///
+/// Service builders that accept custom credentials use the `ProvideCredential`
+/// trait in their `credential_provider` methods. Implement providers against
+/// this re-export so their types match those used by the services.
+#[cfg(feature = "opendal-reqsign")]
+pub use opendal_reqsign::reqsign_core;
+
 #[cfg(feature = "tests")]
 pub extern crate opendal_testkit as tests;
 

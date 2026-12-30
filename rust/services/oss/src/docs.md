@@ -129,9 +129,9 @@ async fn main() -> Result<()> {
 ```rust,no_run
 use std::time::Duration;
 
-use opendal_core::reqsign_core;
-use opendal_core::reqsign_core::time::Timestamp;
-use opendal_core::reqsign_core::{Context, ProvideCredential};
+use opendal_reqsign::reqsign_core;
+use opendal_reqsign::reqsign_core::time::Timestamp;
+use opendal_reqsign::reqsign_core::{Context, ProvideCredential};
 use opendal_service_oss::Oss;
 use opendal_service_oss::reqsign_aliyun_oss::Credential;
 

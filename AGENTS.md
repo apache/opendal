@@ -267,6 +267,7 @@ OpenDAL's Rust core has been split into a facade crate plus smaller core, servic
 - `rust/core/`: `opendal-core`, containing public core types, raw traits, shared layers, HTTP utilities, docs, and the always-available memory service.
 - `rust/services/<service>/`: standalone service crates named `opendal-service-*`.
 - `rust/layers/<layer>/`: standalone layer crates named `opendal-layer-*`.
+- `rust/reqsign/`: `opendal-reqsign`, which adapts OpenDAL HTTP transports and errors for Reqsign and selects the signing context's crypto provider.
 - `rust/testkit/`: behavior-test support.
 - `rust/opendal/tests/behavior/`: core behavior test entrypoint.
 - `bindings/`: language bindings; each binding has its own build/test conventions.

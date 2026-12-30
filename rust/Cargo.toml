@@ -33,6 +33,7 @@ members = [
   "fuzz",
   "http-transports/*",
   "layers/*",
+  "reqsign",
   "services/*",
   "testkit",
 ]

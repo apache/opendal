@@ -1,5 +1,25 @@
 # Unreleased
 
+## Use `opendal-reqsign` for request signing in Rust 0.61
+
+The `opendal` facade re-exports `opendal::reqsign_core` when you enable a
+signing service or `reqsign-rustcrypto`. If you use that re-export without
+either, enable the facade's `opendal-reqsign` feature. Default builds without
+a signing service no longer depend on Reqsign.
+
+For split crates, replace `opendal_core::reqsign_core` with
+`opendal_reqsign::reqsign_core`. The new crate provides the former
+`opendal-core/reqsign` support without any features. Move the other
+`reqsign-*` features from `opendal-core` to `opendal-reqsign` and drop the
+prefix. For example, use `opendal-reqsign/rustcrypto` for RustCrypto.
+
+Service authors should replace `raw::reqsign_context()` with
+`opendal_reqsign::context()` and import `new_request_sign_error`,
+`new_request_credential_error`, and `new_crypto_provider_missing_error` from
+`opendal_reqsign`. Wrap an `HttpTransporter` in `opendal_reqsign::HttpSendAdapter`
+or a cached signer's `WeakHttpTransporter` in `opendal_reqsign::WeakHttpSendAdapter`
+before passing it to `Context::with_http_send`.
+
 ## Share asyncband 0.9 semaphores with `ConcurrentLimitLayer` in Rust 0.61
 
 If you pass an `Arc<Semaphore>` to `ConcurrentLimitLayer::with_semaphore` or

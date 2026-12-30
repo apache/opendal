@@ -19,9 +19,9 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use http::{Method, Request, Response, StatusCode, header};
-use opendal_core::reqsign_core::{self, ProvideCredentialChain};
 use opendal_core::{Buffer, ErrorKind, HttpBody, HttpTransport, HttpTransporter, OperationContext};
 use opendal_core::{Operator, Result};
+use opendal_reqsign::reqsign_core::{self, ProvideCredentialChain};
 use opendal_service_gdrive::{Gdrive, reqsign_google};
 
 const LIST_RESPONSE: &str = r#"{"files":[]}"#;

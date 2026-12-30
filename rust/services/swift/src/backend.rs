@@ -168,7 +168,7 @@ impl SwiftBuilder {
     ///
     /// The last call wins. If the endpoint is omitted, the credentials must
     /// include a public object-store endpoint in their service catalog.
-    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and
     /// [`crate::reqsign_openstack_keystone`].
     pub fn credential_provider(
         mut self,

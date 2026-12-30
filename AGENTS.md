@@ -90,6 +90,10 @@ attention and uphold project quality.
   and redirect contributors constructively toward real-workload feedback in
   Discussions, grounded Issues or Proposals, and
   [Becoming a Committer](https://opendal.apache.org/community/committers/becoming-a-committer).
+- **Service boundaries:** During triage, propose withholding a `Capability`
+  when the backend protocol cannot meet its contract. Stop review of
+  `rust/services/*` changes that add layer policy or multi-step failure
+  recovery, such as probing after a failed mutation and resending it.
 - **High-signal comments:** Post review comments only for concrete defects,
   contract or capability mismatches, missing evidence, security risks, or
   maintainability regressions backed by specific code references. Omit filler,
@@ -310,6 +314,8 @@ When adding or changing a service:
 5. Add or update behavior-test setup under `.github/services/<service>/` when real backend testing is needed.
 6. Obtain runtime resources from the operation's `OperationContext` rather than caching them in the service constructed by the builder.
 7. Run focused clippy/tests first, then broaden validation based on the blast radius.
+
+- Keep service crates orthogonal to layers: do not add retry loops, backoff/sleep waits, operation timeouts, concurrency semaphores, read/metadata caches, `warn!`/`info!`/`error!` operational logging, or catch-and-retry recovery inside `rust/services/*`. Return accurate `ErrorKind` and `set_temporary()` so `RetryLayer` and other layers own recovery; if a backend API cannot satisfy a `Capability` natively (for example, an atomic commit API that cannot satisfy idempotent batch delete), withhold the capability instead of orchestrating fallback RPCs.
 
 ### Capabilities and Upstream Bug Workarounds
 

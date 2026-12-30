@@ -87,6 +87,9 @@ pub mod ffi {
         override_content_type: OptionalString,
         override_cache_control: OptionalString,
         override_content_disposition: OptionalString,
+        if_version_match: OptionalString,
+        if_version_not_match: OptionalString,
+        checksum: bool,
     }
 
     struct FfiDeleteOptions {
@@ -273,10 +276,9 @@ impl TryFrom<ffi::FfiStatOptions> for opendal::options::StatOptions {
         options.override_content_type = optional_string(opts.override_content_type);
         options.override_cache_control = optional_string(opts.override_cache_control);
         options.override_content_disposition = optional_string(opts.override_content_disposition);
-        // Not exposed in C++ yet:
-        // - `if_version_match`
-        // - `if_version_not_match`
-        // - `checksum`
+        options.if_version_match = optional_string(opts.if_version_match);
+        options.if_version_not_match = optional_string(opts.if_version_not_match);
+        options.checksum = opts.checksum;
         Ok(options)
     }
 }

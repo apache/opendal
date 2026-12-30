@@ -23,9 +23,17 @@
 //! values stay absent.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use opendal::BytesRange;
+use opendal::Capability;
+use opendal::Checksum;
+use opendal::ChecksumAlgo;
+use opendal::Error;
+use opendal::ErrorKind;
+use opendal::Hints;
 use opendal::MetadataBuilder;
+use opendal::OperationContext;
 use opendal::Timestamp;
 use opendal::options::ComposeOptions;
 use opendal::options::ComposeSourceOptions;
@@ -39,6 +47,10 @@ use opendal::options::RenameOptions;
 use opendal::options::RestoreOptions;
 use opendal::options::StatOptions;
 use opendal::options::WriteOptions;
+use opendal::raw::{
+    OpCopy, OpCreateDir, OpList, OpPresign, OpRead, OpRename, OpStat, OpWrite, RpCreateDir,
+    RpPresign, RpRename, RpStat, Service, ServiceInfo,
+};
 
 use crate::options::ffi;
 
@@ -117,6 +129,9 @@ fn absent_stat_options() -> ffi::FfiStatOptions {
         override_content_type: bridge_string(None),
         override_cache_control: bridge_string(None),
         override_content_disposition: bridge_string(None),
+        if_version_match: bridge_string(None),
+        if_version_not_match: bridge_string(None),
+        checksum: false,
     }
 }
 
@@ -131,6 +146,9 @@ fn test_stat_options_carry_every_field() {
         override_content_type: bridge_string(Some("override_content_type")),
         override_cache_control: bridge_string(Some("override_cache_control")),
         override_content_disposition: bridge_string(Some("override_content_disposition")),
+        if_version_match: bridge_string(Some("if_version_match")),
+        if_version_not_match: bridge_string(Some("if_version_not_match")),
+        checksum: true,
     };
 
     let mut expected = StatOptions::default();
@@ -142,7 +160,228 @@ fn test_stat_options_carry_every_field() {
     expected.override_content_type = Some("override_content_type".to_string());
     expected.override_cache_control = Some("override_cache_control".to_string());
     expected.override_content_disposition = Some("override_content_disposition".to_string());
+    expected.if_version_match = Some("if_version_match".to_string());
+    expected.if_version_not_match = Some("if_version_not_match".to_string());
+    expected.checksum = true;
     assert_eq!(StatOptions::try_from(opts).unwrap(), expected);
+}
+
+#[derive(Debug, Default)]
+struct RecordedStatCall {
+    path: String,
+    if_version_match: Option<String>,
+    if_version_not_match: Option<String>,
+    checksum: bool,
+}
+
+#[derive(Debug, Clone)]
+struct RecordingStatService {
+    capability: Capability,
+    calls: Arc<Mutex<Vec<RecordedStatCall>>>,
+}
+
+impl Service for RecordingStatService {
+    type Reader = ();
+    type Writer = ();
+    type Lister = ();
+    type Deleter = ();
+    type Copier = ();
+    type Composer = ();
+
+    fn info(&self) -> ServiceInfo {
+        ServiceInfo::with_scheme("mock-stat")
+    }
+
+    fn capability(&self) -> Capability {
+        self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
+    }
+
+    async fn create_dir(
+        &self,
+        _: &OperationContext,
+        _: &str,
+        _: OpCreateDir,
+    ) -> opendal::Result<RpCreateDir> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> opendal::Result<Self::Reader> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> opendal::Result<Self::Writer> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    fn delete(&self, _: &OperationContext) -> opendal::Result<Self::Deleter> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    fn list(&self, _: &OperationContext, _: &str, _: OpList) -> opendal::Result<Self::Lister> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    fn copy(
+        &self,
+        _: &OperationContext,
+        _: &str,
+        _: &str,
+        _: OpCopy,
+    ) -> opendal::Result<Self::Copier> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    async fn rename(
+        &self,
+        _: &OperationContext,
+        _: &str,
+        _: &str,
+        _: OpRename,
+    ) -> opendal::Result<RpRename> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    async fn presign(
+        &self,
+        _: &OperationContext,
+        _: &str,
+        _: OpPresign,
+    ) -> opendal::Result<RpPresign> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    async fn stat(
+        &self,
+        _: &OperationContext,
+        path: &str,
+        args: OpStat,
+    ) -> opendal::Result<RpStat> {
+        let checksum_requested = args.checksum();
+        self.calls.lock().unwrap().push(RecordedStatCall {
+            path: path.to_string(),
+            if_version_match: args.if_version_match().map(str::to_owned),
+            if_version_not_match: args.if_version_not_match().map(str::to_owned),
+            checksum: checksum_requested,
+        });
+        let mut builder = MetadataBuilder::file(12);
+        builder.version("v2");
+        if checksum_requested {
+            builder.checksum(Checksum::new(
+                ChecksumAlgo::Crc32c,
+                [0xe3, 0x06, 0x92, 0x83],
+            ));
+        }
+        Ok(RpStat::new(builder.build()))
+    }
+}
+
+#[test]
+fn test_operator_stat_options_forwards_version_conditions_and_checksum() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let service = RecordingStatService {
+        capability: Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_version_match(true)
+            .with_stat_with_if_version_not_match(true),
+        calls: calls.clone(),
+    };
+    let op = opendal::Operator::from_parts(OperationContext::default(), Arc::new(service));
+    let op = crate::into_blocking_operator(op).unwrap();
+
+    let default_meta = op
+        .stat_options("manifest.bin", absent_stat_options())
+        .unwrap();
+    assert!(!default_meta.checksum.has_value);
+
+    let full_meta = op
+        .stat_options(
+            "manifest.bin",
+            ffi::FfiStatOptions {
+                if_version_match: bridge_string(Some("v2")),
+                if_version_not_match: bridge_string(Some("v1")),
+                checksum: true,
+                ..absent_stat_options()
+            },
+        )
+        .unwrap();
+    assert!(full_meta.checksum.has_value);
+    assert_eq!(full_meta.checksum.algorithm, "crc32c");
+    assert_eq!(full_meta.checksum.digest, vec![0xe3, 0x06, 0x92, 0x83]);
+
+    let recorded = calls.lock().unwrap();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[0].path, "manifest.bin");
+    assert_eq!(recorded[0].if_version_match, None);
+    assert_eq!(recorded[0].if_version_not_match, None);
+    assert!(!recorded[0].checksum);
+    assert_eq!(recorded[1].path, "manifest.bin");
+    assert_eq!(recorded[1].if_version_match.as_deref(), Some("v2"));
+    assert_eq!(recorded[1].if_version_not_match.as_deref(), Some("v1"));
+    assert!(recorded[1].checksum);
+}
+
+#[test]
+fn test_operator_stat_options_rejects_unsupported_version_conditions() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let service = RecordingStatService {
+        capability: Capability::new().with_stat(true),
+        calls: calls.clone(),
+    };
+    let op = opendal::Operator::from_parts(OperationContext::default(), Arc::new(service));
+    let op = crate::into_blocking_operator(op).unwrap();
+
+    for (name, opts) in [
+        (
+            "if_version_match",
+            ffi::FfiStatOptions {
+                if_version_match: bridge_string(Some("v2")),
+                ..absent_stat_options()
+            },
+        ),
+        (
+            "if_version_not_match",
+            ffi::FfiStatOptions {
+                if_version_not_match: bridge_string(Some("v1")),
+                ..absent_stat_options()
+            },
+        ),
+    ] {
+        let Err(err) = op.stat_options("manifest.bin", opts) else {
+            panic!("{name} should fail with Unsupported");
+        };
+        let msg = err.to_string();
+        assert!(msg.starts_with("Unsupported"), "{name}: {msg}");
+        assert!(msg.contains(name), "{name}: {msg}");
+    }
+    assert!(calls.lock().unwrap().is_empty());
 }
 
 #[test]

@@ -81,6 +81,37 @@ a same-path copy. Check `Capability::copy_with_replace_metadata` first.
 The new boolean is the last member of `CopyOptions`. Add a seventh name to
 structured bindings that decompose this type, or use named member access.
 
+## `opendal::StatOptions` gains version conditions and checksum hint
+
+`opendal::StatOptions` appends `if_version_match`, `if_version_not_match`, and
+`checksum` after `override_content_disposition`:
+
+```cpp
+opendal::StatOptions options;
+options.if_version_match = expected_version;
+options.checksum = true;
+const auto metadata = op.Stat("manifest.bin", options);
+if (const auto& checksum = metadata.Checksum()) {
+  // Compare checksum->algorithm and checksum->digest with the manifest.
+}
+```
+
+- `if_version_match` and `if_version_not_match` require
+  `opendal::Capability::stat_with_if_version_match` and
+  `opendal::Capability::stat_with_if_version_not_match` respectively;
+  unsupported services fail with `Unsupported`. An existing file that fails
+  either condition returns `ConditionNotMatch`. A missing file returns
+  `NotFound`.
+- `checksum` defaults to `false` and hints that the service should return
+  full-file checksum metadata when available without reading object data.
+
+Existing eight-member C++17 positional initializers keep their meaning and
+default the appended members to `std::nullopt` / `false`. Add the three new
+names in order to eight-name structured bindings of `StatOptions`, or access
+members by name. Rebuild all C++ objects against matching OpenDAL headers and
+libraries because appending these members changes the layout of
+`opendal::StatOptions`.
+
 ## Full-file checksums on `opendal::Metadata`
 
 `Metadata::Checksum()` returns a const reference to the new `checksum` member.

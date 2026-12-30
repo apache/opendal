@@ -138,6 +138,9 @@ ffi::options::FfiStatOptions ToFfiOptions(const StatOptions &options) {
       ToFfiOptionalString(options.override_content_type),
       ToFfiOptionalString(options.override_cache_control),
       ToFfiOptionalString(options.override_content_disposition),
+      ToFfiOptionalString(options.if_version_match),
+      ToFfiOptionalString(options.if_version_not_match),
+      options.checksum,
   };
 }
 

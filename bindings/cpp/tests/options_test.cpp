@@ -111,8 +111,9 @@ TEST(OptionsTest, StatOptionsPositionalInitializerReachesBridge) {
       std::chrono::seconds{1700000000} + std::chrono::microseconds{250}};
   const std::chrono::system_clock::time_point unmodified{
       std::chrono::microseconds{-1}};
-  // Every member in the order `data_structure.hpp` declared them before
-  // `StatOptions` was generated.
+  // Every member in declaration order: the eight members from
+  // `data_structure.hpp`, followed by the appended version conditions and
+  // checksum hint.
   const opendal::StatOptions options{
       /*version=*/"version",
       /*if_match=*/"if_match",
@@ -122,6 +123,9 @@ TEST(OptionsTest, StatOptionsPositionalInitializerReachesBridge) {
       /*override_content_type=*/"override_content_type",
       /*override_cache_control=*/"override_cache_control",
       /*override_content_disposition=*/"override_content_disposition",
+      /*if_version_match=*/"if_version_match",
+      /*if_version_not_match=*/"if_version_not_match",
+      /*checksum=*/true,
   };
 
   const auto ffi = opendal::utils::ToFfiOptions(options);
@@ -148,13 +152,56 @@ TEST(OptionsTest, StatOptionsPositionalInitializerReachesBridge) {
   EXPECT_TRUE(ffi.override_content_disposition.has_value);
   EXPECT_EQ(std::string(ffi.override_content_disposition.value),
             "override_content_disposition");
+  EXPECT_TRUE(ffi.if_version_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_version_match.value), "if_version_match");
+  EXPECT_TRUE(ffi.if_version_not_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_version_not_match.value),
+            "if_version_not_match");
+  EXPECT_TRUE(ffi.checksum);
 }
+
+// Appended members carry default member initializers, so existing eight-member
+// C++17 positional aggregate initializers stay complete under
+// `-Werror=missing-field-initializers`.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wmissing-field-initializers"
+#endif
+TEST(OptionsTest, StatOptionsLegacyEightMemberPositionalInitializerIsComplete) {
+  const std::chrono::system_clock::time_point modified{
+      std::chrono::seconds{1700000000}};
+  const std::chrono::system_clock::time_point unmodified{
+      std::chrono::seconds{1700000001}};
+  const opendal::StatOptions options{
+      /*version=*/"version",
+      /*if_match=*/"if_match",
+      /*if_none_match=*/"if_none_match",
+      /*if_modified_since=*/modified,
+      /*if_unmodified_since=*/unmodified,
+      /*override_content_type=*/"override_content_type",
+      /*override_cache_control=*/"override_cache_control",
+      /*override_content_disposition=*/"override_content_disposition",
+  };
+
+  EXPECT_EQ(options.if_version_match, std::nullopt);
+  EXPECT_EQ(options.if_version_not_match, std::nullopt);
+  EXPECT_FALSE(options.checksum);
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+  EXPECT_FALSE(ffi.if_version_match.has_value);
+  EXPECT_FALSE(ffi.if_version_not_match.has_value);
+  EXPECT_FALSE(ffi.checksum);
+}
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 TEST(OptionsTest, StatOptionsStructuredBindingsKeepMemberOrder) {
   opendal::StatOptions options;
   auto &[version, if_match, if_none_match, if_modified_since,
          if_unmodified_since, override_content_type, override_cache_control,
-         override_content_disposition] = options;
+         override_content_disposition, if_version_match, if_version_not_match,
+         checksum] = options;
 
   static_assert(
       std::is_same_v<
@@ -162,10 +209,13 @@ TEST(OptionsTest, StatOptionsStructuredBindingsKeepMemberOrder) {
               decltype(version), decltype(if_match), decltype(if_none_match),
               decltype(if_modified_since), decltype(if_unmodified_since),
               decltype(override_content_type), decltype(override_cache_control),
-              decltype(override_content_disposition)>,
+              decltype(override_content_disposition),
+              decltype(if_version_match), decltype(if_version_not_match),
+              decltype(checksum)>,
           std::tuple<OptionalString, OptionalString, OptionalString,
                      OptionalTimestamp, OptionalTimestamp, OptionalString,
-                     OptionalString, OptionalString>>);
+                     OptionalString, OptionalString, OptionalString,
+                     OptionalString, bool>>);
 
   EXPECT_EQ(&version, &options.version);
   EXPECT_EQ(&if_match, &options.if_match);
@@ -176,6 +226,9 @@ TEST(OptionsTest, StatOptionsStructuredBindingsKeepMemberOrder) {
   EXPECT_EQ(&override_cache_control, &options.override_cache_control);
   EXPECT_EQ(&override_content_disposition,
             &options.override_content_disposition);
+  EXPECT_EQ(&if_version_match, &options.if_version_match);
+  EXPECT_EQ(&if_version_not_match, &options.if_version_not_match);
+  EXPECT_EQ(&checksum, &options.checksum);
 }
 
 TEST(OptionsTest, DefaultStatOptionsReachBridgeAbsent) {
@@ -191,9 +244,12 @@ TEST(OptionsTest, DefaultStatOptionsReachBridgeAbsent) {
   EXPECT_FALSE(ffi.override_content_type.has_value);
   EXPECT_FALSE(ffi.override_cache_control.has_value);
   EXPECT_FALSE(ffi.override_content_disposition.has_value);
+  EXPECT_FALSE(ffi.if_version_match.has_value);
+  EXPECT_FALSE(ffi.if_version_not_match.has_value);
+  EXPECT_FALSE(ffi.checksum);
 }
 
-TEST(OptionsTest, StatOptionsOverridesSucceedOnMemory) {
+TEST(OptionsTest, StatOptionsOverridesAndChecksumHintSucceedOnMemory) {
   opendal::Operator op("memory");
   op.Write("stat_overrides", "hello");
 
@@ -201,8 +257,11 @@ TEST(OptionsTest, StatOptionsOverridesSucceedOnMemory) {
   options.override_content_type = "text/plain";
   options.override_cache_control = "no-cache";
   options.override_content_disposition = "attachment";
+  options.checksum = true;
 
-  EXPECT_EQ(op.Stat("stat_overrides", options).content_length, 5);
+  const auto metadata = op.Stat("stat_overrides", options);
+  EXPECT_EQ(metadata.content_length, 5);
+  EXPECT_EQ(metadata.Checksum(), std::nullopt);
 }
 
 TEST(OptionsTest, StatOptionsErrorsStartWithErrorKind) {
@@ -215,24 +274,38 @@ TEST(OptionsTest, StatOptionsErrorsStartWithErrorKind) {
   op.Write("stat_errors", "hello");
 
   // With valid, supported options, a missing file fails with `NotFound`. The
-  // memory service ignores the `override_*` members.
+  // memory service ignores the `override_*` members and the `checksum` hint.
   opendal::StatOptions overrides;
   overrides.override_content_type = "text/plain";
   overrides.override_cache_control = "no-cache";
   overrides.override_content_disposition = "attachment";
-  for (const auto &options : {opendal::StatOptions{}, overrides}) {
+  opendal::StatOptions checksum;
+  checksum.checksum = true;
+  for (const auto &options : {opendal::StatOptions{}, overrides, checksum}) {
     EXPECT_THAT([&] { op.Stat("stat_errors_missing", options); },
                 ThrowsMessage<std::exception>(StartsWith("NotFound")));
   }
 
   // The memory service advertises none of these conditions, so core rejects
   // each one once it arrives, before looking for the file.
+  const auto info = op.Info();
+  ASSERT_FALSE(info.stat_with_version);
+  ASSERT_FALSE(info.stat_with_if_match);
+  ASSERT_FALSE(info.stat_with_if_none_match);
+  ASSERT_FALSE(info.stat_with_if_version_match);
+  ASSERT_FALSE(info.stat_with_if_version_not_match);
+  ASSERT_FALSE(info.stat_with_if_modified_since);
+  ASSERT_FALSE(info.stat_with_if_unmodified_since);
   opendal::StatOptions version;
   version.version = "version";
   opendal::StatOptions if_match;
   if_match.if_match = "etag";
   opendal::StatOptions if_none_match;
   if_none_match.if_none_match = "etag";
+  opendal::StatOptions if_version_match;
+  if_version_match.if_version_match = "v1";
+  opendal::StatOptions if_version_not_match;
+  if_version_not_match.if_version_not_match = "v1";
   opendal::StatOptions if_modified_since;
   if_modified_since.if_modified_since = std::chrono::system_clock::now();
   opendal::StatOptions if_unmodified_since;
@@ -241,6 +314,8 @@ TEST(OptionsTest, StatOptionsErrorsStartWithErrorKind) {
       {"version", version},
       {"if_match", if_match},
       {"if_none_match", if_none_match},
+      {"if_version_match", if_version_match},
+      {"if_version_not_match", if_version_not_match},
       {"if_modified_since", if_modified_since},
       {"if_unmodified_since", if_unmodified_since},
   };

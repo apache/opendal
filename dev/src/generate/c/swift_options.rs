@@ -159,7 +159,7 @@ fn swift_docs(lines: &[String]) -> Vec<String> {
                         "Some(0)" => "0",
                         "None" => "nil",
                         "ErrorKind::RangeNotSatisfied" => "OPENDAL_RANGE_NOT_SATISFIED",
-                        "layers::SimulateLayer" => "SimulateLayer",
+                        "Fallbacks::glob_list" => "fallbacks.glob_list",
                         "ErrorKind::NotFound" => "OPENDAL_NOT_FOUND",
                         "ErrorKind::ConditionNotMatch" => "OPENDAL_CONDITION_NOT_MATCH",
                         "ErrorKind::Unsupported" => "OPENDAL_UNSUPPORTED",

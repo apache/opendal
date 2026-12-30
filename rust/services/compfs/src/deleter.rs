@@ -382,9 +382,7 @@ mod tests {
         let sibling = temp_dir.path().join("sibling.txt");
         std::fs::write(&sibling, "keep").unwrap();
 
-        let op = Operator::new(crate::Compfs::default().root(root.to_str().unwrap()))
-            .unwrap()
-            .layer(opendal_core::layers::SimulateLayer::default());
+        let op = Operator::new(crate::Compfs::default().root(root.to_str().unwrap())).unwrap();
         op.write("file.txt", "hello").await.unwrap();
         op.create_dir("empty_dir/").await.unwrap();
         op.write("nested/dir/deep.txt", "deep").await.unwrap();

@@ -24,7 +24,7 @@ const test = require("node:test");
 const { parse } = require("smol-toml");
 const layersDocsPlugin = require("./layers-docs-plugin");
 
-test("the catalog covers the facade's layer features and both core layers", () => {
+test("the catalog covers the facade's layer features and core layer", () => {
   const manifest = path.resolve(__dirname, "../../rust/opendal/Cargo.toml");
   const { features } = parse(fs.readFileSync(manifest, "utf8"));
   const slugs = Object.keys(features)
@@ -33,7 +33,7 @@ test("the catalog covers the facade's layer features and both core layers", () =
   const { layers } = layersDocsPlugin({ baseUrl: "/" }).loadContent();
   assert.deepEqual(
     layers.map((layer) => layer.slug),
-    [...slugs, "capability-override", "simulate"].sort()
+    [...slugs, "capability-override"].sort()
   );
 });
 

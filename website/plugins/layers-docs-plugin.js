@@ -50,7 +50,7 @@ module.exports = function layersDocsPlugin({ baseUrl }) {
           .split("-")
           .map((s) => s[0].toUpperCase() + s.slice(1))
           .join("") + "Layer";
-        const feature = ["capability-override", "simulate"].includes(slug)
+        const feature = slug === "capability-override"
           ? null
           : `layers-${slug}`;
         const examples = bindings

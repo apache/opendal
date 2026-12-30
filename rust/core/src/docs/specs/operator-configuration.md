@@ -26,6 +26,8 @@ key in an unordered map to get a predictable result.
 | Key | Meaning |
 | --- | --- |
 | `context.<name>.<field>` | Sets an option for a named provider of base runtime resources. |
+| `fallbacks` | Selects the base client-side fallback preset (`default`, `all`, or `none`). |
+| `fallbacks.<name>` | Overrides one client-side fallback (`dir_stat`, `suffix_read`, `recursive_list`, `glob_list`, or `recursive_delete`). |
 | `layers` | Lists the layers to add to the operator. |
 | `layer.<name>.<field>` | Sets an option for a layer named in `layers`. |
 | All other keys | Go to the service selected by the scheme. |
@@ -87,6 +89,34 @@ and JSON values other than an object. It also includes an object with a member
 value that is not a string, such as a number, `null`, an array, or a nested
 object, and an object that repeats a key, even when every occurrence has the
 same value.
+
+## Fallbacks
+
+Registry-based operator creation enables all five client-side fallbacks by
+default (`fallbacks=default`). Set `fallbacks` to `default`, `all`, or `none`
+to pick the base preset, and use `fallbacks.<name>` to override individual
+fallbacks:
+
+| Key | Accepted values | Meaning |
+| --- | --- | --- |
+| `fallbacks` | `default`, `all`, `none` | Selects the base fallback preset (defaults to `default`). |
+| `fallbacks.dir_stat` | Boolean (`true`/`false`, `on`/`off`, `yes`/`no`) | Overrides directory stat fallback via listing. |
+| `fallbacks.suffix_read` | Boolean | Overrides suffix range read fallback. |
+| `fallbacks.recursive_list` | Boolean | Overrides recursive list fallback. |
+| `fallbacks.glob_list` | Boolean | Overrides client-side glob list fallback. |
+| `fallbacks.recursive_delete` | Boolean | Overrides client-side recursive delete fallback. |
+
+```text
+s3://bucket/?fallbacks=none
+s3://bucket/?fallbacks.dir_stat=false
+azblob://container/?fallbacks=none&fallbacks.suffix_read=true
+```
+
+OpenDAL applies the `fallbacks` preset first and then applies all
+`fallbacks.<name>` overrides regardless of option order. Preset names and
+boolean values ignore surrounding ASCII whitespace and ASCII case. Any
+unrecognized `fallbacks` preset, unrecognized or empty `fallbacks.<name>`
+field, or invalid boolean value fails construction with `ConfigInvalid`.
 
 ## Capability overrides
 

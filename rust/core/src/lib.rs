@@ -70,6 +70,7 @@ mod tests {
 
         assert_send_sync::<Entry>();
         assert_send_sync::<Capability>();
+        assert_send_sync::<Fallbacks>();
         assert_send_sync::<Error>();
         assert_send_sync::<Reader>();
         assert_send_sync::<Writer>();

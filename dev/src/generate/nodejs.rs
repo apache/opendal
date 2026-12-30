@@ -813,12 +813,11 @@ const LIST_OPTIONS: JsOptions = JsOptions {
     ],
     renamed: &[],
     docs: &[],
-    // The Node.js binding enables core's default `auto-simulate` feature.
+    // Node.js enables client-side glob fallbacks by default.
     rewrites: &[(
         concat!(
-            "otherwise `crate::layers::SimulateLayer`\n",
-            "(installed automatically by the default `auto-simulate` feature) evaluates\n",
-            "patterns client-side.",
+            "otherwise OpenDAL evaluates patterns\n",
+            "client-side when `Fallbacks::glob_list` is enabled.",
         ),
         "otherwise OpenDAL evaluates\npatterns client-side.",
     )],

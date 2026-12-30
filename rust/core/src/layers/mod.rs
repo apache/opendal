@@ -29,8 +29,5 @@ mod complete;
 pub(crate) use complete::CompleteLayer;
 pub(crate) use complete::check_complete;
 
-mod simulate;
-pub use simulate::SimulateLayer;
-
 mod capability_override;
 pub use capability_override::{CapabilityOverrideLayer, register_capability_override_layer};

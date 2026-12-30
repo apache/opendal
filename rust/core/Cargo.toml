@@ -38,10 +38,7 @@ unused_async = "warn"
 all-features = true
 
 [features]
-default = ["auto-simulate"]
-
-# Automatically install SimulateLayer when constructing operators.
-auto-simulate = []
+default = []
 
 # Enable opendal's blocking support.
 blocking = ["dep:tokio"]

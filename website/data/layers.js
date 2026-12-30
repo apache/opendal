@@ -313,12 +313,6 @@ try (AsyncOperator base = AsyncOperator.of("memory", Collections.emptyMap());
     java: java("new SanityCheckLayer()"),
   },
   {
-    slug: "simulate",
-    description: "Provide fallbacks for missing service operations.",
-    note: "The default auto-simulate feature installs this layer automatically. Apply it manually only when that feature is disabled.",
-    rust: "let op = op.layer(SimulateLayer::default());",
-  },
-  {
     slug: "tail-cut",
     description: "Set adaptive deadlines from recent latency.",
     note: "The layer tracks latency samples and cancels calls that exceed the computed deadline. It needs a timer on the executor.",

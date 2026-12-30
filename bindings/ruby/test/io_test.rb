@@ -895,7 +895,7 @@ class IOTest < ActiveSupport::TestCase
     alphabet = [97, 98, 99, 10, 13, 0, 195, 169, 226, 130, 255]
     rel_path = "diff_sample"
     full_path = File.join(@root, rel_path)
-    seek_cur_discards_pushback = Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.4")
+    seek_discards_pushback = Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.4")
 
     with_default_encodings(Encoding::UTF_8) do
       100.times do |i|
@@ -939,18 +939,29 @@ class IOTest < ActiveSupport::TestCase
 
         push = Array.new(rnd.rand(1..4)) { [65, 66, 67, 10].sample(random: rnd) }.pack("C*")
         read_len = rnd.rand(0..data.bytesize)
-        seek_target = rnd.rand(0..data.bytesize)
-        check.call(:pushback_pos_and_seek_set, "rb") do |io|
+        check.call(:pushback_read, "rb") do |io|
           io.read(read_len)
           io.ungetbyte(push)
-          pos_after_unget = io.pos
-          io.seek(seek_target, IO::SEEK_SET)
-          [pos_after_unget, io.pos, io.read]
+          io.read
+        end
+        check.call(:pushback_pos, "rb") do |io|
+          io.read(read_len)
+          io.ungetbyte(push)
+          io.pos
         end
 
-        # Ruby 3.3's File#seek(n, SEEK_CUR) advanced within the ungetbyte buffer instead of
-        # discarding pushback and seeking relative to the underlying offset (changed in Ruby 3.4+).
-        if seek_cur_discards_pushback
+        # Ruby 3.3's File#seek could retain ungetbyte pushback bytes on both SEEK_SET
+        # (when seeking to the current underlying offset) and SEEK_CUR (fixed in Ruby 3.4+).
+        if seek_discards_pushback
+          seek_target = rnd.rand(0..data.bytesize)
+          check.call(:pushback_pos_and_seek_set, "rb") do |io|
+            io.read(read_len)
+            io.ungetbyte(push)
+            pos_after_unget = io.pos
+            io.seek(seek_target, IO::SEEK_SET)
+            [pos_after_unget, io.pos, io.read]
+          end
+
           seek_delta = rnd.rand(1..data.bytesize)
           check.call(:pushback_pos_and_seek_cur, "rb") do |io|
             io.read(read_len)

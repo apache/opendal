@@ -1686,7 +1686,6 @@
       "name": "onedrive",
       "scheme": "onedrive",
       "native": {
-        "copy": true,
         "create_dir": true,
         "delete": true,
         "dir_stat": true,

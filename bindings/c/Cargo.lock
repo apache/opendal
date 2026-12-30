@@ -3882,7 +3882,6 @@ dependencies = [
  "reqsign-onedrive",
  "serde",
  "serde_json",
- "tokio",
 ]
 
 [[package]]

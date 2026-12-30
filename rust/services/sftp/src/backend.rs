@@ -226,7 +226,8 @@ impl Builder for SftpBuilder {
             .with_delete(true)
             .with_list(true)
             .with_copy(true)
-            .with_rename(true);
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true);
 
         let core = Arc::new(SftpCore::new(
             info,
@@ -345,7 +346,7 @@ impl Service for SftpBackend {
         _ctx: &OperationContext,
         from: &str,
         to: &str,
-        _: OpRename,
+        args: OpRename,
     ) -> Result<RpRename> {
         let client = self.core.connect().await?;
         let from = self.core.remote_path(from);
@@ -361,15 +362,16 @@ impl Service for SftpBackend {
         }
 
         let to = self.core.remote_path(to);
+        let if_not_exists = args.if_not_exists();
         // SFTP v3 rename fails when the destination exists, but the OpenSSH
         // extension replaces it atomically.
-        let result = if client.posix_rename {
+        let result = if client.posix_rename && !if_not_exists {
             client.sftp.posix_rename(from, to.as_str()).await
         } else {
             client.sftp.rename(from, to.as_str()).await
         };
         if let Err(err) = result {
-            return Err(destination_error(&client.sftp, to.into(), err).await);
+            return Err(destination_error(&client.sftp, to.into(), err, if_not_exists).await);
         }
 
         Ok(RpRename::default())
@@ -388,16 +390,25 @@ impl Service for SftpBackend {
     }
 }
 
-// OpenSSH reports a directory collision as SSH_FX_FAILURE. Check the entry
+// OpenSSH reports destination collisions as SSH_FX_FAILURE. Check the entry
 // itself because rename replaces symlinks and copy already resolved its path.
-async fn destination_error(sftp: &RawSftpSession, path: SftpString, err: SftpClientError) -> Error {
+async fn destination_error(
+    sftp: &RawSftpSession,
+    path: SftpString,
+    err: SftpClientError,
+    if_not_exists: bool,
+) -> Error {
     if is_sftp_failure(&err)
-        && sftp
-            .lstat(path)
-            .await
-            .is_ok_and(|attrs| attrs.attrs.is_dir())
+        && let Ok(attrs) = sftp.lstat(path).await
     {
-        return Error::new(ErrorKind::IsADirectory, "destination is a directory").set_source(err);
+        if attrs.attrs.is_dir() {
+            return Error::new(ErrorKind::IsADirectory, "destination is a directory")
+                .set_source(err);
+        }
+        if if_not_exists {
+            return Error::new(ErrorKind::ConditionNotMatch, "destination already exists")
+                .set_source(err);
+        }
     }
     parse_sftp_error(err)
 }
@@ -483,7 +494,7 @@ async fn copy_file(
     .await
     {
         Ok(dst) => dst,
-        Err(err) => return Err(destination_error(&client.sftp, dst_path, err).await),
+        Err(err) => return Err(destination_error(&client.sftp, dst_path, err, false).await),
     };
 
     let request = russh_sftp::ser::to_bytes(&CopyData {

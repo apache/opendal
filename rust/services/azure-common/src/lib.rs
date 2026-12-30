@@ -321,8 +321,7 @@ fn censor_sas_uri(uri: &Uri) -> String {
         // There is a large set of query parameters specified for SAS URIs.
         // Some of them may be useful to an attacker, but the most important part is the signature.
         // Without a signature, an attacker will not be able to replay the request.
-        // For now, just remove the signature. Query parameter names are
-        // case-insensitive, so match `sig` regardless of casing.
+        // For now, just remove `sig` query keys case-insensitively and omit a trailing `?` when empty.
         //
         // https://learn.microsoft.com/en-us/rest/api/storageservices/create-account-sas
         // https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas

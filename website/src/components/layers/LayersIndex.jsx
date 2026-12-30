@@ -28,12 +28,12 @@ export default function LayersIndex({ data }) {
   const [query, setQuery] = useState("");
   const [binding, setBinding] = useState("");
   const q = query.trim().toLowerCase().replaceAll("_", "-");
-  const slug = q.replace(/^layers-/, "").replaceAll(" ", "-");
+  // Match Cargo features, configuration names and types, e.g. ConcurrentLimitLayer.
+  const key = q.replace(/^layers-/, "").replaceAll(/[- ]/g, "").replace(/layer$/, "");
   const filtered = layers.filter((layer) => {
     if (binding && !layer.bindings.includes(binding)) return false;
     return (
-      layer.slug.includes(slug) ||
-      layer.name.toLowerCase().includes(q) ||
+      layer.slug.replaceAll("-", "").includes(key) ||
       layer.description.toLowerCase().includes(q)
     );
   });

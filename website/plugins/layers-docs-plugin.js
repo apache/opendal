@@ -63,7 +63,7 @@ module.exports = function layersDocsPlugin({ baseUrl }) {
               : snippets[id],
           }));
         const ids = examples.map((e) => e.binding);
-        summaries.push({ slug, name, description, bindings: ids });
+        summaries.push({ slug, description, bindings: ids });
         const data = await createData(
           `layer-${slug}.json`,
           JSON.stringify({ slug, name, description, note, feature, examples, labels })

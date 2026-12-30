@@ -226,8 +226,7 @@ impl Service for CompleteService {
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
-        let capability = self.inner.capability();
-        if path == "/" && args.version().is_none() && capability.stat() {
+        if path == "/" && args.version().is_none() {
             if args.is_conditional() {
                 return Err(Error::new(
                     ErrorKind::Unsupported,
@@ -240,6 +239,7 @@ impl Service for CompleteService {
             return Ok(RpStat::new(MetadataBuilder::dir().build()));
         }
 
+        let capability = self.inner.capability();
         if path != "/"
             && path.ends_with('/')
             && args.version().is_none()

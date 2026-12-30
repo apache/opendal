@@ -264,6 +264,15 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn root_stat_without_native_stat() -> Result<()> {
+        let op = Operator::new(())?;
+        assert_eq!(op.stat("/").await?.mode(), EntryMode::DIR);
+        let strict = op.with_fallbacks(Fallbacks::none());
+        assert_eq!(strict.stat("/").await?.mode(), EntryMode::DIR);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn directory_stat_fallback_uses_inner_properties() -> Result<()> {
         let base = Operator::new(DirectoryMarkerService)?;
         assert!(base.info().hints().dir_stat());
@@ -282,12 +291,9 @@ mod tests {
             ErrorKind::NotFound
         );
 
-        for (cap_override, root_supported) in [
-            (
-                CapabilityOverrideLayer::new(Capability::without_stat),
-                false,
-            ),
-            (CapabilityOverrideLayer::new(Capability::without_list), true),
+        for cap_override in [
+            CapabilityOverrideLayer::new(Capability::without_stat),
+            CapabilityOverrideLayer::new(Capability::without_list),
         ] {
             let srv = cap_override.apply_service(Arc::new(DirectoryMarkerService));
             let op = Operator::assemble(
@@ -301,13 +307,7 @@ mod tests {
                 op.stat("implicit/").await.unwrap_err().kind(),
                 ErrorKind::NotFound
             );
-            if root_supported {
-                assert_eq!(op.stat("/").await?.mode(), EntryMode::DIR);
-            } else {
-                // `DirectoryMarkerService::stat` returns `NotFound` for `/`, proving root
-                // synthesis was skipped when `capability.stat()` is false.
-                assert!(op.stat("/").await.is_err());
-            }
+            assert_eq!(op.stat("/").await?.mode(), EntryMode::DIR);
         }
 
         let native_srv = CapabilityOverrideLayer::new(|capability| capability)

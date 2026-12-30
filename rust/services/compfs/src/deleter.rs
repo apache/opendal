@@ -110,15 +110,24 @@ fn clear_dir_children(root: &Path) -> Result<()> {
 
 impl oio::OneShotDelete for CompfsDeleter {
     async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
-        let is_dir_path = path.ends_with('/');
-        let path = self.core.prepare_path(&path)?;
-        if path == self.core.root {
+        if path == "/" {
             if !args.recursive() {
                 return Ok(());
             }
 
             return self.clear_root().await;
         }
+
+        let is_dir_path = path.ends_with('/');
+        let resolved = self.core.prepare_path(&path)?;
+        if resolved == self.core.root {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                "non-root path resolves to the configured root",
+            )
+            .with_context("path", path));
+        }
+        let path = resolved;
 
         let (is_dir, is_dir_entry) = {
             #[cfg(windows)]
@@ -572,6 +581,66 @@ mod tests {
         std::fs::remove_dir(&root).unwrap();
         op.delete_with("/").recursive(true).await.unwrap();
         assert!(!root.exists());
+    }
+
+    #[tokio::test]
+    async fn test_delete_raw_curdir_does_not_clear_root() {
+        use opendal_core::raw::oio::Delete as _;
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path().join("root");
+        let service = crate::Compfs::default()
+            .root(root.to_str().unwrap())
+            .build()
+            .unwrap();
+        let op = Operator::from_parts(OperationContext::default(), Arc::new(service));
+
+        op.write("keep.txt", "keep").await.unwrap();
+        op.write("nested/child.txt", "child").await.unwrap();
+
+        let mut opts = options::DeleteOptions::default();
+        opts.recursive = true;
+        let args = OpDelete::from_options(&op.info().capability(), opts).unwrap();
+
+        let mut deleter = op.base_service().delete(op.base_context()).unwrap();
+        let err = deleter.delete(".", args).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+        assert!(root.is_dir());
+        assert!(op.exists("keep.txt").await.unwrap());
+        assert!(op.exists("nested/child.txt").await.unwrap());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn test_delete_recursive_non_root_curdir_alias_preserves_root() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path().join("root");
+        let service = crate::Compfs::default()
+            .root(root.to_str().unwrap())
+            .build()
+            .unwrap();
+        let op = Operator::from_parts(OperationContext::default(), Arc::new(service));
+
+        op.write("keep.txt", "keep").await.unwrap();
+        op.write("nested/child.txt", "child").await.unwrap();
+
+        for alias in [".\\", ".\\.\\", ".\\.", ".\\/"] {
+            let err = op.delete_with(alias).recursive(true).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotFound, "{alias}: {err:?}");
+            assert!(!err.is_temporary(), "{alias}: {err:?}");
+
+            let err = op.delete(alias).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotFound, "{alias}: {err:?}");
+            assert!(!err.is_temporary(), "{alias}: {err:?}");
+        }
+
+        assert!(root.is_dir(), "root directory must be preserved");
+        assert_eq!(op.read("keep.txt").await.unwrap().to_bytes(), "keep");
+        assert_eq!(
+            op.read("nested/child.txt").await.unwrap().to_bytes(),
+            "child"
+        );
     }
 
     #[cfg(windows)]

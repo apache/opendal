@@ -3369,7 +3369,9 @@ dependencies = [
  "asyncband 0.9.0",
  "base64 0.23.1",
  "bytes",
- "futures",
+ "futures-core",
+ "futures-io",
+ "futures-sink",
  "http",
  "jiff",
  "log",
@@ -3397,7 +3399,8 @@ dependencies = [
 name = "opendal-http-transport-reqwest"
 version = "0.60.0"
 dependencies = [
- "futures",
+ "bytes",
+ "futures-core",
  "http",
  "opendal-core",
  "reqwest",
@@ -3409,7 +3412,6 @@ name = "opendal-layer-concurrent-limit"
 version = "0.60.0"
 dependencies = [
  "asyncband 0.9.0",
- "futures",
  "http",
  "opendal-core",
 ]
@@ -3418,7 +3420,6 @@ dependencies = [
 name = "opendal-layer-logging"
 version = "0.60.0"
 dependencies = [
- "futures",
  "http",
  "log",
  "opendal-core",
@@ -3437,7 +3438,6 @@ dependencies = [
 name = "opendal-layer-timeout"
 version = "0.60.0"
 dependencies = [
- "futures",
  "opendal-core",
  "tokio",
 ]
@@ -3675,7 +3675,7 @@ version = "0.60.0"
 dependencies = [
  "bytes",
  "crc-fast",
- "futures",
+ "futures-core",
  "http",
  "log",
  "opendal-core",
@@ -3746,7 +3746,8 @@ name = "opendal-service-gridfs"
 version = "0.60.0"
 dependencies = [
  "asyncband 0.9.0",
- "futures",
+ "futures-core",
+ "futures-io",
  "mongodb",
  "opendal-core",
  "serde",
@@ -3758,7 +3759,7 @@ version = "0.60.0"
 dependencies = [
  "asyncband 0.9.0",
  "bytes",
- "futures",
+ "futures-core",
  "hadoop-native",
  "hdfs-native",
  "log",
@@ -3998,7 +3999,6 @@ name = "opendal-service-sftp"
 version = "0.60.0"
 dependencies = [
  "asyncband 0.9.0",
- "futures",
  "hmac",
  "log",
  "opendal-core",

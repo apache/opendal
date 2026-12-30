@@ -9,11 +9,16 @@ Depending on its configuration and the backing system, this service can expose:
 - [x] delete
 - [ ] list
 - [ ] copy
-- [ ] rename
+- [x] rename
 - [ ] ~~presign~~
 
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
+
+Persy renames files in a single transaction and overwrites the destination by
+default. With `rename_with(from, to).if_not_exists(true)`, an existing destination
+causes `ConditionNotMatch` and both files remain unchanged. A missing source
+returns `NotFound`.
 
 ## Configuration
 

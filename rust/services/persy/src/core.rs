@@ -16,9 +16,9 @@
 // under the License.
 
 use std::fmt::Debug;
-use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
+use std::sync::RwLock;
 
 use opendal_core::raw::ServiceOperation;
 use opendal_core::*;
@@ -35,7 +35,6 @@ impl ErrorContext {
     }
 }
 
-#[derive(Clone)]
 pub struct PersyCore {
     pub datafile: String,
     pub segment: String,
@@ -47,7 +46,8 @@ pub struct PersyCore {
     /// index entries and the loser would fail with `RecordNotFound` instead of observing
     /// the committed write. `persy` holds an exclusive file lock for the datafile, so this
     /// lock covers every writer of the database.
-    pub write_lock: Arc<Mutex<()>>,
+    pub write_lock: Mutex<()>,
+    pub commit_lock: RwLock<()>,
 }
 
 impl Debug for PersyCore {
@@ -66,6 +66,26 @@ impl PersyCore {
         self.write_lock
             .lock()
             .unwrap_or_else(|err| err.into_inner())
+    }
+
+    fn commit(&self, tx: persy::Transaction) -> Result<()> {
+        // Prepare can sync to disk. Only commit publishes the index and record changes.
+        let prepared = tx.prepare().map_err(|err| {
+            parse_error(
+                ErrorContext::new(ServiceOperation("PrepareTransaction")),
+                err,
+            )
+        })?;
+        let _guard = self
+            .commit_lock
+            .write()
+            .unwrap_or_else(|err| err.into_inner());
+        prepared.commit().map_err(|err| {
+            parse_error(
+                ErrorContext::new(ServiceOperation("CommitTransaction")),
+                err,
+            )
+        })
     }
 
     /// Create the configured segment and index if they are missing.
@@ -96,35 +116,29 @@ impl PersyCore {
                 })?;
         }
 
-        let prepared = tx.prepare().map_err(|err| {
-            parse_error(
-                ErrorContext::new(ServiceOperation("PrepareTransaction")),
-                err,
-            )
-        })?;
-        prepared.commit().map_err(|err| {
-            parse_error(
-                ErrorContext::new(ServiceOperation("CommitTransaction")),
-                err,
-            )
-        })?;
-
-        Ok(())
+        self.commit(tx)
     }
 
     pub fn get(&self, path: &str) -> Result<Option<Buffer>> {
-        let mut read_id = self
+        // Keep commits out of both reads so a rename cannot move or delete the
+        // indexed record between the lookup and the read.
+        let _guard = self
+            .commit_lock
+            .read()
+            .unwrap_or_else(|err| err.into_inner());
+        let id = self
             .persy
-            .get::<String, persy::PersyId>(&self.index, &path.to_string())
+            .one::<String, persy::PersyId>(&self.index, &path.to_string())
             .map_err(|err| parse_error(ErrorContext::new(ServiceOperation("GetIndex")), err))?;
-        if let Some(id) = read_id.next() {
-            let value = self.persy.read(&self.segment, &id).map_err(|err| {
-                parse_error(ErrorContext::new(ServiceOperation("ReadRecord")), err)
-            })?;
-            return Ok(value.map(Buffer::from));
-        }
+        let Some(id) = id else {
+            return Ok(None);
+        };
 
-        Ok(None)
+        let value = self
+            .persy
+            .read(&self.segment, &id)
+            .map_err(|err| parse_error(ErrorContext::new(ServiceOperation("ReadRecord")), err))?;
+        Ok(value.map(Buffer::from))
     }
 
     pub fn set(&self, path: &str, value: Buffer) -> Result<()> {
@@ -158,20 +172,7 @@ impl PersyCore {
             }
         }
 
-        let prepared = tx.prepare().map_err(|err| {
-            parse_error(
-                ErrorContext::new(ServiceOperation("PrepareTransaction")),
-                err,
-            )
-        })?;
-        prepared.commit().map_err(|err| {
-            parse_error(
-                ErrorContext::new(ServiceOperation("CommitTransaction")),
-                err,
-            )
-        })?;
-
-        Ok(())
+        self.commit(tx)
     }
 
     pub fn delete(&self, path: &str) -> Result<()> {
@@ -197,20 +198,48 @@ impl PersyCore {
         tx.remove::<String, persy::PersyId>(&self.index, path, Some(id))
             .map_err(|err| parse_error(ErrorContext::new(ServiceOperation("RemoveIndex")), err))?;
 
-        let prepared = tx.prepare().map_err(|err| {
-            parse_error(
-                ErrorContext::new(ServiceOperation("PrepareTransaction")),
-                err,
-            )
-        })?;
-        prepared.commit().map_err(|err| {
-            parse_error(
-                ErrorContext::new(ServiceOperation("CommitTransaction")),
-                err,
-            )
+        self.commit(tx)
+    }
+
+    pub fn rename(&self, from: String, to: String, if_not_exists: bool) -> Result<()> {
+        if from == to {
+            return Err(Error::new(
+                ErrorKind::IsSameFile,
+                "source and destination paths are the same",
+            ));
+        }
+
+        let _guard = self.lock_write();
+        let mut tx = self.persy.begin().map_err(|err| {
+            parse_error(ErrorContext::new(ServiceOperation("BeginTransaction")), err)
         })?;
 
-        Ok(())
+        let source = tx
+            .one::<String, persy::PersyId>(&self.index, &from)
+            .map_err(|err| parse_error(ErrorContext::new(ServiceOperation("GetIndex")), err))?
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "source not found in persy"))?;
+        let destination = tx
+            .one::<String, persy::PersyId>(&self.index, &to)
+            .map_err(|err| parse_error(ErrorContext::new(ServiceOperation("GetIndex")), err))?;
+        if let Some(id) = destination {
+            if if_not_exists {
+                return Err(Error::new(
+                    ErrorKind::ConditionNotMatch,
+                    "destination already exists in persy",
+                ));
+            }
+            // ValueMode::Replace replaces the index entry but leaves its old record behind.
+            tx.delete(&self.segment, &id).map_err(|err| {
+                parse_error(ErrorContext::new(ServiceOperation("DeleteRecord")), err)
+            })?;
+        }
+
+        tx.remove(&self.index, from, Some(source))
+            .map_err(|err| parse_error(ErrorContext::new(ServiceOperation("RemoveIndex")), err))?;
+        tx.put(&self.index, to, source)
+            .map_err(|err| parse_error(ErrorContext::new(ServiceOperation("PutIndex")), err))?;
+
+        self.commit(tx)
     }
 }
 

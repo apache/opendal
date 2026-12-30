@@ -18,11 +18,15 @@
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
+use opendal_core::ErrorKind;
 use opendal_core::Operator;
 use opendal_service_persy::Persy;
+use tokio::sync::Barrier;
+use tokio::sync::oneshot;
 
 /// Temporary directory removed together with its contents when dropped.
 struct TempDir {
@@ -98,6 +102,124 @@ async fn concurrent_delete_is_idempotent() {
         for delete in deletes {
             delete.await.unwrap().unwrap();
         }
+    }
+}
+
+#[tokio::test]
+async fn overwriting_rename_persists_without_leaking_records() {
+    let dir = TempDir::new();
+    let datafile = dir.path().join("db.persy");
+    let op = build_operator(&datafile, "data", "index");
+
+    op.write("to", "original").await.unwrap();
+    for round in 0..20 {
+        op.write("from", format!("value-{round}")).await.unwrap();
+        op.rename("from", "to").await.unwrap();
+        assert!(!op.exists("from").await.unwrap());
+    }
+    let err = op.rename("from", "to").await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::NotFound);
+    drop(op);
+
+    let persy = persy::OpenOptions::new().open(&datafile).unwrap();
+    assert_eq!(persy.scan("data").unwrap().count(), 1);
+    drop(persy);
+
+    let op = build_operator(&datafile, "data", "index");
+    assert!(!op.exists("from").await.unwrap());
+    assert_eq!(op.read("to").await.unwrap().to_vec(), b"value-19");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_rename_if_not_exists_preserves_losing_sources() {
+    let dir = TempDir::new();
+    let datafile = dir.path().join("db.persy");
+    let op = build_operator(&datafile, "data", "index");
+
+    for round in 0..8 {
+        let sources = ["a", "b", "c", "d"];
+        let start = Arc::new(Barrier::new(sources.len()));
+        let mut renames = Vec::new();
+        for from in sources {
+            op.write(from, format!("{from}-{round}")).await.unwrap();
+            let op = op.clone();
+            let start = start.clone();
+            renames.push(tokio::spawn(async move {
+                start.wait().await;
+                let result = op.rename_with(from, "to").if_not_exists(true).await;
+                (from, result)
+            }));
+        }
+
+        let mut winner = None;
+        for rename in renames {
+            let (from, result) = rename.await.unwrap();
+            match result {
+                Ok(()) => {
+                    assert!(winner.is_none(), "multiple renames succeeded");
+                    winner = Some(from);
+                    assert!(!op.exists(from).await.unwrap());
+                }
+                Err(err) => {
+                    assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+                    assert_eq!(
+                        op.read(from).await.unwrap().to_vec(),
+                        format!("{from}-{round}").as_bytes()
+                    );
+                }
+            }
+        }
+        let winner = winner.expect("one rename must succeed");
+        assert_eq!(
+            op.read("to").await.unwrap().to_vec(),
+            format!("{winner}-{round}").as_bytes()
+        );
+        op.delete("to").await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_reads_during_overwriting_rename() {
+    let dir = TempDir::new();
+    let datafile = dir.path().join("db.persy");
+    let op = build_operator(&datafile, "data", "index");
+
+    op.write("to", "destination").await.unwrap();
+    for round in 0..32 {
+        let source = format!("source-{round}");
+        op.write("from", source.clone()).await.unwrap();
+        let (ready, started) = oneshot::channel();
+        let done = Arc::new(AtomicBool::new(false));
+        let writer_done = done.clone();
+        let reader = op.clone();
+        let reads = tokio::spawn(async move {
+            assert_eq!(reader.read("to").await.unwrap().to_vec(), b"destination");
+            ready.send(()).unwrap();
+            while !writer_done.load(Ordering::Acquire) {
+                let to = reader.read("to").await.unwrap().to_vec();
+                assert!(to == b"destination" || to == source.as_bytes());
+                match reader.read("from").await {
+                    Ok(from) => {
+                        assert_eq!(from.to_vec(), source.as_bytes());
+                        assert_eq!(to, b"destination");
+                    }
+                    Err(err) => assert_eq!(err.kind(), ErrorKind::NotFound),
+                }
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(reader.read("to").await.unwrap().to_vec(), b"destination");
+            assert_eq!(
+                reader.read("from").await.unwrap_err().kind(),
+                ErrorKind::NotFound
+            );
+        });
+
+        started.await.unwrap();
+        op.rename("from", "to").await.unwrap();
+        // A stale source ID must never expose a subsequent write to the destination.
+        op.write("to", "destination").await.unwrap();
+        done.store(true, Ordering::Release);
+        reads.await.unwrap();
     }
 }
 

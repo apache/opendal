@@ -18,6 +18,7 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::RwLock;
 
 use super::PERSY_SCHEME;
 use super::config::PersyConfig;
@@ -89,7 +90,8 @@ impl Builder for PersyBuilder {
             segment,
             index,
             persy,
-            write_lock: Arc::new(Mutex::new(())),
+            write_lock: Mutex::new(()),
+            commit_lock: RwLock::new(()),
         };
 
         // `persy` only runs the initialization of a datafile while creating it, so an
@@ -120,7 +122,9 @@ impl PersyBackend {
             .with_stat(true)
             .with_write(true)
             .with_write_can_empty(true)
-            .with_delete(true);
+            .with_delete(true)
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true);
 
         Self {
             core: Arc::new(core),
@@ -226,14 +230,14 @@ impl Service for PersyBackend {
     async fn rename(
         &self,
         _ctx: &OperationContext,
-        _from: &str,
-        _to: &str,
-        _args: OpRename,
+        from: &str,
+        to: &str,
+        args: OpRename,
     ) -> Result<RpRename> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        let from = build_absolute_path(&self.root, from);
+        let to = build_absolute_path(&self.root, to);
+        self.core.rename(from, to, args.if_not_exists())?;
+        Ok(RpRename::default())
     }
 
     async fn presign(
@@ -286,6 +290,30 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.path);
         }
+    }
+
+    #[tokio::test]
+    async fn test_raw_rename_same_path_preserves_content() -> Result<()> {
+        let dir = TempDir::new();
+        let datafile = dir.path().join("db.persy");
+        let service = PersyBuilder::default()
+            .datafile(datafile.to_str().expect("valid utf-8 path"))
+            .segment("data")
+            .index("index")
+            .build()?;
+        let ctx = OperationContext::default();
+        let mut writer = service.write(&ctx, "file", OpWrite::default())?;
+        writer.write(Buffer::from("original")).await?;
+        writer.close().await?;
+
+        let err = Service::rename(&service, &ctx, "file", "file", OpRename::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::IsSameFile);
+
+        let op = Operator::from_parts(ctx, Arc::new(service));
+        assert_eq!(op.read("file").await?.to_vec(), b"original");
+        Ok(())
     }
 
     #[tokio::test]

@@ -50,13 +50,6 @@ const K: [u32; 64] = [
     0xf753_7e82, 0xbd3a_f235, 0x2ad7_d2bb, 0xeb86_d391,
 ];
 
-/// Compute the 16-byte RFC 1321 MD5 digest of `input`.
-pub fn md5_digest(input: &[u8]) -> [u8; 16] {
-    let mut hasher = Md5::new();
-    hasher.update(input);
-    hasher.finalize()
-}
-
 /// Streaming RFC 1321 MD5 hasher.
 pub(super) struct Md5 {
     state: [u32; 4],

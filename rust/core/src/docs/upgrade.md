@@ -9,18 +9,17 @@ dependency already pulled in by `reqwest`'s default Rustls provider and removes
 RustCrypto crates from default native builds.
 
 - On native targets, facade defaults and `opendal/reqsign-aws-lc` (or
-  `opendal-reqsign/aws-lc` for split crates) bind AWS-LC. Upyun keeps working
-  out of the box because `opendal-service-upyun` enables MD5 support on the
-  default provider through OpenDAL's built-in RFC 1321 MD5 implementation.
-  Without `services-upyun`, AWS-LC rejects MD5 with `ErrorKind::ConfigInvalid`.
-  AWS-LC also requires 2048–8192-bit RSA keys.
+  `opendal-reqsign/aws-lc` for split crates) bind AWS-LC. AWS-LC requires
+  2048–8192-bit RSA keys and does not support MD5, returning
+  `ErrorKind::ConfigInvalid` for MD5 signing such as Upyun (tracked upstream in
+  [apache/reqsign#1241](https://github.com/apache/reqsign/issues/1241)).
 - To use RustCrypto on native targets without AWS-LC, disable `opendal`'s
   default features and enable `reqsign-rustcrypto` (or `opendal-reqsign/rustcrypto`
   for split crates). With `reqsign-crypto-rustcrypto` 2.0, `reqsign-rustcrypto`
-  enables RSA, P-256, and AES-GCM on supported targets, and Upyun selects MD5
-  separately. If you use `opendal_reqsign::context` for your own MD5 signing
-  without Upyun, enable `reqsign-crypto-rustcrypto/md5` or install a provider
-  that supports MD5.
+  enables RSA, P-256, and AES-GCM on supported targets without MD5. If you need
+  MD5 signing (for example, Upyun), enable the `md5` feature on
+  `reqsign-crypto-rustcrypto` 2 and install a provider that supports MD5 via
+  `opendal_reqsign::reqsign_core::crypto::install_default`.
 - On `wasm32`, `default-crypto` continues to use `reqsign-crypto-rustcrypto`
   with only the algorithms required by enabled services.
 - A process-wide provider installed with

@@ -364,7 +364,10 @@ fn encode_base64_standard(input: &[u8]) -> String {
 
 /// format content md5 header by given input.
 pub fn format_content_md5(bs: &[u8]) -> String {
-    encode_base64_standard(&super::md5_digest(bs))
+    let mut hasher = Md5::new();
+    hasher.update(bs);
+
+    encode_base64_standard(&hasher.finalize())
 }
 
 /// format content md5 header by given iter of bytes.

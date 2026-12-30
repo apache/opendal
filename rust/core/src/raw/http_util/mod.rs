@@ -43,7 +43,6 @@ pub use header::parse_location;
 pub use header::parse_multipart_boundary;
 pub use header::parse_prefixed_headers;
 pub use header::parse_retry_after;
-pub use md5::md5_digest;
 
 mod uri;
 pub use uri::QueryPairsWriter;

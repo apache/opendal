@@ -8434,6 +8434,7 @@ dependencies = [
  "opendal-core",
  "opendal-reqsign",
  "quick-xml",
+ "reqsign-crypto-rustcrypto",
  "reqsign-upyun",
  "serde",
  "serde_json",
@@ -9847,7 +9848,6 @@ checksum = "102fbc871c0cef75c9ead30bf329ee8714fd295b96d648f9cec3e442bb26fb10"
 dependencies = [
  "reqsign-core",
  "reqsign-crypto-rustcrypto",
- "reqsign-upyun",
 ]
 
 [[package]]

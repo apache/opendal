@@ -44,7 +44,7 @@ azure = ["service"]
 default-crypto = ["dep:reqsign-crypto-aws-lc-rs", "reqsign?/default-crypto"]
 google = ["service"]
 # Explicitly enable RustCrypto (`reqsign-crypto-rustcrypto`) with RSA, P-256,
-# and AES-GCM on supported targets. Upyun selects MD5 separately.
+# and AES-GCM on supported targets.
 rustcrypto = [
   "dep:reqsign-crypto-rustcrypto",
   "reqsign-crypto-rustcrypto/aes-gcm",
@@ -52,7 +52,6 @@ rustcrypto = [
   "reqsign-crypto-rustcrypto/rsa",
 ]
 service = ["dep:reqsign"]
-upyun = ["service", "reqsign?/upyun", "reqsign-crypto-rustcrypto?/upyun"]
 
 [dependencies]
 anyhow = { version = "1.0.100", features = ["std"] }

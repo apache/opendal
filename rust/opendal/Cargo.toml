@@ -46,9 +46,8 @@ cargo-args = ["--config", 'env.ROCKSDB_LIB_DIR="/usr/lib"']
 # native targets. A process-wide `CryptoProvider` still takes precedence.
 reqsign-aws-lc = ["dep:opendal-reqsign", "opendal-reqsign/aws-lc"]
 # Explicitly enable RustCrypto with RSA, P-256, and AES-GCM on supported
-# targets. Upyun selects MD5 separately. Disable default features when using
-# RustCrypto without AWS-LC on native targets. A process-wide `CryptoProvider`
-# still takes precedence.
+# targets. Disable default features when using RustCrypto without AWS-LC on
+# native targets. A process-wide `CryptoProvider` still takes precedence.
 reqsign-rustcrypto = ["dep:opendal-reqsign", "opendal-reqsign/rustcrypto"]
 # Install facade defaults before `main`: register enabled services and, when
 # configured, install the default HTTP transport. Disable this feature when the

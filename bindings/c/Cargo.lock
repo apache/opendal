@@ -3432,7 +3432,6 @@ dependencies = [
  "reqsign",
  "reqsign-core",
  "reqsign-crypto-aws-lc-rs",
- "reqsign-crypto-rustcrypto",
 ]
 
 [[package]]
@@ -4877,7 +4876,6 @@ checksum = "102fbc871c0cef75c9ead30bf329ee8714fd295b96d648f9cec3e442bb26fb10"
 dependencies = [
  "reqsign-core",
  "reqsign-crypto-rustcrypto",
- "reqsign-upyun",
 ]
 
 [[package]]
@@ -5039,7 +5037,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10b74319c9c9b23ebe489fc883f033238d7a353fa3e0d0fd8a06707e9c0992f0"
 dependencies = [
  "hmac",
- "md-5",
  "reqsign-core",
  "sha1 0.11.0",
  "sha2 0.11.3",

@@ -637,16 +637,16 @@ const OPTIONS: &[OptionsSpec] = {
         OptionsSpec {
             name: "DeleteOptions",
             brief: "Options for delete operations.",
-            fields: &[("version", OptionString), ("recursive", Bool)],
-            // Core's struct doc is about delete conditions, which C++ does not
-            // expose yet. Opening with an error that C++ callers can observe
-            // also makes it the example of the error paragraph.
-            cpp_doc: &[
-                "C++ exposes only `version` and `recursive`. Neither is a condition, so the",
-                "conditions below cannot be set from C++ yet. Setting `version` fails with",
-                "[`ErrorKind::Unsupported`] when the operator's",
-                "[`Capability::delete_with_version`] is false, even if the path is missing.",
+            fields: &[
+                ("version", OptionString),
+                ("recursive", Bool),
+                ("if_match", OptionString),
+                ("if_none_match", OptionString),
+                ("if_version_match", OptionString),
+                ("if_version_not_match", OptionString),
+                ("if_not_changed", OptionMetadata),
             ],
+            cpp_doc: &[],
             cpp_member_docs: &[],
             cpp_rewrites: &[],
         },
@@ -931,7 +931,14 @@ const OPTIONS: &[OptionsSpec] = {
 
 /// Optional members appended to public C++ structs need a default member
 /// initializer so callers can omit them under `-Wmissing-field-initializers`.
-const APPENDED_OPTIONALS: &[(&str, &str)] = &[("ListOptions", "glob")];
+const APPENDED_OPTIONALS: &[(&str, &str)] = &[
+    ("ListOptions", "glob"),
+    ("DeleteOptions", "if_match"),
+    ("DeleteOptions", "if_none_match"),
+    ("DeleteOptions", "if_version_match"),
+    ("DeleteOptions", "if_version_not_match"),
+    ("DeleteOptions", "if_not_changed"),
+];
 
 /// Render model of one options struct. Every per-kind decision is made in
 /// `option_member`, so the templates stay structural.
@@ -1924,7 +1931,7 @@ mod tests {
         for (name, phrase) in [
             (
                 "DeleteOptions",
-                "C++ exposes only `version` and `recursive`.",
+                "Each condition checks the file currently stored at the delete path",
             ),
             (
                 "ReadOptions",
@@ -1955,6 +1962,11 @@ mod tests {
                  `versions`, or `deleted` during client-side simulation also requires \
                  `opendal::Capability::list_with_recursive`. Empty or malformed patterns \
                  fail with `ConfigInvalid`.",
+            ),
+            (
+                "DeleteOptions",
+                "if_not_changed",
+                "`ConfigInvalid` when the metadata contains neither a version nor a non-weak ETag.",
             ),
             (
                 "ReadOptions",
@@ -2039,16 +2051,33 @@ mod tests {
         let list_body = list_body.split_once("\n};\n").unwrap().0;
         assert!(list_body.contains("std::optional<std::string> glob{};"));
 
-        // C++ cannot set a delete condition, so the example is the error that
-        // `version` raises.
         assert_eq!(
             paragraphs(struct_comment(&header, "DeleteOptions"))
                 .last()
                 .map(String::as_str),
             Some(
                 "When the operation fails with an error kind that these docs name, such as \
-                 `Unsupported`, it throws a `std::exception` whose `what()` starts with that kind."
+                 `ConditionNotMatch`, it throws a `std::exception` whose `what()` starts with that kind."
             )
+        );
+        let delete_body = header.split_once("\nstruct DeleteOptions {\n").unwrap().1;
+        let delete_body = delete_body.split_once("\n};\n").unwrap().0;
+        let delete_members: Vec<&str> = delete_body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("///"))
+            .collect();
+        assert_eq!(
+            delete_members,
+            [
+                "std::optional<std::string> version;",
+                "bool recursive{false};",
+                "std::optional<std::string> if_match{};",
+                "std::optional<std::string> if_none_match{};",
+                "std::optional<std::string> if_version_match{};",
+                "std::optional<std::string> if_version_not_match{};",
+                "std::optional<Metadata> if_not_changed{};",
+            ]
         );
         assert_eq!(
             struct_comment(&header, "DeleterOptions"),
@@ -2754,6 +2783,28 @@ class Operator {
                 "cache_control",
             ]
         );
+        let delete = models.iter().find(|m| m.name == "DeleteOptions").unwrap();
+        let delete_fields: Vec<&str> = delete.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            delete_fields,
+            [
+                "version",
+                "recursive",
+                "if_match",
+                "if_none_match",
+                "if_version_match",
+                "if_version_not_match",
+                "if_not_changed",
+            ]
+        );
+        assert!(delete.unexposed.is_empty());
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == delete.name)
+                .unwrap()
+                .has_unmirrored_fields
+        );
         let deleter = models.iter().find(|m| m.name == "DeleterOptions").unwrap();
         let deleter_fields: Vec<&str> = deleter.members.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(deleter_fields, ["concurrent"]);
@@ -2896,6 +2947,12 @@ class Operator {
                 "version",
                 Bool,
                 "core `DeleteOptions::version` has kind Bool, but OPTIONS lists OptionString",
+            ),
+            (
+                "DeleteOptions",
+                "if_not_changed",
+                OptionString,
+                "core `DeleteOptions::if_not_changed` has kind OptionString, but OPTIONS lists OptionMetadata",
             ),
             (
                 "ReadOptions",
@@ -3081,6 +3138,7 @@ class Operator {
         for (name, missing) in [
             ("ListOptions", "glob"),
             ("DeleteOptions", "recursive"),
+            ("DeleteOptions", "if_not_changed"),
             ("ReadOptions", "range"),
             ("ReaderOptions", "prefetch"),
             ("WriteOptions", "user_metadata"),

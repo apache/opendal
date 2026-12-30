@@ -39,6 +39,20 @@ Delete files first, then directories deepest first, waiting for each level to
 finish. Skip the root and pass paths without version IDs to avoid permanently
 deleting specific versions.
 
+## Conditional deletes
+
+`opendal::DeleteOptions` now includes `if_match`, `if_none_match`,
+`if_version_match`, `if_version_not_match`, and `if_not_changed` after
+`recursive`, in that order. Both `Operator::Remove` and
+`Deleter::Remove` accept these conditions. Set `if_not_changed` to the metadata
+returned by `Stat` for the same path.
+
+Two-member C++17 positional initializers keep their meaning and leave all five
+conditions unset. Add the five names to two-name structured bindings in the
+order above, or use named member access. Rebuild all C++ objects against
+matching headers and libraries because the `DeleteOptions` layout now includes
+`std::optional<Metadata>` for `if_not_changed`.
+
 ## Remove the unused read gap
 
 Remove `gap` from `ReadOptions` and `ReaderOptions`, including positional
@@ -112,8 +126,8 @@ if (const auto& checksum = metadata.Checksum()) {
 `checksum` follows `user_metadata`. Existing C++17 positional initializers
 keep their meaning. Add a final name to 14-name structured bindings or use
 named accessors. Rebuild all C++ objects with matching headers and libraries.
-The layout change also affects `ComposeOptions`, `ComposeSourceOptions` and
-`ComposeSource`, which contain `Metadata` by value.
+The layout change also affects `DeleteOptions`, `ComposeOptions`,
+`ComposeSourceOptions` and `ComposeSource`, which contain `Metadata` by value.
 
 ## `opendal::Metadata` gains `content_language` and `user_metadata`
 

@@ -93,6 +93,11 @@ pub mod ffi {
     struct FfiDeleteOptions {
         version: OptionalString,
         recursive: bool,
+        if_match: OptionalString,
+        if_none_match: OptionalString,
+        if_version_match: OptionalString,
+        if_version_not_match: OptionalString,
+        if_not_changed: OptionalMetadataCondition,
     }
 
     struct FfiReadOptions {
@@ -286,12 +291,11 @@ impl From<ffi::FfiDeleteOptions> for opendal::options::DeleteOptions {
         let mut options = Self::default();
         options.version = optional_string(opts.version);
         options.recursive = opts.recursive;
-        // Not exposed in C++ yet:
-        // - `if_match`
-        // - `if_none_match`
-        // - `if_version_match`
-        // - `if_version_not_match`
-        // - `if_not_changed`
+        options.if_match = optional_string(opts.if_match);
+        options.if_none_match = optional_string(opts.if_none_match);
+        options.if_version_match = optional_string(opts.if_version_match);
+        options.if_version_not_match = optional_string(opts.if_version_not_match);
+        options.if_not_changed = optional_metadata_condition(opts.if_not_changed);
         options
     }
 }

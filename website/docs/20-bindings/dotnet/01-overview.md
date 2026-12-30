@@ -25,6 +25,7 @@ compatibility against the binding's version, not the core's.
   `…Async` (`Task`-based) counterpart with `CancellationToken` support.
 - **`Stream` wrappers** — `OpenReadStream` / `OpenWriteStream` return ordinary
   .NET `Stream`s you can pipe through.
+  [Complete a write stream](./04-tasks.md#stream-a-large-upload) to commit the object.
 - **Services** depend on the features compiled into the native library. See the
   [binding manifest](https://github.com/apache/opendal/blob/main/bindings/dotnet/Cargo.toml) for the current source build.
 - **Composable layers** for retry, timeout, and concurrency limits.

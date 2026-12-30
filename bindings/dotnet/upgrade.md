@@ -1,5 +1,53 @@
 # Unreleased
 
+## Committing a write stream
+
+Only `Complete` and `CompleteAsync` commit an `OperatorOutputStream`. `Dispose`,
+`DisposeAsync`, and `Close` previously committed an open stream too, so an exception
+in the middle of an upload could replace an object with a truncated one. They now
+discard the unfinished write.
+
+The compiler does not report code that relies on the old behavior. Check every call
+to `OpenWriteStream`:
+
+- A `using` or `await using` block that ends without a call to `Complete` or
+  `CompleteAsync` silently discards the write, even if the block succeeds. Call one of
+  them on the success path.
+- `StreamWriter`, `GZipStream`, and similar wrappers write their last bytes when they
+  are disposed, and they dispose the stream that they wrap. Pass `leaveOpen: true` to
+  the wrapper around the write stream, dispose every wrapper in an inner scope, and
+  then complete the stream. If you complete it first, the committed object can lack the
+  last bytes.
+
+```diff
+ using var output = op.OpenWriteStream("report.txt");
+-using var writer = new StreamWriter(output);
+-writer.Write(report);
++using (var writer = new StreamWriter(output, leaveOpen: true))
++{
++    writer.Write(report);
++}
++
++output.Complete();
+```
+
+After a discarded write, the service may keep what it received, such as a staged file
+or a multipart upload. Pass `abortOnDispose: true` to `OpenWriteStream` to make
+disposal attempt an abort and ignore its errors. `Abort` and `AbortAsync` still throw
+them. The attempt waits for a native operation that is still running. See
+[Stream a large upload](https://opendal.apache.org/docs/bindings/dotnet/tasks#stream-a-large-upload)
+for how to limit this wait.
+
+Neither value of `abortOnDispose` guarantees a rollback. On a service that writes in
+place, such as `fs` without `atomic_write_dir`, a discarded write may have already
+removed the previous object or replaced it with a truncated one. With
+`WriteOptions.Concurrent` above 1, such a service can still write the last chunks after
+disposal returns, even with `abortOnDispose: true`. This can damage an object that you
+write to the same path right afterwards.
+
+The new parameter changes the signature of `OpenWriteStream`. Rebuild every assembly
+that calls it.
+
 ## Write checksum verification
 
 Set `WriteOptions.Checksum` to `WriteChecksum.Any` for native verification,
@@ -38,10 +86,9 @@ retries storage errors does not repeat an operation that panicked. That operatio
 may have already taken effect.
 Do not retry `OpenDALPanicException` in handlers that catch every exception.
 
-Cleanup that catches only `OpenDALException` does not run after a panic. For
-example, if reading the source of a copy panics, disposing the write stream commits
-a partial object unless you abort the stream first. Run such cleanup for
-`OpenDALPanicException` too. See
+Cleanup that catches only `OpenDALException` does not run after a panic. Run such
+cleanup for `OpenDALPanicException` too. To clean up an unfinished write after any
+failure, open the write stream with `abortOnDispose: true`. See
 [Native panics](https://opendal.apache.org/docs/bindings/dotnet/production#native-panics)
 for an example, for how to continue after a panic, and for the panics that do not
 throw this exception.

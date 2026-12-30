@@ -17,7 +17,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { memory, OperatorRegistry } from "@opendal/web";
+import { memory, Operator, OperatorRegistry } from "@opendal/web";
 import { conformance, memoryRegistry, suffixConformance } from "./conformance.mjs";
 
 const invalid = { kind: "ConfigInvalid" };
@@ -55,6 +55,54 @@ test("registration validates ABI and all aliases before installing any", async (
   await assert.rejects(registry.load("free"), invalid);
   await assert.rejects(registry.load("memory://?layers=retry"), invalid);
   await conformance(registry);
+});
+
+test("Memory rejects readStream when the signal aborts during open", async () => {
+  const op = await memoryRegistry().load("memory");
+  try {
+    await op.write("file", Uint8Array.of(1), { maxSingleWriteBytes: 1n });
+    for (const range of [undefined, { kind: "forward", offset: 0n, size: 1n }]) {
+      const controller = new AbortController();
+      const reason = new Error("caller cancelled");
+      const pending = op.readStream("file", { range, signal: controller.signal });
+      queueMicrotask(() => controller.abort(reason));
+      await assert.rejects(pending, (error) => error === reason);
+    }
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
+test("an interrupted read open cancels the returned body with the abort reason", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const controller = new AbortController();
+  const reason = new Error("caller cancelled");
+  let cancelled;
+  const body = new ReadableStream({
+    cancel(error) {
+      cancelled = error;
+      throw new Error("cleanup failed");
+    },
+  });
+  adapter.read = async () => ({
+    checkRange() {},
+    async open() {
+      controller.abort(reason);
+      return { stream: body };
+    },
+  });
+
+  const op = new Operator(adapter, instance);
+  try {
+    await assert.rejects(
+      op.readStream("file", { signal: controller.signal }),
+      (error) => error === reason,
+    );
+    assert.equal(cancelled, reason);
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
 });
 
 test("Memory reads honor cancellation when another listener stops the abort event", async () => {

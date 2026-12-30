@@ -9,11 +9,18 @@ Depending on its configuration and the backing system, this service can expose:
 - [x] delete
 - [x] list
 - [ ] copy
-- [ ] rename
+- [x] rename
 - [ ] ~~presign~~
 
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
+
+## Rename
+
+Redb moves the value between keys in one write transaction. Use
+`rename_with(...).if_not_exists(true)` to keep an existing destination.
+A collision returns [`opendal_core::ErrorKind::ConditionNotMatch`] and
+leaves both keys unchanged.
 
 ## Configuration
 

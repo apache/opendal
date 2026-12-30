@@ -29,6 +29,11 @@ use std::task::Poll;
 use opendal_core::raw::*;
 use opendal_core::*;
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::time::Instant;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use web_time::Instant;
+
 /// Register the `tail_cut` layer with an operator registry.
 ///
 /// Set options under `layer.tail_cut.*`. `percentile` accepts an integer from

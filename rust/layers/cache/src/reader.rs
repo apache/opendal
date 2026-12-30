@@ -22,10 +22,15 @@ use std::time::Duration;
 use futures::future::join_all;
 use opendal_core::options::{ReadOptions, StatOptions};
 use opendal_core::raw::oio::{Read, ReadStream, ReadStreamDyn, Reader};
-use opendal_core::raw::{Instant, OpRead, OpStat, RpRead, Service, Servicer};
+use opendal_core::raw::{OpRead, OpStat, RpRead, Service, Servicer};
 use opendal_core::{
     Buffer, BytesRange, Error, ErrorKind, Metadata, OperationContext, Result, Timestamp,
 };
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::time::Instant;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use web_time::Instant;
 
 use crate::key::{Subject, Tier, data_prefix, is_immutable_version, strong_etag};
 use crate::record::Pointer;

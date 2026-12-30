@@ -19,9 +19,16 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use divan::Bencher;
-use opendal_core::Executor;
-use opendal_core::raw::ConcurrentTasks;
-use opendal_executor_tokio::TokioExecutor;
+use opendal_core::raw::{BoxedStaticFuture, ConcurrentTasks};
+use opendal_core::{Execute, Executor};
+
+struct TokioExecutor;
+
+impl Execute for TokioExecutor {
+    fn execute(&self, f: BoxedStaticFuture<()>) {
+        TOKIO.spawn(f);
+    }
+}
 
 pub static TOKIO: LazyLock<tokio::runtime::Runtime> =
     LazyLock::new(|| tokio::runtime::Runtime::new().expect("build tokio runtime"));
@@ -42,17 +49,12 @@ fn baseline(b: Bencher) {
 #[divan::bench(args = [1, 2, 8, 32])]
 fn concurrent(b: Bencher, concurrent: usize) {
     b.with_inputs(|| {
-        ConcurrentTasks::new(
-            Executor::with(TokioExecutor::default()),
-            concurrent,
-            8,
-            |()| {
-                Box::pin(async {
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                    ((), Ok(()))
-                })
-            },
-        )
+        ConcurrentTasks::new(Executor::with(TokioExecutor), concurrent, 8, |()| {
+            Box::pin(async {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                ((), Ok(()))
+            })
+        })
     })
     .bench_refs(|tasks| {
         TOKIO.block_on(async move {

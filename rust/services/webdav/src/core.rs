@@ -987,7 +987,8 @@ pub fn deserialize_multistatus(bs: &[u8]) -> Result<Multistatus> {
     // This is a temporary solution, we should find a better way to handle this.
     let s = s.replace("&()_+-=;", "%26%28%29_%2B-%3D%3B");
 
-    quick_xml::de::from_str(&s).map_err(new_xml_deserialize_error)
+    quick_xml::de::from_str(&s)
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))
 }
 
 pub fn parse_propstat(propstat: &Propstat) -> Result<Metadata> {

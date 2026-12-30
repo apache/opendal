@@ -141,11 +141,11 @@ impl Service for BaiduNetdiskBackend {
         Ok(RpCreateDir::default())
     }
     fn read(&self, ctx: &OperationContext, path: &str, _: OpRead) -> Result<Self::Reader> {
-        Ok(oio::StreamReader::new(BaiduNetdiskReader {
-            core: self.core.clone(),
-            ctx: ctx.clone(),
-            path: path.into(),
-        }))
+        Ok(oio::StreamReader::new(BaiduNetdiskReader::new(
+            self.core.clone(),
+            ctx.clone(),
+            path.into(),
+        )))
     }
     fn write(&self, ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
         Ok(BaiduNetdiskWriter {

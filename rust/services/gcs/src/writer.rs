@@ -34,6 +34,7 @@ use opendal_core::*;
 
 pub type GcsWriters = TwoWays<oio::MultipartWriter<GcsWriter>, GcsResumableWriter>;
 
+const MAX_OBJECT_SIZE: u64 = 5 * 1024_u64.pow(4);
 const RESUMABLE_CHUNK_SIZE: usize = 8 * 1024 * 1024;
 
 pub struct GcsWriter {
@@ -244,7 +245,63 @@ impl WriteCrc32c {
     }
 }
 
+// Transport errors and service replies can echo the bearer session URI.
+fn session_error(error: Error) -> Error {
+    let redacted = Error::new(error.kind(), "GCS resumable upload request failed");
+    if error.is_temporary() {
+        redacted.set_temporary()
+    } else if error.is_persistent() {
+        redacted.set_persistent()
+    } else {
+        redacted
+    }
+}
+
 impl GcsResumableWriter {
+    fn check_checkpoint(crc32c: Option<&WriteCrc32c>) -> Result<()> {
+        if matches!(crc32c, Some(WriteCrc32c::Computed(_))) {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "GCS cannot resume a computed CRC32C",
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_session(endpoint: &str, uri: &str, offset: u64) -> Result<()> {
+        let invalid = || Error::new(ErrorKind::ConfigInvalid, "invalid GCS upload checkpoint");
+        let endpoint = endpoint.parse::<http::Uri>().map_err(|_| invalid())?;
+        let session = uri.parse::<http::Uri>().map_err(|_| invalid())?;
+        if offset > MAX_OBJECT_SIZE
+            || uri.contains('#')
+            || session.scheme().is_none()
+            || session.scheme() != endpoint.scheme()
+            || session.authority() != endpoint.authority()
+            || session.authority().is_none_or(|a| a.as_str().contains('@'))
+            || !session.query().is_some_and(|query| {
+                query.split('&').any(|pair| {
+                    pair.strip_prefix("upload_id=")
+                        .is_some_and(|id| !id.is_empty())
+                })
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    fn chunk_end(&self, len: usize) -> Result<u64> {
+        self.offset
+            .checked_add(len as u64)
+            .filter(|&n| n <= MAX_OBJECT_SIZE)
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "GCS upload exceeds the maximum object size",
+                )
+            })
+    }
+
     pub fn new(core: Arc<GcsCore>, ctx: OperationContext, path: &str, op: OpWrite) -> Result<Self> {
         let crc32c = if let Some(intent) = op.checksum() {
             op.check(&core.capability)?;
@@ -273,13 +330,21 @@ impl GcsResumableWriter {
         } else {
             None
         };
+        let (session_uri, offset) = if let Some(token) = op.resume_token() {
+            Self::check_checkpoint(crc32c.as_ref())?;
+            let (uri, offset) = oio::gcs_write_resume_state(token)?;
+            Self::validate_session(&core.endpoint, uri, offset)?;
+            (Some(uri.to_owned()), offset)
+        } else {
+            (None, 0)
+        };
         Ok(Self {
             core,
             ctx,
             path: path.to_string(),
             op,
-            session_uri: None,
-            offset: 0,
+            session_uri,
+            offset,
             pending: oio::QueueBuf::new(),
             finalize_state: FinalizeState::Ready,
             crc32c,
@@ -320,28 +385,24 @@ impl GcsResumableWriter {
     }
 
     fn persisted_offset(resp: &http::Response<Buffer>) -> Result<u64> {
-        let Some(range) = parse_header_to_str(resp.headers(), RANGE)? else {
+        let mut ranges = resp.headers().get_all(RANGE).iter();
+        let Some(range) = ranges.next() else {
             return Ok(0);
         };
-        let end = range
-            .strip_prefix("bytes=")
-            .and_then(|v| v.rsplit_once('-'))
-            .map(|(_, end)| end)
+        range
+            .to_str()
+            .ok()
+            .and_then(|v| v.strip_prefix("bytes=0-"))
+            .filter(|v| ranges.next().is_none() && v.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|v| v.parse::<u64>().ok())
+            .and_then(|end| end.checked_add(1))
+            .filter(|&offset| offset <= MAX_OBJECT_SIZE)
             .ok_or_else(|| {
                 Error::new(
                     ErrorKind::Unexpected,
                     "invalid Range header in GCS resumable upload response",
                 )
-                .with_context("range", range)
-            })?;
-        end.parse::<u64>().map(|v| v + 1).map_err(|err| {
-            Error::new(
-                ErrorKind::Unexpected,
-                "invalid Range header in GCS resumable upload response",
-            )
-            .with_context("range", range)
-            .set_source(err)
-        })
+            })
     }
 
     async fn query_status(&mut self, total: u64) -> Result<ResumableUploadStatus> {
@@ -349,7 +410,8 @@ impl GcsResumableWriter {
         let resp = self
             .core
             .gcs_query_resumable_upload(&self.ctx, &session_uri, total)
-            .await?;
+            .await
+            .map_err(session_error)?;
 
         match resp.status() {
             StatusCode::PERMANENT_REDIRECT => {
@@ -358,28 +420,32 @@ impl GcsResumableWriter {
             }
             StatusCode::OK | StatusCode::CREATED => {
                 let metadata =
-                    GcsCore::build_metadata_from_object_response(&self.path, resp.into_body())?;
+                    GcsCore::build_metadata_from_object_response(&self.path, resp.into_body())
+                        .map_err(session_error)?;
                 Ok(ResumableUploadStatus::Complete(Box::new(metadata)))
             }
-            _ => Err(parse_error(
+            _ => Err(session_error(parse_error(
                 ErrorContext::new(ServiceOperation("QueryResumableUpload")),
                 resp,
-            )),
+            ))),
         }
     }
 
     async fn upload_chunk(&mut self, body: Buffer) -> Result<()> {
         let start = self.offset;
-        let end = start + body.len() as u64;
+        let end = self.chunk_end(body.len())?;
         let session_uri = self.ensure_session().await?.to_string();
         let resp = self
             .core
             .gcs_upload_resumable_chunk(&self.ctx, &session_uri, start, body, None, None)
-            .await?;
+            .await
+            .map_err(session_error)?;
 
         if resp.status() == StatusCode::PERMANENT_REDIRECT {
             let persisted = Self::persisted_offset(&resp)?;
-            if persisted < start || persisted > end {
+            // An older checkpoint can replay chunks that GCS already has. Only
+            // confirm bytes supplied by this writer, even if Range extends further.
+            if persisted < start || (persisted > end && self.op.resume_token().is_none()) {
                 return Err(Error::new(
                     ErrorKind::Unexpected,
                     "GCS resumable upload reported invalid persisted range",
@@ -412,11 +478,11 @@ impl GcsResumableWriter {
             ));
         }
 
-        Err(parse_error(
+        Err(session_error(parse_error(
             ErrorContext::new(ServiceOperation("UploadResumableChunk"))
                 .with_caller_condition(self.op.is_conditional()),
             resp,
-        ))
+        )))
     }
 
     async fn write_once(&self, body: Buffer, crc32c: Option<[u8; 4]>) -> Result<Metadata> {
@@ -464,6 +530,27 @@ impl GcsResumableWriter {
         Ok(metadata)
     }
 
+    fn finish(
+        &mut self,
+        metadata: Metadata,
+        total: u64,
+        crc32c: Option<[u8; 4]>,
+    ) -> Result<Metadata> {
+        // A completed session can return the original receipt even for a shorter replay.
+        if self.op.resume_token().is_some() && metadata.content_length() != total {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "GCS completed upload size differs from the replayed length",
+            ));
+        }
+        let metadata = Self::verify_receipt(metadata, crc32c)?;
+        self.session_uri = None;
+        self.finalize_state = FinalizeState::Ready;
+        self.offset = total;
+        self.pending.clear();
+        Ok(metadata)
+    }
+
     async fn flush_pending(&mut self) -> Result<()> {
         while self.pending.len() > RESUMABLE_CHUNK_SIZE {
             let mut chunk = self.pending.clone().collect();
@@ -476,6 +563,15 @@ impl GcsResumableWriter {
 }
 
 impl oio::Write for GcsResumableWriter {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        Self::check_checkpoint(self.crc32c.as_ref())?;
+        let Some(uri) = &self.session_uri else {
+            return Ok(None);
+        };
+        Self::validate_session(&self.core.endpoint, uri, self.offset)?;
+        Ok(Some(oio::gcs_write_resume_token(uri, self.offset)))
+    }
+
     async fn write(&mut self, body: Buffer) -> Result<()> {
         self.flush_pending().await?;
         if let Some(WriteCrc32c::Computed(digest)) = &mut self.crc32c {
@@ -502,7 +598,7 @@ impl oio::Write for GcsResumableWriter {
         self.flush_pending().await?;
         let body = self.pending.clone().collect();
         let start = self.offset;
-        let total = start + body.len() as u64;
+        let total = self.chunk_end(body.len())?;
 
         if self.finalize_state == FinalizeState::CheckStatus {
             match self.query_status(total).await? {
@@ -520,11 +616,7 @@ impl oio::Write for GcsResumableWriter {
                     self.finalize_state = FinalizeState::Ready;
                 }
                 ResumableUploadStatus::Complete(metadata) => {
-                    let metadata = Self::verify_receipt(*metadata, crc32c)?;
-                    self.finalize_state = FinalizeState::Ready;
-                    self.offset = total;
-                    self.pending.advance(body.len());
-                    return Ok(metadata);
+                    return self.finish(*metadata, total, crc32c);
                 }
             }
         }
@@ -533,15 +625,9 @@ impl oio::Write for GcsResumableWriter {
         self.finalize_state = FinalizeState::CheckStatus;
         let resp = self
             .core
-            .gcs_upload_resumable_chunk(
-                &self.ctx,
-                &session_uri,
-                start,
-                body.clone(),
-                Some(total),
-                crc32c,
-            )
-            .await?;
+            .gcs_upload_resumable_chunk(&self.ctx, &session_uri, start, body, Some(total), crc32c)
+            .await
+            .map_err(session_error)?;
 
         if resp.status() == StatusCode::PERMANENT_REDIRECT {
             let persisted = Self::persisted_offset(&resp)?;
@@ -566,19 +652,16 @@ impl oio::Write for GcsResumableWriter {
 
         if resp.status() == StatusCode::OK || resp.status() == StatusCode::CREATED {
             let metadata =
-                GcsCore::build_metadata_from_object_response(&self.path, resp.into_body())?;
-            let metadata = Self::verify_receipt(metadata, crc32c)?;
-            self.finalize_state = FinalizeState::Ready;
-            self.offset = total;
-            self.pending.advance(body.len());
-            return Ok(metadata);
+                GcsCore::build_metadata_from_object_response(&self.path, resp.into_body())
+                    .map_err(session_error)?;
+            return self.finish(metadata, total, crc32c);
         }
 
-        let err = parse_error(
+        let err = session_error(parse_error(
             ErrorContext::new(ServiceOperation("UploadResumableChunk"))
                 .with_caller_condition(self.op.is_conditional()),
             resp,
-        );
+        ));
         if !err.is_temporary() && err.kind() != ErrorKind::ChecksumMismatch {
             self.finalize_state = FinalizeState::Ready;
         }
@@ -593,16 +676,17 @@ impl oio::Write for GcsResumableWriter {
         let resp = self
             .core
             .gcs_cancel_resumable_upload(&self.ctx, session_uri)
-            .await?;
+            .await
+            .map_err(session_error)?;
         if !resp.status().is_success()
             && resp.status().as_u16() != 499
             && resp.status() != StatusCode::NOT_FOUND
             && resp.status() != StatusCode::GONE
         {
-            let error = parse_error(
+            let error = session_error(parse_error(
                 ErrorContext::new(ServiceOperation("CancelResumableUpload")),
                 resp,
-            );
+            ));
             // A session with a rejected final CRC32C replays its terminal error on DELETE.
             if error.kind() != ErrorKind::ChecksumMismatch {
                 return Err(error);
@@ -634,6 +718,8 @@ mod tests {
     use super::*;
     use crate::Gcs;
     use crate::backend::GcsBackend;
+
+    const SESSION_URI: &str = "https://storage.googleapis.com/session?upload_id=private";
 
     #[derive(Default)]
     struct MockState {
@@ -906,7 +992,7 @@ mod tests {
                 }
                 return Ok(Response::builder()
                     .status(StatusCode::OK)
-                    .header(LOCATION, "https://upload.example/session")
+                    .header(LOCATION, SESSION_URI)
                     .header(CONTENT_LENGTH, 0)
                     .body(HttpBody::new(
                         stream::iter(Vec::<Result<Buffer>>::new()),
@@ -916,7 +1002,7 @@ mod tests {
             }
 
             assert_eq!(req.method(), http::Method::PUT);
-            assert_eq!(req.uri(), "https://upload.example/session");
+            assert_eq!(req.uri(), SESSION_URI);
 
             let content_range = req
                 .headers()
@@ -946,9 +1032,11 @@ mod tests {
             let end = end.parse::<usize>().unwrap();
             assert_eq!(end + 1 - start, body.len());
             assert!(start <= state.uploaded.len());
-            let persisted = state.uploaded.len() - start;
-            assert!(persisted <= body.len());
-            assert_eq!(&state.uploaded[start..], &body[..persisted]);
+            let persisted = (state.uploaded.len() - start).min(body.len());
+            assert_eq!(
+                &state.uploaded[start..start + persisted],
+                &body[..persisted]
+            );
             let remaining = &body[persisted..];
 
             if total == "*" {
@@ -958,10 +1046,11 @@ mod tests {
                     state
                         .uploaded
                         .extend_from_slice(&remaining[..remaining.len() / 2]);
-                    return Err(
-                        Error::new(ErrorKind::Unexpected, "mock lost chunk response")
-                            .set_temporary(),
-                    );
+                    return Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "mock lost chunk response for upload_id=private",
+                    )
+                    .set_temporary());
                 }
                 state.uploaded.extend_from_slice(remaining);
                 let range = Some(format!("bytes=0-{}", state.uploaded.len() - 1));
@@ -1016,6 +1105,7 @@ mod tests {
                 .with_write(true)
                 .with_write_can_empty(true)
                 .with_write_can_multi(true)
+                .with_write_with_resume_token(true)
                 .with_write_with_user_metadata(true)
                 .with_write_with_if_not_exists(true)
                 .with_write_with_if_version_match(true)
@@ -1041,6 +1131,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn replay_confirms_only_submitted_chunks_and_checks_completed_size() {
+        let transport = MockResumableTransport::default();
+        let n = RESUMABLE_CHUNK_SIZE;
+        transport.state.lock().unwrap().uploaded = vec![7; 3 * n];
+        let token = oio::gcs_write_resume_token(SESSION_URI, n as u64);
+        let mut options = options::WriteOptions::default();
+        options.if_not_exists = true;
+        options.resume_token = Some(token.clone());
+        let mut writer = test_writer_with(transport.clone(), options.clone());
+        writer.write(vec![7; n + 1].into()).await.unwrap();
+        writer.write(vec![7; n].into()).await.unwrap();
+        assert_eq!(
+            writer.resume_token().unwrap().unwrap().offset(),
+            (2 * n) as u64
+        );
+        let metadata = writer.close().await.unwrap();
+        assert_eq!(metadata.content_length(), (3 * n + 1) as u64);
+        assert!(writer.resume_token().unwrap().is_none());
+
+        let mut stale = test_writer_with(transport.clone(), options);
+        let err = stale.close().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.to_string().contains("size differs"));
+        assert_eq!(stale.resume_token().unwrap(), Some(token));
+        assert_eq!(transport.ranges().last().unwrap(), &format!("bytes */{n}"));
+    }
+
+    #[test]
+    fn acknowledgments_require_one_contiguous_bounded_range() {
+        for range in [
+            "bytes=1-8",
+            "bytes=0-+8",
+            "bytes=0-18446744073709551615",
+            "bytes=0-5497558138880",
+        ] {
+            let resp = Response::builder()
+                .header(RANGE, range)
+                .body(Buffer::new())
+                .unwrap();
+            assert_eq!(
+                GcsResumableWriter::persisted_offset(&resp)
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::Unexpected
+            );
+        }
+        let resp = Response::builder()
+            .header(RANGE, "bytes=0-8")
+            .header(RANGE, "bytes=0-3")
+            .body(Buffer::new())
+            .unwrap();
+        assert!(GcsResumableWriter::persisted_offset(&resp).is_err());
+    }
+
+    #[tokio::test]
     async fn retry_write_resends_interrupted_chunk_before_accepting_input() {
         let transport = MockResumableTransport::default();
         transport.fail_chunk_response();
@@ -1052,6 +1197,8 @@ mod tests {
         writer.write(body).await.unwrap();
         let err = writer.write(Buffer::from(next.clone())).await.unwrap_err();
         assert!(err.is_temporary());
+        assert!(!format!("{err:?}").contains("private"));
+        assert_eq!(writer.resume_token().unwrap().unwrap().offset(), 0);
         writer.write(Buffer::from(next.clone())).await.unwrap();
         let metadata = writer.close().await.unwrap();
 
@@ -1166,6 +1313,28 @@ mod tests {
                 assert!(!error.is_temporary());
             }
         }
+    }
+
+    #[tokio::test]
+    async fn resumed_close_requires_the_expected_crc32c_even_with_a_matching_size() {
+        let transport = MockResumableTransport {
+            final_hash: Some("crc32c=AAAAAA=="),
+            final_response: MockFinalResponse::Committed(Some("Dp5Nfw==")),
+            ..Default::default()
+        };
+        let mut options = options::WriteOptions::default();
+        options.checksum = Some(WriteChecksum::Expected(Checksum::new(
+            ChecksumAlgo::Crc32c,
+            [0; 4],
+        )));
+        let token = oio::gcs_write_resume_token(SESSION_URI, 0);
+        options.resume_token = Some(token.clone());
+        let mut writer = test_writer_with(transport, options);
+        writer.write(Buffer::from("hello")).await.unwrap();
+        let err = writer.close().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.to_string().contains("CRC32C"));
+        assert_eq!(writer.resume_token().unwrap(), Some(token));
     }
 
     #[tokio::test]

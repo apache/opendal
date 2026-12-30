@@ -541,12 +541,6 @@ impl Service for GcsBackend {
             || args.if_version_match().is_some()
             || args.if_version_not_match().is_some();
         let output: GcsWriters = if conditional || args.checksum().is_some() {
-            if args.resume_token().is_some() {
-                return Err(Error::new(
-                    ErrorKind::Unsupported,
-                    "GCS conditional and checksum writes do not support write checkpoints",
-                ));
-            }
             TwoWays::Two(GcsResumableWriter::new(
                 self.core.clone(),
                 ctx.clone(),

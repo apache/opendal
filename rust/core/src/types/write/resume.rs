@@ -49,16 +49,43 @@ enum WriteResumeState {
     Block {
         blocks: Vec<(Uuid, u64)>,
     },
+    GcsResumable {
+        session_uri: String,
+        offset: u64,
+    },
 }
 
 fn invalid_token() -> Error {
     Error::new(ErrorKind::ConfigInvalid, "invalid write resume token")
 }
 
+/// Capture the confirmed prefix of a GCS JSON resumable upload.
+pub fn gcs_write_resume_token(session_uri: &str, offset: u64) -> WriteResumeToken {
+    WriteResumeToken {
+        version: VERSION,
+        state: WriteResumeState::GcsResumable {
+            session_uri: session_uri.to_owned(),
+            offset,
+        },
+    }
+}
+
+/// Restore the sensitive session URI and offset for the GCS writer.
+pub fn gcs_write_resume_state(token: &WriteResumeToken) -> Result<(&str, u64)> {
+    match &token.state {
+        WriteResumeState::GcsResumable {
+            session_uri,
+            offset,
+        } if token.version == VERSION => Ok((session_uri, *offset)),
+        _ => Err(invalid_token()),
+    }
+}
+
 impl WriteResumeToken {
     /// Return the first byte to replay, excluding buffered and in-flight data.
     pub fn offset(&self) -> u64 {
         match &self.state {
+            WriteResumeState::GcsResumable { offset, .. } => *offset,
             WriteResumeState::Multipart { parts, .. } => parts
                 .iter()
                 .filter_map(|part| part.size)

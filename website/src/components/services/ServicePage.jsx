@@ -17,23 +17,15 @@
  * under the License.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import Layout from "@theme/Layout";
 import Heading from "@theme/Heading";
 import Link from "@docusaurus/Link";
 import CodeBlock from "@theme/CodeBlock";
-import { useLocation } from "@docusaurus/router";
 import Breadcrumb from "../ui/Breadcrumb";
-import Tabs from "../ui/Tabs";
+import BindingExamples from "../ui/BindingExamples";
 import { resolveCapabilityCell } from "./CapabilitiesPage";
 import styles from "./styles.module.css";
-
-const LANGUAGE_ALIASES = {
-  "c++": "cpp",
-  cplusplus: "cpp",
-  cpp: "cpp",
-  cxx: "cpp",
-};
 
 function cx(...classNames) {
   return classNames.filter(Boolean).join(" ");
@@ -317,62 +309,6 @@ function CapabilityTable({ rows }) {
   );
 }
 
-// The deep-link routes (`/services/<scheme>/<binding>`) share this component
-// with the bare service page; the trailing segment, when it names one of the
-// available bindings, selects the initial tab.
-function bindingFromPath(pathname, scheme, available) {
-  const segments = pathname.split("/").filter(Boolean);
-  const idx = segments.lastIndexOf(scheme);
-  const tail = idx >= 0 ? segments[idx + 1] : undefined;
-  return tail && available.includes(tail) ? tail : undefined;
-}
-
-function normalizeLanguage(value) {
-  const normalized = value.trim().toLowerCase();
-  return LANGUAGE_ALIASES[normalized] || normalized;
-}
-
-function safeDecodeURIComponent(value) {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return undefined;
-  }
-}
-
-// Keep raw `+` characters intact so links like `?language=c++` select C++.
-// URLSearchParams decodes `+` as a space because it follows form encoding.
-function languageFromSearch(search) {
-  const query = search.startsWith("?") ? search.slice(1) : search;
-  for (const part of query.split("&")) {
-    const separator = part.indexOf("=");
-    const rawKey = separator === -1 ? part : part.slice(0, separator);
-    const rawValue = separator === -1 ? "" : part.slice(separator + 1);
-    const key = safeDecodeURIComponent(rawKey);
-    if (key !== "language") {
-      continue;
-    }
-
-    return safeDecodeURIComponent(rawValue);
-  }
-
-  return undefined;
-}
-
-function bindingFromSearch(search, examples) {
-  const language = languageFromSearch(search);
-  if (!language) {
-    return undefined;
-  }
-
-  const normalized = normalizeLanguage(language);
-  return examples.find(
-    (example) =>
-      normalizeLanguage(example.binding) === normalized ||
-      normalizeLanguage(example.language) === normalized
-  )?.binding;
-}
-
 export default function ServicePage({ data }) {
   const {
     bindings,
@@ -381,24 +317,9 @@ export default function ServicePage({ data }) {
     capabilityGroups = [],
     capabilityFields = [],
   } = data;
-  const location = useLocation();
-
   const labelOf = Object.fromEntries(bindings.map((b) => [b.id, b.label]));
   const available = service.examples.map((e) => e.binding);
-  const initial =
-    bindingFromSearch(location.search, service.examples) ||
-    bindingFromPath(location.pathname, service.scheme, available) ||
-    available[0];
-
-  const [active, setActive] = useState(initial);
   const [showUnsupported, setShowUnsupported] = useState(false);
-
-  useEffect(() => {
-    setActive(initial);
-    // Re-sync when navigating between deep-link pages or URL-selected tabs.
-  }, [location.pathname, location.search]);
-
-  const example = service.examples.find((e) => e.binding === active);
 
   const visibleCapabilityGroups = capability
     ? capabilityGroups
@@ -451,37 +372,25 @@ export default function ServicePage({ data }) {
           </p>
         )}
 
-        {example && (
+        {available.length > 0 && (
           <section className={styles.section}>
-            <Tabs
-              items={service.examples}
-              activeId={active}
-              onChange={(e) => setActive(e.binding)}
-              getId={(e) => e.binding}
-              getLabel={(e) => labelOf[e.binding] || e.binding}
-              aria-label="Choose a binding"
-              controlsId="service-example-panel"
-              id="service-example-tabs"
-            />
-
-            <div
-              role="tabpanel"
-              id="service-example-panel"
-              aria-labelledby={`service-example-tabs-tab-${active}`}
+            <BindingExamples
+              slug={service.scheme}
+              examples={service.examples}
+              labels={labelOf}
+              id="service-example"
             >
-              <CodeBlock language={example.language} title="Quick start">
-                {example.minimal}
-              </CodeBlock>
-            </div>
-
-            <details className={styles.details}>
-              <summary className={styles.detailsSummary}>
-                All configuration options (copy &amp; trim)
-              </summary>
-              <CodeBlock language={example.language} title="Full reference">
-                {example.full}
-              </CodeBlock>
-            </details>
+              {(example) => (
+                <details className={styles.details}>
+                  <summary className={styles.detailsSummary}>
+                    All configuration options (copy &amp; trim)
+                  </summary>
+                  <CodeBlock language={example.language} title="Full reference">
+                    {example.full}
+                  </CodeBlock>
+                </details>
+              )}
+            </BindingExamples>
 
             <p className={styles.hint}>
               Every option is passed as a string key; OpenDAL parses it into the

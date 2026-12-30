@@ -179,10 +179,16 @@ const config = {
       },
     ],
     [require.resolve("docusaurus-lunr-search"), {
-      excludeRoutes: ["community/contributors", "community/contributors/**"],
+      // Index each layer once, without its language-specific copies.
+      excludeRoutes: [
+        "community/contributors",
+        "community/contributors/**",
+        "layers/*/*",
+      ],
     }],
     // Generates the /services section from data/services.json.
     require.resolve("./plugins/services-docs-plugin"),
+    require.resolve("./plugins/layers-docs-plugin"),
     // Generates the /ecosystem section from data/ecosystem/*.js.
     require.resolve("./plugins/ecosystem-docs-plugin"),
     // Supplies the Community directory and generates individual contributor profiles.
@@ -266,6 +272,11 @@ const config = {
             position: "right",
           },
           {
+            to: "/layers",
+            label: "Layers",
+            position: "right",
+          },
+          {
             to: "/ecosystem",
             label: "Ecosystem",
             position: "right",
@@ -304,6 +315,7 @@ const config = {
             items: [
               { label: "Docs", to: "/docs/" },
               { label: "Services", to: "/services" },
+              { label: "Layers", to: "/layers" },
               { label: "Ecosystem", to: "/ecosystem" },
               { label: "Blog", to: "/blog" },
               { label: "Community", to: "/community/" },
@@ -350,7 +362,7 @@ const config = {
       prism: {
         theme: prismTheme.light,
         darkTheme: prismTheme.dark,
-        additionalLanguages: ["rust", "java", "groovy", "python", "ruby", "cpp"],
+        additionalLanguages: ["rust", "java", "groovy", "python", "ruby", "cpp", "csharp"],
       },
       zoom: {
         selector: "img:not(a img)",

@@ -143,6 +143,17 @@ pub(crate) fn make_delete_options(
     Ok(result)
 }
 
+pub(crate) fn make_deleter_options(
+    env: &mut Env<'_>,
+    options: &JObject,
+) -> Result<opendal::options::DeleterOptions> {
+    let concurrent =
+        convert::read_positive_jint_to_usize(env, options, "concurrent", ErrorKind::ConfigInvalid)?;
+    let mut result = opendal::options::DeleterOptions::default();
+    result.concurrent = concurrent;
+    Ok(result)
+}
+
 pub(crate) fn make_list_options(
     env: &mut Env<'_>,
     options: &JObject,

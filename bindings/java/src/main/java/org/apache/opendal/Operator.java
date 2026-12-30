@@ -216,6 +216,39 @@ public class Operator extends NativeObject {
     }
 
     /**
+     * Creates a blocking deleter with default options.
+     *
+     * @return a deleter that the caller must close
+     * @see #createDeleter(DeleterOptions)
+     */
+    public OperatorDeleter createDeleter() {
+        return createDeleter(DeleterOptions.builder().build());
+    }
+
+    /**
+     * Creates a blocking deleter for removing multiple paths incrementally.
+     *
+     * <p>OpenDAL uses batch deletion and optional concurrency configured via
+     * {@link DeleterOptions}. Use try-with-resources to flush pending deletions and release
+     * native resources. The deleter can outlive this operator.
+     *
+     * @param options deleter execution options
+     * @return a deleter that the caller must close
+     * @throws OpenDALException if options are invalid, deletion is unsupported, or opening fails
+     * @throws OpenDALPanicException if native construction panics
+     * @throws IllegalStateException if this operator is closed
+     */
+    public OperatorDeleter createDeleter(DeleterOptions options) {
+        final long deleter = withHandle(handle -> {
+            Objects.requireNonNull(options, "options");
+            return createDeleter(handle, options);
+        });
+        return new OperatorDeleter(deleter);
+    }
+
+    private static native long createDeleter(long operator, DeleterOptions options);
+
+    /**
      * Restores the latest recoverable deletion. An already live file needs no action.
      * Requires {@link Capability#restore}.
      *

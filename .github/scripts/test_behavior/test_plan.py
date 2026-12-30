@@ -155,6 +155,17 @@ class BehaviorTestPlan(unittest.TestCase):
         for language in ["java", "python", "ruby", "nodejs", "go", "c", "cpp", "dotnet"]:
             self.assertEqual(result[f"binding_{language}"], [])
 
+    def test_fs_change_selects_the_hf3fs_fixture(self):
+        result = plan(["rust/services/fs/src/backend.rs"])
+        self.assertIn({
+            "os": "ubuntu-22.04",
+            "cases": [{
+                "service": "hf3fs",
+                "feature": "services-hf3fs",
+                "setups": ["single_node"],
+            }],
+        }, result["core"])
+
     def test_sftp_runs_windows_openssh_only_on_windows(self):
         result = plan(["rust/services/sftp/src/lib.rs"])
         setups_by_os = {

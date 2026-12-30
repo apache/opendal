@@ -66,6 +66,7 @@ SERVICE_HELPER_CRATES = {"azure_common"}
 SERVICE_DEPENDENTS = {
     "azure_common": ["azblob", "azdls", "azfile", "ghac"],
     "azblob": ["ghac"],
+    "fs": ["hf3fs"],
 }
 
 

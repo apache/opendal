@@ -607,10 +607,15 @@ const OPTIONS: &[OptionsSpec] = {
                 ("recursive", Bool),
                 ("versions", Bool),
                 ("deleted", Bool),
+                ("glob", OptionString),
             ],
             cpp_doc: &[],
             cpp_member_docs: &[],
-            cpp_rewrites: &[],
+            cpp_rewrites: &[(
+                "otherwise [`crate::layers::SimulateLayer`] (installed automatically by the \
+                 default `auto-simulate` feature) evaluates patterns client-side.",
+                "otherwise OpenDAL evaluates patterns client-side.",
+            )],
         },
         OptionsSpec {
             name: "StatOptions",
@@ -924,6 +929,10 @@ const OPTIONS: &[OptionsSpec] = {
     ]
 };
 
+/// Optional members appended to public C++ structs need a default member
+/// initializer so callers can omit them under `-Wmissing-field-initializers`.
+const APPENDED_OPTIONALS: &[(&str, &str)] = &[("ListOptions", "glob")];
+
 /// Render model of one options struct. Every per-kind decision is made in
 /// `option_member`, so the templates stay structural.
 #[derive(Debug, Serialize)]
@@ -1092,6 +1101,11 @@ fn option_member(
             format!("optional_metadata_condition({bridge_field})"),
         ),
         _ => bail!("the C++ bridge cannot carry `{options}::{name}` of kind {kind:?} yet"),
+    };
+    let cpp_init = if cpp_init.is_empty() && APPENDED_OPTIONALS.contains(&(options, name)) {
+        "{}"
+    } else {
+        cpp_init
     };
     Ok(OptionMember {
         name: name.to_string(),
@@ -1933,6 +1947,16 @@ mod tests {
         }
         for (option, field, phrase) in [
             (
+                "ListOptions",
+                "glob",
+                "Requires `opendal::Capability::list_with_glob`. Services with native glob \
+                 support handle patterns directly; otherwise OpenDAL evaluates patterns \
+                 client-side. Combining a multi-directory pattern with `start_after`, \
+                 `versions`, or `deleted` during client-side simulation also requires \
+                 `opendal::Capability::list_with_recursive`. Empty or malformed patterns \
+                 fail with `ConfigInvalid`.",
+            ),
+            (
                 "ReadOptions",
                 "range",
                 "`ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes",
@@ -2010,6 +2034,10 @@ mod tests {
                     .contains(&format!("`opendal::Capability::{capability}`"))
             );
         }
+
+        let list_body = header.split_once("\nstruct ListOptions {\n").unwrap().1;
+        let list_body = list_body.split_once("\n};\n").unwrap().0;
+        assert!(list_body.contains("std::optional<std::string> glob{};"));
 
         // C++ cannot set a delete condition, so the example is the error that
         // `version` raises.
@@ -2199,6 +2227,8 @@ mod tests {
         for rust in [
             "[`",
             "crate::",
+            "SimulateLayer",
+            "auto-simulate",
             "ErrorKind::",
             "`Capability::",
             "Self::",
@@ -2682,6 +2712,20 @@ class Operator {
     fn test_unexposed_lists_unmirrored_fields() {
         let parsed = parsed_options();
         let models = options_models(&parsed, OPTIONS, &core_names()).unwrap();
+        let list = models.iter().find(|m| m.name == "ListOptions").unwrap();
+        let list_fields: Vec<&str> = list.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            list_fields,
+            [
+                "limit",
+                "start_after",
+                "recursive",
+                "versions",
+                "deleted",
+                "glob"
+            ]
+        );
+        assert!(list.unexposed.is_empty());
         let write = models.iter().find(|m| m.name == "WriteOptions").unwrap();
         assert_eq!(
             write.unexposed,
@@ -2828,6 +2872,12 @@ class Operator {
                 "start_after",
                 Bool,
                 "core `ListOptions::start_after` has kind Bool, but OPTIONS lists OptionString",
+            ),
+            (
+                "ListOptions",
+                "glob",
+                Bool,
+                "core `ListOptions::glob` has kind Bool, but OPTIONS lists OptionString",
             ),
             (
                 "StatOptions",
@@ -3029,6 +3079,7 @@ class Operator {
         }
         let names = core_names();
         for (name, missing) in [
+            ("ListOptions", "glob"),
             ("DeleteOptions", "recursive"),
             ("ReadOptions", "range"),
             ("ReaderOptions", "prefetch"),
@@ -3151,6 +3202,7 @@ class Operator {
                 );
             }
         };
+        check("ListOptions", &[(&["glob"], "auto-simulate", "simulation")]);
         check(
             "ReadOptions",
             &[

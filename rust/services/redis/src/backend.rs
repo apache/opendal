@@ -255,6 +255,9 @@ impl Builder for RedisBuilder {
             .with_list(self.config.cluster_endpoints.is_none())
             .with_list_with_recursive(self.config.cluster_endpoints.is_none())
             .with_create_dir(self.config.cluster_endpoints.is_none())
+            // Redis Cluster requires both keys to be in the same hash slot.
+            .with_rename(self.config.cluster_endpoints.is_none())
+            .with_rename_with_if_not_exists(self.config.cluster_endpoints.is_none())
             .with_write_can_empty(true)
             .with_write_with_expires(true);
 
@@ -483,14 +486,20 @@ impl Service for RedisBackend {
     async fn rename(
         &self,
         _ctx: &OperationContext,
-        _from: &str,
-        _to: &str,
-        _args: OpRename,
+        from: &str,
+        to: &str,
+        args: OpRename,
     ) -> Result<RpRename> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        if !self.capability.rename() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "rename is unavailable with Redis Cluster endpoints",
+            ));
+        }
+        let from = build_absolute_path(&self.root, from);
+        let to = build_absolute_path(&self.root, to);
+        self.core.rename(&from, &to, args.if_not_exists()).await?;
+        Ok(RpRename::default())
     }
 
     async fn presign(
@@ -524,6 +533,27 @@ mod tests {
             .expect_err("Redis requires a positive TTL");
         assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
         assert!(error.to_string().contains("expires must be positive"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn rename_capabilities_depend_on_connection_mode() -> Result<()> {
+        let standalone = RedisBuilder::default().build()?;
+        assert!(standalone.capability().rename());
+        assert!(standalone.capability().rename_with_if_not_exists());
+
+        let cluster = RedisBuilder::default().cluster_endpoints("redis://localhost:6379");
+        let op = Operator::new(cluster)?;
+        assert!(!op.info().capability().rename());
+        assert!(!op.info().capability().rename_with_if_not_exists());
+        for conditional in [false, true] {
+            let err = op
+                .rename_with("from", "to")
+                .if_not_exists(conditional)
+                .await
+                .expect_err("cluster rename is unsupported");
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        }
         Ok(())
     }
 

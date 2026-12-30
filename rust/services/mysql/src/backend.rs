@@ -313,6 +313,8 @@ impl Service for MysqlBackend {
 
 #[cfg(test)]
 mod tests {
+    use std::task::Poll;
+
     use super::*;
 
     fn valid_config() -> MysqlConfig {
@@ -442,6 +444,70 @@ mod tests {
                 assert_eq!(winners, 1);
                 op.delete("target").await?;
             }
+            Ok(())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires mysql"]
+    async fn cancelled_rename_does_not_affect_later_writes() -> Result<()> {
+        with_rename_table(|op, pool| async move {
+            let options = pool.connect_options();
+            let mut cancellations = 0;
+            // Cancel at successive points where the rename waits for MySQL. Sweep
+            // repeatedly because a fast reply can let the rename skip a wait.
+            for attempt in 0..80 {
+                let cancel_at = attempt % 10;
+                let core =
+                    MysqlCore::new(options.as_ref().clone(), &op.info().name(), "key", "value");
+                // A single connection forces the later write to reuse whatever the
+                // cancelled rename leaves behind. Without the ping on acquire, the
+                // first wait is for `START TRANSACTION`.
+                let single = sqlx::mysql::MySqlPoolOptions::new()
+                    .max_connections(1)
+                    .acquire_timeout(std::time::Duration::from_secs(5))
+                    .test_before_acquire(false)
+                    .connect_with(options.as_ref().clone())
+                    .await
+                    .unwrap();
+                core.set_pool(single.clone()).await;
+
+                let source = format!("rename-{attempt}-source");
+                let target = format!("rename-{attempt}-target");
+                let later = format!("later-{attempt}");
+                op.write(&source, "content").await?;
+
+                let mut waits = 0;
+                let mut rename = Box::pin(core.rename(&source, &target, true));
+                let cancelled = std::future::poll_fn(|cx| match rename.as_mut().poll(cx) {
+                    Poll::Ready(result) => Poll::Ready(result.map(|_| false)),
+                    Poll::Pending if waits == cancel_at => Poll::Ready(Ok(true)),
+                    Poll::Pending => {
+                        waits += 1;
+                        Poll::Pending
+                    }
+                })
+                .await?;
+                drop(rename);
+
+                // `op` reads through its own pool, so it only sees committed rows.
+                core.set(&later, Buffer::from("later")).await?;
+                single.close().await;
+                assert!(
+                    op.exists(&later).await?,
+                    "write was lost after cancelling at {cancel_at}"
+                );
+                let renamed = op.list_with(&format!("rename-{attempt}-")).await?;
+                assert_eq!(renamed.len(), 1, "{renamed:?}");
+
+                if cancelled {
+                    cancellations += 1;
+                } else {
+                    assert_eq!(renamed[0].path(), target);
+                }
+            }
+            assert!(cancellations > 0, "rename was never cancelled");
             Ok(())
         })
         .await

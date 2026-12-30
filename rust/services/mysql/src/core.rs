@@ -18,9 +18,13 @@
 use std::fmt::Debug;
 
 use asyncband::once::OnceCell;
+use sqlx::Connection;
+use sqlx::MySql;
 use sqlx::MySqlPool;
+use sqlx::Transaction;
 use sqlx::mysql::MySqlConnectOptions;
 use sqlx::mysql::MySqlDatabaseError;
+use sqlx::pool::PoolConnection;
 
 use opendal_core::*;
 
@@ -45,6 +49,26 @@ impl Debug for MysqlCore {
     }
 }
 
+/// Closes the connection if a transaction is cancelled instead of returning it to the pool.
+///
+/// sqlx doesn't roll back a MySQL transaction cancelled while it starts, so the
+/// next user of the connection would write into it without ever committing. See
+/// <https://github.com/transact-rs/sqlx/issues/4467>. Cancelling while preparing
+/// a statement can also block the connection's return to the pool forever.
+/// Closing the connection avoids both and makes MySQL roll back.
+struct CloseOnCancel {
+    conn: PoolConnection<MySql>,
+    finished: bool,
+}
+
+impl Drop for CloseOnCancel {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.conn.close_on_drop();
+        }
+    }
+}
+
 impl MysqlCore {
     pub fn new(
         config: MySqlConnectOptions,
@@ -59,6 +83,11 @@ impl MysqlCore {
             key_field: quote_identifier(key_field),
             value_field: quote_identifier(value_field),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) async fn set_pool(&self, pool: MySqlPool) {
+        self.pool.set(pool).await.unwrap();
     }
 
     async fn get_client(&self) -> Result<&MySqlPool> {
@@ -132,12 +161,36 @@ impl MysqlCore {
     }
 
     pub async fn rename(&self, from: &str, to: &str, if_not_exists: bool) -> Result<()> {
-        let pool = self.get_client().await?;
+        let conn = self
+            .get_client()
+            .await?
+            .acquire()
+            .await
+            .map_err(parse_mysql_error)?;
+        let mut guard = CloseOnCancel {
+            conn,
+            finished: false,
+        };
         // Avoid taking gap locks on a missing destination in competing renames.
-        let mut tx = pool
+        let tx = guard
+            .conn
             .begin_with("SET TRANSACTION ISOLATION LEVEL READ COMMITTED; START TRANSACTION")
             .await
             .map_err(parse_mysql_error)?;
+        let result = self
+            .rename_in_transaction(tx, from, to, if_not_exists)
+            .await;
+        guard.finished = true;
+        result
+    }
+
+    async fn rename_in_transaction(
+        &self,
+        mut tx: Transaction<'_, MySql>,
+        from: &str,
+        to: &str,
+        if_not_exists: bool,
+    ) -> Result<()> {
         let table = &self.table;
         let key = &self.key_field;
 

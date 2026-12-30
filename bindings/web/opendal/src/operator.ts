@@ -190,7 +190,11 @@ export class Operator implements AsyncDisposable {
       await writer.write(bytes, signal);
       return await writer.close(signal);
     } catch (error) {
-      await writer.abort();
+      try {
+        await writer.abort();
+      } catch {
+        // Keep the original write failure when abort also fails.
+      }
       throw error;
     }
   }

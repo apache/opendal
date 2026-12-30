@@ -32,7 +32,7 @@ fn missing_crypto_provider_is_config_invalid_with_remedies() {
     let message = err.to_string();
     assert!(message.contains("`reqsign-rustcrypto`"), "{message}");
     assert!(
-        message.contains("`opendal::reqsign_core::crypto::install_default`"),
+        message.contains("`opendal_reqsign::reqsign_core::crypto::install_default`"),
         "{message}"
     );
 }

@@ -79,7 +79,7 @@ pub fn new_crypto_provider_missing_error(err: &reqsign_core::Error) -> Option<Er
     Some(Error::new(
         ErrorKind::ConfigInvalid,
         "no reqsign CryptoProvider is available to sign requests; enable the `reqsign-rustcrypto` \
-         feature, or call `opendal::reqsign_core::crypto::install_default` before building the \
+         feature, or call `opendal_reqsign::reqsign_core::crypto::install_default` before building the \
          operator",
     ))
 }

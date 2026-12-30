@@ -356,6 +356,67 @@ test("bounded reads settle reader.closed after delivering the final chunk", asyn
   }
 });
 
+test("an abort during writer creation stops the write and cleans up the writer", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const controller = new AbortController();
+  const reason = new Error("cancelled while opening the writer");
+  let writes = 0;
+  let aborts = 0;
+  adapter.write = async () => {
+    controller.abort(reason);
+    return {
+      async write() {
+        writes++;
+      },
+      async close() {
+        return { mode: "file", contentLength: 1n, isDeleted: false };
+      },
+      async abort() {
+        aborts++;
+      },
+    };
+  };
+  const op = new Operator(adapter, instance);
+  try {
+    await assert.rejects(
+      op.write("file", Uint8Array.of(1), { maxSingleWriteBytes: 1n, signal: controller.signal }),
+      (error) => error === reason,
+    );
+    assert.equal(writes, 0);
+    assert.equal(aborts, 1);
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
+test("an abort during deleter creation stops the delete", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const controller = new AbortController();
+  const reason = new Error("cancelled while opening the deleter");
+  let deletes = 0;
+  adapter.delete = async () => {
+    controller.abort(reason);
+    return {
+      async delete() {
+        deletes++;
+      },
+      async close() {},
+    };
+  };
+  const op = new Operator(adapter, instance);
+  try {
+    await assert.rejects(
+      op.delete("file", { signal: controller.signal }),
+      (error) => error === reason,
+    );
+    assert.equal(deletes, 0);
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
 test("a failed write keeps its original error when abort also fails", async () => {
   const instance = await memory.instantiate({});
   const adapter = await instance.createAdapter("memory", [], fetch);

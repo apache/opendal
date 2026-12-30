@@ -43,6 +43,23 @@ test("Memory reports that files can coexist with their descendants", async () =>
 
 test("suffix validation and response lengths", suffixConformance);
 
+test("Web reads reject malformed range options", async (t) => {
+  const op = await memoryRegistry().load("memory");
+  try {
+    await op.write("file", Uint8Array.of(1, 2, 3), { maxSingleWriteBytes: 3n });
+    for (const [name, range] of [
+      ["unknown range kind", { kind: "forwards", offset: 0n, size: 7n }],
+      ["null forward size", { kind: "forward", offset: 0n, size: null }],
+    ]) {
+      await t.test(name, () =>
+        assert.rejects(op.readStream("file", { range }), { kind: "RangeNotSatisfied" }),
+      );
+    }
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
 test("registration validates ABI and all aliases before installing any", async () => {
   const registry = memoryRegistry();
   assert.throws(() => registry.register({ ...memory, schemes: ["free", "MEMORY"] }), invalid);

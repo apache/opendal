@@ -82,6 +82,18 @@ impl OneDriveCore {
         }
     }
 
+    /// Get the children collection URL for an OneDrive folder.
+    ///
+    /// Root is addressed as `root/children`, not the path form `root:/children`.
+    pub(crate) fn onedrive_children_url(&self, path: &str) -> String {
+        let item_url = self.onedrive_item_url(path);
+        if item_url == Self::DRIVE_ROOT_URL {
+            format!("{item_url}/children")
+        } else {
+            format!("{item_url}:/children")
+        }
+    }
+
     /// Send a simplest stat request about a particular path
     ///
     /// See also: [`onedrive_stat()`].
@@ -130,7 +142,7 @@ impl OneDriveCore {
                     }
                     _ => {
                         return Err(parse_error(
-                            ErrorContext::new(ServiceOperation("GetItem")),
+                            ErrorContext::new(ServiceOperation("CreateFolder")),
                             response,
                         ));
                     }
@@ -278,13 +290,10 @@ impl OneDriveCore {
         path: &str,
         limit: Option<usize>,
     ) -> Result<Request<Buffer>> {
-        let item_url = self.onedrive_item_url(path);
-        // Root is addressed as `root/children`, not the path form `root:/children`.
-        let mut url = if item_url == Self::DRIVE_ROOT_URL {
-            format!("{item_url}/children?{GENERAL_SELECT_PARAM}")
-        } else {
-            format!("{item_url}:/children?{GENERAL_SELECT_PARAM}")
-        };
+        let mut url = format!(
+            "{}?{GENERAL_SELECT_PARAM}",
+            self.onedrive_children_url(path)
+        );
         if let Some(limit) = limit {
             url += &format!("&$top={limit}");
         }
@@ -499,6 +508,29 @@ impl OneDriveCore {
         ctx.http_transport().send(request).await
     }
 
+    pub(crate) fn onedrive_create_dir_request(&self, path: &str) -> Result<Request<Buffer>> {
+        let parent_path = get_parent(path);
+        let basename = get_basename(path);
+        let folder_name = basename.strip_suffix('/').unwrap_or(basename);
+
+        let url = format!(
+            "{}?{}",
+            self.onedrive_children_url(parent_path),
+            GENERAL_SELECT_PARAM
+        );
+
+        let payload = CreateDirPayload::new(folder_name.to_string());
+        let body_bytes = serde_json::to_vec(&payload).map_err(new_json_serialize_error)?;
+        let body = Buffer::from(bytes::Bytes::from(body_bytes));
+
+        Request::post(url)
+            .header(header::CONTENT_TYPE, "application/json")
+            .extension(Operation::CreateDir)
+            .extension(ServiceOperation("CreateFolder"))
+            .body(body)
+            .map_err(new_request_build_error)
+    }
+
     /// Create a directory
     ///
     /// When creating a folder, OneDrive returns a status code with 201.
@@ -510,26 +542,7 @@ impl OneDriveCore {
         ctx: &OperationContext,
         path: &str,
     ) -> Result<Response<Buffer>> {
-        let parent_path = get_parent(path);
-        let basename = get_basename(path);
-        let folder_name = basename.strip_suffix('/').unwrap_or(basename);
-
-        let url = format!(
-            "{}:/children?{}",
-            self.onedrive_item_url(parent_path),
-            GENERAL_SELECT_PARAM
-        );
-
-        let payload = CreateDirPayload::new(folder_name.to_string());
-        let body_bytes = serde_json::to_vec(&payload).map_err(new_json_serialize_error)?;
-        let body = Buffer::from(bytes::Bytes::from(body_bytes));
-
-        let request = Request::post(url)
-            .header(header::CONTENT_TYPE, "application/json")
-            .extension(Operation::CreateDir)
-            .extension(ServiceOperation("CreateFolder"))
-            .body(body)
-            .map_err(new_request_build_error)?;
+        let request = self.onedrive_create_dir_request(path)?;
         let request = self.sign(ctx, request).await?;
 
         ctx.http_transport().send(request).await
@@ -561,16 +574,13 @@ impl OneDriveCore {
         source: &str,
         destination: &str,
     ) -> Result<()> {
-        // We must validate if the source folder exists.
+        // We must validate if the source exists.
         let response = self.onedrive_get_stat_plain(ctx, source).await?;
-        if response.status() == StatusCode::TOO_MANY_REQUESTS {
+        if !response.status().is_success() {
             return Err(parse_error(
                 ErrorContext::new(ServiceOperation("GetItem")),
                 response,
             ));
-        }
-        if !response.status().is_success() {
-            return Err(Error::new(ErrorKind::NotFound, "source not found"));
         }
 
         // We want a parent reference about the destination's parent, or the destination folder itself.
@@ -971,6 +981,236 @@ mod tests {
         assert_eq!(
             parse_error(no_condition, response()).kind(),
             ErrorKind::Unexpected
+        );
+    }
+
+    #[test]
+    fn create_dir_request_for_top_level_under_default_root_targets_drive_root_children() {
+        let core = test_core("/");
+        let request = core.onedrive_create_dir_request("foo/").unwrap();
+        assert_eq!(request.method(), http::Method::POST);
+        assert_eq!(
+            request.uri().to_string(),
+            format!(
+                "{}/children?{}",
+                OneDriveCore::DRIVE_ROOT_URL,
+                GENERAL_SELECT_PARAM
+            )
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(&request.into_body().to_bytes()).unwrap();
+        assert_eq!(body["name"], "foo");
+    }
+
+    #[test]
+    fn create_dir_request_for_nested_folder_uses_path_addressing() {
+        let core = test_core("/");
+        let request = core.onedrive_create_dir_request("foo/bar/").unwrap();
+        assert_eq!(request.method(), http::Method::POST);
+        assert_eq!(
+            request.uri().to_string(),
+            format!(
+                "{}:/foo:/children?{}",
+                OneDriveCore::DRIVE_ROOT_URL,
+                GENERAL_SELECT_PARAM
+            )
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(&request.into_body().to_bytes()).unwrap();
+        assert_eq!(body["name"], "bar");
+    }
+
+    #[test]
+    fn create_dir_request_under_custom_root_uses_path_addressing() {
+        let core = test_core("/base/");
+        let request = core.onedrive_create_dir_request("foo/").unwrap();
+        assert_eq!(request.method(), http::Method::POST);
+        assert_eq!(
+            request.uri().to_string(),
+            format!(
+                "{}:/base:/children?{}",
+                OneDriveCore::DRIVE_ROOT_URL,
+                GENERAL_SELECT_PARAM
+            )
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(&request.into_body().to_bytes()).unwrap();
+        assert_eq!(body["name"], "foo");
+    }
+
+    #[tokio::test]
+    async fn onedrive_move_preserves_stat_error_classification_and_context() {
+        #[derive(Clone)]
+        struct FixedStatTransport {
+            status: StatusCode,
+            body: &'static str,
+        }
+
+        impl HttpTransport for FixedStatTransport {
+            async fn fetch(&self, _req: Request<Buffer>) -> Result<Response<HttpBody>> {
+                let data = Bytes::from_static(self.body.as_bytes());
+                let size = data.len() as u64;
+                Ok(Response::builder()
+                    .status(self.status)
+                    .header(header::CONTENT_LENGTH, size)
+                    .body(HttpBody::new(
+                        stream::iter(vec![Ok(Buffer::from(data))]),
+                        Some(size),
+                    ))
+                    .unwrap())
+            }
+        }
+
+        let cases = [
+            (
+                StatusCode::NOT_FOUND,
+                r#"{"error":{"code":"itemNotFound","message":"Item not found"}}"#,
+                ErrorKind::NotFound,
+                false,
+                "itemNotFound",
+            ),
+            (
+                StatusCode::FORBIDDEN,
+                r#"{"error":{"code":"accessDenied","message":"Access denied"}}"#,
+                ErrorKind::PermissionDenied,
+                false,
+                "accessDenied",
+            ),
+            (
+                StatusCode::UNAUTHORIZED,
+                r#"{"error":{"code":"InvalidAuthenticationToken","message":"Token expired"}}"#,
+                ErrorKind::Unexpected,
+                false,
+                "InvalidAuthenticationToken",
+            ),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                r#"{"error":{"code":"serviceNotAvailable","message":"Try again later"}}"#,
+                ErrorKind::Unexpected,
+                true,
+                "serviceNotAvailable",
+            ),
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                r#"{"error":{"code":"activityLimitReached","message":"Throttled"}}"#,
+                ErrorKind::RateLimited,
+                true,
+                "activityLimitReached",
+            ),
+            (
+                StatusCode::BAD_REQUEST,
+                r#"{"error":{"code":"invalidRequest","message":"Temporary lag"}}"#,
+                ErrorKind::Unexpected,
+                true,
+                "invalidRequest",
+            ),
+        ];
+
+        let core = test_core("/");
+        for (status, body, expected_kind, expected_temporary, expected_code) in cases {
+            let ctx = OperationContext::new()
+                .with_http_transport(HttpTransporter::new(FixedStatTransport { status, body }));
+            let err = core
+                .onedrive_move(&ctx, "src.txt", "dst.txt")
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), expected_kind, "status={status}");
+            assert_eq!(err.is_temporary(), expected_temporary, "status={status}");
+            let rendered = format!("{err:?}");
+            assert!(
+                rendered.contains(expected_code),
+                "expected Graph error body `{expected_code}` in {rendered}"
+            );
+            assert!(
+                rendered.contains(status.as_str()),
+                "expected HTTP status `{status}` in {rendered}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn onedrive_move_creates_top_level_destination_dir_under_root() {
+        use std::sync::Mutex as StdMutex;
+
+        #[derive(Clone, Default)]
+        struct MoveTransport {
+            requests: Arc<StdMutex<Vec<(http::Method, String)>>>,
+        }
+
+        impl HttpTransport for MoveTransport {
+            async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+                let method = req.method().clone();
+                let url = req.uri().to_string();
+                self.requests
+                    .lock()
+                    .unwrap()
+                    .push((method.clone(), url.clone()));
+
+                let root_url = OneDriveCore::DRIVE_ROOT_URL;
+                let (status, body) = if method == http::Method::GET
+                    && url == format!("{root_url}:/src.txt?{GENERAL_SELECT_PARAM}")
+                {
+                    (
+                        StatusCode::OK,
+                        r#"{"id":"src-id","name":"src.txt","lastModifiedDateTime":"2026-01-01T00:00:00Z","eTag":"t","size":3,"parentReference":{"path":"/drive/root:","driveId":"d","id":"root-id"},"file":{"mimeType":"text/plain"}}"#,
+                    )
+                } else if method == http::Method::GET
+                    && url == format!("{root_url}:/newdir?{GENERAL_SELECT_PARAM}")
+                {
+                    (
+                        StatusCode::NOT_FOUND,
+                        r#"{"error":{"code":"itemNotFound","message":"Not found"}}"#,
+                    )
+                } else if method == http::Method::POST
+                    && url == format!("{root_url}/children?{GENERAL_SELECT_PARAM}")
+                {
+                    (
+                        StatusCode::CREATED,
+                        r#"{"id":"dir-id","name":"newdir","lastModifiedDateTime":"2026-01-01T00:00:00Z","eTag":"t","size":0,"parentReference":{"path":"/drive/root:","driveId":"d","id":"root-id"},"folder":{"childCount":0}}"#,
+                    )
+                } else if method == http::Method::PATCH
+                    && url
+                        == format!(
+                            "{root_url}:/src.txt?@microsoft.graph.conflictBehavior={REPLACE_EXISTING_ITEM_WHEN_CONFLICT}&$select=id"
+                        )
+                {
+                    (StatusCode::OK, r#"{"id":"src-id"}"#)
+                } else {
+                    panic!("unexpected request: {method} {url}");
+                };
+
+                let data = Bytes::from_static(body.as_bytes());
+                let size = data.len() as u64;
+                Ok(Response::builder()
+                    .status(status)
+                    .header(header::CONTENT_LENGTH, size)
+                    .body(HttpBody::new(
+                        stream::iter(vec![Ok(Buffer::from(data))]),
+                        Some(size),
+                    ))
+                    .unwrap())
+            }
+        }
+
+        let transport = MoveTransport::default();
+        let ctx =
+            OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone()));
+        let core = test_core("/");
+
+        core.onedrive_move(&ctx, "src.txt", "newdir/dst.txt")
+            .await
+            .unwrap();
+
+        let recorded = transport.requests.lock().unwrap();
+        assert_eq!(recorded.len(), 4);
+        assert_eq!(recorded[2].0, http::Method::POST);
+        assert_eq!(
+            recorded[2].1,
+            format!(
+                "{}/children?{}",
+                OneDriveCore::DRIVE_ROOT_URL,
+                GENERAL_SELECT_PARAM
+            )
         );
     }
 }

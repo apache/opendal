@@ -79,6 +79,8 @@ impl AliyunDriveDownload {
             .is_none_or(|exp| exp > Timestamp::now() + DOWNLOAD_LINK_EXPIRY_MARGIN)
     }
 }
+
+// Keep the refresh cache across transport changes and preserve the token endpoint's OpenDAL errors.
 pub(super) struct AliyunDriveSession {
     pub(super) drive_id: Option<String>,
     pub(super) auth: AliyunDriveAuth,

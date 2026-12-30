@@ -54,6 +54,8 @@ Operator write methods now accept `impl Into<WriteInput>`. Existing `Into<Buffer
 
 Native WebDAV accepts `(reader, start..end)` as one PUT regardless of chunk settings. Native S3 sends one PUT up to the effective chunk size and schedules larger inputs as independent multipart ranges. Choose a chunk size large enough for at most 10,000 parts. Streamed input rejects append, explicit or required write checksums and S3 `checksum_algorithm` before I/O. Pin the source version or ETag, or keep it unchanged until completion. Use separate source and destination concurrency pools. Replaying an ambiguous write can create another version or fail a condition after an earlier successful commit. Metadata updates can fail after the PUT has committed.
 
+The filesystem service (`fs`) also accepts reader ranges with `direct_io` disabled. Without `atomic_write_dir`, a source failure can leave a partial file. For large transfers with `TimeoutLayer`, set `chunk` to split the range or increase the write deadline with `with_operation_timeout`.
+
 `RouteLayer` uses the selected destination’s part sizes and total upload limit for reader input. Custom routing layers must call `OpWrite::route_source` with the target capability before forwarding the write. Dropping a write future can leave an unfinished multipart upload.
 
 Custom HTTP transports must implement single-hop `fetch_stream` for pull writes. Custom raw writers and wrapping layers must implement or forward `write_source` (`write_source_dyn` for direct dynamic implementations). The defaults return `Unsupported`. Browser streaming and prebuilt reqwest clients with opaque redirect policies are unsupported.

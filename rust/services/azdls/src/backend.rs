@@ -480,6 +480,12 @@ impl Service for AzdlsBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
+        if args.source().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "Azdls does not support reader input",
+            ));
+        }
         if args.append() {
             if args.if_match().is_some() || args.if_none_match().is_some_and(|v| v != "*") {
                 return Err(Error::new(
@@ -1054,5 +1060,25 @@ mod tests {
                 format!("{expected}/tenant-123/oauth2/v2.0/token")
             );
         }
+    }
+
+    #[tokio::test]
+    async fn streaming_reader_write_is_rejected_before_io() -> Result<()> {
+        let transport = test_util::ScriptedTransport::new(vec![]);
+        let op = test_util::test_operator(transport.clone());
+
+        let source = Operator::new(opendal_core::services::Memory::default())?;
+        source.write("input", "abc").await?;
+        let reader = source.reader("input").await?;
+
+        for range in [0..3, 0..0] {
+            let err = op
+                .write("target", (reader.clone(), range))
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        }
+        assert!(transport.requests().is_empty());
+        Ok(())
     }
 }

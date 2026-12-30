@@ -12,7 +12,7 @@ To support different testing backends simultaneously, we use `environment value`
 - **No conditional assertions without a spec basis:** If a spec allows multiple outcomes, assert the invariant every allowed outcome must preserve (for example, existing children survive).
 - **Service-specific tests stay in the service crate:** Wire-protocol checks, vendor error codes, and backend-only regressions belong in `rust/services/<service>/tests/`.
 
-Run `just lint-behavior` from the repository root. Remove corresponding entries from
+Run `just lint` from the repository root. Remove corresponding entries from
 `.github/scripts/test_behavior/rust-allowlist.txt` when migrating existing cases.
 
 ### Setup-specific skips

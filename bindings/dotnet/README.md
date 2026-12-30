@@ -101,7 +101,7 @@ Run `OPENDAL_TEST=memory dotnet test` from `bindings/dotnet/`. Shared tests in
 `OpenDAL.Tests/Behavior/` use `Require(c => c.Read && c.Write)` or storage hints
 and report unsupported cases as xUnit skips. Only setup reads service configuration.
 Keep binding-only contracts in ordinary tests with explicit local operators.
-Run `just lint-behavior` from the repository root.
+Run `just lint` from the repository root.
 
 Follow the [setup skip policy](../../rust/opendal/tests/behavior/README.md#setup-specific-skips)
 with `TEST_HARNESS=dotnet`. Set `OPENDAL_TEST_SKIP` to comma-separated, exact,

@@ -81,12 +81,13 @@ def check_nodejs_suite():
     paths = (p for p in suite.rglob("*") if p.suffix in {".js", ".mjs", ".cjs", ".ts"})
     allowlist = ALLOWLIST.with_name("nodejs-allowlist.txt")
     allowed = Counter(
-        line for line in allowlist.read_text().splitlines() if line and not line.startswith("#")
+        line for line in allowlist.read_text(encoding="utf-8").splitlines()
+        if line and not line.startswith("#")
     )
     actual = Counter(
         f"{path.relative_to(suite)}:{case} {kind}"
         for path in sorted(paths)
-        for case, kind in nodejs_sites(path.read_text())
+        for case, kind in nodejs_sites(path.read_text(encoding="utf-8"))
     )
     for site in (actual - allowed).elements():
         yield f"{suite}/{site}: new non-portable occurrence"
@@ -348,10 +349,11 @@ def check_python_suite():
 
 def check_sites(suite, allowlist, paths, scan):
     allowed = Counter(
-        line for line in allowlist.read_text().splitlines() if line and not line.startswith("#")
+        line for line in allowlist.read_text(encoding="utf-8").splitlines()
+        if line and not line.startswith("#")
     )
     for path in sorted(paths):
-        for function, kind in scan(path.read_text()):
+        for function, kind in scan(path.read_text(encoding="utf-8")):
             site = f"{path.relative_to(suite)}:{function} {kind}"
             if allowed[site]:
                 allowed[site] -= 1
@@ -395,10 +397,10 @@ def main():
     errors = [*check_suite(), *check_python_suite(), *check_java_suite(), *check_go_suite(), *check_c_suite(), *check_cpp_suite(), *check_ruby_suite(), *check_dotnet_suite()]
     for name, harness in sorted(DISPATCHERS.items()):
         for path in (ACTIONS / name).glob("action.y*ml"):
-            for error in check_dispatch(path.read_text().splitlines(), harness):
+            for error in check_dispatch(path.read_text(encoding="utf-8").splitlines(), harness):
                 errors.append(f"{path}:{error}")
     for path in sorted(Path(".github/services").glob("*/*/action.yml")):
-        for error in check_setup(path.read_text().splitlines()):
+        for error in check_setup(path.read_text(encoding="utf-8").splitlines()):
             errors.append(f"{path}:{error}")
     errors.extend(check_nodejs_suite())
     for error in errors:

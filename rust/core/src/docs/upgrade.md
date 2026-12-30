@@ -460,18 +460,24 @@ C service options.
 `op.writeWithMetadata(path, data, .{})` or `writer.closeWithMetadata()` and
 release the result with `deinit()`.
 
-## Rust XML error helpers
+## Replace removed Rust raw helpers and features in 0.61
 
-In OpenDAL 0.61, `raw::new_xml_serialize_error` and
-`raw::new_xml_deserialize_error` accept `quick_xml::SeError` and
-`quick_xml::DeError` from `quick-xml` 0.43. If you pass errors to these helpers,
-update your `quick-xml` dependency to 0.43. Rust treats errors from 0.42 and 0.43
-as distinct types, so `map_err` cannot pass a 0.42 error to a 0.61 helper.
+OpenDAL 0.61 removes `new_xml_serialize_error`, `new_xml_deserialize_error`
+and `new_task_join_error` from `opendal_core::raw` and `opendal::raw`.
+Map errors where you call the XML library or join a Tokio task. For example,
+replace `.map_err(raw::new_xml_deserialize_error)` with
+`.map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))`.
+Use `"serialize xml"` for serialization and `"tokio task join failed"` for
+task joins to preserve the previous error messages.
 
-Upgrade `opendal-core` and the service crates you use together. Both versions
-of `quick-xml` can coexist in a dependency graph. Keep 0.42 for calls to the
-OpenDAL 0.60.x helpers. Applications that use only `Operator` need no code
-changes.
+Both crates also remove the `raw::Instant` and `raw::SystemTime` re-exports.
+Import these types from `std::time` on native targets. For browser clocks on
+`wasm32-unknown-unknown`, depend on `web-time` and import them from `web_time`.
+
+Remove `internal-tokio-rt` from the features you request on `opendal-core`
+or `opendal`. For the blocking API, enable `blocking` on `opendal` or add
+`opendal-blocking` if you use `opendal-core` directly. If your code uses
+the Tokio runtime directly, add `tokio` with the runtime features you need.
 
 ## S3 custom endpoints in path-style mode
 
@@ -587,8 +593,8 @@ use `raw::parse_timestamp(s)` for ISO 8601 responses and
 `.map_err(raw::new_timestamp_error)?` for out-of-range timestamps.
 Use `std::time::SystemTime::try_from(timestamp)` instead of `.into()`
 because the platform may have a narrower range. On `wasm32-unknown-unknown`,
-`raw::SystemTime` is a web clock type. Use `web_time::web::SystemTimeExt` to
-bridge it through `std::time::SystemTime` only for times at or after the Unix epoch.
+use `web_time::web::SystemTimeExt` to convert between `web_time::SystemTime`
+and `std::time::SystemTime` only for times at or after the Unix epoch.
 
 For protocol dates, replace `timestamp.format_http_date()` with
 `opendal::raw::format_http_date(timestamp)` and `Timestamp::parse_rfc2822(s)`

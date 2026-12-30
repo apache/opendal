@@ -32,16 +32,6 @@ use crate::*;
 /// Serde adapter for optional unsigned duration strings.
 pub use jiff::fmt::serde::unsigned_duration::optional as serde_option_duration;
 
-/// Parse xml serialize error into opendal::Error.
-pub fn new_xml_serialize_error(e: quick_xml::SeError) -> Error {
-    Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e)
-}
-
-/// Parse xml deserialize error into opendal::Error.
-pub fn new_xml_deserialize_error(e: quick_xml::DeError) -> Error {
-    Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
-}
-
 /// Parse json serialize error into opendal::Error.
 pub fn new_json_serialize_error(e: serde_json::Error) -> Error {
     Error::new(ErrorKind::Unexpected, "serialize json").set_source(e)

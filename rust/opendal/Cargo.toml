@@ -83,7 +83,6 @@ http-transport-reqwest-rustls-no-provider = [
   "dep:opendal-http-transport-reqwest",
   "opendal-http-transport-reqwest/rustls-no-provider",
 ]
-internal-tokio-rt = ["opendal-core/internal-tokio-rt"]
 layers-aimd = ["dep:opendal-layer-aimd"]
 layers-async-backtrace = ["dep:opendal-layer-async-backtrace"]
 layers-await-tree = ["dep:opendal-layer-await-tree"]

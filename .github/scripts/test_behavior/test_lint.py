@@ -94,6 +94,22 @@ class BehaviorLintTest(unittest.TestCase):
                 self.assertTrue(any("other" in error for error in errors))
                 self.assertTrue(any("stale" in error for error in errors))
 
+    def test_behavior_source_is_read_as_utf8_on_legacy_locales(self):
+        read_text = Path.read_text
+
+        def read_with_locale_default(path, encoding=None):
+            return read_text(path, encoding=encoding or "cp1252")
+
+        with TemporaryDirectory() as directory:
+            suite = Path(directory)
+            allowed = suite / "allowed.txt"
+            allowed.write_text("", encoding="utf-8")
+            cases = suite / "cases.rs"
+            cases.write_text("// \u0410\nfn portable() {}\n", encoding="utf-8")
+            with patch.object(Path, "read_text", read_with_locale_default):
+                with patch.multiple(lint, SUITE=suite, ALLOWLIST=allowed):
+                    self.assertEqual(list(lint.check_suite()), [])
+
     def test_c_guards(self):
         source = '''
 static bool backend(const opendal_test_context* ctx) {

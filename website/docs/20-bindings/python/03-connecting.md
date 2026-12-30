@@ -65,7 +65,7 @@ shared AWS profiles, and IAM roles on EC2. Set `AWS_ACCESS_KEY_ID` and
 `AWS_SESSION_TOKEN`.
 
 For other providers, pass access keys as keyword arguments.
-The [R2 example](./02-getting-started.md#cloudflare-r2-and-other-s3-compatible-stores)
+The [R2 example](./01-overview.md#cloudflare-r2-and-other-s3-compatible-stores)
 reads them from the environment and sets the provider's endpoint.
 Only use endpoints you trust.
 

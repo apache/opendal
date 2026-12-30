@@ -17,6 +17,7 @@
 
 mod generate;
 mod release;
+mod services_lint;
 
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
@@ -55,6 +56,8 @@ struct Cmd {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Check service ownership boundaries.
+    LintServices,
     /// Generate all services configs for opendal.
     Generate {
         #[arg(short, long)]
@@ -92,6 +95,7 @@ fn main() -> anyhow::Result<()> {
     logforth::starter_log::stderr().install();
 
     match Cmd::parse().command {
+        Commands::LintServices => services_lint::run(),
         Commands::Generate { language } => generate::run(&language),
         Commands::UpdateVersion {
             baseline,

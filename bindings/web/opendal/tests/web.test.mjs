@@ -15,14 +15,50 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { runInNewContext } from "node:vm";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { memory, Operator, OperatorRegistry } from "@opendal/web";
+import { memory, OpenDALError, Operator, OperatorRegistry } from "@opendal/web";
 import { conformance, memoryRegistry, suffixConformance } from "./conformance.mjs";
 
 const invalid = { kind: "ConfigInvalid" };
 
 test("Memory conformance", () => conformance(memoryRegistry()));
+
+test("Web writes reject non-Uint8Array buffers without replacing existing data", async (t) => {
+  const op = await memoryRegistry().load("memory");
+  try {
+    const original = Uint8Array.of(7, 8);
+    const options = { maxSingleWriteBytes: 2n };
+    for (const [name, input] of [
+      ["DataView", new DataView(Uint8Array.of(1, 2).buffer)],
+      ["Uint16Array", Uint16Array.of(0x0102)],
+    ]) {
+      await t.test(name, async () => {
+        await op.write("file", original, options);
+        await assert.rejects(op.write("file", input, options), { kind: "ConfigInvalid" });
+        const { stream } = await op.readStream("file");
+        assert.deepEqual(new Uint8Array(await new Response(stream).arrayBuffer()), original);
+      });
+    }
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
+test("Web writes accept Uint8Arrays from another realm and Node Buffers", async () => {
+  const op = await memoryRegistry().load("memory");
+  try {
+    for (const input of [runInNewContext("Uint8Array.of(1, 2)"), Buffer.from([1, 2])]) {
+      await op.write("file", input, { maxSingleWriteBytes: 2n });
+      const { stream } = await op.readStream("file");
+      const actual = new Uint8Array(await new Response(stream).arrayBuffer());
+      assert.deepEqual(actual, Uint8Array.of(1, 2));
+    }
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
 
 test("Memory reports that files can coexist with their descendants", async () => {
   const registry = memoryRegistry();
@@ -318,4 +354,54 @@ test("bounded reads settle reader.closed after delivering the final chunk", asyn
   } finally {
     await op[Symbol.asyncDispose]();
   }
+});
+
+test("a failed write keeps its original error when abort also fails", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const original = new OpenDALError("PermissionDenied", "write", "commit denied");
+  let aborts = 0;
+  adapter.write = async () => ({
+    async write() {},
+    async close() {
+      throw original;
+    },
+    async abort() {
+      aborts++;
+      throw new Error("abort failed");
+    },
+  });
+  const op = new Operator(adapter, instance);
+  try {
+    await assert.rejects(
+      op.write("file", Uint8Array.of(1), { maxSingleWriteBytes: 1n }),
+      (error) => error === original,
+    );
+    assert.equal(aborts, 1);
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
+test("a failed adapter open keeps its original error when disposal also fails", async () => {
+  const registry = new OperatorRegistry();
+  const original = new OpenDALError("ConfigInvalid", "load", "invalid options");
+  let disposals = 0;
+  registry.register({
+    ...memory,
+    async instantiate() {
+      return {
+        async createAdapter() {
+          throw original;
+        },
+        async [Symbol.asyncDispose]() {
+          disposals++;
+          throw new Error("disposal failed");
+        },
+      };
+    },
+  });
+
+  await assert.rejects(registry.load("memory"), (error) => error === original);
+  assert.equal(disposals, 1);
 });

@@ -30,7 +30,8 @@
   color: var(--odl-fg-muted);
 }
 
-/* The `>` chain targets only the category's own title, never its child pages. */
+/* Show the language icon on leaf links and category titles only. */
+.sidebar-lang > .menu__link::before,
 .sidebar-lang > .menu__list-item-collapsible > .menu__link::before {
   content: "";
   display: inline-block;
@@ -38,60 +39,65 @@
   width: 1.15em;
   height: 1.15em;
   margin-right: 0.55em;
+  background-image: var(--sidebar-lang-icon);
   background-size: contain;
   background-repeat: no-repeat;
   background-position: center;
   vertical-align: -0.18em;
 }
 
-.sidebar-lang-rust > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/rust.svg);
+[data-theme="dark"] .sidebar-lang-mono > .menu__list-item-collapsible > .menu__link::before {
+  filter: invert(1) opacity(0.85);
 }
-.sidebar-lang-c > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/c.svg);
+
+.sidebar-lang-rust {
+  --sidebar-lang-icon: url(/img/bindings/rust.svg);
 }
-.sidebar-lang-cpp > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/cpp.svg);
+.sidebar-lang-c {
+  --sidebar-lang-icon: url(/img/bindings/c.svg);
 }
-.sidebar-lang-d > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/d.svg);
+.sidebar-lang-cpp {
+  --sidebar-lang-icon: url(/img/bindings/cpp.svg);
 }
-.sidebar-lang-dart > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/dart.svg);
+.sidebar-lang-d {
+  --sidebar-lang-icon: url(/img/bindings/d.svg);
 }
-.sidebar-lang-dotnet > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/dotnet.svg);
+.sidebar-lang-dart {
+  --sidebar-lang-icon: url(/img/bindings/dart.svg);
 }
-.sidebar-lang-go > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/go.svg);
+.sidebar-lang-dotnet {
+  --sidebar-lang-icon: url(/img/bindings/dotnet.svg);
 }
-.sidebar-lang-haskell > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/haskell.svg);
+.sidebar-lang-go {
+  --sidebar-lang-icon: url(/img/bindings/go.svg);
 }
-.sidebar-lang-java > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/java.svg);
+.sidebar-lang-haskell {
+  --sidebar-lang-icon: url(/img/bindings/haskell.svg);
 }
-.sidebar-lang-lua > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/lua.svg);
+.sidebar-lang-java {
+  --sidebar-lang-icon: url(/img/bindings/java.svg);
 }
-.sidebar-lang-nodejs > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/nodejs.svg);
+.sidebar-lang-lua {
+  --sidebar-lang-icon: url(/img/bindings/lua.svg);
 }
-.sidebar-lang-ocaml > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/ocaml.svg);
+.sidebar-lang-nodejs {
+  --sidebar-lang-icon: url(/img/bindings/nodejs.svg);
 }
-.sidebar-lang-php > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/php.svg);
+.sidebar-lang-ocaml {
+  --sidebar-lang-icon: url(/img/bindings/ocaml.svg);
 }
-.sidebar-lang-python > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/python.svg);
+.sidebar-lang-php {
+  --sidebar-lang-icon: url(/img/bindings/php.svg);
 }
-.sidebar-lang-ruby > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/ruby.svg);
+.sidebar-lang-python {
+  --sidebar-lang-icon: url(/img/bindings/python.svg);
 }
-.sidebar-lang-swift > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/swift.svg);
+.sidebar-lang-ruby {
+  --sidebar-lang-icon: url(/img/bindings/ruby.svg);
 }
-.sidebar-lang-zig > .menu__list-item-collapsible > .menu__link::before {
-  background-image: url(/img/bindings/zig.svg);
+.sidebar-lang-swift {
+  --sidebar-lang-icon: url(/img/bindings/swift.svg);
+}
+.sidebar-lang-zig {
+  --sidebar-lang-icon: url(/img/bindings/zig.svg);
 }

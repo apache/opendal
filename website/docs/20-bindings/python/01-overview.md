@@ -1,18 +1,43 @@
 ---
-title: Getting started
-sidebar_label: Getting started
+sidebar_label: Python
+slug: /bindings/python
 description: Write and read an S3 object in Python, then connect to Cloudflare R2, Google Cloud Storage, or local disk.
 ---
 
-# Getting started
+# Apache OpenDAL™ for Python
 
-Install the Python binding from PyPI with Python 3.11 or later.
+Read and write objects in Python with `Operator` for synchronous code or `AsyncOperator` for asyncio.
+
+## Installation
+
+With Python 3.11 or later, install OpenDAL from [PyPI](https://pypi.org/project/opendal/).
 
 ```shell
 pip install opendal
 ```
 
-For Conda packages, see [Installation](./01-overview.mdx#installation).
+For free-threaded CPython 3.14, run `python3.14t -m pip install opendal`.
+Pip selects a wheel with the `cp314t` ABI tag when one is available for your
+platform. Check the [files on PyPI](https://pypi.org/project/opendal/#files)
+for supported targets. OpenDAL drops support for a Python version in the first
+release line after that version reaches [end of life](https://devguide.python.org/versions/).
+
+<details>
+<summary>Install with Conda</summary>
+
+From Anaconda main
+
+```shell
+conda install opendal
+```
+
+From conda-forge
+
+```shell
+conda install conda-forge::opendal
+```
+
+</details>
 
 ## Amazon S3
 
@@ -110,5 +135,15 @@ Each instance has its own store.
 ```python file=bindings/python/examples/getting_started.py region=quickstart
 ```
 
-See [Connecting to your storage](./03-connecting.md) for configuration
-options and [Common tasks](./04-tasks.md) for larger transfers.
+## Next steps
+
+- [Connecting to your storage](./03-connecting.md)
+- [Common tasks](./04-tasks.md)
+- [Going to production](./05-production.md)
+
+## Reference
+
+- [API reference](https://opendal.apache.org/docs/python/)
+- [Upgrade guide](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md)
+- [Source and examples](https://github.com/apache/opendal/tree/main/bindings/python)
+- [Community integrations for Python](/ecosystem/?language=python)

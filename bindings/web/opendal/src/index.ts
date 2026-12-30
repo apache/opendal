@@ -100,7 +100,11 @@ export class OperatorRegistry {
       });
       return new Operator(adapter, instance);
     } catch (error) {
-      await instance[Symbol.asyncDispose]();
+      try {
+        await instance[Symbol.asyncDispose]();
+      } catch {
+        // Keep the adapter creation error when disposal also fails.
+      }
       throw error;
     }
   }

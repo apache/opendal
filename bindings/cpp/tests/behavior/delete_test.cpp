@@ -286,19 +286,19 @@ OPENDAL_TEST_F(DeleteBehaviorTest, DeleterBatchDelete) {
 
 namespace {
 
-class ScopedRestoreTestCleanup {
+class ScopedDeleteTestCleanup {
  public:
-  explicit ScopedRestoreTestCleanup(const opendal::Operator& op) : op_(op) {}
+  explicit ScopedDeleteTestCleanup(const opendal::Operator& op) : op_(op) {}
 
-  ~ScopedRestoreTestCleanup() noexcept {
+  ~ScopedDeleteTestCleanup() noexcept {
     for (auto it = paths_.rbegin(); it != paths_.rend(); ++it) {
       try {
         CleanupPathVersions(op_, *it);
       } catch (const std::exception& err) {
-        std::cerr << "Restore test cleanup failed for '" << *it
+        std::cerr << "Delete test cleanup failed for '" << *it
                   << "': " << err.what() << '\n';
       } catch (...) {
-        std::cerr << "Restore test cleanup failed for '" << *it
+        std::cerr << "Delete test cleanup failed for '" << *it
                   << "': unknown exception\n";
       }
     }
@@ -311,7 +311,203 @@ class ScopedRestoreTestCleanup {
   std::vector<std::string> paths_;
 };
 
+bool HasUsableIfNotChangedIdentity(const opendal::Metadata& meta,
+                                   const opendal::Capability& capability) {
+  if (capability.delete_with_if_version_match && meta.version.has_value()) {
+    return true;
+  }
+  return capability.delete_with_if_match && meta.etag.has_value() &&
+         meta.etag->rfind("W/\"", 0) != 0;
+}
+
 }  // namespace
+
+OPENDAL_TEST_F(DeleteBehaviorTest, DeleteWithIfMatch) {
+  if (!capability_.delete_with_if_match || !capability_.stat ||
+      !supports_write() || !supports_delete()) {
+    GTEST_SKIP() << "Delete with if_match not supported";
+  }
+
+  ScopedDeleteTestCleanup cleanup(op_);
+  const auto path = random_path();
+  const auto other = random_path();
+  cleanup.TrackPath(path);
+  cleanup.TrackPath(other);
+  op_.Write(path, "payload");
+  op_.Write(other, "other payload");
+  const auto meta = op_.Stat(path);
+  const auto other_meta = op_.Stat(other);
+  ASSERT_TRUE(meta.etag.has_value());
+  ASSERT_TRUE(other_meta.etag.has_value());
+  ASSERT_NE(*meta.etag, *other_meta.etag);
+
+  opendal::DeleteOptions options;
+  options.if_match = other_meta.etag;
+  EXPECT_THAT([&] { op_.Remove(path, options); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
+  EXPECT_TRUE(op_.Exists(path));
+  const auto missing = random_path();
+  cleanup.TrackPath(missing);
+  EXPECT_THAT([&] { op_.Remove(missing, options); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
+
+  options.if_match = meta.etag;
+  op_.Remove(path, options);
+  EXPECT_FALSE(op_.Exists(path));
+
+  {
+    auto deleter = op_.GetDeleter();
+    EXPECT_THAT(
+        [&] {
+          deleter.Remove(other, options);
+          deleter.Close();
+        },
+        ::testing::ThrowsMessage<std::exception>(
+            ::testing::StartsWith("ConditionNotMatch")));
+  }
+  EXPECT_TRUE(op_.Exists(other));
+
+  auto deleter = op_.GetDeleter();
+  options.if_match = other_meta.etag;
+  deleter.Remove(other, options);
+  deleter.Close();
+  EXPECT_FALSE(op_.Exists(other));
+}
+
+OPENDAL_TEST_F(DeleteBehaviorTest, DeleteWithIfNoneMatch) {
+  if (!capability_.delete_with_if_none_match || !capability_.stat ||
+      !supports_write() || !supports_delete()) {
+    GTEST_SKIP() << "Delete with if_none_match not supported";
+  }
+
+  ScopedDeleteTestCleanup cleanup(op_);
+  const auto path = random_path();
+  cleanup.TrackPath(path);
+  op_.Write(path, "old");
+  const auto stale = op_.Stat(path);
+  op_.Write(path, "replacement");
+  const auto fresh = op_.Stat(path);
+  ASSERT_TRUE(stale.etag.has_value());
+  ASSERT_TRUE(fresh.etag.has_value());
+  ASSERT_NE(*stale.etag, *fresh.etag);
+
+  opendal::DeleteOptions options;
+  options.if_none_match = fresh.etag;
+  EXPECT_THAT([&] { op_.Remove(path, options); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
+  EXPECT_TRUE(op_.Exists(path));
+  const auto missing = random_path();
+  cleanup.TrackPath(missing);
+  EXPECT_NO_THROW(op_.Remove(missing, options));
+  EXPECT_FALSE(op_.Exists(missing));
+
+  options.if_none_match = stale.etag;
+  op_.Remove(path, options);
+  EXPECT_FALSE(op_.Exists(path));
+}
+
+OPENDAL_TEST_F(DeleteBehaviorTest, DeleteWithIfNotChanged) {
+  if (!capability_.stat || !capability_.read || !supports_write() ||
+      !supports_delete() ||
+      (!capability_.delete_with_if_version_match &&
+       !capability_.delete_with_if_match)) {
+    GTEST_SKIP() << "Delete with if_not_changed not supported";
+  }
+
+  ScopedDeleteTestCleanup cleanup(op_);
+  const auto path = random_path();
+  cleanup.TrackPath(path);
+  op_.Write(path, "old");
+  const auto stale = op_.Stat(path);
+  ASSERT_TRUE(HasUsableIfNotChangedIdentity(stale, capability_));
+  op_.Write(path, "replacement");
+  const auto fresh = op_.Stat(path);
+
+  opendal::DeleteOptions options;
+  options.if_not_changed = stale;
+  EXPECT_THAT([&] { op_.Remove(path, options); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
+  EXPECT_EQ(op_.Read(path), "replacement");
+
+  ASSERT_TRUE(HasUsableIfNotChangedIdentity(fresh, capability_));
+  options.if_not_changed = fresh;
+  op_.Remove(path, options);
+  EXPECT_FALSE(op_.Exists(path));
+
+  op_.Write(path, "recreated");
+  const auto recreated = op_.Stat(path);
+  ASSERT_TRUE(HasUsableIfNotChangedIdentity(recreated, capability_));
+  options.if_not_changed = recreated;
+  auto deleter = op_.GetDeleter();
+  deleter.Remove(path, options);
+  deleter.Close();
+  EXPECT_FALSE(op_.Exists(path));
+}
+
+OPENDAL_TEST_F(DeleteBehaviorTest, DeleteWithIfVersionMatch) {
+  if (!capability_.delete_with_if_version_match || !capability_.stat ||
+      !supports_write() || !supports_delete()) {
+    GTEST_SKIP() << "Delete with if_version_match not supported";
+  }
+
+  ScopedDeleteTestCleanup cleanup(op_);
+  const auto path = random_path();
+  cleanup.TrackPath(path);
+  op_.Write(path, "v1");
+  const auto first = op_.Stat(path);
+  op_.Write(path, "v2");
+  const auto second = op_.Stat(path);
+  ASSERT_TRUE(first.version.has_value());
+  ASSERT_TRUE(second.version.has_value());
+  ASSERT_NE(*first.version, *second.version);
+
+  opendal::DeleteOptions options;
+  options.if_version_match = first.version;
+  EXPECT_THAT([&] { op_.Remove(path, options); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
+  EXPECT_TRUE(op_.Exists(path));
+
+  options.if_version_match = second.version;
+  op_.Remove(path, options);
+  EXPECT_FALSE(op_.Exists(path));
+  EXPECT_THAT([&] { op_.Remove(path, options); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
+}
+
+OPENDAL_TEST_F(DeleteBehaviorTest, DeleteWithIfVersionNotMatch) {
+  if (!capability_.delete_with_if_version_not_match || !capability_.stat ||
+      !supports_write() || !supports_delete()) {
+    GTEST_SKIP() << "Delete with if_version_not_match not supported";
+  }
+
+  ScopedDeleteTestCleanup cleanup(op_);
+  const auto path = random_path();
+  cleanup.TrackPath(path);
+  op_.Write(path, "v1");
+  const auto first = op_.Stat(path);
+  op_.Write(path, "v2");
+  const auto second = op_.Stat(path);
+  ASSERT_TRUE(first.version.has_value());
+  ASSERT_TRUE(second.version.has_value());
+  ASSERT_NE(*first.version, *second.version);
+
+  opendal::DeleteOptions options;
+  options.if_version_not_match = second.version;
+  EXPECT_THAT([&] { op_.Remove(path, options); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
+  EXPECT_TRUE(op_.Exists(path));
+
+  options.if_version_not_match = first.version;
+  op_.Remove(path, options);
+  EXPECT_FALSE(op_.Exists(path));
+}
 
 // Test restoring a deleted file, a live file, and a missing file.
 OPENDAL_TEST_F(DeleteBehaviorTest, RestoreDeletedFile) {
@@ -320,7 +516,7 @@ OPENDAL_TEST_F(DeleteBehaviorTest, RestoreDeletedFile) {
     GTEST_SKIP() << "Restore operations not supported";
   }
 
-  ScopedRestoreTestCleanup cleanup(op_);
+  ScopedDeleteTestCleanup cleanup(op_);
   auto path = random_path();
   auto content = random_string(100);
   cleanup.TrackPath(path);
@@ -350,7 +546,7 @@ OPENDAL_TEST_F(DeleteBehaviorTest, RestoreWithVersion) {
     GTEST_SKIP() << "Versioned restore not supported";
   }
 
-  ScopedRestoreTestCleanup cleanup(op_);
+  ScopedDeleteTestCleanup cleanup(op_);
   auto path = random_path();
   auto old_content = random_string(100);
   auto new_content = random_string(120);
@@ -377,7 +573,7 @@ OPENDAL_TEST_F(DeleteBehaviorTest, RestoreWithIfNotExists) {
     GTEST_SKIP() << "Conditional restore not supported";
   }
 
-  ScopedRestoreTestCleanup cleanup(op_);
+  ScopedDeleteTestCleanup cleanup(op_);
 
   auto deleted_path = random_path();
   auto deleted_content = random_string(100);

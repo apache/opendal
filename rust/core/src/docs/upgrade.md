@@ -13,6 +13,13 @@ while a Tokio runtime is entered and keep the runtime alive during use.
 Blocking writes continue to accept `impl Into<opendal_core::WriteInput>`,
 including buffers, async or blocking reader ranges, and `WriteInput`.
 
+## `FastmetricsLayer` uses `fastmetrics` 0.8 in Rust 0.61
+
+If you pass a `Registry` to `FastmetricsLayerBuilder::register`, update your
+application's `fastmetrics` dependency from 0.7 to 0.8. Keep the same
+`use fastmetrics::registry::Registry;` import. A `Registry` from 0.7 no longer
+matches the method signature.
+
 ## Share asyncband 0.9 semaphores with `ConcurrentLimitLayer` in Rust 0.61
 
 If you pass an `Arc<Semaphore>` to `ConcurrentLimitLayer::with_semaphore` or
@@ -41,6 +48,15 @@ crates, select a release that uses the same compatible version of `opendal` or
 `opendal-core` as your application. For example, `object_store_opendal` 0.61.0
 uses `opendal` 0.60. Keep that pairing until you choose a compatible upgrade.
 
+## Migrate OneDrive copies in Rust 0.61
+
+OneDrive no longer advertises the `copy` capability. `Operator::copy` and
+`Operator::copier` return `ErrorKind::Unsupported`. To keep data on the server,
+call [Microsoft Graph driveItem copy](https://learn.microsoft.com/en-us/graph/api/driveitem-copy?view=graph-rest-1.0)
+and monitor the URL in the `Location` response header until the job finishes.
+Alternatively, read the source and write the destination through OpenDAL.
+This transfers the data through your client.
+
 ## Resume multipart writes in Rust 0.61
 
 Save the `WriteResumeToken` from `Writer::resume_token()` as writes
@@ -66,6 +82,8 @@ saved offset in final size checks and count only new bytes in transfer metrics.
 Operator write methods now accept `impl Into<WriteInput>`. Existing `Into<Buffer>` arguments still work. Code naming the underlying `FutureWrite` argument tuple must replace `(WriteOptions, Buffer)` with `(WriteOptions, WriteInput)`. Incremental writers still accept buffers.
 
 Native WebDAV accepts `(reader, start..end)` as one PUT regardless of chunk settings. Native S3 sends one PUT up to the effective chunk size and schedules larger inputs as independent multipart ranges. Choose a chunk size large enough for at most 10,000 parts. Streamed input rejects append, explicit or required write checksums and S3 `checksum_algorithm` before I/O. Pin the source version or ETag, or keep it unchanged until completion. Use separate source and destination concurrency pools. Replaying an ambiguous write can create another version or fail a condition after an earlier successful commit. Metadata updates can fail after the PUT has committed.
+
+The filesystem service (`fs`) also accepts reader ranges with `direct_io` disabled. Without `atomic_write_dir`, a source failure can leave a partial file. For large transfers with `TimeoutLayer`, set `chunk` to split the range or increase the write deadline with `with_operation_timeout`.
 
 `RouteLayer` uses the selected destination’s part sizes and total upload limit for reader input. Custom routing layers must call `OpWrite::route_source` with the target capability before forwarding the write. Dropping a write future can leave an unfinished multipart upload.
 
@@ -109,6 +127,27 @@ removed TypeScript config properties in Node.js:
 Config maps and URIs that still carry these legacy keys remain accepted and
 ignored, with unchanged runtime capabilities. Java `ServiceConfig` constructors
 are private, so Java callers drop only the removed builder calls.
+
+## Move SFTP timeouts to layers in Rust 0.61
+
+Remove `acquire_timeout` and `connect_timeout` from SFTP configuration,
+Rust builder calls and Python options. Remove `acquireTimeout` and
+`connectTimeout` in Java and `AcquireTimeout` and `ConnectTimeout` in .NET.
+String options with these names no longer enforce deadlines.
+
+SFTP no longer sets a ten-second deadline per pool wait or setup stage.
+In Rust, apply `TimeoutLayer::new().with_timeout(limit).with_io_timeout(limit)`
+with a `Duration` that covers the whole call, including checkout and setup.
+For retries, apply `RetryLayer` after the timeout layer so each attempt gets
+its own deadline. Without a timeout, a stalled call may wait indefinitely.
+Async retries require an executor with a timer. If you disable default
+features, enable `executors-tokio` and call `opendal::install_default()`
+before constructing the operator, or set a timer-capable executor on its
+operation context.
+
+SFTP now buffers each directory and releases the connection before yielding
+its first entry. Allow enough I/O time for the entire directory, including
+close. Deep walks may hold buffered entries for multiple parent directories.
 
 ## Consolidate S3 providers in 0.61
 
@@ -219,8 +258,10 @@ or check a condition, delete the named file directly.
 
 Native recursive delete implementations must preserve the configured root or
 reject `/` with `Unsupported`. The `azdls`, `dropbox`, `gdrive`, and `hf3fs`
-services reject root deletion. `opfs` rejects it for custom roots. On these
-services, delete named children individually.
+services reject root deletion. On these services, delete named children
+individually. On `opfs`, recursively deleting `/` clears the contents of the
+origin root or configured subdirectory and preserves the root directory itself.
+Non-recursive deletion of a configured subdirectory root returns `Unsupported`.
 
 For `opendal::Operator`, enable recursion on `delete_with`.
 

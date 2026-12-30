@@ -100,6 +100,22 @@ ffi::options::FfiBytesRange ToFfiBytesRange(const ReadRange &range) {
                                      range.start, range.end};
 }
 
+ffi::options::OptionalWriteChecksum ToFfiOptionalWriteChecksum(
+    const std::optional<WriteChecksum> &value) {
+  if (!value.has_value()) {
+    return {};
+  }
+  rust::Vec<std::uint8_t> digest;
+  digest.reserve(value->digest.size());
+  for (auto byte : value->digest) {
+    digest.push_back(byte);
+  }
+  // Invalid UTF-8 cannot match an ASCII name. Let Rust report ConfigInvalid.
+  return ffi::options::OptionalWriteChecksum{
+      true, static_cast<std::uint8_t>(value->type),
+      rust::String::lossy(value->algorithm), std::move(digest)};
+}
+
 ffi::options::OptionalMetadataCondition ToFfiOptionalMetadataCondition(
     const std::optional<Metadata> &value) {
   if (!value.has_value()) {

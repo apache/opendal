@@ -17,75 +17,56 @@
  * under the License.
  */
 
-import React, { useState } from "react";
+import React from "react";
 import Layout from "@theme/Layout";
+import CatalogArticle from "../ui/CatalogArticle";
 import Link from "@docusaurus/Link";
-import {
-  CommunityBadge,
-  LanguageIcon,
-  PackageLabel,
-  RichText,
-  useEcosystem,
-} from "./shared";
+import { usePluginData } from "@docusaurus/useGlobalData";
+import languages from "@site/data/bindings";
+import { CommunityBadge, LanguageIcon, PackageLabel, RichText } from "../ui/Community";
+import { CatalogSearch, EmptyResults, FilterGroup, useCatalogFilters } from "../ui/CatalogFilters";
 import styles from "./styles.module.css";
 
 const LISTING_GUIDE_URL =
   "https://github.com/apache/opendal/blob/main/website/data/ecosystem/README.md";
 
-// A row of toggle buttons. Only options that match at least one project are
-// offered, so a filter never leads to an empty list on its own.
-function FilterGroup({ label, options, value, onChange }) {
-  return (
-    <div className={styles.filterGroup} role="group" aria-label={label}>
-      <span className={styles.filterLabel}>{label}</span>
-      {options.map((option) => (
-        <button
-          type="button"
-          key={option.id}
-          className={styles.filterButton}
-          aria-pressed={value === option.id}
-          onClick={() => onChange(option.id)}
-        >
-          {option.label}
-          <span className={styles.filterCount}>{option.count}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
-
 export default function EcosystemIndex() {
-  const { entries, kinds, languages } = useEcosystem();
-  const [kind, setKind] = useState("all");
-  const [language, setLanguage] = useState("all");
+  const { entries, kinds } = usePluginData("opendal-ecosystem-docs");
+  const { query, kind, language, update, reset } = useCatalogFilters({
+    kind: entries.map((entry) => entry.kind),
+    language: entries.map((entry) => entry.language),
+  });
 
-  const optionsFor = (field, labels, labelKey) => [
-    { id: "all", label: "All", count: entries.length },
+  const keyword = query.trim().toLowerCase();
+  const matches = entries.filter((entry) =>
+    [entry.name, entry.title, entry.summary, entry.maintainer, entry.package.coordinate]
+      .some((field) => field.toLowerCase().includes(keyword))
+  );
+  const byLanguage = (entry) => language === "all" || entry.language === language;
+  const byKind = (entry) => kind === "all" || entry.kind === kind;
+  const visible = matches.filter(byKind).filter(byLanguage);
+  const optionsFor = (field, labels, labelKey, candidates) => [
+    { id: "all", label: "All", count: candidates.length },
     ...Object.keys(labels)
+      .filter((id) => entries.some((entry) => entry[field] === id))
       .map((id) => ({
         id,
         label: labels[id][labelKey],
-        count: entries.filter((entry) => entry[field] === id).length,
-      }))
-      .filter((option) => option.count > 0),
+        count: candidates.filter((entry) => entry[field] === id).length,
+      })),
   ];
-
-  const visible = entries.filter(
-    (entry) =>
-      (kind === "all" || entry.kind === kind) &&
-      (language === "all" || entry.language === language)
-  );
+  const hasMultipleKinds = new Set(entries.map((entry) => entry.kind)).size > 1;
 
   return (
     <Layout
       title="Ecosystem"
-      description="Community-maintained integrations and services that build on Apache OpenDAL, with installation steps, quickstarts, and upstream links."
+      description="Community-maintained integrations and tools that build on Apache OpenDAL, with installation steps, quickstarts, and upstream links."
     >
-      <div className={styles.page}>
+      <CatalogArticle className={styles.page}>
         <header className={styles.header}>
           <h1 className={styles.title}>Ecosystem</h1>
           <p className={styles.subtitle}>
-            Integrations, services, and tools that build on OpenDAL. Each page
+            Integrations and tools that build on OpenDAL. Each page
             shows how to install the project, a minimal quickstart, and where its
             code lives.
           </p>
@@ -105,23 +86,33 @@ export default function EcosystemIndex() {
           </p>
         </aside>
 
+        <CatalogSearch
+          label="Search ecosystem projects"
+          placeholder="Project, package, or maintainer…"
+          value={query}
+          onChange={(q) => update({ q })}
+        />
         <div className={styles.filters}>
-          <FilterGroup
-            label="Kind"
-            options={optionsFor("kind", kinds, "plural")}
-            value={kind}
-            onChange={setKind}
-          />
+          {hasMultipleKinds && (
+            <FilterGroup
+              label="Kind"
+              options={optionsFor("kind", kinds, "plural", matches.filter(byLanguage))}
+              value={kind}
+              onChange={(kind) => update({ kind })}
+            />
+          )}
           <FilterGroup
             label="Language"
-            options={optionsFor("language", languages, "label")}
+            options={optionsFor("language", languages, "label", matches.filter(byKind))}
             value={language}
-            onChange={setLanguage}
+            onChange={(language) => update({ language })}
           />
         </div>
 
         {visible.length === 0 ? (
-          <p className={styles.empty}>No project matches these filters.</p>
+          <EmptyResults onReset={reset}>
+            No projects match these filters.
+          </EmptyResults>
         ) : (
           <ul className={styles.grid}>
             {visible.map((entry) => (
@@ -181,7 +172,7 @@ export default function EcosystemIndex() {
             Read the listing guide →
           </Link>
         </section>
-      </div>
+      </CatalogArticle>
     </Layout>
   );
 }

@@ -1,10 +1,14 @@
 ---
-title: Getting started
-sidebar_label: Getting started
+sidebar_label: Rust
+slug: /core
 description: Write and read an S3 object in Rust, then connect to Cloudflare R2, Google Cloud Storage, or local disk.
 ---
 
-# Getting started
+# Apache OpenDAL™ for Rust
+
+Use the `opendal` crate to read and write objects with async or blocking Rust code.
+
+## Installation
 
 In a Cargo binary project, enable the S3 service and add Tokio.
 
@@ -12,6 +16,9 @@ In a Cargo binary project, enable the S3 service and add Tokio.
 cargo add opendal --features services-s3
 cargo add tokio --features full
 ```
+
+The in-memory service is always available. Enable other built-in services
+with Cargo features such as `services-fs` or `services-s3`.
 
 ## Amazon S3
 
@@ -108,5 +115,24 @@ Each instance has its own store.
 ```rust file=rust/examples/getting-started/src/main.rs region=quickstart
 ```
 
-See [Connecting to your storage](./03-connecting.md) for configuration
-options and [Common tasks](./04-tasks.md) for larger transfers.
+## Next steps
+
+- [Connecting to your storage](./03-connecting.md)
+- [Common tasks](./04-tasks.md)
+- [Going to production](./05-production.md)
+
+## Reference
+
+- [API reference](https://docs.rs/opendal/) · [Development build][dev-docs]
+- [Rust guides][Rust core guides]
+- [Upgrade guide][Upgrade Guide]
+- [Changelog][Changelog]
+- [Source][source] · [Examples][examples]
+- [Community integrations for Rust](/ecosystem/?language=rust)
+
+[dev-docs]: https://opendal.apache.org/docs/rust/opendal/
+[Rust core guides]: https://opendal.apache.org/docs/rust/opendal/docs/
+[Upgrade Guide]: https://opendal.apache.org/docs/rust/opendal/docs/upgrade/
+[Changelog]: https://opendal.apache.org/docs/rust/opendal/docs/changelog/
+[source]: https://github.com/apache/opendal/tree/main/rust
+[examples]: https://github.com/apache/opendal/tree/main/rust/examples

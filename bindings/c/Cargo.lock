@@ -3882,7 +3882,6 @@ dependencies = [
  "reqsign-onedrive",
  "serde",
  "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -3993,7 +3992,6 @@ name = "opendal-service-sftp"
 version = "0.60.0"
 dependencies = [
  "asyncband 0.9.0",
- "futures",
  "hmac",
  "log",
  "opendal-core",

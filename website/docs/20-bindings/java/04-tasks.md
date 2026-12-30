@@ -8,7 +8,7 @@ description: Task-oriented recipes for OpenDAL in Java — read, write, stream, 
 
 Recipes for the things you actually do with storage. Each works on every
 service. They assume an `Operator op` built as in
-[Getting started](./02-getting-started.md). For full signatures, see the
+the [S3 example](./01-overview.md#amazon-s3). For full signatures, see the
 [API reference](https://opendal.apache.org/docs/java/).
 
 A few conventions used throughout:

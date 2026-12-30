@@ -104,6 +104,15 @@ class PlanForkCiTests(unittest.TestCase):
         self.assertFalse(result["binding_java"])
         self.assertFalse(result["java_full"])
 
+    def test_web_source_and_workflow_select_only_web_and_check(self):
+        for path in (
+            "bindings/web/opendal/src/operator.ts",
+            ".github/workflows/ci_bindings_web.yml",
+        ):
+            with self.subTest(path=path):
+                result = plan.plan_fork_ci([path])
+                self.assertCountEqual(result["selected"], ["check", "binding_web"])
+
     def test_core_docs_change_does_not_fan_out_to_bindings(self):
         result = plan.plan_fork_ci(["rust/core/src/docs/upgrade.md"])
         self.assertTrue(result["check"])
@@ -165,6 +174,7 @@ class PlanForkCiTests(unittest.TestCase):
     def test_generator_change_uses_narrow_java_matrix_while_java_change_uses_full(self):
         gen_change = plan.plan_fork_ci(["dev/src/generate/java.rs"])
         self.assertTrue(gen_change["binding_java"])
+        self.assertFalse(gen_change["binding_web"])
         self.assertFalse(gen_change["java_full"])
         self.assertTrue(gen_change["odev"])
         self.assertFalse(gen_change["odev_reproduce"])

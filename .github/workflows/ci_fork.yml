@@ -244,6 +244,11 @@ jobs:
     if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_swift
     uses: ./.github/workflows/ci_bindings_swift.yml
 
+  binding_web:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_web
+    uses: ./.github/workflows/ci_bindings_web.yml
+
   binding_zig:
     needs: [plan]
     if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_zig

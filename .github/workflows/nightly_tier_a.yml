@@ -150,6 +150,10 @@ jobs:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_bindings_swift.yml
 
+  binding_web:
+    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
+    uses: ./.github/workflows/ci_bindings_web.yml
+
   binding_zig:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_bindings_zig.yml
@@ -182,6 +186,7 @@ jobs:
       - binding_python
       - binding_ruby
       - binding_swift
+      - binding_web
       - binding_zig
     runs-on: ubuntu-slim
     timeout-minutes: 10

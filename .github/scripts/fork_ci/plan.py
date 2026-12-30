@@ -70,6 +70,7 @@ PATH_FILTERED_WORKFLOWS: dict[str, str] = {
     "binding_python": "ci_bindings_python.yml",
     "binding_ruby": "ci_bindings_ruby.yml",
     "binding_swift": "ci_bindings_swift.yml",
+    "binding_web": "ci_bindings_web.yml",
     "binding_zig": "ci_bindings_zig.yml",
 }
 

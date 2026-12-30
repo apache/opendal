@@ -45,4 +45,4 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-futures = { workspace = true, features = ["executor"] }
+tokio = { workspace = true, features = ["macros", "rt"] }

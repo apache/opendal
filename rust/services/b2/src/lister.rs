@@ -299,7 +299,6 @@ impl oio::List for B2VersionLister {
 mod tests {
     use std::sync::Mutex;
 
-    use futures::stream;
     use http::Request;
     use http::Response;
     use http::StatusCode;
@@ -325,10 +324,9 @@ mod tests {
                 assert!(!pages.is_empty(), "unexpected extra list page request");
                 Buffer::from(pages.remove(0))
             };
-            let len = buf.len() as u64;
             Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(stream::iter([Ok(buf)]), Some(len)))
+                .body(HttpBody::from_buffer(buf))
                 .map_err(new_request_build_error)
         }
     }

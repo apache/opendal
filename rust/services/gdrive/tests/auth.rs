@@ -59,10 +59,7 @@ impl HttpTransport for ScriptedTransport {
             .unwrap()
             .pop_front()
             .expect("unexpected HTTP request");
-        Ok(response.map(|body| {
-            let size = body.len() as u64;
-            HttpBody::new(futures::stream::iter([Ok(body)]), Some(size))
-        }))
+        Ok(response.map(HttpBody::from_buffer))
     }
 }
 

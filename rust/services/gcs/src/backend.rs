@@ -836,11 +836,7 @@ mod tests {
             self.0.lock().unwrap().push((parts.method, parts.uri));
 
             let body = Buffer::from(r#"{"size":"1","generation":"44"}"#);
-            let size = body.len() as u64;
-            Ok(http::Response::new(HttpBody::new(
-                futures::stream::iter([Ok(body)]),
-                Some(size),
-            )))
+            Ok(http::Response::new(HttpBody::from_buffer(body)))
         }
     }
 

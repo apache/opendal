@@ -274,7 +274,6 @@ fn resolve_lfs_range(range: BytesRange, content_length: u64) -> Result<Range<u64
 mod tests {
     use super::*;
     use bytes::Bytes;
-    use futures::{FutureExt, StreamExt, stream};
     use http::{Request, Response, StatusCode};
     use opendal_core::Buffer;
     use opendal_core::HttpBody;
@@ -285,6 +284,7 @@ mod tests {
     use sha2::Digest;
     use sha2::Sha256;
     use std::sync::{Arc, Mutex};
+    use std::task::{Context, Poll, Waker};
 
     type SharedHeader = std::sync::Arc<std::sync::Mutex<std::option::Option<std::string::String>>>;
 
@@ -321,6 +321,21 @@ mod tests {
         }
     }
 
+    struct Chunks {
+        chunks: std::vec::IntoIter<Buffer>,
+        pending_tail: bool,
+    }
+
+    impl opendal_core::HttpBodyStream for Chunks {
+        fn poll_next(&mut self, _: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+            match self.chunks.next() {
+                Some(chunk) => Poll::Ready(Some(Ok(chunk))),
+                None if self.pending_tail => Poll::Pending,
+                None => Poll::Ready(None),
+            }
+        }
+    }
+
     impl HttpTransport for MockTransport {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
             if req.method() == http::Method::POST {
@@ -340,7 +355,13 @@ mod tests {
                 let body = Buffer::from(serde_json::to_vec(&body).unwrap());
                 return Ok(Response::builder()
                     .status(StatusCode::OK)
-                    .body(HttpBody::new(stream::iter(vec![Ok(body)]), None))
+                    .body(HttpBody::new(
+                        Chunks {
+                            chunks: vec![body].into_iter(),
+                            pending_tail: false,
+                        },
+                        None,
+                    ))
                     .unwrap());
             }
 
@@ -348,7 +369,7 @@ mod tests {
             if self.reject_cached && *self.payload_count.lock().unwrap() == 2 {
                 return Ok(Response::builder()
                     .status(StatusCode::FORBIDDEN)
-                    .body(HttpBody::new(stream::empty(), Some(0)))
+                    .body(HttpBody::empty())
                     .unwrap());
             }
             *self.authorization.lock().unwrap() = req
@@ -381,30 +402,25 @@ mod tests {
                     slice.end - 1,
                     self.payload.len()
                 );
-                let len = data.len() as u64;
                 return Ok(Response::builder()
                     .status(StatusCode::PARTIAL_CONTENT)
                     .header(http::header::CONTENT_RANGE, content_range)
-                    .body(HttpBody::new(
-                        stream::iter(vec![Ok(Buffer::from(data))]),
-                        Some(len),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from(data)))
                     .unwrap());
             }
 
             let split = 4.min(self.payload.len());
-            let chunks = vec![
-                Ok(Buffer::from(Bytes::copy_from_slice(&self.payload[..split]))),
-                Ok(Buffer::from(Bytes::copy_from_slice(&self.payload[split..]))),
-            ];
-            let body = if self.pending_tail {
-                HttpBody::new(
-                    stream::iter(chunks.into_iter().take(1)).chain(stream::pending()),
-                    Some(self.payload.len() as u64),
-                )
-            } else {
-                HttpBody::new(stream::iter(chunks), Some(self.payload.len() as u64))
-            };
+            let mut chunks = vec![Buffer::from(Bytes::copy_from_slice(&self.payload[..split]))];
+            if !self.pending_tail {
+                chunks.push(Buffer::from(Bytes::copy_from_slice(&self.payload[split..])));
+            }
+            let body = HttpBody::new(
+                Chunks {
+                    chunks: chunks.into_iter(),
+                    pending_tail: self.pending_tail,
+                },
+                Some(self.payload.len() as u64),
+            );
             Ok(Response::builder()
                 .status(StatusCode::OK)
                 .body(body)
@@ -493,25 +509,21 @@ mod tests {
         transport.pending_tail = true;
         let reader = reader(transport.clone());
         let pointer = pointer(&transport);
-        let (_, mut stream) = reader
-            .open_lfs(BytesRange::new(0, Some(4)), &pointer)
-            .now_or_never()
-            .expect("opening must not buffer the payload")
-            .unwrap();
-        let first = stream
-            .read_dyn()
-            .now_or_never()
-            .expect("the first chunk is ready")
-            .unwrap();
-        assert_eq!(first.to_bytes(), Bytes::from_static(b"0123"));
-        assert!(
-            stream
-                .read_dyn()
-                .now_or_never()
-                .expect("the range is complete despite a pending tail")
-                .unwrap()
-                .is_empty()
-        );
+        let mut cx = Context::from_waker(Waker::noop());
+        let Poll::Ready(opened) =
+            std::pin::pin!(reader.open_lfs(BytesRange::new(0, Some(4)), &pointer)).poll(&mut cx)
+        else {
+            panic!("opening must not buffer the payload");
+        };
+        let (_, mut stream) = opened.unwrap();
+        let Poll::Ready(first) = stream.read_dyn().as_mut().poll(&mut cx) else {
+            panic!("the first chunk is ready");
+        };
+        assert_eq!(first.unwrap().to_bytes(), Bytes::from_static(b"0123"));
+        let Poll::Ready(end) = stream.read_dyn().as_mut().poll(&mut cx) else {
+            panic!("the range is complete despite a pending tail");
+        };
+        assert!(end.unwrap().is_empty());
     }
 
     #[tokio::test]

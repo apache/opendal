@@ -259,7 +259,6 @@ mod tests {
     use crate::core::GLOB_BATCH_SIZE;
     use crate::core::GlobWalk;
     use bytes::Bytes;
-    use futures::TryStreamExt;
     use opendal_core::layers::SimulateLayer;
     use opendal_core::raw::oio::List as _;
     use opendal_core::raw::oio::Read as _;
@@ -661,7 +660,7 @@ mod tests {
         };
         let mut listed = Vec::new();
         loop {
-            match lister.try_next().await {
+            match lister.next().await {
                 Ok(Some(entry)) => {
                     let meta = entry.metadata();
                     listed.push((
@@ -924,7 +923,8 @@ mod tests {
             .list(&ctx, "/", OpList::default().with_glob("many/**/*.txt"))
             .unwrap();
         let mut listed = Vec::new();
-        if let Some(entry) = futures::FutureExt::now_or_never(lister.next()) {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        if let std::task::Poll::Ready(entry) = std::pin::pin!(lister.next()).poll(&mut cx) {
             listed.extend(entry.unwrap().map(|entry| entry.path().to_string()));
         }
         while let Some(entry) = lister.next().await.unwrap() {

@@ -18,7 +18,6 @@
 #![cfg(target_arch = "wasm32")]
 #[cfg(test)]
 mod tests {
-    use futures::TryStreamExt;
     use opendal::Buffer;
     use opendal::Builder;
     use opendal::BytesRange;
@@ -102,7 +101,7 @@ mod tests {
                 .await
                 .expect("list");
             let mut found = false;
-            while let Some(item) = lister.try_next().await.expect("next entry") {
+            while let Some(item) = lister.next().await.expect("next entry") {
                 found |= item.path() == entry;
             }
             assert!(found, "missing {entry}");

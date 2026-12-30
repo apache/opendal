@@ -269,7 +269,6 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use futures::stream;
     use http::{Request, Response, StatusCode};
 
     use super::*;
@@ -285,10 +284,7 @@ mod tests {
             Ok(Response::builder()
                 .status(StatusCode::OK)
                 .header(http::header::CONTENT_LENGTH, "4")
-                .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from("data"))]),
-                    Some(4),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from("data")))
                 .unwrap())
         }
     }

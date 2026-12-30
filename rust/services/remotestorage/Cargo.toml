@@ -40,7 +40,6 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-futures = { workspace = true }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
 opendal-layer-retry = { path = "../../layers/retry", version = "0.60.0" }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

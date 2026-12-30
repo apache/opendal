@@ -17,7 +17,6 @@
 
 use std::time::Duration;
 
-use futures::TryStreamExt;
 use opendal_core::{Configurator, ErrorKind, Operator, OperatorUri};
 use opendal_service_sftp::{Sftp, SftpConfig};
 
@@ -196,7 +195,7 @@ async fn open_writers_and_listers_hold_pool_capacity_until_closed() {
     let mut listers = Vec::with_capacity(POOL_CAPACITY);
     for _ in 0..POOL_CAPACITY {
         let mut lister = op.lister(&format!("{base}/")).await.unwrap();
-        assert!(lister.try_next().await.unwrap().is_some());
+        assert!(lister.next().await.unwrap().is_some());
         listers.push(lister);
     }
 

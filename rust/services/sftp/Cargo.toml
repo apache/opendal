@@ -35,7 +35,6 @@ all-features = true
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 
 asyncband = { workspace = true, features = ["pool", "semaphore"] }
-futures = { workspace = true }
 hmac = "0.13"
 log = { workspace = true }
 percent-encoding = "2.3"

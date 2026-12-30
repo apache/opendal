@@ -124,7 +124,6 @@ impl oio::BatchDelete for GcsDeleter {
 
 #[cfg(test)]
 mod tests {
-    use futures::stream;
     use http::Response;
     use http::header::CONTENT_TYPE;
 
@@ -144,11 +143,10 @@ mod tests {
     impl HttpTransport for StaticTransport {
         async fn fetch(&self, _: http::Request<Buffer>) -> Result<Response<HttpBody>> {
             let body = Buffer::from(self.body.clone());
-            let size = body.len() as u64;
             Response::builder()
                 .status(self.status)
                 .header(CONTENT_TYPE, self.content_type)
-                .body(HttpBody::new(stream::iter([Ok(body)]), Some(size)))
+                .body(HttpBody::from_buffer(body))
                 .map_err(new_request_build_error)
         }
     }

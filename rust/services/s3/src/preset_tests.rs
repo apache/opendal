@@ -734,7 +734,7 @@ async fn obs_s3_put_uses_sigv4_with_unsigned_payload() -> Result<()> {
 
             Ok(Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .unwrap())
         }
     }

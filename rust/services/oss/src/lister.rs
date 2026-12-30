@@ -275,7 +275,6 @@ mod tests {
     use std::sync::Mutex;
 
     use bytes::Bytes;
-    use futures::stream;
     use http::Request;
     use http::Response;
     use http::StatusCode;
@@ -312,10 +311,9 @@ mod tests {
                 .pop_front()
                 .expect("unexpected extra pagination request");
             let buf = Buffer::from(Bytes::from_static(body.as_bytes()));
-            let size = buf.len() as u64;
             Ok(Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(stream::iter([Ok(buf)]), Some(size)))
+                .body(HttpBody::from_buffer(buf))
                 .expect("mock response must build"))
         }
     }

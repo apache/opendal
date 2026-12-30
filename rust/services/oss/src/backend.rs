@@ -1644,10 +1644,7 @@ mod tests {
                 assert_eq!(req.method(), http::Method::POST);
                 assert_eq!(req.uri().query(), Some("uploads"));
                 assert_eq!(req.headers()["x-oss-meta-job-id"], "42");
-                Ok(http::Response::new(HttpBody::new(
-                    futures::stream::empty(),
-                    Some(0),
-                )))
+                Ok(http::Response::new(HttpBody::empty()))
             }
         }
 

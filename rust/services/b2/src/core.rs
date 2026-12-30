@@ -1348,10 +1348,9 @@ pub(crate) mod tests {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
             self.requests.lock().unwrap().push(req.uri().to_string());
             let buf = Buffer::from(self.body.clone());
-            let len = buf.len() as u64;
             Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(futures::stream::iter([Ok(buf)]), Some(len)))
+                .body(HttpBody::from_buffer(buf))
                 .map_err(new_request_build_error)
         }
     }
@@ -1386,10 +1385,7 @@ pub(crate) mod tests {
                     }
                     path => panic!("unexpected path: {path}"),
                 };
-                Ok(Response::new(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(body.len() as u64),
-                )))
+                Ok(Response::new(HttpBody::from_buffer(Buffer::from(body))))
             }
         }
 

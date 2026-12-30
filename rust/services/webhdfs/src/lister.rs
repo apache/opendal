@@ -198,10 +198,9 @@ mod tests {
     impl HttpTransport for StaticTransport {
         async fn fetch(&self, _req: Request<Buffer>) -> Result<Response<HttpBody>> {
             let body = Buffer::from(self.0.clone());
-            let size = body.len() as u64;
             Ok(Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(size)))
+                .body(HttpBody::from_buffer(body))
                 .unwrap())
         }
     }

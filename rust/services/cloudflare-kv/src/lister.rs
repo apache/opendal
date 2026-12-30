@@ -214,7 +214,6 @@ mod tests {
     use std::sync::Mutex;
     use std::time::Duration;
 
-    use futures::stream;
     use http::{Response, StatusCode};
     use opendal_core::raw::oio::{List, PageLister};
 
@@ -249,10 +248,9 @@ mod tests {
                 .pop_front()
                 .expect("unexpected extra list request");
             let body = Buffer::from(body_str);
-            let len = body.len() as u64;
             Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(stream::iter([Ok(body)]), Some(len)))
+                .body(HttpBody::from_buffer(body))
                 .map_err(new_request_build_error)
         }
     }

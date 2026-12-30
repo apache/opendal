@@ -287,7 +287,6 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    use futures::stream;
     use http::{Method, Request, Response, StatusCode};
     use opendal_core::raw::oio::Copy;
 
@@ -327,13 +326,9 @@ mod tests {
                 (StatusCode::METHOD_NOT_ALLOWED, String::new())
             };
 
-            let len = body.len() as u64;
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from(body))]),
-                    Some(len),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .unwrap())
         }
     }

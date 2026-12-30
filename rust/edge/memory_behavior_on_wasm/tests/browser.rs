@@ -18,8 +18,11 @@
 #![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 
 use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Waker};
 
-use futures::future::LocalBoxFuture;
+// The shared behavior tests import I/O and stream extensions through `futures`.
+use futures_util as futures;
 use gloo_timers::future::sleep;
 use opendal::raw::BoxedStaticFuture;
 use opendal::raw::Instant;
@@ -47,7 +50,7 @@ wasm_bindgen_test_configure!(run_in_browser);
 
 static TEST_FIXTURE: Fixture = Fixture::new();
 
-type Trial = (String, LocalBoxFuture<'static, anyhow::Result<()>>);
+type Trial = (String, Pin<Box<dyn Future<Output = anyhow::Result<()>>>>);
 
 fn build_async_trial<F>(name: &str, op: &Operator, test: impl FnOnce(Operator) -> F) -> Trial
 where
@@ -215,7 +218,12 @@ async fn timeout_preserves_inner_task_deadline_without_sleep() {
         .with_context(OperationContext::default().with_executor(Executor::with(TaskExecutor)))
         .layer(layers::TimeoutLayer::default());
     let mut deadline = op.context().executor().inner().timeout().unwrap();
-    assert!(futures::FutureExt::now_or_never(deadline.as_mut()).is_none());
+    assert!(
+        deadline
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
     deadline.await;
 }
 

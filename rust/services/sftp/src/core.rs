@@ -1167,9 +1167,13 @@ mod tests {
 
             // The listener never answers the SSH handshake. Poll the checkouts once to
             // reserve the pool slots, then hold them while the extra checkout waits.
-            let checkouts = futures::future::join_all((0..POOL_CAPACITY).map(|_| op.stat("file")));
-            let mut checkouts = std::pin::pin!(checkouts);
-            assert!(futures::poll!(checkouts.as_mut()).is_pending());
+            let mut checkouts: Vec<_> = (0..POOL_CAPACITY)
+                .map(|_| Box::pin(op.stat("file")))
+                .collect();
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            for checkout in &mut checkouts {
+                assert!(checkout.as_mut().poll(&mut cx).is_pending());
+            }
 
             assert_checkout_timeout(op.stat("file"), expected, "waiting for pool capacity").await;
         }

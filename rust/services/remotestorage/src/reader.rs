@@ -113,7 +113,7 @@ mod tests {
             assert_eq!(req.uri().path(), "/alice/docs/file.txt");
             Ok(Response::builder()
                 .status(StatusCode::TOO_MANY_REQUESTS)
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .unwrap())
         }
     }

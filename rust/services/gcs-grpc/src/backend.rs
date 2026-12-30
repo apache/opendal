@@ -436,7 +436,6 @@ mod tests {
     use std::sync::Mutex;
 
     use bytes::Bytes;
-    use futures::executor::block_on;
     use http::header::AUTHORIZATION;
     use reqsign_core::{FileRead, HttpSend, StaticEnv};
 
@@ -624,8 +623,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn vm_metadata_wires_scope_and_service_account_without_static_env() {
+    #[tokio::test]
+    async fn vm_metadata_wires_scope_and_service_account_without_static_env() {
         let backend = GcsGrpcBuilder::default()
             .bucket("example-bucket")
             .scope(TEST_SCOPE)
@@ -648,7 +647,12 @@ mod tests {
             .unwrap()
             .into_parts();
 
-        block_on(backend.core.signer_with_context(ctx).sign(&mut parts, None)).unwrap();
+        backend
+            .core
+            .signer_with_context(ctx)
+            .sign(&mut parts, None)
+            .await
+            .unwrap();
 
         assert_eq!(
             parts
@@ -667,8 +671,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn env_and_well_known_providers_wire_scope_directly() {
+    #[tokio::test]
+    async fn env_and_well_known_providers_wire_scope_directly() {
         for (env_key, env_value, expected_path) in [
             (
                 "GOOGLE_APPLICATION_CREDENTIALS",
@@ -705,7 +709,12 @@ mod tests {
                 .unwrap()
                 .into_parts();
 
-            block_on(backend.core.signer_with_context(ctx).sign(&mut parts, None)).unwrap();
+            backend
+                .core
+                .signer_with_context(ctx)
+                .sign(&mut parts, None)
+                .await
+                .unwrap();
 
             assert_eq!(
                 parts
@@ -722,8 +731,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn disable_config_load_and_disable_vm_metadata_skip_default_providers() {
+    #[tokio::test]
+    async fn disable_config_load_and_disable_vm_metadata_skip_default_providers() {
         let backend = GcsGrpcBuilder::default()
             .bucket("example-bucket")
             .scope(TEST_SCOPE)
@@ -762,8 +771,12 @@ mod tests {
             .unwrap()
             .into_parts();
 
-        let err =
-            block_on(backend.core.signer_with_context(ctx).sign(&mut parts, None)).unwrap_err();
+        let err = backend
+            .core
+            .signer_with_context(ctx)
+            .sign(&mut parts, None)
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), reqsign_core::ErrorKind::CredentialInvalid);
         assert!(file_read.paths.lock().unwrap().is_empty());
         assert!(http.requests.lock().unwrap().is_empty());

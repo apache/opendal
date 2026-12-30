@@ -336,7 +336,6 @@ impl Service for UpyunBackend {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use futures::stream;
     use http::{Method, Request, Response, StatusCode};
     use opendal_core::raw::oio::Copy;
 
@@ -355,7 +354,7 @@ mod tests {
                     .status(StatusCode::OK)
                     .header(X_UPYUN_FILE_TYPE, "file")
                     .header(X_UPYUN_FILE_SIZE, "9")
-                    .body(HttpBody::new(stream::iter([Ok(Buffer::new())]), Some(0)))
+                    .body(HttpBody::empty())
                     .unwrap());
             }
 
@@ -372,13 +371,9 @@ mod tests {
             } else {
                 (StatusCode::OK, "")
             };
-            let len = body.len() as u64;
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from(body))]),
-                    Some(len),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .unwrap())
         }
     }
@@ -393,7 +388,7 @@ mod tests {
                     req.headers()["x-upyun-move-source"].as_bytes(),
                     "/bucket/src/测试.txt".as_bytes()
                 );
-                Ok(Response::new(HttpBody::new(stream::empty(), Some(0))))
+                Ok(Response::new(HttpBody::empty()))
             }
         }
 

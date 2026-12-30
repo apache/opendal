@@ -34,6 +34,5 @@ opendal-core = { path = "../../core", version = "0.60.0", default-features = fal
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
-futures = { version = "0.3", default-features = false }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 tokio = { version = "1.52", features = ["macros", "rt-multi-thread"] }

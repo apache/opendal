@@ -32,7 +32,6 @@ crate-type = ["cdylib"]
 worker = []
 
 [dependencies]
-futures = { workspace = true, features = ["std", "async-await"] }
 opendal = { path = "../../opendal", default-features = false, features = [
   "auto-simulate",
   "services-opfs",

@@ -655,17 +655,7 @@ pub(crate) mod test_util {
                 .unwrap()
                 .pop_front()
                 .expect("unexpected HTTP request");
-            let (parts, body) = resp.into_parts();
-            let size = body.len() as u64;
-            let stream_body = if body.is_empty() {
-                HttpBody::new(futures::stream::iter(std::iter::empty()), Some(0))
-            } else {
-                HttpBody::new(
-                    futures::stream::iter(vec![Ok(Buffer::from(body))]),
-                    Some(size),
-                )
-            };
-            Ok(Response::from_parts(parts, stream_body))
+            Ok(resp.map(|body| HttpBody::from_buffer(Buffer::from(body))))
         }
     }
 

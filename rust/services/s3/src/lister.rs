@@ -461,13 +461,9 @@ mod tests {
                 .pop_front()
                 .expect("unexpected extra pagination request");
             let buf = Buffer::from(Bytes::from_static(body.as_bytes()));
-            let size = buf.len() as u64;
             Ok(Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(
-                    futures::stream::iter(vec![Ok(buf)]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(buf))
                 .expect("mock response must build"))
         }
     }
@@ -492,8 +488,6 @@ mod tests {
 
     #[tokio::test]
     async fn resume_uses_the_next_cursor_without_replaying_the_first_page() -> Result<()> {
-        use futures::TryStreamExt;
-
         let (op, queries) = operator_with_responses(vec![
             r#"<ListBucketResult><IsTruncated>true</IsTruncated>
             <NextContinuationToken>start:opaque=</NextContinuationToken>
@@ -516,7 +510,7 @@ mod tests {
             .resume_token()?
             .unwrap();
         let mut first = op.lister_with("dir/").resume_token(start).await?;
-        assert_eq!(first.try_next().await?.unwrap().path(), "dir/a/");
+        assert_eq!(first.next().await?.unwrap().path(), "dir/a/");
         let saved = first.resume_token()?.unwrap();
         drop(first);
         assert!(op.list_with("dir/").resume_token(saved).await?.is_empty());

@@ -1249,20 +1249,13 @@ mod tests {
                 assert_eq!(auth, "Bearer dummy-bearer");
                 assert!(auth.is_sensitive());
                 assert_eq!(req.headers()[http::header::AUTHORIZATION], auth);
-                return Ok(Response::new(HttpBody::new(
-                    futures::stream::empty(),
-                    Some(0),
-                )));
+                return Ok(Response::new(HttpBody::empty()));
             }
             assert_eq!(req.method(), http::Method::POST);
             assert_eq!(req.uri().host(), Some("login.example.invalid"));
             assert_eq!(req.uri().path(), "/dummy-tenant/oauth2/v2.0/token");
             let token = Buffer::from(r#"{"access_token":"dummy-bearer","expires_in":3600}"#);
-            let size = token.len() as u64;
-            Ok(Response::new(HttpBody::new(
-                futures::stream::iter([Ok(token)]),
-                Some(size),
-            )))
+            Ok(Response::new(HttpBody::from_buffer(token)))
         }
     }
 

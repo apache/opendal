@@ -19,7 +19,6 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use futures::stream;
 use http::HeaderValue;
 use http::header::ETAG;
 use oio::Write;
@@ -51,6 +50,17 @@ impl ScriptedTransport {
     }
 }
 
+struct ResponseBody(Option<Result<Buffer>>);
+
+impl opendal_core::HttpBodyStream for ResponseBody {
+    fn poll_next(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<Buffer>>> {
+        std::task::Poll::Ready(self.0.take())
+    }
+}
+
 impl HttpTransport for ScriptedTransport {
     async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
         let actual = req.extensions().get::<ServiceOperation>().unwrap().0;
@@ -58,7 +68,7 @@ impl HttpTransport for ScriptedTransport {
             panic!("unexpected {actual} request");
         });
         assert_eq!(actual, expected);
-        Ok(reply.map(|body| HttpBody::new(stream::iter([body]), None)))
+        Ok(reply.map(|body| HttpBody::new(ResponseBody(Some(body)), None)))
     }
 }
 

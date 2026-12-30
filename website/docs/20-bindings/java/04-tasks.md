@@ -268,7 +268,7 @@ import org.apache.opendal.ListOptions;
 import org.apache.opendal.OperatorDeleter;
 import org.apache.opendal.OperatorLister;
 
-ListOptions listOptions = ListOptions.builder().recursive(true).glob("*.tmp").build();
+ListOptions listOptions = ListOptions.builder().recursive(true).glob("**/*.tmp").build();
 DeleterOptions deleterOptions = DeleterOptions.builder().concurrent(4).build();
 try (OperatorLister lister = op.createLister("staging/", listOptions);
         OperatorDeleter deleter = op.createDeleter(deleterOptions)) {

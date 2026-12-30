@@ -84,7 +84,8 @@ public final class OperatorDeleter extends NativeObject {
             Objects.requireNonNull(path, "path");
             Objects.requireNonNull(options, "options");
             if (!inUse.compareAndSet(false, true)) {
-                throw new IllegalStateException("OperatorDeleter is already in use");
+                throw new IllegalStateException(
+                        isDisposed() ? "OperatorDeleter is closed" : "OperatorDeleter is already in use");
             }
             try {
                 deletePath(handle, path, options);
@@ -108,7 +109,8 @@ public final class OperatorDeleter extends NativeObject {
     public void flush() {
         useHandle(handle -> {
             if (!inUse.compareAndSet(false, true)) {
-                throw new IllegalStateException("OperatorDeleter is already in use");
+                throw new IllegalStateException(
+                        isDisposed() ? "OperatorDeleter is closed" : "OperatorDeleter is already in use");
             }
             try {
                 flushDeleter(handle);
@@ -142,11 +144,11 @@ public final class OperatorDeleter extends NativeObject {
                 try {
                     flushDeleter(handle);
                 } finally {
-                    // Mark disposed before releasing inUse so no new delete or flush can slip in
-                    // between flushDeleter and disposal. NativeObject defers disposeInternal
-                    // until this useHandle call finishes and decrements handleBorrows to zero.
+                    // Leave inUse permanently true after marking disposed so any thread that
+                    // already entered useHandle before super.close() cannot acquire the native
+                    // handle after close() finishes. NativeObject defers disposeInternal until
+                    // every active useHandle call exits.
                     super.close();
-                    inUse.set(false);
                 }
             });
         } catch (IllegalStateException ex) {

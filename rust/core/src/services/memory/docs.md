@@ -8,8 +8,8 @@ This service can be used to:
 - [x] write
 - [x] delete
 - [x] list
-- [ ] copy
-- [ ] rename
+- [x] copy
+- [x] rename
 - [ ] presign
 
 ## User metadata

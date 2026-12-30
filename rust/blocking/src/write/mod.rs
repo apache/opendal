@@ -15,9 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-mod input;
-pub use input::WriteInput;
-
 mod writer;
 pub use writer::Writer;
 

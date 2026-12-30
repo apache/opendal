@@ -24,10 +24,10 @@ use opendal_core::Operator as AsyncOperator;
 use opendal_core::raw::PresignedRequest;
 use opendal_core::{
     Buffer, Entry, Error, ErrorKind, IntoComposeInput, IntoDeleteInput, Metadata, OperatorInfo,
-    Result, options,
+    Result, WriteInput, options,
 };
 
-use crate::{Copier, Deleter, Lister, Reader, WriteInput, Writer};
+use crate::{Copier, Deleter, Lister, Reader, Writer};
 
 /// A blocking wrapper around [`AsyncOperator`].
 ///
@@ -482,7 +482,7 @@ impl Operator {
     ) -> Result<Metadata> {
         let op = self.op.clone();
         let path = path.to_string();
-        let bs = bs.into().into_inner();
+        let bs = bs.into();
         self.spawn_block(async move { op.write_options(&path, bs, opts).await })?
     }
 

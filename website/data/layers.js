@@ -96,7 +96,35 @@ options.push_back(opendal::${option});
 opendal::Operator op("memory", {}, std::move(options));`;
 }
 
-module.exports = [
+// The order here determines the order of the groups and cards in the catalog.
+exports.categories = [
+  {
+    id: "resilience",
+    label: "Resilience & Traffic",
+    slugs: ["retry", "timeout", "concurrent-limit", "throttle", "aimd", "hedge", "tail-cut"],
+  },
+  {
+    id: "observability",
+    label: "Observability",
+    slugs: [
+      "logging", "metrics", "tracing", "otel-metrics", "otel-trace", "prometheus",
+      "prometheus-client", "fastmetrics", "fastrace", "dtrace", "async-backtrace",
+      "await-tree", "hotpath",
+    ],
+  },
+  {
+    id: "caching",
+    label: "Caching & Routing",
+    slugs: ["cache", "foyer", "route", "immutable-index"],
+  },
+  {
+    id: "data",
+    label: "Data & Compatibility",
+    slugs: ["checksum", "mime-guess", "capability-override", "sanity-check", "chaos"],
+  },
+];
+
+exports.layers = [
   {
     slug: "aimd",
     description: "Adapt the HTTP request rate to throttling signals.",

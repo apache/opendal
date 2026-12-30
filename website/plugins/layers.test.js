@@ -53,6 +53,12 @@ test("language filters lead to exactly the published layer examples under the si
   });
 
   const index = routes.get("/preview/layers");
+  assert.equal(new Set(index.categories.map(({ id }) => id)).size, index.categories.length);
+  assert.deepEqual(
+    index.categories.flatMap(({ slugs }) => slugs).sort(),
+    index.layers.map(({ slug }) => slug).sort(),
+    "Each layer appears in exactly one category"
+  );
   for (const { slug, description, note, ...snippets } of content.layers) {
     const page = `/preview/layers/${slug}`;
     const layer = routes.get(page);

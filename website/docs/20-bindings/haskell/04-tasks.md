@@ -8,7 +8,7 @@ description: Delete a single path or recursively delete a directory with OpenDAL
 
 ## Delete a path or directory
 
-With an operator from [Getting started](./02-getting-started.md), use
+With an operator from the [S3 example](./01-overview.md#write-and-read-an-s3-object), use
 `deleteOp` to delete a single path. To delete a directory and its contents,
 pass `recursiveDeleteOption` to `deleteOpWith`. Keep the trailing slash on
 directory paths.

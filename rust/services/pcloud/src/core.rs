@@ -16,6 +16,7 @@
 // under the License.
 
 use std::fmt::Debug;
+use std::time::Duration;
 
 use bytes::Buf;
 use http::Request;
@@ -62,8 +63,34 @@ impl PcloudCore {
     }
 }
 
+const DOWNLOAD_LINK_EXPIRY_MARGIN: Duration = Duration::from_secs(30);
+
+pub(crate) struct PcloudDownloadLink {
+    pub(crate) url: String,
+    pub(crate) expires_at: Option<Timestamp>,
+}
+
+impl Debug for PcloudDownloadLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PcloudDownloadLink")
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PcloudDownloadLink {
+    pub(crate) fn is_fresh(&self) -> bool {
+        self.expires_at
+            .is_none_or(|exp| exp > Timestamp::now() + DOWNLOAD_LINK_EXPIRY_MARGIN)
+    }
+}
+
 impl PcloudCore {
-    pub async fn get_file_link(&self, ctx: &OperationContext, path: &str) -> Result<String> {
+    pub(crate) async fn get_file_link(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+    ) -> Result<PcloudDownloadLink> {
         let path = build_absolute_path(&self.root, path);
 
         let url = format!(
@@ -103,7 +130,14 @@ impl PcloudCore {
                     && let Some(path) = resp.path
                     && !hosts.is_empty()
                 {
-                    return Ok(format!("https://{}{}", hosts[0], path));
+                    let expires_at = resp
+                        .expires
+                        .as_deref()
+                        .and_then(|expires| parse_rfc2822(expires).ok());
+                    return Ok(PcloudDownloadLink {
+                        url: format!("https://{}{}", hosts[0], path),
+                        expires_at,
+                    });
                 }
                 Err(Error::new(ErrorKind::Unexpected, "hosts is empty"))
             }
@@ -490,11 +524,22 @@ pub(super) fn parse_list_metadata(content: ListMetadata) -> Result<Metadata> {
     Ok(md.build())
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct GetFileLinkResponse {
     pub result: u64,
+    pub error: Option<String>,
     pub path: Option<String>,
     pub hosts: Option<Vec<String>>,
+    pub expires: Option<String>,
+}
+
+impl Debug for GetFileLinkResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GetFileLinkResponse")
+            .field("result", &self.result)
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Deserialize)]

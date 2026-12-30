@@ -257,22 +257,10 @@ impl Service for SqliteBackend {
                     };
                     Ok(RpStat::new(metadata.build()))
                 }
-                None => {
-                    // Check if this might be a directory by looking for keys with this prefix
-                    let dir_path = if p.ends_with('/') {
-                        p.clone()
-                    } else {
-                        format!("{}/", p)
-                    };
-                    let count = self.core.count_under(&dir_path).await?;
-
-                    if count > 0 {
-                        // Directory exists (has children)
-                        Ok(RpStat::new(MetadataBuilder::dir().build()))
-                    } else {
-                        Err(Error::new(ErrorKind::NotFound, "key not found in sqlite"))
-                    }
+                None if p.ends_with('/') && self.core.count_under(&p).await? > 0 => {
+                    Ok(RpStat::new(MetadataBuilder::dir().build()))
                 }
+                None => Err(Error::new(ErrorKind::NotFound, "key not found in sqlite")),
             }
         }
     }
@@ -1023,6 +1011,7 @@ mod test {
                     op.write("d/b.txt", "b").await.unwrap();
                     op.write("d", "same-name-file").await.unwrap();
                     op.write("dd/sibling.txt", "sibling").await.unwrap();
+                    assert_eq!(op.stat("d").await.unwrap().mode(), EntryMode::FILE);
 
                     let err = op
                         .delete("d/")
@@ -1056,7 +1045,9 @@ mod test {
                     // row and keeps directory entries intact.
                     op.delete("d").await.unwrap();
                     assert_eq!(op.read("d").await.unwrap_err().kind(), ErrorKind::NotFound);
-                    assert_eq!(op.stat("d").await.unwrap().mode(), EntryMode::DIR);
+                    assert_eq!(op.stat("d/").await.unwrap().mode(), EntryMode::DIR);
+                    assert_eq!(op.stat("d").await.unwrap_err().kind(), ErrorKind::NotFound);
+                    assert!(!op.exists("d").await.unwrap());
                     assert!(op.exists("d/a.txt").await.unwrap());
 
                     // A nested empty subdirectory also keeps the parent non-empty.

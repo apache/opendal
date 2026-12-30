@@ -470,14 +470,13 @@ public class ComposeOptionsTest {
         assertThat(requests.get(0).method).isEqualTo("POST");
         assertThat(requests.get(0).path).isEqualTo("/storage/v1/b/bucket/o/out%2Fcombined.bin/compose");
         assertThat(requests.get(0).query).isNull();
-        assertThat(requests.get(0).body)
-                .contains("\"name\":\"part-a\"", "\"name\":\"part-b\"")
-                .doesNotContain("\"generation\"");
+        assertThat(requests.get(0).body).contains("\"sourceObjects\":[{\"name\":\"part-a\"},{\"name\":\"part-b\"}]");
 
         assertThat(requests.get(1).path).isEqualTo("/storage/v1/b/bucket/o/out%2Ffull.bin/compose");
         assertThat(requests.get(1).query).isEqualTo("ifGenerationMatch=17");
         assertThat(requests.get(1).body)
                 .contains(
+                        "\"sourceObjects\":[{\"name\":\"part-a\"},{\"name\":\"part-b\"}]",
                         "\"cacheControl\":\"no-store\"",
                         "\"contentType\":\"application/x-ndjson\"",
                         "\"contentDisposition\":\"attachment\"",
@@ -486,36 +485,42 @@ public class ComposeOptionsTest {
 
         assertThat(requests.get(2).path).isEqualTo("/storage/v1/b/bucket/o/out%2Fsnap.bin/compose");
         assertThat(requests.get(2).query).isEqualTo("ifGenerationMatch=42");
+        assertThat(requests.get(2).body).contains("\"sourceObjects\":[{\"name\":\"part-a\"}]");
 
         for (CapturedRequest req : Arrays.asList(requests.get(3), requests.get(4))) {
             assertThat(req.query).isEqualTo("ifGenerationMatch=17");
             assertThat(req.body)
-                    .contains(
-                            "\"name\":\"part-a\",\"generation\":\"11\"",
-                            "\"name\":\"part-b\",\"generation\":\"22\"",
-                            "\"name\":\"part-c\"");
+                    .contains("\"sourceObjects\":["
+                            + "{\"name\":\"part-a\",\"generation\":\"11\"},"
+                            + "{\"name\":\"part-b\",\"generation\":\"22\"},"
+                            + "{\"name\":\"part-c\"}]");
         }
 
         assertThat(requests.get(5).query).isEqualTo("ifGenerationMatch=0");
+        assertThat(requests.get(5).body).contains("\"sourceObjects\":[{\"name\":\"part-a\"}]");
         assertThat(requests.get(6).query).isEqualTo("ifGenerationMatch=0");
+        assertThat(requests.get(6).body).contains("\"sourceObjects\":[{\"name\":\"part-a\"}]");
     }
 
     @Test
     void testGcsTreeComposeWithMoreThan32Sources() throws Exception {
-        AtomicInteger composePosts = new AtomicInteger();
-        AtomicInteger intermediateDeletes = new AtomicInteger();
+        List<CapturedRequest> composeRequests = new CopyOnWriteArrayList<>();
+        List<CapturedRequest> deleteRequests = new CopyOnWriteArrayList<>();
         AtomicInteger generation = new AtomicInteger(100);
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         String endpoint = "http://127.0.0.1:" + server.getAddress().getPort();
         server.createContext("/storage/v1/b/bucket/o/", exchange -> {
             try {
-                readAllUtf8(exchange.getRequestBody());
-                if ("DELETE".equals(exchange.getRequestMethod())) {
-                    intermediateDeletes.incrementAndGet();
+                String method = exchange.getRequestMethod();
+                String path = exchange.getRequestURI().getRawPath();
+                String query = exchange.getRequestURI().getQuery();
+                String body = readAllUtf8(exchange.getRequestBody());
+                if ("DELETE".equals(method)) {
+                    deleteRequests.add(new CapturedRequest(method, path, query, body));
                     exchange.sendResponseHeaders(204, -1);
                     return;
                 }
-                composePosts.incrementAndGet();
+                composeRequests.add(new CapturedRequest(method, path, query, body));
                 int gen = generation.incrementAndGet();
                 byte[] response =
                         ("{\"size\":\"340\",\"generation\":\"" + gen + "\"}").getBytes(StandardCharsets.UTF_8);
@@ -548,8 +553,38 @@ public class ComposeOptionsTest {
             server.stop(0);
         }
 
-        assertThat(composePosts.get()).isEqualTo(2);
-        assertThat(intermediateDeletes.get()).isEqualTo(1);
+        assertThat(composeRequests).hasSize(2);
+        CapturedRequest intermediateReq = composeRequests.get(0);
+        CapturedRequest finalReq = composeRequests.get(1);
+
+        assertThat(intermediateReq.path)
+                .startsWith("/storage/v1/b/bucket/o/__opendal%2Fcompose%2F")
+                .endsWith("/compose");
+        assertThat(intermediateReq.query).isEqualTo("ifGenerationMatch=0");
+        StringBuilder expectedFirstBatch = new StringBuilder("\"sourceObjects\":[");
+        for (int i = 0; i < 32; i++) {
+            if (i > 0) {
+                expectedFirstBatch.append(',');
+            }
+            expectedFirstBatch.append("{\"name\":\"part-").append(i).append("\"}");
+        }
+        expectedFirstBatch.append(']');
+        assertThat(intermediateReq.body).contains(expectedFirstBatch.toString());
+
+        String encodedIntermediate = intermediateReq.path.substring(
+                "/storage/v1/b/bucket/o/".length(), intermediateReq.path.length() - "/compose".length());
+        String intermediateName = encodedIntermediate.replace("%2F", "/");
+        assertThat(finalReq.path).isEqualTo("/storage/v1/b/bucket/o/out%2Ftree.bin/compose");
+        assertThat(finalReq.query).isNull();
+        assertThat(finalReq.body)
+                .contains("\"sourceObjects\":["
+                        + "{\"name\":\"" + intermediateName + "\",\"generation\":\"101\"},"
+                        + "{\"name\":\"part-32\"},"
+                        + "{\"name\":\"part-33\"}]");
+
+        assertThat(deleteRequests).hasSize(1);
+        assertThat(deleteRequests.get(0).path).isEqualTo("/storage/v1/b/bucket/o/" + encodedIntermediate);
+        assertThat(deleteRequests.get(0).query).isEqualTo("ifGenerationMatch=101");
     }
 
     private static String readAllUtf8(InputStream in) throws IOException {

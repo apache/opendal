@@ -29,7 +29,7 @@ import lombok.Builder;
  *
  * <p>Metadata fields apply only to the destination. Conditions check the destination object and follow the matching {@link WriteOptions} contracts.
  *
- * <p>All supplied conditions must hold for the composition to proceed. Unsupported options or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}. Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. Invalid execution values or {@link #ifNotChanged} without identity fail with {@link OpenDALException.Code#ConfigInvalid}.
+ * <p>All supplied conditions must hold for the composition to proceed. Unsupported conditions or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}. Services can ignore presentation headers ({@link #cacheControl}, {@link #contentType}, {@link #contentDisposition}, and {@link #contentEncoding}) on a best-effort basis. Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. Invalid execution values or {@link #ifNotChanged} without identity fail with {@link OpenDALException.Code#ConfigInvalid}.
  *
  * <p>Optional reference fields default to {@code null}.
  */

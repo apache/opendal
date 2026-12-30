@@ -339,8 +339,10 @@ An existing `report.csv` causes `ConditionNotMatch`. If
 ## Compose objects
 
 On services that advertise `op.info.capability.compose` (such as GCS),
-`Operator.compose` and `AsyncOperator.compose` concatenate complete source
-objects server-side into a single destination object and return its `Metadata`:
+`Operator.compose` and `Operator.composeSources` concatenate complete source
+objects server-side into a single destination object and return its `Metadata`.
+`AsyncOperator.compose` and `AsyncOperator.composeSources` accept the same
+arguments and return `CompletableFuture<Metadata>`:
 
 ```java
 import java.util.Arrays;
@@ -379,8 +381,11 @@ Metadata composed = op.composeSources(
 
 Destination metadata fields and conditions on `ComposeOptions` apply only to
 the target object. Source options on `ComposeSourceOptions` apply only to that
-source object. Unsupported composition or options fail with `Unsupported`,
-failed conditions fail with `ConditionNotMatch`, and invalid options (such as
+source object. Unsupported composition, conditions, or `userMetadata` fail with
+`Unsupported`. Presentation headers (`cacheControl`, `contentType`,
+`contentDisposition`, and `contentEncoding`) are best-effort metadata that
+services may ignore; stat the destination to verify stored values. Failed
+conditions fail with `ConditionNotMatch`, and invalid options (such as
 `concurrent <= 0` or `ifNotChanged` without a version or non-weak ETag) fail
 with `ConfigInvalid`.
 

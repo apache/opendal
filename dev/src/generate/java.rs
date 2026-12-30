@@ -837,7 +837,9 @@ fn option_class_details(name: &str) -> Vec<String> {
             "Metadata fields apply only to the destination. Conditions check the destination object and follow the matching {@link WriteOptions} contracts.",
             concat!(
                 "All supplied conditions must hold for the composition to proceed. ",
-                "Unsupported options or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}. ",
+                "Unsupported conditions or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}. ",
+                "Services can ignore presentation headers ({@link #cacheControl}, {@link #contentType}, ",
+                "{@link #contentDisposition}, and {@link #contentEncoding}) on a best-effort basis. ",
                 "Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. ",
                 "Invalid execution values or {@link #ifNotChanged} without identity fail with ",
                 "{@link OpenDALException.Code#ConfigInvalid}."
@@ -1812,6 +1814,8 @@ mod tests {
                             "Options for composing complete source objects into one destination object.",
                             "Metadata fields apply only to the destination. Conditions check the destination object and follow the matching {@link WriteOptions} contracts.",
                             "for the composition to proceed.",
+                            "Unsupported conditions or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}.",
+                            "Services can ignore presentation headers ({@link #cacheControl}, {@link #contentType}, {@link #contentDisposition}, and {@link #contentEncoding}) on a best-effort basis.",
                             "Invalid execution values or {@link #ifNotChanged} without identity fail with {@link OpenDALException.Code#ConfigInvalid}.",
                         ],
                     );

@@ -1298,14 +1298,11 @@ version = "0.60.0"
 dependencies = [
  "anyhow",
  "asyncband 0.9.0",
- "base64",
  "bytes",
  "futures",
  "http",
  "jiff",
- "log",
  "percent-encoding",
- "quick-xml 0.43.0",
  "reqsign",
  "reqsign-core",
  "serde",
@@ -1313,7 +1310,6 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
- "web-time",
 ]
 
 [[package]]

@@ -768,17 +768,9 @@ impl ServicerFlatLister {
                             && de.is_discovered()
                             && is_directory_permission_denied(&e) =>
                     {
-                        log::warn!(
-                            "ServicerFlatLister skipping directory due to permission denied: {}",
-                            de.path()
-                        );
                         continue;
                     }
                     Err(e) if e.kind() == ErrorKind::NotFound => {
-                        log::warn!(
-                            "ServicerFlatLister skipping directory due to not found during listing: {}",
-                            de.path()
-                        );
                         continue;
                     }
                     Err(e) => {
@@ -803,10 +795,6 @@ impl ServicerFlatLister {
                 let first = match first {
                     Ok(v) => v,
                     Err(e) if e.kind() == ErrorKind::NotFound => {
-                        log::warn!(
-                            "ServicerFlatLister skipping directory due to not found during listing: {}",
-                            de.path()
-                        );
                         continue;
                     }
                     Err(e)
@@ -814,10 +802,6 @@ impl ServicerFlatLister {
                             && de.is_discovered()
                             && is_directory_permission_denied(&e) =>
                     {
-                        log::warn!(
-                            "ServicerFlatLister skipping directory due to permission denied during listing: {}",
-                            de.path()
-                        );
                         continue;
                     }
                     Err(e) => {
@@ -868,10 +852,6 @@ impl ServicerFlatLister {
 
             match active.lister.next().await {
                 Err(e) if e.kind() == ErrorKind::NotFound => {
-                    log::warn!(
-                        "ServicerFlatLister skipping directory due to not found during recursive listing: {}",
-                        active.entry.path()
-                    );
                     let _ = self.active_lister.pop();
                     continue;
                 }
@@ -880,10 +860,6 @@ impl ServicerFlatLister {
                         && active.discovered
                         && is_directory_permission_denied(&e) =>
                 {
-                    log::warn!(
-                        "ServicerFlatLister skipping directory due to permission denied during recursive listing: {}",
-                        active.entry.path()
-                    );
                     let _ = self.active_lister.pop();
                     continue;
                 }

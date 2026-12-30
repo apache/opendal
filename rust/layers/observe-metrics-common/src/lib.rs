@@ -119,6 +119,11 @@ use http::StatusCode;
 use opendal_core::raw::*;
 use opendal_core::*;
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::time::Instant;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use web_time::Instant;
+
 const KIB: f64 = 1024.0;
 const MIB: f64 = 1024.0 * KIB;
 const GIB: f64 = 1024.0 * MIB;
@@ -1545,7 +1550,6 @@ mod tests {
     use std::collections::HashMap;
     use std::collections::VecDeque;
     use std::sync::Mutex;
-    use std::time::Instant;
 
     use futures::stream;
 

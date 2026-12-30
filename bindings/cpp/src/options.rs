@@ -76,6 +76,7 @@ pub mod ffi {
         recursive: bool,
         versions: bool,
         deleted: bool,
+        glob: OptionalString,
     }
 
     struct FfiStatOptions {
@@ -259,8 +260,7 @@ impl From<ffi::FfiListOptions> for opendal::options::ListOptions {
         options.recursive = opts.recursive;
         options.versions = opts.versions;
         options.deleted = opts.deleted;
-        // Not exposed in C++ yet:
-        // - `glob`
+        options.glob = optional_string(opts.glob);
         options
     }
 }

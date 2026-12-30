@@ -88,6 +88,19 @@ See the migration guides for [IPFS and IPMFS](https://github.com/apache/opendal/
 [TiKV](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal),
 and [monoiofs](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
 
+## Filtering listings with a glob pattern
+
+Set `ListOptions::glob` to filter entries returned by `Operator::List` and
+`Operator::GetLister`. Check `Capability::list_with_glob` first. For example,
+`*.txt` matches names in the listed directory and `**/*.txt` also matches
+names in subdirectories.
+
+`glob` is the sixth member of `ListOptions`, after `deleted`. Five-member
+C++17 positional initializers keep their meaning and leave `glob` set to
+`std::nullopt`. Add a sixth name to five-name structured bindings or access
+members by name. The layout changed, so rebuild all C++ objects with matching
+OpenDAL headers and libraries.
+
 ## Replacing metadata during copy
 
 Set `CopyOptions::replace_metadata` to clear copied metadata, including on

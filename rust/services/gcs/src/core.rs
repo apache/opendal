@@ -618,11 +618,7 @@ impl GcsCore {
         }
 
         if let Some(acl) = &self.predefined_acl {
-            if let Some(predefined_acl_in_xml_spec) = predefined_acl_to_xml_header(acl) {
-                req = req.header(X_GOOG_ACL, predefined_acl_in_xml_spec);
-            } else {
-                log::warn!("Unrecognized predefined_acl. Ignoring");
-            }
+            req = req.header(X_GOOG_ACL, predefined_acl_to_xml_header(acl)?);
         }
 
         if let Some(storage_class) = &self.default_storage_class {
@@ -1084,12 +1080,8 @@ impl GcsCore {
             }
         }
 
-        if let Some(acl) = self.predefined_acl.as_ref() {
-            if let Some(predefined_acl_in_xml_spec) = predefined_acl_to_xml_header(acl) {
-                builder = builder.header(X_GOOG_ACL, predefined_acl_in_xml_spec);
-            } else {
-                log::warn!("Unrecognized predefined_acl. Ignoring");
-            }
+        if let Some(acl) = &self.predefined_acl {
+            builder = builder.header(X_GOOG_ACL, predefined_acl_to_xml_header(acl)?);
         }
 
         let req = builder
@@ -1160,7 +1152,7 @@ impl GcsCore {
         }
 
         let content = quick_xml::se::to_string(&CompleteMultipartUploadRequest { part: parts })
-            .map_err(new_xml_serialize_error)?;
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
         // Make sure content length has been set to avoid post with chunked encoding.
         let req = req.header(CONTENT_LENGTH, content.len());
         // Set content-type to `application/xml` to avoid mixed with form post.
@@ -1271,15 +1263,18 @@ impl GetObjectJsonResponse {
 }
 
 // https://cloud.google.com/storage/docs/xml-api/reference-headers#xgoogacl
-fn predefined_acl_to_xml_header(predefined_acl: &str) -> Option<&'static str> {
+fn predefined_acl_to_xml_header(predefined_acl: &str) -> Result<&'static str> {
     match predefined_acl {
-        "projectPrivate" => Some("project-private"),
-        "private" => Some("private"),
-        "bucketOwnerRead" => Some("bucket-owner-read"),
-        "bucketOwnerFullControl" => Some("bucket-owner-full-control"),
-        "publicRead" => Some("public-read"),
-        "authenticatedRead" => Some("authenticated-read"),
-        _ => None,
+        "projectPrivate" => Ok("project-private"),
+        "private" => Ok("private"),
+        "bucketOwnerRead" => Ok("bucket-owner-read"),
+        "bucketOwnerFullControl" => Ok("bucket-owner-full-control"),
+        "publicRead" => Ok("public-read"),
+        "authenticatedRead" => Ok("authenticated-read"),
+        _ => Err(Error::new(
+            ErrorKind::ConfigInvalid,
+            "Invalid predefined_acl for GCS XML writes",
+        )),
     }
 }
 
@@ -2439,6 +2434,63 @@ mod tests {
             .into(),
         );
         assert_eq!(stat.unwrap_err().kind(), ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn test_xml_write_predefined_acl() {
+        let mut core = test_core();
+        for (acl, header) in [
+            (None, None),
+            (Some("private"), Some("private")),
+            (Some("projectPrivate"), Some("project-private")),
+            (Some("bucketOwnerRead"), Some("bucket-owner-read")),
+            (
+                Some("bucketOwnerFullControl"),
+                Some("bucket-owner-full-control"),
+            ),
+            (Some("publicRead"), Some("public-read")),
+            (Some("authenticatedRead"), Some("authenticated-read")),
+        ] {
+            core.predefined_acl = acl.map(str::to_owned);
+            let req = core
+                .gcs_insert_object_xml_request("object", &OpWrite::default(), Buffer::new())
+                .unwrap();
+            assert_eq!(
+                req.headers().get("x-goog-acl").map(|v| v.to_str().unwrap()),
+                header
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_unknown_predefined_acl_is_rejected_only_for_xml_writes() {
+        struct NoRequests;
+        impl HttpTransport for NoRequests {
+            async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
+                panic!("invalid ACL must fail before sending a request")
+            }
+        }
+
+        let mut core = test_core();
+        core.predefined_acl = Some("project-private".to_owned());
+        let args = OpWrite::default();
+        let json = core
+            .gcs_insert_object_request("object", Some(0), &args, Buffer::new(), None, None)
+            .unwrap();
+        assert!(
+            json.uri()
+                .query()
+                .unwrap()
+                .contains("predefinedAcl=project-private")
+        );
+
+        let ctx = OperationContext::new().with_http_transport(HttpTransporter::new(NoRequests));
+        let put = core.gcs_insert_object_xml_request("object", &args, Buffer::new());
+        let multipart = core
+            .gcs_initiate_multipart_upload(&ctx, "object", &args)
+            .await;
+        assert_eq!(put.unwrap_err().kind(), ErrorKind::ConfigInvalid);
+        assert_eq!(multipart.unwrap_err().kind(), ErrorKind::ConfigInvalid);
     }
 
     #[test]

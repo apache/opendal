@@ -17,7 +17,7 @@
  * under the License.
  */
 
-const { execSync: exec, execFileSync } = require("node:child_process");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const semver = require("semver");
 
@@ -28,9 +28,9 @@ function envValue(name, fallback) {
 function getLatestRelease() {
   try {
     // Weekly final tags live on release branches outside main's history.
-    const tags = exec("git tag --list 'v[0-9]*'", { encoding: "utf8" })
+    const tags = execFileSync("git", ["tag", "--list", "v[0-9]*"], { encoding: "utf8" })
       .trim()
-      .split("\n");
+      .split(/\r?\n/);
     const latest = semver.maxSatisfying(tags, "*");
     if (!latest) return null;
     // A release branch can still contain the former Rust workspace layout.
@@ -54,9 +54,11 @@ function getWebsiteVersion(websiteStaging) {
   }
 
   try {
-    const refName = exec(
-      "git describe --tags --abbrev=0 --match 'v*' --exclude '*rc*'"
-    ).toString();
+    const refName = execFileSync(
+      "git",
+      ["describe", "--tags", "--abbrev=0", "--match", "v*", "--exclude", "*rc*"],
+      { encoding: "utf8" }
+    ).trim();
     const version = semver.parse(refName, {}, true);
     return `${version.major}.${version.minor}.${version.patch}`;
   } catch {

@@ -22,6 +22,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const { execFileSync } = require("node:child_process");
 const { load } = require("cheerio");
 const { parse } = require("smol-toml");
 const config = require("../docusaurus.config");
@@ -32,6 +33,40 @@ const { loadCommunityServices } = require("./services-docs-plugin");
 const { services: builtins } = require("../data/services.json");
 const { layers } = require("../data/layers");
 const capabilities = require("../data/capabilities.json");
+
+test("website release metadata uses stable Git tags", (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "opendal-release-tags-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=OpenDAL Test", "-c", "user.email=test@example.invalid",
+    "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false",
+    "-c", "core.hooksPath=.git/no-hooks",
+    "-c", "core.autocrlf=false",
+    ...args,
+  ], { cwd: repo });
+
+  git("init", "--quiet");
+  fs.mkdirSync(path.join(repo, "rust"));
+  fs.writeFileSync(path.join(repo, "rust", "Cargo.toml"), "[workspace]\n");
+  git("add", "rust/Cargo.toml");
+  git("commit", "--quiet", "-m", "Rust workspace");
+  git("tag", "v0.60.0");
+  git("commit", "--quiet", "--allow-empty", "-m", "Release candidate");
+  git("tag", "v0.61.0-rc.1");
+
+  const output = execFileSync(process.execPath, [
+    "-e",
+    "console.log(JSON.stringify(require(process.argv[1]).getWebsiteSettings()))",
+    require.resolve("../config/site-helpers"),
+  ], {
+    cwd: repo,
+    encoding: "utf8",
+    env: { ...process.env, OPENDAL_WEBSITE_STAGING: "" },
+  });
+  const settings = JSON.parse(output);
+  assert.equal(settings.websiteVersion, "0.60.0");
+  assert.deepEqual(settings.latestRelease, { version: "0.60.0", packageName: "rust" });
+});
 
 for (const publication of [
   "https://opendal.apache.org/",

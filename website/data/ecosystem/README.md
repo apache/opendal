@@ -2,7 +2,7 @@
 
 Each JavaScript module in this directory describes one community-maintained
 project that builds on Apache OpenDAL™. The website renders every module as
-`/ecosystem/<slug>/` and reuses the same data on `/ecosystem/`, `/services/`,
+`/ecosystem/<slug>/` and reuses the same data on `/ecosystem/`,
 the Rust, Java, and Python guides, the landing page, and the `llms-*.txt`
 files. `plugins/ecosystem-docs-plugin.js` validates the modules during every
 build and in `pnpm test`.
@@ -32,8 +32,8 @@ license header used by the other JavaScript files, then export one object:
 module.exports = {
   name: "opendalfs", // repository or package name
   title: "fsspec filesystem", // short human-readable title
-  kind: "integration", // integration | service | tool
-  language: "python", // rust | java | python | nodejs | go
+  kind: "integration", // integration | tool
+  language: "python", // ID from ../bindings.js
   maintainer: "fsspec", // GitHub owner or team
   status: "community",
   summary: "One sentence describing what the project lets users do.",

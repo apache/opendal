@@ -25,8 +25,11 @@
 use std::collections::HashMap;
 
 use opendal::BytesRange;
+use opendal::Checksum;
+use opendal::ChecksumAlgo;
 use opendal::MetadataBuilder;
 use opendal::Timestamp;
+use opendal::WriteChecksum;
 use opendal::options::ComposeOptions;
 use opendal::options::ComposeSourceOptions;
 use opendal::options::CopyOptions;
@@ -192,24 +195,68 @@ fn test_delete_options_carry_every_field() {
     let opts = ffi::FfiDeleteOptions {
         version: bridge_string(Some("version")),
         recursive: true,
+        if_match: bridge_string(Some("\"match\"")),
+        if_none_match: bridge_string(Some("\"none-match\"")),
+        if_version_match: bridge_string(Some("v1")),
+        if_version_not_match: bridge_string(Some("v2")),
+        if_not_changed: bridge_metadata_condition(true, Some("snap-v1"), Some("\"snap-etag\"")),
     };
 
-    // The conditions that C++ does not expose stay unset, as on `main`.
+    let mut expected_meta = MetadataBuilder::unknown();
+    expected_meta.version("snap-v1").etag("\"snap-etag\"");
     let mut expected = DeleteOptions::default();
     expected.version = Some("version".to_string());
     expected.recursive = true;
+    expected.if_match = Some("\"match\"".to_string());
+    expected.if_none_match = Some("\"none-match\"".to_string());
+    expected.if_version_match = Some("v1".to_string());
+    expected.if_version_not_match = Some("v2".to_string());
+    expected.if_not_changed = Some(expected_meta.build());
     assert_eq!(DeleteOptions::from(opts), expected);
+}
+
+fn absent_delete_options() -> ffi::FfiDeleteOptions {
+    ffi::FfiDeleteOptions {
+        version: bridge_string(None),
+        recursive: false,
+        if_match: bridge_string(None),
+        if_none_match: bridge_string(None),
+        if_version_match: bridge_string(None),
+        if_version_not_match: bridge_string(None),
+        if_not_changed: bridge_metadata_condition(false, Some("ignored-ver"), Some("\"ignored\"")),
+    }
+}
+
+#[test]
+fn test_delete_options_preserve_weak_and_empty_if_not_changed() {
+    let weak_opts = ffi::FfiDeleteOptions {
+        if_not_changed: bridge_metadata_condition(true, None, Some("W/\"weak-etag\"")),
+        ..absent_delete_options()
+    };
+    let weak = DeleteOptions::from(weak_opts);
+    let weak_meta = weak.if_not_changed.expect("present metadata condition");
+    assert_eq!(weak_meta.version(), None);
+    assert_eq!(weak_meta.etag(), Some("W/\"weak-etag\""));
+
+    let empty_opts = ffi::FfiDeleteOptions {
+        if_not_changed: bridge_metadata_condition(true, None, None),
+        ..absent_delete_options()
+    };
+    let empty = DeleteOptions::from(empty_opts);
+    let empty_meta = empty
+        .if_not_changed
+        .expect("empty metadata condition stays Some so core rejects ConfigInvalid");
+    assert_eq!(empty_meta.version(), None);
+    assert_eq!(empty_meta.etag(), None);
 }
 
 #[test]
 fn test_delete_options_keep_absent_values_absent() {
-    // C++ sends a value behind `has_value == false`; it must not reach core.
-    let opts = ffi::FfiDeleteOptions {
-        version: bridge_string(None),
-        recursive: false,
-    };
-
-    assert_eq!(DeleteOptions::from(opts), DeleteOptions::default());
+    // Payloads that C++ sends behind `has_value == false` must not reach core.
+    assert_eq!(
+        DeleteOptions::from(absent_delete_options()),
+        DeleteOptions::default()
+    );
 }
 
 fn bridge_usize(value: Option<usize>) -> ffi::OptionalUsize {
@@ -470,6 +517,12 @@ fn absent_write_options() -> ffi::FfiWriteOptions {
         if_not_exists: false,
         concurrent: 0,
         chunk: bridge_usize(None),
+        checksum: ffi::OptionalWriteChecksum {
+            has_value: false,
+            kind: u8::MAX,
+            algorithm: "ignored".to_string(),
+            digest: vec![1],
+        },
     }
 }
 
@@ -487,10 +540,14 @@ fn test_write_options_carry_every_field() {
         if_not_exists: true,
         concurrent: 4,
         chunk: bridge_usize(Some(16)),
+        checksum: ffi::OptionalWriteChecksum {
+            has_value: true,
+            kind: 0,
+            algorithm: String::new(),
+            digest: Vec::new(),
+        },
     };
 
-    // The options that C++ does not expose keep their core defaults, as on
-    // `main`.
     let mut expected = WriteOptions::default();
     expected.append = true;
     expected.cache_control = Some("cache_control".to_string());
@@ -506,19 +563,20 @@ fn test_write_options_carry_every_field() {
     expected.if_not_exists = true;
     expected.concurrent = 4;
     expected.chunk = Some(16);
-    assert_eq!(WriteOptions::from(opts), expected);
+    expected.checksum = Some(WriteChecksum::Any);
+    assert_eq!(WriteOptions::try_from(opts).unwrap(), expected);
 }
 
 #[test]
 fn test_write_options_keep_explicit_empty_values() {
-    // An empty map and a zero chunk are set values, as on `main`.
+    // An empty map and a zero chunk are set values.
     let opts = ffi::FfiWriteOptions {
         user_metadata: bridge_string_map(Some(&[])),
         chunk: bridge_usize(Some(0)),
         ..absent_write_options()
     };
 
-    let options = WriteOptions::from(opts);
+    let options = WriteOptions::try_from(opts).unwrap();
     assert_eq!(options.user_metadata, Some(HashMap::new()));
     assert_eq!(options.chunk, Some(0));
 }
@@ -527,9 +585,67 @@ fn test_write_options_keep_explicit_empty_values() {
 fn test_write_options_keep_absent_values_absent() {
     // C++ sends a value behind `has_value == false`; it must not reach core.
     assert_eq!(
-        WriteOptions::from(absent_write_options()),
+        WriteOptions::try_from(absent_write_options()).unwrap(),
         WriteOptions::default()
     );
+}
+
+fn write_with_checksum(
+    kind: u8,
+    algorithm: &str,
+    digest: Vec<u8>,
+) -> opendal::Result<WriteOptions> {
+    WriteOptions::try_from(ffi::FfiWriteOptions {
+        checksum: ffi::OptionalWriteChecksum {
+            has_value: true,
+            kind,
+            algorithm: algorithm.to_string(),
+            digest,
+        },
+        ..absent_write_options()
+    })
+}
+
+#[test]
+fn test_write_checksum_algorithms_and_raw_digests() {
+    for (name, algo) in [
+        ("crc32c", ChecksumAlgo::Crc32c),
+        ("crc64nvme", ChecksumAlgo::Crc64Nvme),
+        ("crc64ecma", ChecksumAlgo::Crc64Ecma),
+        ("md5", ChecksumAlgo::Md5),
+        ("sha1", ChecksumAlgo::Sha1),
+        ("sha256", ChecksumAlgo::Sha256),
+    ] {
+        let options = write_with_checksum(1, name, Vec::new()).unwrap();
+        assert_eq!(options.checksum, Some(WriteChecksum::Algo(algo)));
+
+        let mut digest = vec![0; algo.digest_len()];
+        digest[0] = 0xff;
+        let options = write_with_checksum(2, name, digest.clone()).unwrap();
+        assert_eq!(
+            options.checksum,
+            Some(WriteChecksum::Expected(Checksum::new(algo, digest)))
+        );
+    }
+}
+
+#[test]
+fn test_invalid_write_checksum_is_config_invalid() {
+    for (kind, name, digest) in [
+        (3, "crc32c", vec![0; 4]),
+        (1, "bogus", vec![]),
+        (1, "CRC32C", vec![]),
+        (2, "bogus", vec![0; 4]),
+        (2, "crc32c", vec![1, 2]),
+        (2, "sha256", vec![0; 33]),
+    ] {
+        let err = write_with_checksum(kind, name, digest).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            opendal::ErrorKind::ConfigInvalid,
+            "{kind} {name}"
+        );
+    }
 }
 
 fn absent_copy_options() -> ffi::FfiCopyOptions {

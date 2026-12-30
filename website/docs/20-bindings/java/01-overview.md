@@ -1,10 +1,79 @@
 ---
-title: Getting started
-sidebar_label: Getting started
+sidebar_label: Java
+slug: /bindings/java
 description: Write and read objects in Amazon S3, Cloudflare R2, or Google Cloud Storage with Java.
 ---
 
-# Getting started
+# Apache OpenDAL™ for Java
+
+Read and write objects in Java with `Operator` for blocking calls or `AsyncOperator` for futures.
+
+## Installation
+
+Add OpenDAL from Maven Central. The `all` classifier includes the Java API and
+the native libraries for all seven published platforms.
+
+```xml
+<dependency>
+  <groupId>org.apache.opendal</groupId>
+  <artifactId>opendal</artifactId>
+  <version>0.51.0</version>
+  <classifier>all</classifier>
+</dependency>
+```
+
+For Gradle, use `implementation "org.apache.opendal:opendal:0.51.0:all"`.
+
+<details>
+<summary>Download only the native library for your platform</summary>
+
+Use the default JAR and a platform classifier to avoid downloading the full `all` JAR.
+
+### Maven
+
+```xml
+<build>
+<extensions>
+  <extension>
+    <groupId>kr.motd.maven</groupId>
+    <artifactId>os-maven-plugin</artifactId>
+    <version>1.7.0</version>
+  </extension>
+</extensions>
+</build>
+
+<dependencies>
+  <dependency>
+    <groupId>org.apache.opendal</groupId>
+    <artifactId>opendal</artifactId>
+    <version>0.51.0</version>
+  </dependency>
+  <dependency>
+    <groupId>org.apache.opendal</groupId>
+    <artifactId>opendal</artifactId>
+    <version>0.51.0</version>
+    <classifier>${os.detected.classifier}</classifier>
+  </dependency>
+</dependencies>
+```
+
+### Gradle
+
+```groovy
+plugins {
+    id "com.google.osdetector" version "1.7.3"
+}
+
+dependencies {
+    implementation "org.apache.opendal:opendal:0.51.0"
+    implementation "org.apache.opendal:opendal:0.51.0:$osdetector.classifier"
+}
+```
+
+On musl-based Linux distributions such as Alpine, use the `linux-x86_64-musl` or
+`linux-aarch_64-musl` classifier instead of the detected one.
+
+</details>
 
 ## Amazon S3
 
@@ -51,7 +120,6 @@ curl -fLO https://repo.maven.apache.org/maven2/org/apache/opendal/opendal/0.51.0
 java -cp opendal-0.51.0-all.jar Main.java
 ```
 
-For Maven or Gradle, see [Installation](./01-overview.mdx#installation).
 `write` accepts a `String` or `byte[]` and `read` returns `byte[]`.
 
 ## Cloudflare R2 and S3-compatible storage
@@ -115,8 +183,6 @@ try (AsyncOperator op = AsyncOperator.of("s3", conf)) {
 ```
 
 `op.blocking()` returns a synchronous `Operator` with the same configuration.
-See [Connecting to your storage](./03-connecting.md) for more ways to build
-an operator.
 
 ## Local development and tests
 
@@ -135,3 +201,16 @@ The repository's example uses `Operator.fromUri`, which is available in a
 ```
 
 </details>
+
+## Next steps
+
+- [Connecting to your storage](./03-connecting.md)
+- [Common tasks](./04-tasks.md)
+- [Going to production](./05-production.md)
+
+## Reference
+
+- [API reference](https://opendal.apache.org/docs/java/)
+- [Upgrade guide](https://github.com/apache/opendal/blob/main/bindings/java/upgrade.md)
+- [Source and examples](https://github.com/apache/opendal/tree/main/bindings/java)
+- [Community integrations for Java](/ecosystem/?language=java)

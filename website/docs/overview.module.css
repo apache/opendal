@@ -1,0 +1,118 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+.languages,
+.references {
+  display: grid;
+  gap: 1px;
+  border: 1px solid var(--odl-border);
+  border-radius: var(--odl-radius-md);
+  overflow: hidden;
+  background: var(--odl-surface);
+}
+
+.languages {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.references {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.language,
+.reference {
+  display: flex;
+  flex-direction: column;
+  gap: var(--odl-space-2);
+  padding: var(--odl-space-3) var(--odl-space-1);
+  background: var(--odl-surface);
+  box-shadow: 0 0 0 1px var(--odl-border);
+}
+
+.language {
+  align-items: center;
+  color: var(--odl-fg);
+  font: 500 var(--odl-text-xs) var(--odl-font-mono);
+}
+
+.language:focus-visible {
+  outline-offset: -2px;
+}
+
+.reference {
+  position: relative;
+  padding: var(--odl-space-4);
+  font-size: var(--odl-text-sm);
+  color: var(--odl-fg-muted);
+}
+
+.destination {
+  font: 600 var(--odl-text-base) var(--odl-font-mono);
+  color: var(--odl-fg-strong);
+}
+
+.destination::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.language:hover,
+.reference:hover {
+  background: var(--odl-surface-2);
+  text-decoration: none;
+}
+
+.reference:hover .destination,
+.language:hover {
+  color: var(--odl-accent);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--odl-space-1);
+  margin-top: var(--odl-space-1);
+}
+
+.chips a {
+  position: relative;
+  padding: var(--odl-space-1) var(--odl-space-2);
+  border: 1px solid var(--odl-border);
+  border-radius: var(--odl-radius-xs);
+  background: var(--odl-surface);
+  color: var(--odl-fg);
+  font: var(--odl-text-xs) var(--odl-font-mono);
+}
+
+.chips a:hover {
+  border-color: var(--odl-accent);
+  color: var(--odl-accent);
+  text-decoration: none;
+}
+
+@media (max-width: 640px) {
+  .languages {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .references {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

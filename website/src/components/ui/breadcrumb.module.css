@@ -23,3 +23,55 @@
   color: var(--ifm-color-emphasis-600);
   margin-bottom: 1rem;
 }
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--odl-space-2);
+  margin-bottom: 1rem;
+}
+
+.row .breadcrumb {
+  min-width: 0;
+  margin-bottom: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  border: 1px solid var(--odl-border);
+  border-radius: var(--odl-radius-sm);
+}
+
+.actions button,
+.actions a {
+  padding: var(--odl-space-1) var(--odl-space-2);
+  border: 0;
+  background: transparent;
+  color: var(--odl-fg-muted);
+  font: var(--odl-text-xs) / 1.5 var(--odl-font-mono);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.actions button {
+  min-width: calc(13ch + 2 * var(--odl-space-2));
+}
+
+.actions a {
+  border-left: 1px solid var(--odl-border);
+}
+
+.actions :is(button, a):hover {
+  color: var(--odl-accent);
+  text-decoration: none;
+}
+
+.actions :is(button, a):focus-visible {
+  outline: 2px solid var(--odl-accent);
+  outline-offset: 2px;
+}

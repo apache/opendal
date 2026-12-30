@@ -25,8 +25,11 @@
 use std::collections::HashMap;
 
 use opendal::BytesRange;
+use opendal::Checksum;
+use opendal::ChecksumAlgo;
 use opendal::MetadataBuilder;
 use opendal::Timestamp;
+use opendal::WriteChecksum;
 use opendal::options::ComposeOptions;
 use opendal::options::ComposeSourceOptions;
 use opendal::options::CopyOptions;
@@ -460,6 +463,12 @@ fn absent_write_options() -> ffi::FfiWriteOptions {
         if_not_exists: false,
         concurrent: 0,
         chunk: bridge_usize(None),
+        checksum: ffi::OptionalWriteChecksum {
+            has_value: false,
+            kind: u8::MAX,
+            algorithm: "ignored".to_string(),
+            digest: vec![1],
+        },
     }
 }
 
@@ -477,10 +486,14 @@ fn test_write_options_carry_every_field() {
         if_not_exists: true,
         concurrent: 4,
         chunk: bridge_usize(Some(16)),
+        checksum: ffi::OptionalWriteChecksum {
+            has_value: true,
+            kind: 0,
+            algorithm: String::new(),
+            digest: Vec::new(),
+        },
     };
 
-    // The options that C++ does not expose keep their core defaults, as on
-    // `main`.
     let mut expected = WriteOptions::default();
     expected.append = true;
     expected.cache_control = Some("cache_control".to_string());
@@ -496,19 +509,20 @@ fn test_write_options_carry_every_field() {
     expected.if_not_exists = true;
     expected.concurrent = 4;
     expected.chunk = Some(16);
-    assert_eq!(WriteOptions::from(opts), expected);
+    expected.checksum = Some(WriteChecksum::Any);
+    assert_eq!(WriteOptions::try_from(opts).unwrap(), expected);
 }
 
 #[test]
 fn test_write_options_keep_explicit_empty_values() {
-    // An empty map and a zero chunk are set values, as on `main`.
+    // An empty map and a zero chunk are set values.
     let opts = ffi::FfiWriteOptions {
         user_metadata: bridge_string_map(Some(&[])),
         chunk: bridge_usize(Some(0)),
         ..absent_write_options()
     };
 
-    let options = WriteOptions::from(opts);
+    let options = WriteOptions::try_from(opts).unwrap();
     assert_eq!(options.user_metadata, Some(HashMap::new()));
     assert_eq!(options.chunk, Some(0));
 }
@@ -517,9 +531,67 @@ fn test_write_options_keep_explicit_empty_values() {
 fn test_write_options_keep_absent_values_absent() {
     // C++ sends a value behind `has_value == false`; it must not reach core.
     assert_eq!(
-        WriteOptions::from(absent_write_options()),
+        WriteOptions::try_from(absent_write_options()).unwrap(),
         WriteOptions::default()
     );
+}
+
+fn write_with_checksum(
+    kind: u8,
+    algorithm: &str,
+    digest: Vec<u8>,
+) -> opendal::Result<WriteOptions> {
+    WriteOptions::try_from(ffi::FfiWriteOptions {
+        checksum: ffi::OptionalWriteChecksum {
+            has_value: true,
+            kind,
+            algorithm: algorithm.to_string(),
+            digest,
+        },
+        ..absent_write_options()
+    })
+}
+
+#[test]
+fn test_write_checksum_algorithms_and_raw_digests() {
+    for (name, algo) in [
+        ("crc32c", ChecksumAlgo::Crc32c),
+        ("crc64nvme", ChecksumAlgo::Crc64Nvme),
+        ("crc64ecma", ChecksumAlgo::Crc64Ecma),
+        ("md5", ChecksumAlgo::Md5),
+        ("sha1", ChecksumAlgo::Sha1),
+        ("sha256", ChecksumAlgo::Sha256),
+    ] {
+        let options = write_with_checksum(1, name, Vec::new()).unwrap();
+        assert_eq!(options.checksum, Some(WriteChecksum::Algo(algo)));
+
+        let mut digest = vec![0; algo.digest_len()];
+        digest[0] = 0xff;
+        let options = write_with_checksum(2, name, digest.clone()).unwrap();
+        assert_eq!(
+            options.checksum,
+            Some(WriteChecksum::Expected(Checksum::new(algo, digest)))
+        );
+    }
+}
+
+#[test]
+fn test_invalid_write_checksum_is_config_invalid() {
+    for (kind, name, digest) in [
+        (3, "crc32c", vec![0; 4]),
+        (1, "bogus", vec![]),
+        (1, "CRC32C", vec![]),
+        (2, "bogus", vec![0; 4]),
+        (2, "crc32c", vec![1, 2]),
+        (2, "sha256", vec![0; 33]),
+    ] {
+        let err = write_with_checksum(kind, name, digest).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            opendal::ErrorKind::ConfigInvalid,
+            "{kind} {name}"
+        );
+    }
 }
 
 fn absent_copy_options() -> ffi::FfiCopyOptions {

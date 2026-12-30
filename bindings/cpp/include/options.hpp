@@ -28,6 +28,8 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include "metadata.hpp"
 
@@ -61,6 +63,40 @@ struct ReadRange {
 
   static ReadRange Suffix(std::uint64_t size) {
     return {Type::SUFFIX, 0, size};
+  }
+};
+
+/// Native checksum verification for one write.
+struct WriteChecksum {
+  enum class Type : std::uint8_t {
+    ANY = 0,
+    ALGORITHM = 1,
+    EXPECTED = 2,
+  };
+
+  Type type{Type::ANY};
+  /// Algorithm name (crc32c, crc64nvme, crc64ecma, md5, sha1, sha256).
+  std::string algorithm;
+  /// Raw digest bytes in algorithm order (big-endian for CRCs).
+  std::vector<std::uint8_t> digest;
+
+  /// Let the service choose a native checksum, preferring CRCs.
+  static WriteChecksum Any() { return {}; }
+
+  /// Compute and verify a full-file checksum before commit.
+  static WriteChecksum Algorithm(std::string algorithm) {
+    return {Type::ALGORITHM, std::move(algorithm), {}};
+  }
+
+  /// Verify the full file against the supplied digest before commit.
+  static WriteChecksum Expected(std::string algorithm,
+                                std::vector<std::uint8_t> digest) {
+    return {Type::EXPECTED, std::move(algorithm), std::move(digest)};
+  }
+
+  /// Verify the full file against a checksum from metadata.
+  static WriteChecksum Expected(const Checksum& checksum) {
+    return Expected(checksum.algorithm, checksum.digest);
   }
 };
 
@@ -702,6 +738,33 @@ struct WriteOptions {
   /// - Lower operation costs
   /// - Better utilize network bandwidth
   std::optional<std::size_t> chunk;
+  /// Request native checksum verification for this write.
+  ///
+  /// `opendal::WriteChecksum::Any()` allows verification at the part or block
+  /// level. `opendal::WriteChecksum::Algorithm()` and
+  /// `opendal::WriteChecksum::Expected()` require full-file verification before
+  /// commit.
+  ///
+  /// Returns `Unsupported` before I/O if the service lacks
+  /// `opendal::Capability::write_with_checksum` or cannot fulfill the requested
+  /// intent, algorithm, or write mode. Append always rejects
+  /// `opendal::WriteChecksum::Algorithm()` and
+  /// `opendal::WriteChecksum::Expected()`. An unknown algorithm name or an
+  /// expected digest of the wrong length returns `ConfigInvalid`.
+  ///
+  /// A checksum rejection before commit leaves previously committed data
+  /// intact, including earlier successful append blocks. A rejected whole-file
+  /// creation leaves the key absent. OpenDAL returns `ChecksumMismatch` for a
+  /// recognized pre-commit checksum rejection. If OpenDAL cannot identify the
+  /// rejection in the service response, it propagates the service error, which
+  /// may be a non-temporary `Unexpected`.
+  ///
+  /// Failure to confirm a required checksum after commit returns a
+  /// non-temporary `Unexpected` and new data may already be visible.
+  /// `Unexpected` alone leaves the commit status unknown.
+  ///
+  /// See the checksum specification.
+  std::optional<WriteChecksum> checksum{};
 };
 
 /**

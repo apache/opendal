@@ -62,6 +62,14 @@ pub mod ffi {
         end: u64,
     }
 
+    /// A C++ `WriteChecksum`, whose `kind` is its `WriteChecksum::Type`.
+    struct OptionalWriteChecksum {
+        has_value: bool,
+        kind: u8,
+        algorithm: String,
+        digest: Vec<u8>,
+    }
+
     /// Identity fields carried from a C++ `Metadata` snapshot for
     /// `if_not_changed` conditions.
     struct OptionalMetadataCondition {
@@ -133,6 +141,7 @@ pub mod ffi {
         if_not_exists: bool,
         concurrent: usize,
         chunk: OptionalUsize,
+        checksum: OptionalWriteChecksum,
     }
 
     struct FfiCopyOptions {
@@ -228,6 +237,56 @@ fn bytes_range(v: ffi::FfiBytesRange) -> opendal::BytesRange {
         2 => opendal::BytesRange::new(v.start, Some(v.end.saturating_sub(v.start))),
         3 => opendal::BytesRange::suffix(v.end),
         _ => opendal::BytesRange::default(),
+    }
+}
+
+fn parse_checksum_algorithm(name: &str) -> opendal::Result<opendal::ChecksumAlgo> {
+    match name {
+        "crc32c" => Ok(opendal::ChecksumAlgo::Crc32c),
+        "crc64nvme" => Ok(opendal::ChecksumAlgo::Crc64Nvme),
+        "crc64ecma" => Ok(opendal::ChecksumAlgo::Crc64Ecma),
+        "md5" => Ok(opendal::ChecksumAlgo::Md5),
+        "sha1" => Ok(opendal::ChecksumAlgo::Sha1),
+        "sha256" => Ok(opendal::ChecksumAlgo::Sha256),
+        _ => Err(opendal::Error::new(
+            opendal::ErrorKind::ConfigInvalid,
+            format!("unknown checksum algorithm `{name}`"),
+        )),
+    }
+}
+
+fn optional_write_checksum(
+    v: ffi::OptionalWriteChecksum,
+) -> opendal::Result<Option<opendal::WriteChecksum>> {
+    if !v.has_value {
+        return Ok(None);
+    }
+    match v.kind {
+        0 => Ok(Some(opendal::WriteChecksum::Any)),
+        1 => {
+            let algo = parse_checksum_algorithm(&v.algorithm)?;
+            Ok(Some(opendal::WriteChecksum::Algo(algo)))
+        }
+        2 => {
+            let algo = parse_checksum_algorithm(&v.algorithm)?;
+            if v.digest.len() != algo.digest_len() {
+                return Err(opendal::Error::new(
+                    opendal::ErrorKind::ConfigInvalid,
+                    format!(
+                        "checksum {} requires a {}-byte digest, got {} bytes",
+                        v.algorithm,
+                        algo.digest_len(),
+                        v.digest.len()
+                    ),
+                ));
+            }
+            let checksum = opendal::Checksum::new(algo, v.digest);
+            Ok(Some(opendal::WriteChecksum::Expected(checksum)))
+        }
+        kind => Err(opendal::Error::new(
+            opendal::ErrorKind::ConfigInvalid,
+            format!("invalid WriteChecksum type: {kind}"),
+        )),
     }
 }
 
@@ -344,8 +403,10 @@ impl TryFrom<ffi::FfiReaderOptions> for opendal::options::ReaderOptions {
     }
 }
 
-impl From<ffi::FfiWriteOptions> for opendal::options::WriteOptions {
-    fn from(opts: ffi::FfiWriteOptions) -> Self {
+impl TryFrom<ffi::FfiWriteOptions> for opendal::options::WriteOptions {
+    type Error = opendal::Error;
+
+    fn try_from(opts: ffi::FfiWriteOptions) -> Result<Self, Self::Error> {
         let mut options = Self::default();
         options.append = opts.append;
         options.cache_control = optional_string(opts.cache_control);
@@ -358,14 +419,14 @@ impl From<ffi::FfiWriteOptions> for opendal::options::WriteOptions {
         options.if_not_exists = opts.if_not_exists;
         options.concurrent = opts.concurrent;
         options.chunk = optional_usize(opts.chunk);
+        options.checksum = optional_write_checksum(opts.checksum)?;
         // Not exposed in C++ yet:
         // - `content_language`
         // - `expires`
         // - `if_version_match`
         // - `if_version_not_match`
         // - `if_not_changed`
-        // - `checksum`
-        options
+        Ok(options)
     }
 }
 

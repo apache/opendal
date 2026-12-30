@@ -81,6 +81,25 @@ a same-path copy. Check `Capability::copy_with_replace_metadata` first.
 The new boolean is the last member of `CopyOptions`. Add a seventh name to
 structured bindings that decompose this type, or use named member access.
 
+## Write checksum verification
+
+Set `opendal::WriteOptions::checksum` for `Operator::Write` or
+`Operator::GetWriter`. When `op.Info().write_with_checksum` is true,
+`opendal::WriteChecksum::Any()` requests native verification on a non-append
+write. The service may verify individual parts or blocks.
+
+For full-file verification before commit, use
+`opendal::WriteChecksum::Algorithm("crc32c")` or supply raw digest bytes with
+`opendal::WriteChecksum::Expected(algorithm, digest)`. You can also pass an
+`opendal::Checksum` from metadata to `Expected`. Services can reject a specific
+algorithm or verification mode with `Unsupported`.
+
+`checksum` is the twelfth member, immediately after `chunk`. It defaults to
+`std::nullopt`, so eleven-member C++17 positional initializers remain
+warning-free under `-Wmissing-field-initializers`. Add a twelfth name to
+structured bindings or use named member access. The layout changed, so rebuild
+all C++ objects with matching headers and libraries.
+
 ## Full-file checksums on `opendal::Metadata`
 
 `Metadata::Checksum()` returns a const reference to the new `checksum` member.

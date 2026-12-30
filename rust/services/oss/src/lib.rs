@@ -26,6 +26,7 @@ mod copier;
 mod core;
 mod deleter;
 mod lister;
+mod md5;
 mod reader;
 mod writer;
 

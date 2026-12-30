@@ -18,6 +18,8 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use bytes::Bytes;
 use constants::X_OSS_META_PREFIX;
 use http::HeaderMap;
@@ -69,6 +71,10 @@ pub mod constants {
     pub const X_OSS_TAGGING: &str = "x-oss-tagging";
 
     pub const X_OSS_TAGGING_COUNT: &str = "x-oss-tagging-count";
+}
+
+fn format_content_md5(bs: &[u8]) -> String {
+    BASE64_STANDARD.encode(crate::md5::compute(bs).0)
 }
 
 pub struct OssCore {
@@ -1088,6 +1094,22 @@ mod tests {
     use bytes::Bytes;
 
     use super::*;
+
+    #[test]
+    fn test_format_content_md5() {
+        let input = r#"<Delete>
+<Object>
+ <Key>sample1.txt</Key>
+ </Object>
+ <Object>
+   <Key>sample2.txt</Key>
+ </Object>
+ </Delete>"#;
+        assert_eq!(
+            format_content_md5(input.as_bytes()),
+            "WOctCY1SS662e7ziElh4cw=="
+        );
+    }
 
     /// This example is from https://www.alibabacloud.com/help/zh/object-storage-service/latest/deletemultipleobjects
     #[test]

@@ -261,6 +261,17 @@ fn format_crc64nvme_iter(body: Buffer) -> String {
     BASE64_STANDARD.encode(digest.finalize().to_be_bytes())
 }
 
+pub(crate) fn format_content_md5(bs: &[u8]) -> String {
+    BASE64_STANDARD.encode(crate::md5::compute(bs).0)
+}
+
+fn format_content_md5_iter(body: Buffer) -> String {
+    let mut context = crate::md5::Context::new();
+    body.for_each(|part| context.consume(part));
+
+    BASE64_STANDARD.encode(context.finalize().0)
+}
+
 /// Parse a checksum S3 reports for `algo` from a base64 value.
 pub fn parse_s3_checksum(algo: ChecksumAlgo, value: &str) -> Option<Checksum> {
     let value = BASE64_STANDARD.decode(value).ok()?;
@@ -2064,6 +2075,32 @@ mod tests {
     use bytes::Bytes;
 
     use super::*;
+
+    /// Test case is from https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObjects.html
+    #[test]
+    fn test_format_content_md5() {
+        let input = r#"<Delete>
+<Object>
+ <Key>sample1.txt</Key>
+ </Object>
+ <Object>
+   <Key>sample2.txt</Key>
+ </Object>
+ </Delete>"#;
+        let expected = "WOctCY1SS662e7ziElh4cw==";
+
+        assert_eq!(format_content_md5(input.as_bytes()), expected);
+        assert_eq!(
+            format_content_md5_iter(Buffer::from(
+                input
+                    .as_bytes()
+                    .chunks(7)
+                    .map(Bytes::copy_from_slice)
+                    .collect::<Vec<_>>()
+            )),
+            expected
+        );
+    }
 
     struct AbortResponse(Option<(StatusCode, &'static str)>);
 

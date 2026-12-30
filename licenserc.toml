@@ -22,6 +22,9 @@ builtin = "Apache-2.0-ASF"
 excludes = [
   # Preserve third-party license headers.
   "rust/services/gcs-grpc/proto/google/storage/v2/storage.proto",
+  "rust/services/oss/src/md5.rs",
+  "rust/services/s3/src/md5.rs",
+  "rust/services/tos/src/md5.rs",
   "bindings/python/LICENSE-*.txt",
 
   # Well known generated files

@@ -493,6 +493,10 @@ Both crates also remove the `raw::Instant` and `raw::SystemTime` re-exports.
 Import these types from `std::time` on native targets. For browser clocks on
 `wasm32-unknown-unknown`, depend on `web-time` and import them from `web_time`.
 
+Both crates also remove `raw::format_content_md5` and
+`raw::format_content_md5_iter`. Services that require `Content-MD5` headers
+compute the MD5 digest and Base64-encode it locally.
+
 Remove `internal-tokio-rt` from the features you request on `opendal-core`
 or `opendal`. Enable `blocking` for the blocking API. If your code uses the
 Tokio runtime directly, add `tokio` with the runtime features you need.

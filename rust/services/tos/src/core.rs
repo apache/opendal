@@ -19,6 +19,8 @@ use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use http::Request;
 use http::Response;
 use http::header::CONTENT_LENGTH;
@@ -55,6 +57,10 @@ pub mod constants {
     pub const RESPONSE_CACHE_CONTROL: &str = "response-cache-control";
 
     pub const TOS_QUERY_VERSION_ID: &str = "versionId";
+}
+
+fn format_content_md5(bs: &[u8]) -> String {
+    BASE64_STANDARD.encode(crate::md5::compute(bs).0)
 }
 
 pub struct TosCore {
@@ -1255,6 +1261,22 @@ mod tests {
         assert!(
             !headers[0].contains_key(HOST),
             "Host header must be removed after signing"
+        );
+    }
+
+    #[test]
+    fn test_format_content_md5() {
+        let input = r#"<Delete>
+<Object>
+ <Key>sample1.txt</Key>
+ </Object>
+ <Object>
+   <Key>sample2.txt</Key>
+ </Object>
+ </Delete>"#;
+        assert_eq!(
+            format_content_md5(input.as_bytes()),
+            "WOctCY1SS662e7ziElh4cw=="
         );
     }
 }

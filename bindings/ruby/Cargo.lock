@@ -1555,6 +1555,7 @@ dependencies = [
 name = "opendal-service-oss"
 version = "0.60.0"
 dependencies = [
+ "base64",
  "bytes",
  "crc-fast",
  "http",

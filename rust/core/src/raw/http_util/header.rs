@@ -36,8 +36,6 @@ use http::header::RETRY_AFTER;
 use jiff::ToSpan;
 use jiff::tz::Offset;
 
-use super::md5::Md5;
-
 use crate::EntryMode;
 use crate::Error;
 use crate::ErrorKind;
@@ -362,29 +360,6 @@ fn encode_base64_standard(input: &[u8]) -> String {
     encoded
 }
 
-/// format content md5 header by given input.
-pub fn format_content_md5(bs: &[u8]) -> String {
-    let mut hasher = Md5::new();
-    hasher.update(bs);
-
-    encode_base64_standard(&hasher.finalize())
-}
-
-/// format content md5 header by given iter of bytes.
-pub fn format_content_md5_iter<I>(bs: I) -> String
-where
-    I: IntoIterator,
-    I::Item: AsRef<[u8]>,
-{
-    let mut hasher = Md5::new();
-
-    for b in bs {
-        hasher.update(b.as_ref());
-    }
-
-    encode_base64_standard(&hasher.finalize())
-}
-
 /// format authorization header by basic auth.
 ///
 /// # Errors
@@ -583,32 +558,6 @@ mod tests {
             (b"\xfb\xff\xff", "+///"),
         ] {
             assert_eq!(encode_base64_standard(input), expected);
-        }
-    }
-
-    /// Test cases is from https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObjects.html
-    #[test]
-    fn test_format_content_md5() {
-        let cases = vec![(
-            r#"<Delete>
-<Object>
- <Key>sample1.txt</Key>
- </Object>
- <Object>
-   <Key>sample2.txt</Key>
- </Object>
- </Delete>"#,
-            "WOctCY1SS662e7ziElh4cw==",
-        )];
-
-        for (input, expected) in cases {
-            let actual = format_content_md5(input.as_bytes());
-
-            assert_eq!(actual, expected);
-            assert_eq!(
-                format_content_md5_iter(input.as_bytes().chunks(7)),
-                expected
-            );
         }
     }
 

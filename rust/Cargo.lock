@@ -8164,6 +8164,7 @@ dependencies = [
 name = "opendal-service-oss"
 version = "0.60.0"
 dependencies = [
+ "base64 0.23.1",
  "bytes",
  "crc-fast",
  "futures",
@@ -8384,6 +8385,7 @@ dependencies = [
 name = "opendal-service-tos"
 version = "0.60.0"
 dependencies = [
+ "base64 0.23.1",
  "bytes",
  "crc-fast",
  "futures",

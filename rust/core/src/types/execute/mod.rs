@@ -18,6 +18,7 @@
 mod api;
 pub use api::Execute;
 pub(crate) use api::Task;
+pub(crate) use api::TaskHandle;
 
 mod executor;
 pub use executor::Executor;

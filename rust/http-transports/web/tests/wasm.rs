@@ -17,12 +17,11 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
 use bytes::Bytes;
-use futures::future::join;
 use http::header::AUTHORIZATION;
 use http::{Method, Request, StatusCode};
 use js_sys::{Function, Promise};
@@ -236,6 +235,31 @@ extern "C" {
     async fn closed_local_url() -> Result<JsValue, JsValue>;
 
     fn sleep_ms(ms: u32) -> Promise;
+}
+
+async fn join<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
+    let mut a = pin!(a);
+    let mut b = pin!(b);
+    let mut left = None;
+    let mut right = None;
+    poll_fn(|cx| {
+        if left.is_none()
+            && let Poll::Ready(value) = a.as_mut().poll(cx)
+        {
+            left = Some(value);
+        }
+        if right.is_none()
+            && let Poll::Ready(value) = b.as_mut().poll(cx)
+        {
+            right = Some(value);
+        }
+        if left.is_some() && right.is_some() {
+            Poll::Ready((left.take().unwrap(), right.take().unwrap()))
+        } else {
+            Poll::Pending
+        }
+    })
+    .await
 }
 
 struct ServerGuard(TestServer);

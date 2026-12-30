@@ -94,7 +94,7 @@ impl Reader {
             .take()
             .ok_or_else(|| Error::new(ErrorKind::Unexpected, "reader has been dropped"))?;
 
-        let r = self.handle.block_on(inner.into_futures_async_read(range))?;
+        let r = self.handle.block_on(inner.into_buffered_reader(range))?;
 
         Ok(StdReader::new(self.handle.clone(), r))
     }
@@ -107,7 +107,7 @@ impl Reader {
             .take()
             .ok_or_else(|| Error::new(ErrorKind::Unexpected, "reader has been dropped"))?;
 
-        let iter = self.handle.block_on(inner.into_bytes_stream(range))?;
+        let iter = self.handle.block_on(inner.into_stream(range))?;
         Ok(StdBytesIterator::new(self.handle.clone(), iter))
     }
 }

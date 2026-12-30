@@ -17,7 +17,7 @@
 
 use std::io::Write;
 
-use futures::AsyncWriteExt;
+use std::future::poll_fn;
 
 use crate::*;
 
@@ -35,7 +35,7 @@ use crate::*;
 /// retry a failed `close`.
 pub struct StdWriter {
     handle: tokio::runtime::Handle,
-    w: Option<FuturesAsyncWriter>,
+    w: Option<BufferedWriter>,
     /// Whether an attempted `close` left the sink open.
     ///
     /// A failed `close` leaves the sink open, so Drop must not close it again: the retry could
@@ -56,7 +56,7 @@ impl StdWriter {
     pub(crate) fn new(handle: tokio::runtime::Handle, w: Writer) -> Self {
         StdWriter {
             handle,
-            w: Some(w.into_futures_async_write()),
+            w: Some(w.into_buffered_writer()),
             close_failed: false,
             has_error: false,
         }
@@ -72,7 +72,7 @@ impl StdWriter {
             return Err(Error::new(ErrorKind::Unexpected, "writer has been dropped").into());
         };
 
-        let result = self.handle.block_on(w.close());
+        let result = self.handle.block_on(poll_fn(|cx| w.poll_close(cx)));
         self.close_failed = result.is_err();
         result
     }
@@ -84,7 +84,7 @@ impl Write for StdWriter {
             return Err(Error::new(ErrorKind::Unexpected, "writer has been dropped").into());
         };
 
-        let written = self.handle.block_on(w.write(buf));
+        let written = self.handle.block_on(poll_fn(|cx| w.poll_write(cx, buf)));
         // An empty write transfers nothing, so it cannot prove the writer recovered.
         if !buf.is_empty() {
             self.has_error = written.is_err();
@@ -97,7 +97,7 @@ impl Write for StdWriter {
             return Err(Error::new(ErrorKind::Unexpected, "writer has been dropped").into());
         };
 
-        let flushed = self.handle.block_on(w.flush());
+        let flushed = self.handle.block_on(poll_fn(|cx| w.poll_flush(cx)));
         self.has_error = flushed.is_err();
         flushed
     }
@@ -122,7 +122,7 @@ impl Drop for StdWriter {
             // A writer that `close` already closed is skipped: closing a closed
             // writer returns an error instead of closing it again.
             if should_close && !v.is_closed() {
-                let _ = v.close().await;
+                let _ = poll_fn(|cx| v.poll_close(cx)).await;
             }
 
             drop(v);
@@ -145,7 +145,7 @@ mod tests {
 
     const PAYLOAD: &[u8] = b"hello, world";
 
-    /// Buffer capacity inside [`FuturesAsyncWriter`]. Writes that fill it leave data the sink still
+    /// Buffer capacity inside [`BufferedWriter`]. Writes that fill it leave data the sink still
     /// has to send.
     const WRITER_BUFFER_SIZE: usize = 256 * 1024;
 
@@ -216,7 +216,7 @@ mod tests {
 
         StdWriter {
             handle: tokio::runtime::Handle::current(),
-            w: Some(FuturesAsyncWriter::new(write_state)),
+            w: Some(BufferedWriter::new(write_state)),
             close_failed: false,
             has_error: false,
         }

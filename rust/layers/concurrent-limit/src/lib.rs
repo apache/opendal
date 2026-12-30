@@ -21,15 +21,12 @@
 #![deny(missing_docs)]
 use std::future::Future;
 use std::num::NonZeroUsize;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Context;
 use std::task::Poll;
 
 use asyncband::semaphore::OwnedSemaphorePermit;
 use asyncband::semaphore::Semaphore;
-use futures::Stream;
-use futures::StreamExt;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -347,7 +344,7 @@ where
         let resp = send(req).await?;
         let (parts, body) = resp.into_parts();
         let body = body.map_inner(|s| {
-            Box::new(ConcurrentLimitStream::<_, S::Permit> {
+            Box::new(ConcurrentLimitStream {
                 inner: s,
                 _permit: permit,
             })
@@ -356,23 +353,15 @@ where
     }
 }
 
-struct ConcurrentLimitStream<S, P> {
-    inner: S,
+struct ConcurrentLimitStream<P> {
+    inner: Box<dyn HttpBodyStream>,
     // Hold this permit until the HTTP body stream is dropped.
     _permit: P,
 }
 
-impl<S, P> Stream for ConcurrentLimitStream<S, P>
-where
-    S: Stream<Item = Result<Buffer>> + Unpin + 'static,
-    P: Unpin,
-{
-    type Item = Result<Buffer>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        // Safe due to Unpin bounds on S and P (thus on Self).
-        let this = self.get_mut();
-        this.inner.poll_next_unpin(cx)
+impl<P: Unpin + Send + Sync + 'static> HttpBodyStream for ConcurrentLimitStream<P> {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        self.inner.poll_next(cx)
     }
 }
 
@@ -714,18 +703,22 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use opendal_core::Operator;
-    use opendal_core::services;
-    use opendal_executor_tokio::TokioExecutor;
     use std::future::pending;
-    use std::sync::Arc;
+    use std::task::Waker;
     use std::time::Duration;
+
+    use http::Response;
+    use opendal_executor_tokio::TokioExecutor;
     use tokio::time::timeout;
 
-    use futures::FutureExt;
-    use futures::stream;
-    use http::Response;
+    use super::*;
+
+    fn poll_once<F: Future>(future: F) -> Option<F::Output> {
+        match std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(value) => Some(value),
+            Poll::Pending => None,
+        }
+    }
 
     #[tokio::test]
     async fn recursive_root_delete_with_one_permit() -> Result<()> {
@@ -800,16 +793,13 @@ mod tests {
         second.write("object", "b").await?;
 
         let mut lister = first.lister("/").await?;
-        assert_eq!(lister.next().await.unwrap()?.path(), "object");
-        assert!(first.list("/").now_or_never().is_none());
-        assert!(first.stat("object").now_or_never().unwrap().is_ok());
-        assert_eq!(
-            second.list("/").now_or_never().unwrap()?[0].path(),
-            "object"
-        );
+        assert_eq!(lister.next().await?.unwrap().path(), "object");
+        assert!(poll_once(first.list("/")).is_none());
+        assert!(poll_once(first.stat("object")).unwrap().is_ok());
+        assert_eq!(poll_once(second.list("/")).unwrap()?[0].path(), "object");
 
         drop(lister);
-        assert_eq!(first.list("/").now_or_never().unwrap()?[0].path(), "object");
+        assert_eq!(poll_once(first.list("/")).unwrap()?[0].path(), "object");
         Ok(())
     }
 
@@ -830,30 +820,22 @@ mod tests {
         let ctx = op.context();
         let reader = service.read(ctx, "source", OpRead::default()).unwrap();
         let range = BytesRange::from(0..4);
-        let (_, data) = reader
-            .read_dyn(range)
-            .now_or_never()
+        let (_, data) = poll_once(reader.read_dyn(range))
             .expect("buffered read should proceed while the default limit is exhausted")
             .unwrap();
         assert_eq!(data.to_bytes(), "data");
-        let (_, stream) = reader
-            .open_dyn(range)
-            .now_or_never()
+        let (_, stream) = poll_once(reader.open_dyn(range))
             .expect("opening a read stream should proceed while the default limit is exhausted")
             .unwrap();
 
         let mut writer = service.write(ctx, "target", OpWrite::default()).unwrap();
-        writer
-            .write_dyn(Buffer::from("data"))
-            .now_or_never()
+        poll_once(writer.write_dyn(Buffer::from("data")))
             .expect("write should proceed while the default limit is exhausted")
             .unwrap();
 
         let mut lister = service.list(ctx, "/", OpList::default()).unwrap();
         assert_eq!(list_semaphore.available_permits(), 1);
-        let entry = lister
-            .next_dyn()
-            .now_or_never()
+        let entry = poll_once(lister.next_dyn())
             .expect("list should proceed while the default limit is exhausted")
             .unwrap()
             .unwrap();
@@ -862,18 +844,18 @@ mod tests {
 
         drop(default_permit);
         // The three dedicated permits are held while the default permit is free.
-        assert!(op.stat("source").now_or_never().unwrap().is_ok());
-        assert!(reader.open_dyn(range).now_or_never().is_none());
-        assert!(reader.read_dyn(range).now_or_never().is_none());
-        assert!(op.write("other", "data").now_or_never().is_none());
-        assert!(op.list("/").now_or_never().is_none());
+        assert!(poll_once(op.stat("source")).unwrap().is_ok());
+        assert!(poll_once(reader.open_dyn(range)).is_none());
+        assert!(poll_once(reader.read_dyn(range)).is_none());
+        assert!(poll_once(op.write("other", "data")).is_none());
+        assert!(poll_once(op.list("/")).is_none());
 
         drop(stream);
         drop(writer);
         drop(lister);
-        assert!(op.read("source").now_or_never().unwrap().is_ok());
-        assert!(op.write("other", "data").now_or_never().unwrap().is_ok());
-        assert!(op.list("/").now_or_never().unwrap().is_ok());
+        assert!(poll_once(op.read("source")).unwrap().is_ok());
+        assert!(poll_once(op.write("other", "data")).unwrap().is_ok());
+        assert!(poll_once(op.list("/")).unwrap().is_ok());
     }
 
     #[tokio::test]
@@ -886,23 +868,23 @@ mod tests {
         let service = op.service();
         let ctx = op.context();
         let mut deleter = service.delete(ctx).unwrap();
-        assert!(op.stat("source").now_or_never().unwrap().is_ok());
+        assert!(poll_once(op.stat("source")).unwrap().is_ok());
         deleter
             .delete_dyn("absent", OpDelete::default())
             .await
             .unwrap();
 
-        assert!(op.stat("source").now_or_never().is_none());
-        assert!(op.create_dir("dir/").now_or_never().is_none());
-        assert!(op.read("source").now_or_never().is_none());
-        assert!(op.write("target", "data").now_or_never().is_none());
-        assert!(op.list("/").now_or_never().is_none());
-        assert!(op.delete("source").now_or_never().is_none());
+        assert!(poll_once(op.stat("source")).is_none());
+        assert!(poll_once(op.create_dir("dir/")).is_none());
+        assert!(poll_once(op.read("source")).is_none());
+        assert!(poll_once(op.write("target", "data")).is_none());
+        assert!(poll_once(op.list("/")).is_none());
+        assert!(poll_once(op.delete("source")).is_none());
 
         drop(deleter);
-        assert!(op.stat("source").now_or_never().unwrap().is_ok());
-        assert!(op.create_dir("dir/").now_or_never().unwrap().is_ok());
-        assert!(op.delete("source").now_or_never().unwrap().is_ok());
+        assert!(poll_once(op.stat("source")).unwrap().is_ok());
+        assert!(poll_once(op.create_dir("dir/")).unwrap().is_ok());
+        assert!(poll_once(op.delete("source")).unwrap().is_ok());
     }
 
     #[tokio::test]
@@ -913,20 +895,20 @@ mod tests {
 
         let mut writer = op.writer("file").await.unwrap();
         writer.write("data").await.unwrap();
-        assert!(op.stat("file").now_or_never().is_none());
+        assert!(poll_once(op.stat("file")).is_none());
         writer.close().await.unwrap();
-        assert!(op.stat("file").now_or_never().unwrap().is_ok());
+        assert!(poll_once(op.stat("file")).unwrap().is_ok());
 
         let mut aborted = op.writer("aborted").await.unwrap();
         aborted.write("data").await.unwrap();
         aborted.abort().await.unwrap();
-        assert!(op.stat("file").now_or_never().unwrap().is_ok());
+        assert!(poll_once(op.stat("file")).unwrap().is_ok());
 
         let mut deleter = op.deleter().await.unwrap();
         deleter.delete("file").await.unwrap();
-        assert!(op.exists("file").now_or_never().is_none());
+        assert!(poll_once(op.exists("file")).is_none());
         deleter.close().await.unwrap();
-        assert!(!op.exists("file").now_or_never().unwrap().unwrap());
+        assert!(!poll_once(op.exists("file")).unwrap().unwrap());
     }
 
     #[tokio::test]
@@ -950,7 +932,7 @@ mod tests {
             .expect("object is missing");
         assert_eq!(error.kind(), ErrorKind::NotFound);
         assert_eq!(read_semaphore.available_permits(), 1);
-        let error = reader.read_dyn(range).now_or_never().unwrap().unwrap_err();
+        let error = poll_once(reader.read_dyn(range)).unwrap().unwrap_err();
         assert_eq!(error.kind(), ErrorKind::NotFound);
         assert_eq!(read_semaphore.available_permits(), 1);
 
@@ -1354,10 +1336,7 @@ mod tests {
 
         impl HttpTransport for EchoTransport {
             async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
-                let data = req.into_body();
-                let len = data.len() as u64;
-                let body =
-                    HttpBody::new(Box::pin(stream::once(async move { Ok(data) })), Some(len));
+                let body = HttpBody::from_buffer(req.into_body());
                 Ok(http::Response::builder()
                     .status(http::StatusCode::OK)
                     .body(body)
@@ -1577,7 +1556,7 @@ mod tests {
                 match req.uri().path() {
                     "/pending" => pending().await,
                     "/error" => Err(Error::new(ErrorKind::Unexpected, "fetch failed")),
-                    _ => Ok(Response::new(HttpBody::new(stream::empty(), None))),
+                    _ => Ok(Response::new(HttpBody::empty())),
                 }
             }
         }
@@ -1597,35 +1576,32 @@ mod tests {
         };
 
         let mut in_flight = Box::pin(fetch("/pending"));
-        assert!(futures::poll!(&mut in_flight).is_pending());
+        assert!(poll_once(&mut in_flight).is_none());
         assert!(
-            fetch("/").now_or_never().is_none(),
+            poll_once(fetch("/")).is_none(),
             "the pending fetch should hold its permit"
         );
         drop(in_flight);
 
-        let Err(error) = fetch("/error")
-            .now_or_never()
-            .expect("canceling a fetch should release its permit")
+        let Err(error) =
+            poll_once(fetch("/error")).expect("canceling a fetch should release its permit")
         else {
             panic!("fetch should fail");
         };
         assert_eq!(error.kind(), ErrorKind::Unexpected);
 
-        let body = fetch("/")
-            .now_or_never()
+        let body = poll_once(fetch("/"))
             .expect("a failed fetch should release its permit")
             .expect("fetch should succeed")
             .into_body();
         assert!(
-            fetch("/").now_or_never().is_none(),
+            poll_once(fetch("/")).is_none(),
             "the response body should hold its permit"
         );
         drop(body);
 
         assert!(
-            fetch("/")
-                .now_or_never()
+            poll_once(fetch("/"))
                 .expect("dropping the body should release its permit")
                 .is_ok()
         );

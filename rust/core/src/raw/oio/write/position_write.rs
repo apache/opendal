@@ -17,10 +17,6 @@
 
 use std::sync::Arc;
 
-use futures::Future;
-use futures::FutureExt;
-use futures::select;
-
 use crate::raw::*;
 use crate::*;
 
@@ -90,26 +86,15 @@ impl<W: PositionWrite> PositionWriter<W> {
             tasks: ConcurrentTasks::new(executor, concurrent, 0, |input| {
                 Box::pin(async move {
                     let fut = input.w.write_all_at(input.offset, input.bytes.clone());
-                    match input.executor.timeout() {
-                        None => {
-                            let result = fut.await;
-                            (input, result)
-                        }
-                        Some(timeout) => {
-                            let result = select! {
-                                result = fut.fuse() => {
-                                    result
-                                }
-                                _ = timeout.fuse() => {
-                                      Err(Error::new(
-                                            ErrorKind::Unexpected, "write position timeout")
-                                                .with_context("offset", input.offset.to_string())
-                                                .set_temporary())
-                                }
-                            };
-                            (input, result)
-                        }
-                    }
+                    let result = match input.executor.timeout() {
+                        None => fut.await,
+                        Some(timeout) => race_timeout(fut, timeout).await.unwrap_or_else(|| {
+                            Err(Error::new(ErrorKind::Unexpected, "write position timeout")
+                                .with_context("offset", input.offset.to_string())
+                                .set_temporary())
+                        }),
+                    };
+                    (input, result)
                 })
             }),
         }
@@ -376,7 +361,7 @@ mod tests {
         async fn write_all_at(&self, offset: u64, buf: Buffer) -> Result<()> {
             self.attempts.fetch_add(1, Ordering::SeqCst);
             if offset == self.stall_offset && !self.stalled.swap(true, Ordering::SeqCst) {
-                futures::future::pending::<()>().await;
+                std::future::pending::<()>().await;
             }
 
             let mut data = self.data.lock().unwrap();

@@ -1,5 +1,21 @@
 # Unreleased
 
+## Choose Rust futures adapters in 0.61
+
+The `opendal` crate enables the `futures` feature by default. If you depend
+directly on `opendal-core` or disable the facade's defaults, enable `futures`
+to use the `Stream`, `Sink`, and asynchronous I/O adapters or stream-based
+deletion methods. Blocking I/O works independently.
+
+`Lister::next` and `BufferStream::next` now return `Result<Option<T>>`.
+Use `while let Some(item) = stream.next().await? { ... }`. For the previous
+`Option<Result<T>>` order, call `StreamExt::next(&mut stream)` explicitly
+with the `futures` feature enabled.
+
+HTTP transports now implement `HttpBodyStream::poll_next` for their body
+streams. `HttpBody::new`, `map_inner`, and `into_stream` use this trait.
+Use `HttpBody::empty()` or `HttpBody::from_buffer(buf)` for fixed bodies.
+
 ## Share asyncband 0.9 semaphores with `ConcurrentLimitLayer` in Rust 0.61
 
 If you pass an `Arc<Semaphore>` to `ConcurrentLimitLayer::with_semaphore` or
@@ -234,12 +250,12 @@ removing its parent. The example buffers all matching paths.
 # use opendal_core::{Operator, Result};
 # async fn example(op: Operator) -> Result<()> {
 use std::cmp::Reverse;
-use futures::TryStreamExt;
-
 let prefix = "events/2026-12-";
-let paths: Vec<_> = op.lister_with(prefix).recursive(true).await?
-    .map_ok(|e| e.path().to_owned())
-    .try_collect().await?;
+let mut lister = op.lister_with(prefix).recursive(true).await?;
+let mut paths = Vec::new();
+while let Some(entry) = lister.next().await? {
+    paths.push(entry.path().to_owned());
+}
 let (mut dirs, files): (Vec<_>, Vec<_>) = paths.into_iter()
     .partition(|path| path.ends_with('/'));
 op.delete_iter(files).await?;
@@ -256,8 +272,9 @@ for dir in dirs {
 Passing an `Entry` directly forwards its metadata version (`meta.version()`) to
 `IntoDeleteInput`. On versioned stores this can permanently delete a specific
 version. Pass path strings to request ordinary deletes of current objects.
-For a fallible stream of file paths from a stable snapshot, you can also use
-`delete_try_stream`. Finish that operation before deleting any directories.
+With the `futures` feature, `delete_try_stream` also accepts a fallible stream
+of file paths from a stable snapshot. Finish that operation before deleting
+any directories.
 
 ## Directory creation accepts either spelling
 

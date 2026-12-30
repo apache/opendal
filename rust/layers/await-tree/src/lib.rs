@@ -20,13 +20,16 @@
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
 
+use std::future::poll_fn;
 use std::sync::Arc;
+use std::sync::Mutex;
+use std::task::Context;
+use std::task::Poll;
+use std::task::ready;
 use std::time::Duration;
 
 use await_tree::InstrumentAwait;
 use await_tree::Registry;
-use futures::StreamExt;
-use futures::stream;
 use http::Request;
 use http::Response;
 
@@ -107,18 +110,40 @@ impl AwaitTreeHttpTransport {
     ) -> Result<Response<HttpBody>> {
         let response = send(req).instrument_await("opendal::http::fetch").await?;
 
-        Ok(response.map(|body| {
-            body.map_inner(|stream| {
-                // Keep one span across polls of each pending stream item.
-                Box::new(Box::pin(
-                    stream::unfold(stream, |mut stream| async move {
-                        let item = stream.next().instrument_await("opendal::http::body").await;
-                        item.map(|item| (item, stream))
-                    })
-                    .fuse(),
-                ))
-            })
-        }))
+        Ok(response.map(|body| body.map_inner(|inner| Box::new(AwaitTreeHttpStream::Idle(inner)))))
+    }
+}
+
+type BodyReadFuture = BoxedStaticFuture<(Box<dyn HttpBodyStream>, Option<Result<Buffer>>)>;
+
+enum AwaitTreeHttpStream {
+    Idle(Box<dyn HttpBodyStream>),
+    Reading(Mutex<BodyReadFuture>),
+    Done,
+}
+
+impl HttpBodyStream for AwaitTreeHttpStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        // Keep the same await span until this item is ready.
+        *self = match std::mem::replace(self, Self::Done) {
+            Self::Idle(mut inner) => Self::Reading(Mutex::new(Box::pin(async move {
+                let item = poll_fn(|cx| inner.poll_next(cx))
+                    .instrument_await("opendal::http::body")
+                    .await;
+                (inner, item)
+            }))),
+            state => state,
+        };
+        let Self::Reading(future) = self else {
+            return Poll::Ready(None);
+        };
+        let (inner, item) = ready!(future.get_mut().unwrap().as_mut().poll(cx));
+        *self = if item.is_some() {
+            Self::Idle(inner)
+        } else {
+            Self::Done
+        };
+        Poll::Ready(item)
     }
 }
 

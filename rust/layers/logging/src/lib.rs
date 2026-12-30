@@ -22,8 +22,9 @@
 use std::fmt::Debug;
 use std::fmt::Display;
 use std::sync::Arc;
+use std::task::Context;
+use std::task::Poll;
 
-use futures::StreamExt;
 use log::Level;
 use log::log;
 use opendal_core::raw::*;
@@ -215,14 +216,30 @@ impl LoggingHttpTransport {
 
         let info = self.info.clone();
         Ok(response.map(|body| {
-            body.map_inner(|stream| {
-                Box::new(stream.inspect(move |result| {
-                    if let Err(err) = result {
-                        log_http_error(&info, &method, "body failed", err.kind());
-                    }
-                }))
+            body.map_inner(|inner| {
+                Box::new(LoggingHttpStream {
+                    inner,
+                    info,
+                    method,
+                })
             })
         }))
+    }
+}
+
+struct LoggingHttpStream {
+    inner: Box<dyn HttpBodyStream>,
+    info: ServiceInfo,
+    method: http::Method,
+}
+
+impl HttpBodyStream for LoggingHttpStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        let result = self.inner.poll_next(cx);
+        if let Poll::Ready(Some(Err(err))) = &result {
+            log_http_error(&self.info, &self.method, "body failed", err.kind());
+        }
+        result
     }
 }
 

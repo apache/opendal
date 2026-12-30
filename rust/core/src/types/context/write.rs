@@ -16,7 +16,6 @@
 // under the License.
 
 use bytes::Buf;
-use futures::TryStreamExt;
 
 use crate::raw::oio::Write;
 use crate::raw::*;
@@ -203,11 +202,13 @@ impl WriteState {
 
     /// Return whether this writer has already reached a terminal state via close or abort.
     #[inline]
+    #[cfg(any(feature = "blocking", feature = "futures"))]
     pub(crate) fn is_terminal(&self) -> bool {
         self.closed || self.abort_started
     }
 
     /// Write as much of the buffer as the next chunk can accept.
+    #[cfg(any(test, feature = "blocking", feature = "futures"))]
     pub async fn write(&mut self, bs: Buffer) -> Result<usize> {
         self.check_writable()?;
         self.write_chunk(bs).await
@@ -328,7 +329,7 @@ impl WriteState {
             .into_stream_with_limit(range, limit)
             .await?;
         while let Some(mut bs) = stream
-            .try_next()
+            .next()
             .await
             .map_err(|err| self.copy_source_error(err))?
         {
@@ -1089,7 +1090,9 @@ mod tests {
         {
             let mut fut = std::pin::pin!(writer.copy_from("source", 0..20));
             for _ in 0..100 {
-                let _ = futures::poll!(&mut fut);
+                let _ = fut
+                    .as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
                 if copy_pending.load(Ordering::SeqCst) {
                     break;
                 }
@@ -2060,7 +2063,9 @@ mod tests {
         {
             let mut fut = std::pin::pin!(writer.copy_from("source", 0..20));
             for _ in 0..100 {
-                let _ = futures::poll!(&mut fut);
+                let _ = fut
+                    .as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
                 if copy_pending.load(Ordering::SeqCst) {
                     break;
                 }
@@ -2088,7 +2093,9 @@ mod tests {
         {
             let mut fut = std::pin::pin!(writer.copy_from("source", 0..20));
             for _ in 0..100 {
-                let _ = futures::poll!(&mut fut);
+                let _ = fut
+                    .as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
                 if copy_pending.load(Ordering::SeqCst) {
                     break;
                 }
@@ -2117,7 +2124,9 @@ mod tests {
         {
             let mut fut = std::pin::pin!(writer.copy_from("source", 0..20));
             for _ in 0..100 {
-                let _ = futures::poll!(&mut fut);
+                let _ = fut
+                    .as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
                 if copy_pending.load(Ordering::SeqCst) {
                     break;
                 }
@@ -2206,6 +2215,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "futures")]
     #[tokio::test]
     async fn test_sink_position_after_partial_write() -> Result<()> {
         use futures::SinkExt;

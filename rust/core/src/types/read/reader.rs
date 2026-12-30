@@ -22,7 +22,6 @@ use std::sync::Arc;
 
 use bytes::Buf;
 use bytes::BufMut;
-use futures::TryStreamExt;
 
 use crate::raw::ConcurrentTasks;
 use crate::raw::RpRead;
@@ -58,15 +57,17 @@ use crate::*;
 /// }
 /// ```
 ///
-/// ## Read like `Stream`
+/// ## Read like `Stream` (requires `futures`)
 ///
 /// ```
+/// # #[cfg(feature = "futures")]
+/// # mod example_with_futures {
 /// use anyhow::Result;
 /// use bytes::Bytes;
-/// use futures::TryStreamExt;
 /// use opendal_core::Operator;
 ///
 /// async fn test(op: Operator) -> Result<()> {
+///     use futures::TryStreamExt;
 ///     let s = op
 ///         .reader("path/to/file")
 ///         .await?
@@ -75,11 +76,14 @@ use crate::*;
 ///     let bs: Vec<Bytes> = s.try_collect().await?;
 ///     Ok(())
 /// }
+/// # }
 /// ```
 ///
-/// ## Read like `AsyncRead` and `AsyncBufRead`
+/// ## Read like `AsyncRead` and `AsyncBufRead` (requires `futures`)
 ///
 /// ```
+/// # #[cfg(feature = "futures")]
+/// # mod example_with_futures {
 /// use anyhow::Result;
 /// use bytes::Bytes;
 /// use futures::AsyncReadExt;
@@ -95,6 +99,7 @@ use crate::*;
 ///     let n = r.read_to_end(&mut bs).await?;
 ///     Ok(())
 /// }
+/// # }
 /// ```
 #[derive(Clone)]
 pub struct Reader {
@@ -198,10 +203,11 @@ impl Reader {
         range: BytesRange,
         limit: Option<u64>,
     ) -> Result<Buffer> {
-        let mut bufs: Vec<_> = BufferStream::create(self.ctx.clone(), range, limit)
-            .await?
-            .try_collect()
-            .await?;
+        let mut stream = BufferStream::create(self.ctx.clone(), range, limit).await?;
+        let mut bufs = Vec::new();
+        while let Some(buf) = stream.next().await? {
+            bufs.push(buf);
+        }
         match bufs.len() {
             0 => Ok(Buffer::new()),
             1 => Ok(bufs.pop().expect("len checked")),
@@ -222,7 +228,7 @@ impl Reader {
 
         let mut read = 0;
         loop {
-            let Some(bs) = stream.try_next().await? else {
+            let Some(bs) = stream.next().await? else {
                 return Ok(read);
             };
             read += bs.len();
@@ -491,7 +497,6 @@ impl Reader {
     /// use std::io;
     ///
     /// use bytes::Bytes;
-    /// use futures::TryStreamExt;
     /// use opendal_core::Buffer;
     /// use opendal_core::Operator;
     /// use opendal_core::Result;
@@ -503,7 +508,10 @@ impl Reader {
     ///         .into_stream(1024..2048)
     ///         .await?;
     ///
-    ///     let bs: Vec<Buffer> = s.try_collect().await?;
+    ///     let mut bs = Vec::new();
+    ///     while let Some(buf) = s.next().await? {
+    ///         bs.push(buf);
+    ///     }
     ///     // We can use those buffer as bytes if we want.
     ///     let bytes_vec: Vec<Bytes> = bs.clone().into_iter().flatten().collect();
     ///     // Or we can merge them into a single [`Buffer`] and later use it as [`bytes::Buf`].
@@ -521,13 +529,12 @@ impl Reader {
     /// use std::io;
     ///
     /// use bytes::Bytes;
-    /// use futures::TryStreamExt;
     /// use opendal_core::Buffer;
     /// use opendal_core::Operator;
     /// use opendal_core::Result;
     ///
     /// async fn test(op: Operator) -> io::Result<()> {
-    ///     let s = op
+    ///     let mut s = op
     ///         .reader_with("hello.txt")
     ///         .concurrent(8)
     ///         .chunk(256)
@@ -536,7 +543,10 @@ impl Reader {
     ///         .await?;
     ///
     ///     // Every buffer except the last one in the stream will be 256B.
-    ///     let bs: Vec<Buffer> = s.try_collect().await?;
+    ///     let mut bs = Vec::new();
+    ///     while let Some(buf) = s.next().await? {
+    ///         bs.push(buf);
+    ///     }
     ///     // We can use those buffer as bytes if we want.
     ///     let bytes_vec: Vec<Bytes> = bs.clone().into_iter().flatten().collect();
     ///     // Or we can merge them into a single [`Buffer`] and later use it as [`bytes::Buf`].
@@ -560,8 +570,16 @@ impl Reader {
         BufferStream::create(self.ctx, range, limit).await
     }
 
-    /// Convert reader into [`FuturesAsyncReader`] which implements [`futures::AsyncRead`],
-    /// [`futures::AsyncSeek`] and [`futures::AsyncBufRead`].
+    #[cfg(feature = "blocking")]
+    pub(crate) async fn into_buffered_reader(
+        self,
+        range: impl Into<BytesRange>,
+    ) -> Result<BufferedReader> {
+        BufferedReader::new(self.ctx, range).await
+    }
+
+    /// Convert reader into [`FuturesAsyncReader`] which implements [`futures_io::AsyncRead`],
+    /// [`futures_io::AsyncSeek`] and [`futures_io::AsyncBufRead`].
     ///
     /// Unbounded ranges resolve the object length only for operations that require it, such as
     /// seeking relative to the end. Seeking from the start or current position can move beyond
@@ -632,6 +650,7 @@ impl Reader {
     /// }
     /// ```
     #[inline]
+    #[cfg(feature = "futures")]
     pub async fn into_futures_async_read(
         self,
         range: impl Into<BytesRange>,
@@ -639,7 +658,7 @@ impl Reader {
         FuturesAsyncReader::new(self.ctx, range).await
     }
 
-    /// Convert reader into [`FuturesBytesStream`] which implements [`futures::Stream`].
+    /// Convert reader into [`FuturesBytesStream`] which implements [`futures_core::Stream`].
     ///
     /// # Inputs
     ///
@@ -653,12 +672,12 @@ impl Reader {
     /// use std::io;
     ///
     /// use bytes::Bytes;
-    /// use futures::TryStreamExt;
     /// use opendal_core::Operator;
     /// use opendal_core::Result;
     ///
     /// async fn test(op: Operator) -> io::Result<()> {
-    ///     let mut s = op
+    ///     use futures::TryStreamExt;
+    ///     let s = op
     ///         .reader("hello.txt")
     ///         .await?
     ///         .into_bytes_stream(1024..2048)
@@ -677,12 +696,12 @@ impl Reader {
     /// use std::io;
     ///
     /// use bytes::Bytes;
-    /// use futures::TryStreamExt;
     /// use opendal_core::Operator;
     /// use opendal_core::Result;
     ///
     /// async fn test(op: Operator) -> io::Result<()> {
-    ///     let mut s = op
+    ///     use futures::TryStreamExt;
+    ///     let s = op
     ///         .reader_with("hello.txt")
     ///         .concurrent(8)
     ///         .chunk(256)
@@ -695,6 +714,7 @@ impl Reader {
     /// }
     /// ```
     #[inline]
+    #[cfg(feature = "futures")]
     pub async fn into_bytes_stream(
         self,
         range: impl Into<BytesRange>,
@@ -789,13 +809,18 @@ mod tests {
     async fn test_reader_with_prefetch() -> Result<()> {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        use futures::FutureExt;
+        use std::task::{Context, Waker};
 
         struct EagerExecutor(Arc<AtomicUsize>);
 
         impl Execute for EagerExecutor {
-            fn execute(&self, future: BoxedStaticFuture<()>) {
-                assert!(future.now_or_never().is_some());
+            fn execute(&self, mut future: BoxedStaticFuture<()>) {
+                assert!(
+                    future
+                        .as_mut()
+                        .poll(&mut Context::from_waker(Waker::noop()))
+                        .is_ready()
+                );
                 self.0.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -817,7 +842,7 @@ mod tests {
                 .await?;
             let mut stream = reader.into_stream(0..10).await?;
 
-            assert_eq!(stream.try_next().await?.unwrap().to_bytes(), "0");
+            assert_eq!(stream.next().await?.unwrap().to_bytes(), "0");
             assert_eq!(completed.load(Ordering::Relaxed), expected_reads);
         }
         Ok(())
@@ -851,7 +876,10 @@ mod tests {
         let stream_meta = stream.metadata().await?;
         assert_eq!(stream_meta.content_length(), 10);
 
-        let bufs: Vec<_> = stream.try_collect().await?;
+        let mut bufs = Vec::new();
+        while let Some(buf) = stream.next().await? {
+            bufs.push(buf);
+        }
         let buf: Buffer = bufs.into_iter().flatten().collect();
         assert_eq!(&buf.to_vec(), b"oWor");
 
@@ -872,7 +900,10 @@ mod tests {
         let stream_meta = stream.metadata().await?;
         assert_eq!(stream_meta.content_length(), 10);
 
-        let bufs: Vec<_> = stream.try_collect().await?;
+        let mut bufs = Vec::new();
+        while let Some(buf) = stream.next().await? {
+            bufs.push(buf);
+        }
         let buf: Buffer = bufs.into_iter().flatten().collect();
         assert_eq!(&buf.to_vec(), b"oWor");
 
@@ -1069,6 +1100,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "futures")]
     #[tokio::test]
     async fn test_reader_into_futures_async_read_suffix() -> Result<()> {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;

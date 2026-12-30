@@ -15,8 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use futures::StreamExt;
-
 use crate::Lister as AsyncLister;
 use crate::*;
 
@@ -60,7 +58,7 @@ impl Iterator for Lister {
             )));
         };
 
-        self.handle.block_on(lister.next())
+        self.handle.block_on(lister.next()).transpose()
     }
 }
 

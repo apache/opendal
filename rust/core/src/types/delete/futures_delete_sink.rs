@@ -21,7 +21,7 @@ use std::task::Context;
 use std::task::Poll;
 use std::task::ready;
 
-use futures::Sink;
+use futures_sink::Sink;
 
 use crate::raw::*;
 use crate::*;

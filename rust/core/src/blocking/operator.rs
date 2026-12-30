@@ -299,7 +299,6 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// # use futures::io;
     /// use opendal_core::blocking;
     /// # use opendal_core::blocking::Operator;
     /// use opendal_core::ErrorKind;
@@ -385,7 +384,6 @@ impl Operator {
     /// # use opendal_core::Result;
     /// use opendal_core::blocking;
     /// # use opendal_core::blocking::Operator;
-    /// # use futures::TryStreamExt;
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// op.create_dir("path/to/dir/")?;
     /// # Ok(())
@@ -436,7 +434,6 @@ impl Operator {
     /// # use opendal_core::Result;
     /// use opendal_core::blocking;
     /// # use opendal_core::blocking::Operator;
-    /// # use futures::TryStreamExt;
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// let r = op.reader("path/to/file")?;
     /// # Ok(())
@@ -470,8 +467,6 @@ impl Operator {
     /// ```no_run
     /// # use opendal_core::Result;
     /// # use opendal_core::blocking::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     /// use opendal_core::blocking;
     ///
@@ -516,8 +511,6 @@ impl Operator {
     /// # use opendal_core::Result;
     /// # use opendal_core::blocking;
     /// # use opendal_core::blocking::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # fn test(op: blocking::Operator) -> Result<()> {
@@ -746,7 +739,6 @@ impl Operator {
     ///
     /// ```no_run
     /// # use anyhow::Result;
-    /// # use futures::io;
     /// use opendal_core::blocking;
     /// # use opendal_core::blocking::Operator;
     /// # fn test(op: blocking::Operator) -> Result<()> {
@@ -922,8 +914,6 @@ impl Operator {
     ///
     /// ```no_run
     /// # use anyhow::Result;
-    /// # use futures::io;
-    /// use futures::TryStreamExt;
     /// use opendal_core::blocking;
     /// use opendal_core::blocking::Operator;
     /// use opendal_core::EntryMode;
@@ -1037,6 +1027,31 @@ mod tests {
                 .expect("the captured runtime must cancel the presign task");
             assert!(join_error.is_cancelled());
         }
+    }
+
+    #[test]
+    fn blocking_read_adapters_preserve_ranges_and_buffered_position() -> Result<()> {
+        use std::io::{BufRead, Read, Seek, SeekFrom};
+
+        let rt = new_runtime();
+        let op = new_blocking_operator(&rt);
+        op.write("file", "abcdef")?;
+        let reader = op.reader("file")?;
+        let mut bytes = reader.clone().into_bytes_iterator(1..5)?;
+        assert_eq!(bytes.next().unwrap().unwrap(), "bcde");
+        assert!(bytes.next().is_none());
+
+        let mut input = reader.into_std_read(BytesRange::suffix(4))?;
+        assert_eq!(input.fill_buf().unwrap(), b"cdef");
+        input.consume(1);
+        assert_eq!(input.read_buffer(1).unwrap().to_bytes(), "d");
+        assert_eq!(input.seek(SeekFrom::End(-3)).unwrap(), 1);
+        let mut byte = [0];
+        input.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, *b"d");
+        assert_eq!(input.read_to_end_buffer().unwrap().to_bytes(), "ef");
+        assert!(input.fill_buf().unwrap().is_empty());
+        Ok(())
     }
 
     #[test]

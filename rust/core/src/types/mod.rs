@@ -26,6 +26,7 @@ pub(crate) mod compact;
 
 mod http_transport;
 pub use http_transport::HttpBody;
+pub use http_transport::HttpBodyStream;
 pub use http_transport::HttpRedirect;
 pub use http_transport::HttpTransport;
 pub(crate) use http_transport::HttpTransportDyn;

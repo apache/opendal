@@ -1230,7 +1230,6 @@ mod tests {
     #[tokio::test]
     async fn prefix_listing_filters_before_stat() -> Result<()> {
         use crate::layers::SimulateLayer;
-        use futures::TryStreamExt;
 
         for (native_recursive, layer) in [
             (false, None),
@@ -1267,7 +1266,11 @@ mod tests {
                 op = op.layer(layer);
             }
             let listed = op.list("dir/rep").await?;
-            let streamed = op.lister("dir/rep").await?.try_collect::<Vec<_>>().await?;
+            let mut lister = op.lister("dir/rep").await?;
+            let mut streamed = Vec::new();
+            while let Some(entry) = lister.next().await? {
+                streamed.push(entry);
+            }
             for entries in [listed, streamed] {
                 assert_eq!(entries.len(), 1);
                 assert_eq!(entries[0].path(), "dir/report.txt");
@@ -1379,8 +1382,11 @@ mod tests {
         // 2. Dropping an in-flight next() future keeps "b" pending for retry.
         {
             let fut = oio::List::next(&mut lister);
-            futures::pin_mut!(fut);
-            assert!(futures::FutureExt::now_or_never(fut).is_none());
+            assert!(
+                std::pin::pin!(fut)
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                    .is_pending()
+            );
         }
 
         let entry_b = oio::List::next(&mut lister)

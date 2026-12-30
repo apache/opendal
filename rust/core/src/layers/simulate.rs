@@ -1433,7 +1433,7 @@ mod tests {
                 stream.resume_token().unwrap_err().kind(),
                 ErrorKind::Unsupported
             );
-            assert!(futures::StreamExt::next(&mut stream).await.is_none());
+            assert!(stream.next().await?.is_none());
             assert_eq!(
                 stream.resume_token().unwrap_err().kind(),
                 ErrorKind::Unsupported
@@ -3240,6 +3240,7 @@ mod tests {
             )
             .await?;
         let stream = reader.read(range).await;
+        #[cfg(feature = "futures")]
         let future = match reader.into_futures_async_read(range).await {
             Ok(mut reader) => reader.read_to_end_buffer().await.map_err(|err| {
                 Error::new(
@@ -3253,6 +3254,7 @@ mod tests {
         for (entry, result) in [
             ("Operator", read),
             ("BufferStream", stream),
+            #[cfg(feature = "futures")]
             ("FuturesAsyncReader", future),
         ] {
             match expected {
@@ -3302,6 +3304,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "futures")]
     #[tokio::test]
     async fn native_suffix_reader_without_metadata_supports_relative_seeks() -> Result<()> {
         use futures::{AsyncReadExt, AsyncSeekExt};
@@ -3415,6 +3418,7 @@ mod tests {
                     [
                         Some("v1".into()),
                         Some("v1".into()),
+                        #[cfg(feature = "futures")]
                         Some("v1".into()),
                         Some("v1".into())
                     ]

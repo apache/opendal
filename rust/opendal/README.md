@@ -108,9 +108,12 @@ service's configuration keys.
 
 Wrap an operator with layers to add retry, logging, timeout, metrics, and other
 cross-cutting behavior without touching your storage code. Retry, logging,
-timeout, and concurrency limit are built in:
+timeout, and concurrency limit are enabled by default. If you disable default
+features, enable `layers-retry` to use `RetryLayer`.
 
 ```rust
+# #[cfg(feature = "layers-retry")]
+# {
 use opendal::layers::RetryLayer;
 use opendal::{Operator, Result};
 
@@ -118,6 +121,7 @@ fn build_operator() -> Result<Operator> {
     let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?;
     Ok(op.layer(RetryLayer::new()))
 }
+# }
 ```
 
 See [Going to production](https://opendal.apache.org/docs/core/production) and the

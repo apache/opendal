@@ -85,10 +85,19 @@ mod tests {
 
         assert_stream::<BufferStream>();
         assert_sync_adapter::<Reader>();
-        assert_sync_adapter::<FuturesAsyncReader>();
-        assert_sync_adapter::<FuturesBytesStream>();
-        assert_sync_adapter::<BufferSink>();
-        assert_sync_adapter::<FuturesAsyncWriter>();
-        assert_sync_adapter::<FuturesBytesSink>();
+        #[cfg(feature = "blocking")]
+        {
+            assert_sync_adapter::<blocking::StdBytesIterator>();
+            assert_sync_adapter::<blocking::StdReader>();
+            assert_sync_adapter::<blocking::StdWriter>();
+        }
+        #[cfg(feature = "futures")]
+        {
+            assert_sync_adapter::<FuturesAsyncReader>();
+            assert_sync_adapter::<FuturesBytesStream>();
+            assert_sync_adapter::<BufferSink>();
+            assert_sync_adapter::<FuturesAsyncWriter>();
+            assert_sync_adapter::<FuturesBytesSink>();
+        }
     }
 }

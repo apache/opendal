@@ -20,7 +20,6 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
-use futures::stream;
 use http::Method;
 use http::Request;
 use http::Response;
@@ -38,6 +37,16 @@ thread_local! {
 pub(super) fn record_probe(name: &'static str, args: &[isize]) {
     PROBES.with_borrow_mut(|probes| probes.push(name));
     PROBE_ARGS.with_borrow_mut(|probes| probes.push((name, args.to_vec())));
+}
+
+struct TestBody<I>(I);
+
+impl<I: Iterator<Item = Result<Buffer>> + Send + Sync + Unpin + 'static> HttpBodyStream
+    for TestBody<I>
+{
+    fn poll_next(&mut self, _: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        Poll::Ready(self.0.next())
+    }
 }
 
 struct TestTransport(Mutex<Option<Result<Response<HttpBody>>>>);
@@ -69,7 +78,7 @@ async fn fetch(response: Result<Response<HttpBody>>) -> Result<Response<HttpBody
 #[tokio::test]
 async fn forwards_http_response_without_reading_ahead() {
     let chunks_read = Arc::new(AtomicUsize::new(0));
-    let chunks = stream::iter(["first", "second"].into_iter().map({
+    let chunks = TestBody(["first", "second"].into_iter().map({
         let chunks_read = chunks_read.clone();
         move |chunk| {
             chunks_read.fetch_add(1, Ordering::Relaxed);
@@ -118,7 +127,7 @@ async fn forwards_http_error_status_and_body_error() {
     let expected = body_error.to_string();
     let response = Response::builder()
         .status(StatusCode::SERVICE_UNAVAILABLE)
-        .body(HttpBody::new(stream::iter([Err(body_error)]), None))
+        .body(HttpBody::new(TestBody([Err(body_error)].into_iter()), None))
         .unwrap();
 
     let response = fetch(Ok(response)).await.unwrap();
@@ -141,7 +150,7 @@ async fn forwards_http_error_status_and_body_error() {
 
 #[tokio::test]
 async fn preserves_response_body_size_validation() {
-    let chunks = stream::iter([Ok(Buffer::from("short"))]);
+    let chunks = TestBody([Ok(Buffer::from("short"))].into_iter());
     let response = Response::new(HttpBody::new(chunks, Some(10)));
 
     let mut body = fetch(Ok(response)).await.unwrap().into_body();
@@ -222,8 +231,8 @@ async fn traces_lister_entries_and_end_of_stream() -> Result<()> {
     let op = base.layer(DtraceLayer::new());
 
     let mut lister = op.lister("dir/").await?;
-    assert_eq!(lister.next().await.transpose()?.unwrap().path(), "dir/file");
-    assert!(lister.next().await.is_none());
+    assert_eq!(lister.next().await?.unwrap().path(), "dir/file");
+    assert!(lister.next().await?.is_none());
     PROBES.with_borrow(|probes| {
         assert_eq!(
             probes.as_slice(),

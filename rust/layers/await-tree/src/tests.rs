@@ -15,18 +15,16 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::future;
+use std::pin::Pin;
 use std::pin::pin;
-use std::sync::Mutex;
 use std::sync::mpsc;
-use std::task::Context;
-use std::task::Poll;
+use std::task::Waker;
 
-use futures::channel::oneshot;
-use futures::future;
-use futures::task::noop_waker_ref;
 use http::StatusCode;
 use opendal_core::raw::oio::Compose;
 use opendal_core::raw::oio::Delete;
+use tokio::sync::oneshot;
 
 use super::*;
 
@@ -57,7 +55,7 @@ impl oio::Compose for PendingCompose {
 #[test]
 fn delete_spans_cover_delete_and_close() {
     let registry = Registry::new(Default::default());
-    let mut cx = Context::from_waker(noop_waker_ref());
+    let mut cx = Context::from_waker(Waker::noop());
     let mut deleter = AwaitTreeWrapper::new(PendingDelete);
 
     {
@@ -80,7 +78,7 @@ fn delete_spans_cover_delete_and_close() {
 #[test]
 fn compose_spans_cover_compose_and_close() {
     let registry = Registry::new(Default::default());
-    let mut cx = Context::from_waker(noop_waker_ref());
+    let mut cx = Context::from_waker(Waker::noop());
     let mut composer = AwaitTreeWrapper::new(PendingCompose);
 
     {
@@ -97,6 +95,19 @@ fn compose_spans_cover_compose_and_close() {
         assert!(close.as_mut().poll(&mut cx).is_pending());
         let tree = registry.get("compose-close").unwrap().to_string();
         assert!(tree.contains("  opendal::compose ["), "{tree}");
+    }
+}
+
+struct GatedBody(Option<oneshot::Receiver<Buffer>>);
+
+impl HttpBodyStream for GatedBody {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        let Some(body) = self.0.as_mut() else {
+            return Poll::Ready(None);
+        };
+        let chunk = ready!(Pin::new(body).poll(cx)).unwrap();
+        self.0 = None;
+        Poll::Ready(Some(Ok(chunk)))
     }
 }
 
@@ -124,7 +135,7 @@ fn http_spans_cover_request_and_lazy_body() {
         .layer(AwaitTreeLayer::new());
     let transport = op.context().http_transport();
     let registry = Registry::new(Default::default());
-    let mut cx = Context::from_waker(noop_waker_ref());
+    let mut cx = Context::from_waker(Waker::noop());
 
     let request = Request::get("https://example.com/object")
         .body(Buffer::new())
@@ -137,10 +148,9 @@ fn http_spans_cover_request_and_lazy_body() {
     assert!(tree.contains("    inner transport ["), "{tree}");
 
     let (send_body, body) = oneshot::channel::<Buffer>();
-    let stream = stream::once(async { Ok(body.await.unwrap()) });
     let response = Response::builder()
         .status(StatusCode::PARTIAL_CONTENT)
-        .body(HttpBody::new(Box::pin(stream), Some(3)))
+        .body(HttpBody::new(GatedBody(Some(body)), Some(3)))
         .unwrap();
     assert!(send_response.send(response).is_ok());
     let Poll::Ready(Ok(response)) = fetch.as_mut().poll(&mut cx) else {
@@ -197,7 +207,7 @@ fn executor_preserves_scheduling_rejection_and_timers() {
         .layer(AwaitTreeLayer::new());
     let executor = op.context().executor().inner();
     let registry = Registry::new(Default::default());
-    let mut cx = Context::from_waker(noop_waker_ref());
+    let mut cx = Context::from_waker(Waker::noop());
 
     let (finish_execute, execute) = oneshot::channel::<()>();
     let (finish_submit, submit) = oneshot::channel::<()>();

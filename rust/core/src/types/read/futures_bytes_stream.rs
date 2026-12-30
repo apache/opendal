@@ -23,8 +23,7 @@ use std::task::Poll;
 use std::task::ready;
 
 use bytes::Bytes;
-use futures::Stream;
-use futures::StreamExt;
+use futures_core::Stream;
 
 use crate::raw::*;
 use crate::*;
@@ -81,7 +80,7 @@ impl Stream for FuturesBytesStream {
                 return Poll::Ready(Some(Ok(bs)));
             }
 
-            this.buf = match ready!(this.stream.poll_next_unpin(cx)) {
+            this.buf = match ready!(this.stream.poll_next_inner(cx)) {
                 Some(Ok(buf)) => buf,
                 Some(Err(err)) => return Poll::Ready(Some(Err(format_std_io_error(err)))),
                 None => return Poll::Ready(None),

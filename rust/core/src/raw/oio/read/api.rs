@@ -20,7 +20,6 @@ use std::ops::Deref;
 use std::ops::DerefMut;
 
 use bytes::Bytes;
-use futures::Future;
 
 use crate::raw::*;
 use crate::*;

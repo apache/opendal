@@ -407,11 +407,7 @@ impl HttpTransport for EchoTransport {
             .chain(std::iter::once(self.0))
             .collect();
         let body = Buffer::from(values.join(",").into_bytes());
-        let size = body.len() as u64;
-        Ok(Response::new(HttpBody::new(
-            futures::stream::iter([Ok(body)]),
-            Some(size),
-        )))
+        Ok(Response::new(HttpBody::from_buffer(body)))
     }
 }
 

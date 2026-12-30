@@ -16,9 +16,9 @@
 // under the License.
 
 use std::pin::pin;
+use std::task::{Context, Poll, Waker};
 
-use futures::FutureExt;
-use futures::channel::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot};
 
 use super::*;
 
@@ -61,7 +61,7 @@ impl oio::PageList for Pages {
             let (release, wait) = oneshot::channel();
             self.fixture
                 .requests
-                .unbounded_send((self.path.clone(), release))
+                .send((self.path.clone(), release))
                 .unwrap();
             wait.await.unwrap();
         }
@@ -77,7 +77,7 @@ fn operator(
     split: Option<(&'static str, usize)>,
     hold_children: bool,
 ) -> (Operator, mpsc::UnboundedReceiver<Request>) {
-    let (requests, receiver) = mpsc::unbounded();
+    let (requests, receiver) = mpsc::unbounded_channel();
     let fixture = ListFixture {
         pages: Some(FixturePages {
             requests,
@@ -93,17 +93,21 @@ fn operator(
 
 #[tokio::test]
 async fn glob_descends_before_listing_siblings() -> Result<()> {
+    let mut cx = Context::from_waker(Waker::noop());
     let paths = ["a/", "b/", "a/1/", "a/2/", "a/1/file.jpg", "a/2/file.jpg"];
     let (op, mut requests) = operator(&paths, None, true);
     let mut list = pin!(op.list_with("/").glob("*/*/*.jpg").into_future());
     for expected in ["a/", "a/1/", "a/2/", "b/"] {
-        assert!(futures::poll!(list.as_mut()).is_pending());
+        assert!(list.as_mut().poll(&mut cx).is_pending());
         let (path, release) = requests.try_recv().unwrap();
         assert_eq!(path, expected);
         assert!(requests.try_recv().is_err());
         release.send(()).unwrap();
     }
-    let entries = list.now_or_never().unwrap()?;
+    let Poll::Ready(entries) = list.as_mut().poll(&mut cx) else {
+        panic!("listing must be ready")
+    };
+    let entries = entries?;
     assert_eq!(
         entries.iter().map(Entry::path).collect::<Vec<_>>(),
         ["a/1/file.jpg", "a/2/file.jpg"]
@@ -113,6 +117,7 @@ async fn glob_descends_before_listing_siblings() -> Result<()> {
 
 #[tokio::test]
 async fn glob_yields_first_match_before_requesting_next_page() -> Result<()> {
+    let mut cx = Context::from_waker(Waker::noop());
     for (paths, directory, pattern) in [
         (&["first.jpg", "second.jpg"][..], "/", "*.jpg"),
         (
@@ -123,18 +128,18 @@ async fn glob_yields_first_match_before_requesting_next_page() -> Result<()> {
     ] {
         let (op, mut requests) = operator(paths, Some((directory, 1)), false);
         let mut lister = op.lister_with("/").glob(pattern).await?;
-        let first = lister
-            .try_next()
-            .now_or_never()
-            .expect("first match is ready")?;
+        let Poll::Ready(first) = pin!(lister.next()).poll(&mut cx) else {
+            panic!("first match must be ready");
+        };
+        let first = first?;
         assert_eq!(first.unwrap().path(), paths[paths.len() - 2]);
         assert!(
             requests.try_recv().is_err(),
             "second page was requested before the first match"
         );
 
-        let mut next = pin!(lister.try_next());
-        assert!(futures::poll!(next.as_mut()).is_pending());
+        let mut next = pin!(lister.next());
+        assert!(next.as_mut().poll(&mut cx).is_pending());
         let (path, release) = requests.try_recv().unwrap();
         assert_eq!(path, directory);
         release.send(()).unwrap();
@@ -145,27 +150,34 @@ async fn glob_yields_first_match_before_requesting_next_page() -> Result<()> {
 
 #[tokio::test]
 async fn glob_leaves_the_parent_page_unrequested_while_descending() -> Result<()> {
+    let mut cx = Context::from_waker(Waker::noop());
     for finish in [true, false] {
         let (op, mut requests) = operator(&["a/", "b/", "c/", "a/file.jpg"], Some(("/", 2)), true);
         let mut lister = op.lister_with("/").glob("*/*.jpg").await?;
         {
-            let mut first = pin!(lister.try_next());
-            assert!(futures::poll!(first.as_mut()).is_pending());
+            let mut first = pin!(lister.next());
+            assert!(first.as_mut().poll(&mut cx).is_pending());
             let (path, release) = requests.try_recv().unwrap();
             assert_eq!(path, "a/");
             release.send(()).unwrap();
-            assert_eq!(first.now_or_never().unwrap()?.unwrap().path(), "a/file.jpg");
+            let Poll::Ready(entry) = first.as_mut().poll(&mut cx) else {
+                panic!("first match must be ready")
+            };
+            assert_eq!(entry?.unwrap().path(), "a/file.jpg");
         }
         assert!(requests.try_recv().is_err());
         if finish {
-            let mut rest = pin!(lister.try_next());
+            let mut rest = pin!(lister.next());
             for expected in ["b/", "/", "c/"] {
-                assert!(futures::poll!(rest.as_mut()).is_pending());
+                assert!(rest.as_mut().poll(&mut cx).is_pending());
                 let (path, release) = requests.try_recv().unwrap();
                 assert_eq!(path, expected);
                 release.send(()).unwrap();
             }
-            assert!(rest.now_or_never().unwrap()?.is_none());
+            let Poll::Ready(entry) = rest.as_mut().poll(&mut cx) else {
+                panic!("listing must be ready")
+            };
+            assert!(entry?.is_none());
         } else {
             drop(lister);
             assert!(requests.try_recv().is_err());

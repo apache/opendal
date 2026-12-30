@@ -170,7 +170,6 @@ async fn test_reused_http_reader_suffix_with_unknown_total() -> anyhow::Result<(
 #[cfg(feature = "layers-retry")]
 #[tokio::test]
 async fn test_truncated_http_range_resumption() -> anyhow::Result<()> {
-    use futures::TryStreamExt;
     use opendal::layers::RetryLayer;
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -198,7 +197,7 @@ async fn test_truncated_http_range_resumption() -> anyhow::Result<()> {
         let mut stream = op.reader("file").await?.into_stream(2..10).await?;
         let mut received = Vec::new();
         let error = loop {
-            match stream.try_next().await {
+            match stream.next().await {
                 Ok(Some(chunk)) => received.extend_from_slice(&chunk.to_bytes()),
                 Ok(None) => panic!("truncated response ended successfully"),
                 Err(error) => break error,

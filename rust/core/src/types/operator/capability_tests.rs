@@ -711,7 +711,7 @@ async fn test_list() {
         stream.resume_token().unwrap_err().kind(),
         ErrorKind::Unsupported
     );
-    assert!(futures::StreamExt::next(&mut stream).await.is_none());
+    assert!(stream.next().await.unwrap().is_none());
     assert_eq!(
         stream.resume_token().unwrap_err().kind(),
         ErrorKind::Unsupported

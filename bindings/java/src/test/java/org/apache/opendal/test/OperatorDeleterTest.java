@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.apache.opendal.DeleteOptions;
 import org.apache.opendal.DeleterOptions;
+import org.apache.opendal.Entry;
 import org.apache.opendal.ListOptions;
 import org.apache.opendal.Metadata;
 import org.apache.opendal.OpenDALException.Code;
@@ -83,6 +84,8 @@ class OperatorDeleterTest {
                 op.write("staging/file-" + i + ".tmp", "payload-" + i);
             }
             op.write("staging/nested/deep.tmp", "deep");
+            op.write("staging/dir.tmp/keep.txt", "keep-in-tmp-dir");
+            op.write("staging/dir.tmp/nested.tmp", "delete-in-tmp-dir");
             op.write("staging/keep.txt", "keep");
 
             ListOptions listOptions =
@@ -92,7 +95,10 @@ class OperatorDeleterTest {
             try (OperatorLister lister = op.createLister("staging/", listOptions);
                     OperatorDeleter deleter = op.createDeleter(deleterOptions)) {
                 while (lister.hasNext()) {
-                    deleter.delete(lister.next().getPath());
+                    Entry entry = lister.next();
+                    if (entry.getMetadata().isFile()) {
+                        deleter.delete(entry.getPath());
+                    }
                 }
                 deleter.delete("staging/missing.tmp");
             }
@@ -103,6 +109,10 @@ class OperatorDeleterTest {
             }
             assertThatThrownBy(() -> op.stat("staging/nested/deep.tmp"))
                     .is(OpenDALExceptionCondition.ofSync(Code.NotFound));
+            assertThatThrownBy(() -> op.stat("staging/dir.tmp/nested.tmp"))
+                    .is(OpenDALExceptionCondition.ofSync(Code.NotFound));
+            assertThat(op.stat("staging/dir.tmp/").isDir()).isTrue();
+            assertThat(op.stat("staging/dir.tmp/keep.txt").isFile()).isTrue();
             assertThat(op.stat("staging/keep.txt").isFile()).isTrue();
 
             try (OperatorDeleter empty = op.createDeleter()) {

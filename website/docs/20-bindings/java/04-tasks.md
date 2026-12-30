@@ -264,6 +264,7 @@ issuing one standalone `op.delete` call at a time, open an `OperatorDeleter` wit
 
 ```java
 import org.apache.opendal.DeleterOptions;
+import org.apache.opendal.Entry;
 import org.apache.opendal.ListOptions;
 import org.apache.opendal.OperatorDeleter;
 import org.apache.opendal.OperatorLister;
@@ -273,7 +274,10 @@ DeleterOptions deleterOptions = DeleterOptions.builder().concurrent(4).build();
 try (OperatorLister lister = op.createLister("staging/", listOptions);
         OperatorDeleter deleter = op.createDeleter(deleterOptions)) {
     while (lister.hasNext()) {
-        deleter.delete(lister.next().getPath());
+        Entry entry = lister.next();
+        if (entry.getMetadata().isFile()) {
+            deleter.delete(entry.getPath());
+        }
     }
     deleter.flush();
 }

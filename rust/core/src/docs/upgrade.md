@@ -1,5 +1,20 @@
 # Unreleased
 
+## `FastmetricsLayer` uses `fastmetrics` 0.8 in Rust 0.61
+
+If you pass a `Registry` to `FastmetricsLayerBuilder::register`, update your
+application's `fastmetrics` dependency from 0.7 to 0.8. Keep the same
+`use fastmetrics::registry::Registry;` import. A `Registry` from 0.7 no longer
+matches the method signature.
+
+## Share asyncband 0.9 semaphores with `ConcurrentLimitLayer` in Rust 0.61
+
+If you pass an `Arc<Semaphore>` to `ConcurrentLimitLayer::with_semaphore` or
+any `with_*_semaphore` method, upgrade your dependency to
+`asyncband = { version = "0.9", features = ["semaphore"] }`. An
+`Arc<Semaphore>` from asyncband 0.8 no longer implements `ConcurrentLimitSemaphore`.
+Calls to `ConcurrentLimitLayer::new(permits)` need no changes.
+
 ## Use `opendal-reqsign` for request signing in Rust 0.61
 
 The `opendal` facade no longer re-exports `opendal::reqsign_core`. Add
@@ -33,14 +48,6 @@ Service authors should replace `raw::reqsign_context()` with
 `opendal_reqsign`. Wrap an `HttpTransporter` in `opendal_reqsign::HttpSendAdapter`
 or a cached signer's `WeakHttpTransporter` in `opendal_reqsign::WeakHttpSendAdapter`
 before passing it to `Context::with_http_send`.
-
-## Share asyncband 0.9 semaphores with `ConcurrentLimitLayer` in Rust 0.61
-
-If you pass an `Arc<Semaphore>` to `ConcurrentLimitLayer::with_semaphore` or
-any `with_*_semaphore` method, upgrade your dependency to
-`asyncband = { version = "0.9", features = ["semaphore"] }`. An
-`Arc<Semaphore>` from asyncband 0.8 no longer implements `ConcurrentLimitSemaphore`.
-Calls to `ConcurrentLimitLayer::new(permits)` need no changes.
 
 ## Use the community repositories for Rust integrations in 0.61
 
@@ -271,11 +278,16 @@ and version selectors with `Unsupported`. To target a particular file version
 or check a condition, delete the named file directly.
 
 Native recursive delete implementations must preserve the configured root or
-reject `/` with `Unsupported`. The `azdls`, `dropbox`, `gdrive`, and `hf3fs`
-services reject root deletion. On these services, delete named children
-individually. On `opfs`, recursively deleting `/` clears the contents of the
-origin root or configured subdirectory and preserves the root directory itself.
-Non-recursive deletion of a configured subdirectory root returns `Unsupported`.
+reject `/` with `Unsupported`. With `azdls`, an unconditional recursive delete
+of `/` without a version selector clears a configured directory in place. It
+buffers all direct child paths before deleting them. If the configured root is
+the root of the Azure file system, `azdls` returns `Unsupported`.
+
+The `dropbox`, `gdrive`, and `hf3fs` services reject root deletion. On these
+services, delete named children individually. On `opfs`, recursively deleting `/`
+clears the contents of the origin root or configured subdirectory and preserves
+the root directory itself. Non-recursive deletion of a configured subdirectory
+root returns `Unsupported`.
 
 For `opendal::Operator`, enable recursion on `delete_with`.
 

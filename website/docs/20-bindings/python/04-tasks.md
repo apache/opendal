@@ -7,7 +7,7 @@ description: Task-oriented recipes for OpenDAL in Python — read, write, stream
 # Common tasks
 
 These examples assume an `op = opendal.Operator(...)` built as in
-[Getting started](./02-getting-started.md). For full signatures, see the
+the [S3 example](./01-overview.md#amazon-s3). For full signatures, see the
 [API reference](https://opendal.apache.org/docs/python/).
 
 A few conventions used throughout:

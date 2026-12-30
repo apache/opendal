@@ -2881,15 +2881,14 @@ dependencies = [
 
 [[package]]
 name = "fastmetrics"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f11da5062b3b09fc6c1ff2884ab3ec9a92677bcbe445055dcdf02e98dcc830bd"
+checksum = "3585a775c9eb9b06dd9810b2e7d7409cd235cc7a7c1c748d5b9c781c44bb1da2"
 dependencies = [
- "anyhow",
  "cfg-if",
  "foldhash 0.2.0",
  "itoa",
- "parking_lot 0.12.5",
+ "parking_lot 0.13.0",
  "paste",
  "zmij",
 ]

@@ -19,10 +19,12 @@
 
 import React, { useState } from "react";
 import Layout from "@theme/Layout";
+import CatalogArticle from "../ui/CatalogArticle";
 import Heading from "@theme/Heading";
 import Link from "@docusaurus/Link";
 import CodeBlock from "@theme/CodeBlock";
-import Breadcrumb from "../ui/Breadcrumb";
+import languages from "@site/data/bindings";
+import CatalogBreadcrumb from "../ui/CatalogBreadcrumb";
 import BindingExamples from "../ui/BindingExamples";
 import { resolveCapabilityCell } from "./CapabilitiesPage";
 import styles from "./styles.module.css";
@@ -341,35 +343,20 @@ export default function ServicePage({ data }) {
 
   return (
     <Layout title={title} description={description}>
-      <div className={styles.page}>
-        <Breadcrumb
-          aria-label="Breadcrumb"
-          rootLabel="Services"
-          rootHref="/services"
-          items={[{ label: service.scheme }]}
-        />
+      <CatalogArticle className={styles.page}>
+        <CatalogBreadcrumb section="Services" rootHref="/services/" slug={service.scheme} />
 
         <header className={styles.header}>
           <h1 className={styles.title}>{service.scheme}</h1>
           <p className={styles.subtitle}>
-            {service.configs.length} configuration option
-            {service.configs.length === 1 ? "" : "s"} · available in{" "}
+            {service.title} · {service.configs.length} configuration option
+            {service.configs.length === 1 ? "" : "s"} · Examples in{" "}
             {available.map((id) => labelOf[id] || id).join(", ")}
           </p>
         </header>
 
-        {["s3", "r2", "oci", "supabase"].includes(service.scheme) && (
-          <p className={styles.hint}>
-            These examples target Rust 0.61 (upcoming) and corresponding binding
-            builds. In Rust 0.60, enable <code>services-{service.scheme}</code>.
-            {service.scheme === "s3" && (
-              <>
-                {" "}For S3-compatible stores, set <code>endpoint</code> and{" "}
-                <code>region</code> explicitly. Older builds can ignore{" "}
-                <code>provider</code> and send requests to AWS.
-              </>
-            )}
-          </p>
+        {service.versionNote && (
+          <p className={styles.hint}>{renderComment(service.versionNote)}</p>
         )}
 
         {available.length > 0 && (
@@ -381,14 +368,19 @@ export default function ServicePage({ data }) {
               id="service-example"
             >
               {(example) => (
-                <details className={styles.details}>
-                  <summary className={styles.detailsSummary}>
-                    All configuration options (copy &amp; trim)
-                  </summary>
-                  <CodeBlock language={example.language} title="Full reference">
-                    {example.full}
-                  </CodeBlock>
-                </details>
+                <>
+                  <Link to={languages[example.binding].guide} className={styles.sectionActionLink}>
+                    {labelOf[example.binding]} guide
+                  </Link>
+                  <details className={styles.details}>
+                    <summary className={styles.detailsSummary}>
+                      All configuration options (copy &amp; trim)
+                    </summary>
+                    <CodeBlock language={example.language} title="Full reference">
+                      {example.full}
+                    </CodeBlock>
+                  </details>
+                </>
               )}
             </BindingExamples>
 
@@ -400,6 +392,17 @@ export default function ServicePage({ data }) {
               building the binding with the
               matching <code>services-*</code> feature enabled.
             </p>
+          </section>
+        )}
+
+        {service.scheme === "s3" && (
+          <section className={styles.section}>
+            <Heading as="h2" id="amazon-s3-guides">Amazon S3 guides</Heading>
+            <ul>
+              <li><Link to="/docs/s3/choosing-a-client/">Choose between OpenDAL and the AWS SDK for S3</Link></li>
+              <li><Link to="/docs/s3/range-reads/">Read byte ranges from S3</Link></li>
+              <li><Link to="/docs/s3/streaming-uploads/">Stream large uploads to S3</Link></li>
+            </ul>
           </section>
         )}
 
@@ -491,7 +494,7 @@ export default function ServicePage({ data }) {
             )}
           </section>
         )}
-      </div>
+      </CatalogArticle>
     </Layout>
   );
 }

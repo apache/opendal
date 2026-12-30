@@ -8,7 +8,7 @@ description: Task-oriented recipes for OpenDAL in .NET — read, write, stream, 
 
 Recipes for the things you actually do with storage. Each works on every
 service. They assume an `op` built as in
-[Getting started](./02-getting-started.md).
+the [S3 example](./01-overview.md#write-and-read-an-s3-object).
 
 A few conventions used throughout:
 

@@ -22,6 +22,26 @@ const fs = require("node:fs");
 const layersPath = require.resolve("../data/layers");
 const servicesPath = require.resolve("../data/services.json");
 
+function layerPage({ slug, description, note, ...snippets }, bindings) {
+  const name = slug
+    .split("-")
+    .map((s) => s[0].toUpperCase() + s.slice(1))
+    .join("") + "Layer";
+  const feature = ["capability-override", "simulate"].includes(slug)
+    ? null
+    : `layers-${slug}`;
+  const examples = bindings
+    .filter(({ id }) => snippets[id])
+    .map(({ id, language }) => ({
+      binding: id,
+      language,
+      minimal: id === "rust"
+        ? `use opendal::layers::${name};\n\n${snippets.rust}`
+        : snippets[id],
+    }));
+  return { slug, name, description, note, feature, examples };
+}
+
 module.exports = function layersDocsPlugin({ baseUrl }) {
   return {
     name: "opendal-layers-docs",
@@ -32,41 +52,27 @@ module.exports = function layersDocsPlugin({ baseUrl }) {
 
     loadContent() {
       delete require.cache[layersPath];
-      const layers = require(layersPath);
+      const { layers, categories } = require(layersPath);
       const { bindings } = JSON.parse(fs.readFileSync(servicesPath, "utf8"));
       bindings.push({ id: "dotnet", label: ".NET", language: "csharp" });
-      return { bindings, layers };
+      return { bindings, layers, categories };
     },
 
     async contentLoaded({ content, actions }) {
-      const { bindings, layers } = content;
+      const { bindings, layers, categories } = content;
       const { createData, addRoute } = actions;
       const root = `${baseUrl}layers`;
       const labels = Object.fromEntries(bindings.map((b) => [b.id, b.label]));
       const summaries = [];
 
-      for (const { slug, description, note, ...snippets } of layers) {
-        const name = slug
-          .split("-")
-          .map((s) => s[0].toUpperCase() + s.slice(1))
-          .join("") + "Layer";
-        const feature = ["capability-override", "simulate"].includes(slug)
-          ? null
-          : `layers-${slug}`;
-        const examples = bindings
-          .filter(({ id }) => snippets[id])
-          .map(({ id, language }) => ({
-            binding: id,
-            language,
-            minimal: id === "rust"
-              ? `use opendal::layers::${name};\n\n${snippets.rust}`
-              : snippets[id],
-          }));
-        const ids = examples.map((e) => e.binding);
+      for (const layer of layers) {
+        const page = layerPage(layer, bindings);
+        const { slug, description } = page;
+        const ids = page.examples.map((e) => e.binding);
         summaries.push({ slug, description, bindings: ids });
         const data = await createData(
           `layer-${slug}.json`,
-          JSON.stringify({ slug, name, description, note, feature, examples, labels })
+          JSON.stringify({ ...page, labels })
         );
         for (const suffix of ["", ...ids.map((id) => `/${id}`)]) {
           addRoute({
@@ -80,7 +86,7 @@ module.exports = function layersDocsPlugin({ baseUrl }) {
 
       const data = await createData(
         "layers-index.json",
-        JSON.stringify({ bindings, layers: summaries })
+        JSON.stringify({ bindings, categories, layers: summaries })
       );
       addRoute({
         path: root,
@@ -91,3 +97,5 @@ module.exports = function layersDocsPlugin({ baseUrl }) {
     },
   };
 };
+
+module.exports.layerPage = layerPage;

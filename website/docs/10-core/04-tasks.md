@@ -7,7 +7,7 @@ description: Task-oriented recipes for OpenDAL in Rust — read, write, conditio
 # Common tasks
 
 Recipes for the things you actually do with storage. They assume an
-`op: Operator` built as in [Getting started](./02-getting-started.md). Support
+`op: Operator` built as in the [S3 example](./01-overview.md#amazon-s3). Support
 for optional operations and advanced options varies by service; check the
 matching [capability](./05-production.md#capability-checks) before using one.
 For full method signatures and options, follow the links to the

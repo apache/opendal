@@ -17,11 +17,11 @@
  * under the License.
  */
 
-// Listed at /ecosystem/opendal-service-aistore/. See README.md in this directory for the format.
+// Listed at /services/aistore/. See README.md in this directory for the format.
 module.exports = {
-  name: "opendal-service-aistore",
-  title: "NVIDIA AIStore service",
-  kind: "service",
+  scheme: "aistore",
+  title: "NVIDIA AIStore",
+  category: "object",
   language: "rust",
   maintainer: "opendal-contrib",
   status: "community",

@@ -113,12 +113,12 @@ test("invalid entries fail with the offending field", (t) => {
       /`links.registry` must be an https:\/\/ URL/,
     ],
     [
-      "kind must be known",
+      "storage services belong in the services directory",
       "example-integration",
       change((e) => {
-        e.kind = "plugin";
+        e.kind = "service";
       }),
-      /`kind` must be one of integration, service, tool/,
+      /`kind` must be one of integration, tool/,
     ],
     [
       "quickstart is limited to 15 non-blank lines",

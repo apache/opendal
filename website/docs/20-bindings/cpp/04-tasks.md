@@ -7,7 +7,7 @@ description: Delete one object, a batch of explicit paths, or a directory tree w
 # Common tasks
 
 These examples use an `opendal::Operator` named `op` as in
-[Getting started](./02-getting-started.md).
+the [S3 example](./01-overview.md#point-it-at-a-real-backend).
 
 ## Delete one object
 

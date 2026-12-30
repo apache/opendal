@@ -7,7 +7,7 @@ description: Task-oriented recipes for OpenDAL in Go — read, write, stream, li
 # Common tasks
 
 These recipes assume an `op` built as in
-[Getting started](./02-getting-started.md). For full signatures, see the
+the [S3 example](./01-overview.md#amazon-s3). For full signatures, see the
 [API reference](https://pkg.go.dev/github.com/apache/opendal/bindings/go).
 
 A few conventions used throughout:

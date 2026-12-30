@@ -1,0 +1,60 @@
+---
+sidebar_label: Overview
+slug: /
+description: Read byte ranges, stream large files, and upload large objects to S3 in parts with Apache OpenDAL.
+---
+
+import Link from "@docusaurus/Link";
+import bindings from "@site/data/bindings";
+import { LanguageIcon } from "@site/src/components/ui/Community";
+import styles from "./overview.module.css";
+
+# Welcome to Apache OpenDAL™
+
+OpenDAL gives you one way to read, write, and list data across storage systems.
+Connect an operator to a bucket or directory, then use paths relative to its root.
+
+Read [Concepts](./03-concepts.mdx) for the storage model, [Specifications](/docs/specifications/)
+for operation guarantees, and [Vision](./02-vision.md) for the project's goals.
+The [Amazon S3 guides](./05-s3/01-choosing-a-client.md) cover
+[range reads](./05-s3/02-range-reads.md) and
+[streaming uploads](./05-s3/03-streaming-uploads.md).
+
+## Choose your language
+
+<div className={styles.languages}>
+  {Object.entries(bindings).map(([id, { label, guide }]) => (
+    <Link key={id} to={guide} className={styles.language}>
+      <LanguageIcon language={id} size={22} />
+      {label}
+    </Link>
+  ))}
+</div>
+
+## Explore references
+
+<div className={styles.references}>
+  <div className={styles.reference}>
+    <Link to="/services/" className={styles.destination}>Services</Link>
+    <span>Connect to a storage backend and check its capabilities.</span>
+    <div className={styles.chips}>
+      {["s3", "r2", "gcs", "oss", "fs"].map((scheme) => (
+        <Link key={scheme} to={`/services/${scheme}/`}>{scheme}</Link>
+      ))}
+    </div>
+  </div>
+  <div className={styles.reference}>
+    <Link to="/layers/" className={styles.destination}>Layers</Link>
+    <span>Apply retries, timeouts, and logging across operations.</span>
+  </div>
+  <div className={styles.reference}>
+    <Link to="/ecosystem/" className={styles.destination}>Ecosystem</Link>
+    <span>Find community integrations and tools built on OpenDAL.</span>
+  </div>
+</div>
+
+## Architecture
+
+![OpenDAL architecture](/img/architectural.png)
+
+See [Concepts](./03-concepts.mdx) for how operators, layers, and services work together.

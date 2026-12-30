@@ -89,7 +89,7 @@ function createLegacyDocsRedirect(existingPath) {
   return undefined;
 }
 
-function addRustdocLlmSessions(ctx, baseUrl = "/") {
+function addRustdocLlmSessions(ctx, base) {
   const filename = process.env.OPENDAL_RUSTDOC_LLMS;
   if (!filename) return;
 
@@ -98,7 +98,7 @@ function addRustdocLlmSessions(ctx, baseUrl = "/") {
     throw new Error(`Rust LLM documentation is empty: ${filename}`);
   }
 
-  const rustdocUrl = `https://opendal.apache.org${baseUrl}docs/rust/`;
+  const rustdocUrl = `${base}docs/rust/`;
   ctx.llmConfig.llmStdConfig.sessions.unshift({
     sessionName: config.libName,
     source: "normal",
@@ -132,6 +132,17 @@ function orderByPathDepth(a, b) {
 
 function applyGeneratedConfig(config, { baseUrl, websiteNotLatest }) {
   config.baseUrl = baseUrl;
+  config.headTags = [
+    {
+      tagName: "link",
+      attributes: {
+        rel: "alternate",
+        type: "text/plain",
+        title: "LLMs Index",
+        href: `${baseUrl}llms.txt`,
+      },
+    },
+  ];
 
   if (websiteNotLatest && config.themeConfig) {
     config.themeConfig.announcementBar = {

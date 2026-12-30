@@ -20,7 +20,8 @@
 import React from "react";
 import Layout from "@theme/Layout";
 import Link from "@docusaurus/Link";
-import Breadcrumb from "../ui/Breadcrumb";
+import languages from "@site/data/bindings";
+import CatalogBreadcrumb from "../ui/CatalogBreadcrumb";
 import BindingExamples from "../ui/BindingExamples";
 import styles from "../services/styles.module.css";
 
@@ -29,12 +30,7 @@ export default function LayerPage({ data }) {
   return (
     <Layout title={`${slug} | Layers`} description={description}>
       <article className={styles.page}>
-        <Breadcrumb
-          aria-label="Breadcrumb"
-          rootLabel="Layers"
-          rootHref="/layers"
-          items={[{ label: slug }]}
-        />
+        <CatalogBreadcrumb section="Layers" rootHref="/layers/" slug={slug} />
         <header className={styles.header}>
           <h1 className={styles.title}>{slug}</h1>
           <div className="markdown">
@@ -53,15 +49,14 @@ export default function LayerPage({ data }) {
         >
           {({ binding }) => (
             <p className={styles.hint}>
-              {binding === "rust" ? (
+              {binding === "rust" && (
                 <>
                   {feature && <>Enable <code>{feature}</code> in Cargo. </>}
                   Start with a <Link to="/services">configured operator</Link> named{" "}
-                  <code>op</code>.
+                  <code>op</code>.{" "}
                 </>
-              ) : (
-                <Link to={`/docs/bindings/${binding}`}>{labels[binding]} guide</Link>
               )}
+              <Link to={languages[binding].guide}>{labels[binding]} guide</Link>
               {" · "}
               <Link to="/docs/concepts#layer">How layers compose</Link>
             </p>

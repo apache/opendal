@@ -224,7 +224,7 @@ let op = op.layer(index);`,
   {
     slug: "logging",
     description: "Log storage operations and errors.",
-    note: "Apply logging before retry to see individual attempts. In Rust, install a logger for the log crate. In Node.js, select an output or an event callback.",
+    note: "Apply logging before retry to see individual attempts. In Rust, install a logger for the log crate. The Node.js example requires a binding built from OpenDAL's main branch. The npm package opendal@0.50.0 supports neither output nor onLog.",
     rust: "let op = op.layer(LoggingLayer::default());",
     java: java("new LoggingLayer()"),
     nodejs: nodejs("LoggingLayer({ output: true })"),

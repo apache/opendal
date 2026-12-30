@@ -20,8 +20,7 @@ use std::fmt::Display;
 use std::fmt::Write;
 use std::sync::Arc;
 
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use bases::Base64;
 use bytes::Buf;
 use bytes::Bytes;
 use constants::X_AMZ_META_PREFIX;
@@ -251,19 +250,19 @@ fn format_crc32c_iter(body: Buffer) -> String {
     body.for_each(|b| digest.update(&b));
 
     let crc = digest.finalize() as u32;
-    BASE64_STANDARD.encode(crc.to_be_bytes())
+    Base64::encode(&crc.to_be_bytes())
 }
 
 fn format_crc64nvme_iter(body: Buffer) -> String {
     let mut digest = CrcDigest::new(CrcAlgorithm::Crc64Nvme);
     body.for_each(|b| digest.update(&b));
 
-    BASE64_STANDARD.encode(digest.finalize().to_be_bytes())
+    Base64::encode(&digest.finalize().to_be_bytes())
 }
 
 /// Parse a checksum S3 reports for `algo` from a base64 value.
 pub fn parse_s3_checksum(algo: ChecksumAlgo, value: &str) -> Option<Checksum> {
-    let value = BASE64_STANDARD.decode(value).ok()?;
+    let value = Base64::decode(value).ok()?;
     (value.len() == algo.digest_len()).then(|| Checksum::new(algo, value))
 }
 

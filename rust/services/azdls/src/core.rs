@@ -19,8 +19,7 @@ use std::collections::HashMap;
 use std::fmt::Debug;
 use std::sync::Arc;
 
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use bases::Base64;
 use http::HeaderName;
 use http::HeaderValue;
 use http::Request;
@@ -654,7 +653,7 @@ impl AzdlsCore {
 fn encode_user_metadata(metadata: UserMetadata<'_>) -> String {
     metadata
         .into_iter()
-        .map(|(k, v)| format!("{k}={}", BASE64_STANDARD.encode(v)))
+        .map(|(k, v)| format!("{k}={}", Base64::encode(v.as_bytes())))
         .collect::<Vec<_>>()
         .join(",")
 }
@@ -664,7 +663,7 @@ fn decode_user_metadata(value: &str) -> HashMap<String, String> {
         .split(',')
         .filter_map(|pair| {
             let (key, encoded) = pair.split_once('=')?;
-            let bytes = BASE64_STANDARD.decode(encoded.trim()).ok()?;
+            let bytes = Base64::decode(encoded.trim()).ok()?;
             let decoded = String::from_utf8(bytes).ok()?;
             Some((key.trim().to_string(), decoded))
         })
@@ -1015,7 +1014,7 @@ mod tests {
     fn decode_silently_skips_malformed_entries_and_keeps_valid_ones() {
         let header = format!(
             "good=Z29vZA==,no_equals,bad_b64=!!!,k={}",
-            BASE64_STANDARD.encode([0xFF, 0xFE])
+            Base64::encode(&[0xFF, 0xFE])
         );
         let decoded = decode_user_metadata(&header);
         assert_eq!(decoded.len(), 1);

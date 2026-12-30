@@ -20,8 +20,7 @@ use std::fmt::Debug;
 use std::fmt::Write;
 use std::sync::Arc;
 
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use bases::Base64;
 use bytes::Buf;
 use bytes::Bytes;
 use constants::*;
@@ -343,7 +342,7 @@ impl GcsCore {
         let p = build_absolute_path(&self.root, path);
 
         let request_metadata = InsertRequestMetadata {
-            crc32c: crc32c.map(|value| BASE64_STANDARD.encode(value)),
+            crc32c: crc32c.map(|value| Base64::encode(&value)),
             storage_class: self.default_storage_class.as_deref(),
             cache_control: op.cache_control(),
             content_type: op.content_type(),
@@ -522,10 +521,7 @@ impl GcsCore {
             .header(CONTENT_LENGTH, body.len())
             .header(CONTENT_RANGE, content_range.to_header()?);
         if let Some(crc32c) = crc32c {
-            req = req.header(
-                X_GOOG_HASH,
-                format!("crc32c={}", BASE64_STANDARD.encode(crc32c)),
-            );
+            req = req.header(X_GOOG_HASH, format!("crc32c={}", Base64::encode(&crc32c)));
         }
         let req = req
             .extension(Operation::Write)
@@ -1216,7 +1212,7 @@ impl GcsCore {
 }
 
 pub(super) fn parse_crc32c(encoded: &str) -> Option<Checksum> {
-    let value = BASE64_STANDARD.decode(encoded).ok()?;
+    let value = Base64::decode(encoded).ok()?;
     (value.len() == ChecksumAlgo::Crc32c.digest_len())
         .then(|| Checksum::new(ChecksumAlgo::Crc32c, value))
 }

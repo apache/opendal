@@ -18,7 +18,7 @@
 use std::borrow::Cow;
 use std::fmt::Debug;
 
-use base64::Engine;
+use bases::Base64;
 use bytes::Buf;
 use bytes::Bytes;
 use http::Request;
@@ -188,7 +188,7 @@ impl GithubCore {
 
         let mut req_body = CreateOrUpdateContentsRequest {
             message: format!("Write {} at {} via opendal", path, Timestamp::now()),
-            content: base64::engine::general_purpose::STANDARD.encode(bs.to_bytes()),
+            content: Base64::encode(&bs.to_bytes()),
             sha: None,
         };
 

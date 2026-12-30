@@ -331,8 +331,7 @@ mod tests {
     use std::sync::Mutex;
     use std::time::Duration;
 
-    use base64::Engine;
-    use base64::prelude::BASE64_STANDARD;
+    use bases::Base64;
     use bytes::Bytes;
     use http::HeaderMap;
     use http::Method;
@@ -571,7 +570,7 @@ mod tests {
             AzblobBuilder::default()
                 .container("test")
                 .endpoint("https://account1.blob.core.windows.net")
-                .account_key(&BASE64_STANDARD.encode([42; 64]))
+                .account_key(&Base64::encode(&[42; 64]))
                 .credential_provider(
                     ProvideCredentialChain::new().push(UnexpectedCredentialRequest),
                 ),
@@ -602,7 +601,7 @@ mod tests {
 
     #[tokio::test]
     async fn put_blob_checksums_cover_segmented_and_empty_payloads_only_on_request() {
-        let vector_crc = BASE64_STANDARD.encode(0xae8b_1486_0a79_9888_u64.to_le_bytes());
+        let vector_crc = Base64::encode(&0xae8b_1486_0a79_9888_u64.to_le_bytes());
         let transport = ScriptedTransport::new(vec![
             created()
                 .header(X_MS_CONTENT_CRC64, &vector_crc)
@@ -660,7 +659,7 @@ mod tests {
 
     #[tokio::test]
     async fn staged_checksum_retry_keeps_block_id_and_excludes_commit_xml() {
-        let vector_crc = BASE64_STANDARD.encode(0xae8b_1486_0a79_9888_u64.to_le_bytes());
+        let vector_crc = Base64::encode(&0xae8b_1486_0a79_9888_u64.to_le_bytes());
         for commit in [
             created()
                 .header(X_MS_CONTENT_CRC64, "AAAAAAAAAAA=")
@@ -731,7 +730,7 @@ mod tests {
 
     #[tokio::test]
     async fn append_checksum_retry_keeps_committed_prefix_and_offset() {
-        let vector_crc = BASE64_STANDARD.encode(0xae8b_1486_0a79_9888_u64.to_le_bytes());
+        let vector_crc = Base64::encode(&0xae8b_1486_0a79_9888_u64.to_le_bytes());
         for (outcome, expected_error) in [
             (created().body(Bytes::new()).unwrap(), None),
             (

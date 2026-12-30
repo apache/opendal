@@ -33,7 +33,7 @@ all-features = true
 
 [dependencies]
 async-trait = "0.1"
-base64 = { workspace = true }
+bases = { workspace = true }
 bytes = { workspace = true }
 crc-fast = { workspace = true }
 http = { workspace = true }

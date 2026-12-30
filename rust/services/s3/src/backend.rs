@@ -21,8 +21,7 @@ use std::fmt::Write;
 use std::sync::Arc;
 use std::sync::LazyLock;
 
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use bases::Base64;
 use bytes::Buf;
 use http::HeaderValue;
 use http::StatusCode;
@@ -412,7 +411,7 @@ impl S3Builder {
     /// NOTE: This function should not be used along with other `server_side_encryption_with_` functions.
     pub fn server_side_encryption_with_customer_key(mut self, algorithm: &str, key: &[u8]) -> Self {
         self.config.server_side_encryption_customer_algorithm = Some(algorithm.to_string());
-        self.config.server_side_encryption_customer_key = Some(BASE64_STANDARD.encode(key));
+        self.config.server_side_encryption_customer_key = Some(Base64::encode(key));
         self.config.server_side_encryption_customer_key_md5 = Some(format_content_md5(key));
         self
     }
@@ -1633,7 +1632,7 @@ impl Service for S3Backend {
                     }
                     Some(WriteChecksum::Expected(checksum)) => Some((
                         self.core.write_checksum_algorithm(Some(checksum.algo))?,
-                        BASE64_STANDARD.encode(checksum.value),
+                        Base64::encode(&checksum.value),
                     )),
                     Some(_) => {
                         return Err(Error::new(

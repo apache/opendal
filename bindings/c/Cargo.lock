@@ -317,6 +317,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "bases"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a34cd97436d8b4e20129babd2d44130d98410d5041de4e9862ab79e8f58fea5e"
+
+[[package]]
 name = "bcrypt-pbkdf"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3367,7 +3373,7 @@ version = "0.60.0"
 dependencies = [
  "anyhow",
  "asyncband 0.9.0",
- "base64 0.23.1",
+ "bases",
  "bytes",
  "futures",
  "http",
@@ -3461,7 +3467,7 @@ dependencies = [
 name = "opendal-service-azblob"
 version = "0.60.0"
 dependencies = [
- "base64 0.23.1",
+ "bases",
  "bytes",
  "crc-fast",
  "http",
@@ -3483,7 +3489,7 @@ name = "opendal-service-azdls"
 version = "0.60.0"
 dependencies = [
  "asyncband 0.9.0",
- "base64 0.23.1",
+ "bases",
  "bytes",
  "http",
  "log",
@@ -3543,9 +3549,9 @@ dependencies = [
 name = "opendal-service-baidu-netdisk"
 version = "0.60.0"
 dependencies = [
+ "bases",
  "bytes",
  "form_urlencoded",
- "hex",
  "http",
  "md-5",
  "opendal-core",
@@ -3651,7 +3657,7 @@ name = "opendal-service-gcs"
 version = "0.60.0"
 dependencies = [
  "async-trait",
- "base64 0.23.1",
+ "bases",
  "bytes",
  "crc-fast",
  "http",
@@ -3730,7 +3736,7 @@ dependencies = [
 name = "opendal-service-github"
 version = "0.60.0"
 dependencies = [
- "base64 0.23.1",
+ "bases",
  "bytes",
  "http",
  "log",
@@ -3963,7 +3969,7 @@ dependencies = [
 name = "opendal-service-s3"
 version = "0.60.0"
 dependencies = [
- "base64 0.23.1",
+ "bases",
  "bytes",
  "crc-fast",
  "http",
@@ -4034,7 +4040,7 @@ dependencies = [
 name = "opendal-service-swift"
 version = "0.60.0"
 dependencies = [
- "base64 0.23.1",
+ "bases",
  "bytes",
  "hmac",
  "http",

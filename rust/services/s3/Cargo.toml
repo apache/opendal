@@ -32,7 +32,7 @@ version = { workspace = true }
 all-features = true
 
 [dependencies]
-base64 = { workspace = true }
+bases = { workspace = true }
 bytes = { workspace = true }
 crc-fast = { workspace = true }
 http = { workspace = true }

@@ -20,8 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use bases::Base64;
 use bytes::Buf;
 use constants::X_AMZ_OBJECT_SIZE;
 use constants::X_AMZ_VERSION_ID;
@@ -113,9 +112,9 @@ impl FullObjectChecksum {
         let combined = combined.ok_or_else(|| {
             Error::new(ErrorKind::Unexpected, "multipart upload is missing parts")
         })?;
-        Ok(Cow::Owned(
-            BASE64_STANDARD.encode(&combined.to_be_bytes()[8 - algo.digest_len()..]),
-        ))
+        Ok(Cow::Owned(Base64::encode(
+            &combined.to_be_bytes()[8 - algo.digest_len()..],
+        )))
     }
 }
 
@@ -195,7 +194,7 @@ impl S3Writer {
                     WriteChecksum::Algo(algo) => (core.write_checksum_algorithm(Some(algo))?, None),
                     WriteChecksum::Expected(checksum) => (
                         core.write_checksum_algorithm(Some(checksum.algo))?,
-                        Some(BASE64_STANDARD.encode(checksum.value)),
+                        Some(Base64::encode(&checksum.value)),
                     ),
                     _ => {
                         return Err(Error::new(

@@ -50,7 +50,7 @@ version = "0.60.0"
 
 [workspace.dependencies]
 asyncband = { version = "0.9.0" }
-base64 = "0.23"
+bases = { version = "0.2.0", features = ["std"] }
 bytes = "1.10"
 compio = "0.19.1"
 crc-fast = { version = "1.9.0", default-features = false, features = ["std"] }

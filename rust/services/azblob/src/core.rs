@@ -18,8 +18,7 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use bases::Base64;
 use bytes::Buf;
 use bytes::Bytes;
 use constants::X_MS_META_PREFIX;
@@ -85,7 +84,7 @@ fn format_crc64(body: &Buffer) -> String {
     body.clone().for_each(|part| digest.update(&part));
 
     // Azure Blob encodes the CRC64 as eight little-endian bytes.
-    BASE64_STANDARD.encode(digest.finalize().to_le_bytes())
+    Base64::encode(&digest.finalize().to_le_bytes())
 }
 
 pub struct AzblobCore {
@@ -603,7 +602,7 @@ impl AzblobCore {
             .push("comp", "block")
             .push(
                 "blockid",
-                &percent_encode_path(&BASE64_STANDARD.encode(block_id.as_bytes())),
+                &percent_encode_path(&Base64::encode(block_id.as_bytes())),
             )
             .finish();
 
@@ -660,7 +659,7 @@ impl AzblobCore {
             .push("comp", "block")
             .push(
                 "blockid",
-                &percent_encode_path(&BASE64_STANDARD.encode(block_id.as_bytes())),
+                &percent_encode_path(&Base64::encode(block_id.as_bytes())),
             )
             .finish();
 
@@ -797,7 +796,7 @@ impl AzblobCore {
 
         let ids = block_ids
             .into_iter()
-            .map(|id| BASE64_STANDARD.encode(id.as_bytes()))
+            .map(|id| Base64::encode(id.as_bytes()))
             .collect();
         // Latest also matches committed blocks. Replaying a stale checkpoint
         // could otherwise replace the completed blob with just its prefix.
@@ -854,7 +853,7 @@ impl AzblobCore {
         let content = quick_xml::se::to_string(&PutBlockListRequest {
             latest: block_ids
                 .into_iter()
-                .map(|block_id| BASE64_STANDARD.encode(block_id.as_bytes()))
+                .map(|block_id| Base64::encode(block_id.as_bytes()))
                 .collect(),
             ..Default::default()
         })

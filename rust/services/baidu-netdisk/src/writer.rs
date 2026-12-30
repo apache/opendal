@@ -16,6 +16,7 @@
 // under the License.
 
 use crate::core::{BaiduNetdiskCore, FILE_API, FileMetadata};
+use bases::Base16Lower;
 use http::{Request, header};
 use md5::{Digest, Md5};
 use opendal_core::{raw::*, *};
@@ -104,7 +105,7 @@ impl oio::Write for BaiduNetdiskWriter {
                 for chunk in block.clone() {
                     md5.update(chunk);
                 }
-                hex::encode(md5.finalize())
+                Base16Lower::encode(&md5.finalize())
             })
             .collect();
         let block_list = serde_json::to_string(&hashes).map_err(new_json_serialize_error)?;

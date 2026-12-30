@@ -18,8 +18,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use base64::Engine;
-use base64::engine::general_purpose;
+use bases::Base64;
 use http::HeaderMap;
 use http::HeaderName;
 use http::HeaderValue;
@@ -345,7 +344,7 @@ pub fn format_content_md5(bs: &[u8]) -> String {
     let mut hasher = Md5::new();
     hasher.update(bs);
 
-    general_purpose::STANDARD.encode(hasher.finalize())
+    Base64::encode(&hasher.finalize())
 }
 
 /// format content md5 header by given iter of bytes.
@@ -360,7 +359,7 @@ where
         hasher.update(b.as_ref());
     }
 
-    general_purpose::STANDARD.encode(hasher.finalize())
+    Base64::encode(&hasher.finalize())
 }
 
 /// format authorization header by basic auth.
@@ -376,7 +375,7 @@ pub fn format_authorization_by_basic(username: &str, password: &str) -> Result<S
         ));
     }
 
-    let value = general_purpose::STANDARD.encode(format!("{username}:{password}"));
+    let value = Base64::encode(format!("{username}:{password}").as_bytes());
 
     Ok(format!("Basic {value}"))
 }

@@ -17,8 +17,7 @@
 
 use std::fmt::Debug;
 
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use bases::Base64;
 use bytes::Bytes;
 use http::Request;
 use http::Response;
@@ -170,7 +169,7 @@ impl DbfsCore {
     pub fn dbfs_create_file_request(&self, path: &str, body: Bytes) -> Result<Request<Buffer>> {
         let url = format!("{}/api/2.0/dbfs/put", self.endpoint);
 
-        let contents = BASE64_STANDARD.encode(body);
+        let contents = Base64::encode(&body);
         let mut req = Request::post(&url);
 
         let auth_header_content = format!("Bearer {}", self.token);

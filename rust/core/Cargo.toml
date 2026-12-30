@@ -86,7 +86,7 @@ name = "metadata"
 # Required dependencies
 anyhow = { version = "1.0.100", features = ["std"] }
 asyncband = { workspace = true, features = ["mutex", "once-cell"] }
-base64 = { workspace = true }
+bases = { workspace = true }
 bytes = { workspace = true }
 futures = { workspace = true, features = ["std", "async-await"] }
 http = { workspace = true }

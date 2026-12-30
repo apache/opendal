@@ -83,27 +83,26 @@ impl TempUrlHashAlgorithm {
     /// - <https://docs.openstack.org/swift/latest/api/temporary_url_middleware.html>
     /// - <https://github.com/openstack/swift/blob/master/swift/common/digest.py>
     fn hmac_sign(&self, key: &[u8], data: &[u8]) -> String {
-        use base64::Engine;
-        let engine = base64::engine::general_purpose::STANDARD;
+        use bases::Base64;
 
         match self {
             Self::Sha1 => {
                 let mut mac =
                     Hmac::<Sha1>::new_from_slice(key).expect("HMAC can take key of any size");
                 mac.update(data);
-                format!("sha1:{}", engine.encode(mac.finalize().into_bytes()))
+                format!("sha1:{}", Base64::encode(&mac.finalize().into_bytes()))
             }
             Self::Sha256 => {
                 let mut mac =
                     Hmac::<Sha256>::new_from_slice(key).expect("HMAC can take key of any size");
                 mac.update(data);
-                format!("sha256:{}", engine.encode(mac.finalize().into_bytes()))
+                format!("sha256:{}", Base64::encode(&mac.finalize().into_bytes()))
             }
             Self::Sha512 => {
                 let mut mac =
                     Hmac::<Sha512>::new_from_slice(key).expect("HMAC can take key of any size");
                 mac.update(data);
-                format!("sha512:{}", engine.encode(mac.finalize().into_bytes()))
+                format!("sha512:{}", Base64::encode(&mac.finalize().into_bytes()))
             }
         }
     }

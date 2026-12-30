@@ -18,8 +18,7 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use bases::Base64;
 use http::StatusCode;
 use log::debug;
 use reqsign_azure_storage::ClientSecretCredentialProvider;
@@ -232,9 +231,9 @@ impl AzblobBuilder {
     pub fn server_side_encryption_with_customer_key(mut self, key: &[u8]) -> Self {
         // Only AES256 is supported for now
         self.config.encryption_algorithm = Some("AES256".to_string());
-        self.config.encryption_key = Some(BASE64_STANDARD.encode(key));
+        self.config.encryption_key = Some(Base64::encode(key));
         let key_sha256 = Sha256::digest(key);
-        self.config.encryption_key_sha256 = Some(BASE64_STANDARD.encode(key_sha256));
+        self.config.encryption_key_sha256 = Some(Base64::encode(&key_sha256));
         self
     }
 
@@ -407,7 +406,7 @@ impl AzblobBuilder {
 
         if let Some(v) = account_key {
             // Validate that account_key can be decoded as base64
-            if let Err(e) = BASE64_STANDARD.decode(v) {
+            if let Err(e) = Base64::validate(v) {
                 return Err(Error::new(
                     ErrorKind::ConfigInvalid,
                     format!("invalid account_key: cannot decode as base64: {e}"),
@@ -421,7 +420,7 @@ impl AzblobBuilder {
         let encryption_key = match &self.config.encryption_key {
             None => None,
             Some(v) => {
-                let key = BASE64_STANDARD.decode(v).map_err(|_| {
+                let key = Base64::decode(v).map_err(|_| {
                     Error::new(
                         ErrorKind::ConfigInvalid,
                         "encryption_key must be valid Base64",
@@ -866,10 +865,10 @@ mod tests {
         for key in [
             String::new(),
             "not-base64!".to_string(),
-            BASE64_STANDARD.encode([42; 16]),
-            BASE64_STANDARD.encode([42; 31]),
-            BASE64_STANDARD.encode([42; 33]),
-            BASE64_STANDARD.encode([42; 64]),
+            Base64::encode(&[42; 16]),
+            Base64::encode(&[42; 31]),
+            Base64::encode(&[42; 33]),
+            Base64::encode(&[42; 64]),
         ] {
             let config = AzblobConfig {
                 container: "test".to_string(),
@@ -961,8 +960,8 @@ mod tests {
         let config = AzblobConfig {
             container: "test".to_string(),
             endpoint: Some("https://test.blob.core.windows.net".to_string()),
-            encryption_key: Some(BASE64_STANDARD.encode(key)),
-            encryption_key_sha256: Some(BASE64_STANDARD.encode(Sha256::digest(key))),
+            encryption_key: Some(Base64::encode(&key)),
+            encryption_key_sha256: Some(Base64::encode(&Sha256::digest(key))),
             encryption_algorithm: Some("AES256".to_string()),
             ..Default::default()
         };
@@ -1008,7 +1007,7 @@ mod tests {
 
     #[tokio::test]
     async fn presign_shared_key_enables_capability_and_generates_service_sas() {
-        let key = BASE64_STANDARD.encode([42u8; 64]);
+        let key = Base64::encode(&[42u8; 64]);
 
         for endpoint in [
             "https://myaccount.blob.core.windows.net",
@@ -1259,7 +1258,7 @@ mod tests {
                     let start = (now - Duration::from_secs(60)).format_rfc3339_zulu();
                     let expiry = (now + Duration::from_secs(3600)).format_rfc3339_zulu();
                     let version = req.headers()["x-ms-version"].to_str().unwrap();
-                    let key = BASE64_STANDARD.encode(self.key);
+                    let key = Base64::encode(&self.key);
                     let identity = self.identity;
                     Buffer::from(format!(
                         "<UserDelegationKey><SignedOid>{identity}</SignedOid><SignedTid>test-tid</SignedTid>\
@@ -1440,7 +1439,7 @@ mod tests {
 
     #[tokio::test]
     async fn presign_honors_requested_expiration() {
-        let key = BASE64_STANDARD.encode([42u8; 64]);
+        let key = Base64::encode(&[42u8; 64]);
         let op = Operator::new(
             AzblobBuilder::default()
                 .container("test")

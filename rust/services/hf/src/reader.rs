@@ -628,7 +628,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires network access"]
     async fn test_xet_mode_falls_back_to_http_for_non_xet_file() {
-        use base64::Engine;
+        use bases::Base64;
 
         let core = testing_dataset_core();
         let ctx = OperationContext::new().with_http_transport(HttpTransporter::new(
@@ -641,7 +641,7 @@ mod tests {
             &ctx,
             vec![CommitFile {
                 path: path.to_string(),
-                content: base64::prelude::BASE64_STANDARD.encode(content),
+                content: Base64::encode(content),
                 encoding: "base64".to_string(),
             }],
             vec![],

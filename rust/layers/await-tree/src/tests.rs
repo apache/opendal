@@ -16,8 +16,8 @@
 // under the License.
 
 use std::future;
-use std::pin::Pin;
 use std::pin::pin;
+use std::sync::Mutex;
 use std::sync::mpsc;
 use std::task::Waker;
 

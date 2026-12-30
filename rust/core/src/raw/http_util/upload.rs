@@ -15,14 +15,15 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use crate::raw::MaybeSend;
 use crate::raw::oio::ReadStream;
-use crate::raw::{BoxedStaticFuture, MaybeSend};
 use crate::{
     Buffer, BufferStream, Error, ErrorKind, HttpBody, HttpBodyStream, HttpTransporter, Reader,
     Result,
 };
 use http::{Request, Response, StatusCode, Uri};
 use std::ops::Range;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
 use url::Url;
@@ -37,32 +38,38 @@ impl HttpBodyStream for UploadStream {
     }
 }
 
-enum MappedStream<R> {
-    Idle(R),
-    Reading(Mutex<BoxedStaticFuture<(R, Result<Buffer>)>>),
-    Done,
+async fn read_mapped<R: ReadStream>(mut reader: R) -> (R, Result<Buffer>) {
+    let result = reader.read().await;
+    (reader, result)
 }
 
-impl<R: ReadStream + 'static> HttpBodyStream for MappedStream<R> {
+struct MappedStream<R, F> {
+    read: Option<Mutex<Pin<Box<F>>>>,
+    next: fn(R) -> F,
+}
+
+impl<R, F> HttpBodyStream for MappedStream<R, F>
+where
+    R: ReadStream + 'static,
+    F: Future<Output = (R, Result<Buffer>)> + MaybeSend + 'static,
+{
     fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
-        *self = match std::mem::replace(self, Self::Done) {
-            Self::Idle(mut reader) => Self::Reading(Mutex::new(Box::pin(async move {
-                let result = reader.read().await;
-                (reader, result)
-            }))),
-            state => state,
-        };
-        let Self::Reading(fut) = self else {
+        let Some(read) = &mut self.read else {
             return Poll::Ready(None);
         };
-        let (reader, result) = ready!(fut.get_mut().unwrap().as_mut().poll(cx));
-        *self = Self::Done;
-        let buf = result?;
-        if buf.is_empty() {
-            return Poll::Ready(None);
+        let read = read.get_mut().unwrap();
+        let (reader, result) = ready!(read.as_mut().poll(cx));
+        match result {
+            Ok(buf) if !buf.is_empty() => {
+                // Reuse the pinned storage. The next read starts only when polled.
+                read.set((self.next)(reader));
+                Poll::Ready(Some(Ok(buf)))
+            }
+            terminal => {
+                self.read = None;
+                Poll::Ready(terminal.err().map(Err))
+            }
         }
-        *self = Self::Idle(reader);
-        Poll::Ready(Some(Ok(buf)))
     }
 }
 
@@ -124,7 +131,13 @@ pub fn map_upload_stream<R: ReadStream + 'static>(
             None => body,
         };
 
-        HttpBody::new(MappedStream::Idle(map(body)), None)
+        HttpBody::new(
+            MappedStream {
+                read: Some(Mutex::new(Box::pin(read_mapped(map(body))))),
+                next: read_mapped,
+            },
+            None,
+        )
     }));
     reader
 }
@@ -261,6 +274,37 @@ mod tests {
             Err(Error::new(ErrorKind::Unexpected, "network send failed").set_temporary())
         }
     }
+    #[tokio::test]
+    async fn mapped_upload_resumes_pending_reads_and_stops_after_error() -> Result<()> {
+        struct Delayed(HttpBody);
+        impl ReadStream for Delayed {
+            async fn read(&mut self) -> Result<Buffer> {
+                let buf = self.0.read().await?;
+                // Cancel after consuming the input, before handing it to the transport.
+                tokio::task::yield_now().await;
+                if buf.is_empty() {
+                    return Err(Error::new(ErrorKind::ChecksumMismatch, "bad checksum"));
+                }
+                Ok(buf)
+            }
+        }
+
+        let op = Operator::new(services::Memory::default())?;
+        op.write("input", "abc").await?;
+        let reader = map_upload_stream(op.reader("input").await?, Delayed);
+        let mut body = reader.open_upload_stream(0..3).await?;
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        assert!(std::pin::pin!(body.read()).poll(&mut cx).is_pending());
+        assert_eq!(body.read().await?.to_bytes(), "abc");
+        assert!(std::pin::pin!(body.read()).poll(&mut cx).is_pending());
+        assert_eq!(
+            body.read().await.unwrap_err().kind(),
+            ErrorKind::ChecksumMismatch
+        );
+        assert!(body.read().await?.is_empty());
+        Ok(())
+    }
+
     #[tokio::test]
     async fn preserves_source_failure_before_releasing_last_bytes() -> Result<()> {
         let op = Operator::new(services::Memory::default())?;

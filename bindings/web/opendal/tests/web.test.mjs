@@ -17,7 +17,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { memory, OperatorRegistry } from "@opendal/web";
+import { memory, Operator, OperatorRegistry } from "@opendal/web";
 import { conformance, memoryRegistry, suffixConformance } from "./conformance.mjs";
 
 const invalid = { kind: "ConfigInvalid" };
@@ -76,6 +76,57 @@ test("Memory reads honor cancellation when another listener stops the abort even
       await assert.rejects(reader.read(), (error) => error === reason);
       await assert.rejects(reader.closed, (error) => error === reason);
     }
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
+test("checked reads release the adapter's stream reader when they finish", async (t) => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  let source;
+  adapter.read = async () => ({
+    checkRange() {},
+    async open() {
+      return { stream: source };
+    },
+  });
+  const op = new Operator(adapter, instance);
+  const bytes = Uint8Array.of(1, 2, 3);
+  const read = (size) => op.readStream("file", { range: { kind: "forward", offset: 0n, size } });
+  try {
+    for (const [name, size, expected] of [
+      ["exact EOF", 3n, [bytes]],
+      ["truncated body", 4n, { kind: "Unexpected", message: "reader got too little data" }],
+      ["oversized body", 2n, { kind: "Unexpected", message: "reader got too much data" }],
+      ["consumer cancellation", 3n, undefined],
+    ]) {
+      await t.test(name, async () => {
+        source = new Blob([bytes]).stream();
+        const { stream } = await read(size);
+        if (expected === undefined) {
+          await stream.cancel();
+        } else if (Array.isArray(expected)) {
+          assert.deepEqual(await Array.fromAsync(stream), expected);
+        } else {
+          await assert.rejects(Array.fromAsync(stream), expected);
+        }
+        assert.equal(source.locked, false);
+      });
+    }
+    await t.test("source error", async () => {
+      let controller;
+      source = new ReadableStream({
+        start(value) {
+          controller = value;
+        },
+      });
+      const { stream } = await read(3n);
+      const cause = new Error("source failed");
+      controller.error(cause);
+      await assert.rejects(Array.fromAsync(stream), (error) => error === cause);
+      assert.equal(source.locked, false);
+    });
   } finally {
     await op[Symbol.asyncDispose]();
   }

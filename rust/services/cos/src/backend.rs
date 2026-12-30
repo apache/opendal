@@ -453,7 +453,7 @@ impl Service for CosBackend {
 
         let output: ListObjectVersionsOutput =
             quick_xml::de::from_reader(resp.into_body().reader())
-                .map_err(new_xml_deserialize_error)
+                .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))
                 .map_err(Error::set_temporary)?;
         let abs_path = build_absolute_path(&self.core.root, path);
 

@@ -24,10 +24,8 @@ use super::backend::*;
 use super::core::OpenHandle;
 use super::core::create_dir_all;
 use super::core::is_eof;
-use super::core::is_not_found;
 use super::core::is_sftp_failure;
 use super::core::parse_sftp_error;
-use super::lister::SftpLister;
 use super::writer::SftpWriter;
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -37,6 +35,8 @@ pub struct SftpReadStream {
     file: Option<OpenHandle>,
     offset: u64,
     remaining: Option<u64>,
+    // A cancelled final close must not lose the bytes already read.
+    final_chunk: Option<Buffer>,
 }
 
 impl SftpReadStream {
@@ -45,6 +45,7 @@ impl SftpReadStream {
             file: Some(file),
             offset,
             remaining: size,
+            final_chunk: None,
         }
     }
 
@@ -60,6 +61,9 @@ impl SftpReadStream {
 
 impl oio::ReadStream for SftpReadStream {
     async fn read(&mut self) -> Result<Buffer> {
+        if let Some(chunk) = self.final_chunk.take() {
+            return Ok(chunk);
+        }
         let Some(file) = self.file.as_ref() else {
             return Ok(Buffer::new());
         };
@@ -80,7 +84,10 @@ impl oio::ReadStream for SftpReadStream {
         {
             Ok(data) => data.data,
             Err(err) if is_eof(&err) => Vec::new(),
-            Err(err) => return Err(parse_sftp_error(err)),
+            Err(err) => {
+                file.client().retire_on_transport_error(&err);
+                return Err(parse_sftp_error(err));
+            }
         };
         if data.is_empty() {
             self.finish().await;
@@ -92,6 +99,11 @@ impl oio::ReadStream for SftpReadStream {
         self.offset += read;
         if let Some(remaining) = self.remaining.as_mut() {
             *remaining = remaining.saturating_sub(read);
+            if *remaining == 0 {
+                self.final_chunk = Some(Buffer::from(data));
+                self.finish().await;
+                return Ok(self.final_chunk.take().expect("final chunk is pending"));
+            }
         }
         Ok(Buffer::from(data))
     }
@@ -151,7 +163,7 @@ impl SftpLazyWriter {
             let client = Arc::new(core.connect().await?);
 
             if let Some((dir, _)) = self.path.rsplit_once('/') {
-                create_dir_all(&client.sftp, &core.root, dir).await?;
+                create_dir_all(&client, &core.root, dir).await?;
             }
 
             let path = core.remote_path(&self.path);
@@ -163,7 +175,11 @@ impl SftpLazyWriter {
             let file = match OpenHandle::open(client.clone(), path.as_str().into(), flags).await {
                 Ok(file) => file,
                 Err(e) if self.op.if_not_exists() && is_sftp_failure(&e) => {
-                    if client.sftp.stat(path.as_str()).await.is_ok() {
+                    if client
+                        .request(client.sftp.stat(path.as_str()))
+                        .await
+                        .is_ok()
+                    {
                         return Err(Error::new(
                             ErrorKind::ConditionNotMatch,
                             "file already exists, doesn't match the condition if_not_exists",
@@ -202,39 +218,51 @@ impl oio::Write for SftpLazyWriter {
     }
 }
 
-pub struct SftpLazyLister {
-    backend: SftpBackend,
-    path: String,
-    inner: Option<Option<SftpLister>>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_server::{Faults, TestServer};
+    use opendal_core::raw::oio::ReadStream;
+    use tokio::sync::Notify;
 
-impl SftpLazyLister {
-    pub(super) fn new(backend: SftpBackend, path: &str) -> Self {
-        Self {
-            backend,
-            path: path.to_string(),
-            inner: None,
-        }
+    #[tokio::test]
+    async fn final_range_read_releases_the_connection_before_eof() {
+        let server = TestServer::start(Faults::default()).await;
+        server.state.lock().unwrap().file = b"abcdef".to_vec();
+        let core = server.core();
+        let conn = Arc::new(core.connect().await.unwrap());
+        let file = OpenHandle::open(conn, "file".into(), OpenFlags::READ)
+            .await
+            .unwrap();
+        let mut stream = SftpReadStream::new(file, 1, Some(3));
+        assert_eq!(stream.read().await.unwrap().to_vec(), b"bcd");
+        let _next = core.connect().await.unwrap();
+        assert_eq!(server.connections(), 1);
+        assert!(stream.read().await.unwrap().is_empty());
     }
-}
 
-impl oio::List for SftpLazyLister {
-    async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        if self.inner.is_none() {
-            let core = &self.backend.core;
-            let client = Arc::new(core.connect().await?);
-            let dir = OpenHandle::open_dir(client, core.remote_path(&self.path).into()).await;
-
-            self.inner = Some(match dir {
-                Ok(dir) => Some(SftpLister::new(dir, &self.path)),
-                Err(e) if is_not_found(&e) => None,
-                Err(e) => return Err(parse_sftp_error(e)),
-            });
+    #[tokio::test]
+    async fn cancelled_range_close_preserves_the_final_chunk() {
+        let started = Arc::new(Notify::new());
+        let server = TestServer::start(Faults {
+            stall_close: true,
+            close_started: Some(started.clone()),
+            ..Default::default()
+        })
+        .await;
+        server.state.lock().unwrap().file = b"abcdef".to_vec();
+        let conn = Arc::new(server.core().connect().await.unwrap());
+        let file = OpenHandle::open(conn.clone(), "file".into(), OpenFlags::READ)
+            .await
+            .unwrap();
+        let mut stream = SftpReadStream::new(file, 1, Some(3));
+        tokio::select! {
+            _ = started.notified() => {}
+            result = stream.read() => panic!("range returned before close: {result:?}"),
+            _ = tokio::time::sleep(Duration::from_secs(3)) => panic!("missing close"),
         }
-
-        match self.inner.as_mut().expect("lister must be initialized") {
-            Some(lister) => lister.next().await,
-            None => Ok(None),
-        }
+        assert!(conn.is_retired());
+        assert_eq!(stream.read().await.unwrap().to_vec(), b"bcd");
+        assert!(stream.read().await.unwrap().is_empty());
     }
 }

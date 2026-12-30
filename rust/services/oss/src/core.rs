@@ -694,7 +694,7 @@ impl OssCore {
                 })
                 .collect(),
         })
-        .map_err(new_xml_serialize_error)?;
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
 
         // Make sure content length has been set to avoid post with chunked encoding.
         let req = req.header(CONTENT_LENGTH, content.len());
@@ -765,7 +765,7 @@ impl OssCore {
             ));
         }
         let result: ObjectTagging = quick_xml::de::from_reader(resp.into_body().reader())
-            .map_err(new_xml_deserialize_error)?;
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))?;
         Ok(result
             .tag_set
             .tags
@@ -896,7 +896,7 @@ impl OssCore {
         let mut req = Request::post(&url);
 
         let content = quick_xml::se::to_string(&CompleteMultipartUploadRequest { part: parts })
-            .map_err(new_xml_serialize_error)?;
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
         // Make sure content length has been set to avoid post with chunked encoding.
         req = req.header(CONTENT_LENGTH, content.len());
         // Set content-type to `application/xml` to avoid mixed with form post.

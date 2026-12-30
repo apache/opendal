@@ -44,10 +44,7 @@ default = ["auto-simulate"]
 auto-simulate = []
 
 # Enable opendal's blocking support.
-blocking = ["internal-tokio-rt"]
-
-# Enable tokio runtime.
-internal-tokio-rt = ["dep:tokio"]
+blocking = ["dep:tokio"]
 
 # Deprecated: memory service is always enabled.
 services-memory = []
@@ -67,7 +64,6 @@ name = "metadata"
 # Required dependencies
 anyhow = { version = "1.0.100", features = ["std"] }
 asyncband = { workspace = true, features = ["mutex", "once-cell"] }
-base64 = { workspace = true }
 bytes = { workspace = true }
 futures = { workspace = true, features = ["std", "async-await"] }
 http = { workspace = true }
@@ -75,9 +71,7 @@ jiff = { version = "1.0.1", default-features = false, features = [
   "std",
   "serde",
 ] }
-log = { workspace = true }
 percent-encoding = "2"
-quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"], optional = true }
@@ -92,20 +86,9 @@ jiff = { version = "1.0.1", default-features = false, features = [
 ] }
 uuid = { workspace = true, features = ["v4", "js", "serde"] }
 
-[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-web-time = { version = "1.1.0" }
-
 [dev-dependencies]
 divan = "0.1"
-logforth = { workspace = true }
-# The types bench uses the executor before it can be published against this core.
-opendal-executor-tokio = { path = "../executors/tokio" }
 pretty_assertions = "1"
 rand = { workspace = true }
 sha2 = { workspace = true }
-tokio = { workspace = true, features = [
-  "fs",
-  "macros",
-  "rt-multi-thread",
-  "time",
-] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

@@ -132,7 +132,7 @@ impl PlainLister {
                     Ok(Some(reader)) => reader,
                     Ok(None) => {
                         if discovered_child {
-                            log::warn!(
+                            log::debug!(
                                 "FS recursive listing skipped missing directory: {}",
                                 dir.path()
                             );
@@ -147,7 +147,7 @@ impl PlainLister {
                                 ErrorKind::PermissionDenied | ErrorKind::NotFound
                             ) =>
                     {
-                        log::warn!(
+                        log::debug!(
                             "FS recursive listing skipped directory {}: {err}",
                             dir.path()
                         );
@@ -324,7 +324,7 @@ impl GlobLister {
                     Ok(Some(reader)) => reader,
                     Ok(None) => {
                         if dir.discovered {
-                            log::warn!("FS glob listing skipped missing directory: {}", dir.path);
+                            log::debug!("FS glob listing skipped missing directory: {}", dir.path);
                         }
                         self.next_dir = None;
                         continue;
@@ -336,7 +336,7 @@ impl GlobLister {
                                 ErrorKind::PermissionDenied | ErrorKind::NotFound
                             ) =>
                     {
-                        log::warn!("FS glob listing skipped directory {}: {err}", dir.path);
+                        log::debug!("FS glob listing skipped directory {}: {err}", dir.path);
                         self.next_dir = None;
                         continue;
                     }

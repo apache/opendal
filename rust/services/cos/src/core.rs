@@ -493,7 +493,9 @@ impl CosCore {
             return Err(parse_error(ErrorContext::new(operation), resp));
         }
         let tags: ObjectTagging = de::from_reader(resp.into_body().reader()).map_err(|err| {
-            new_xml_deserialize_error(err).with_context("service_operation", operation.0)
+            Error::new(ErrorKind::Unexpected, "deserialize xml")
+                .set_source(err)
+                .with_context("service_operation", operation.0)
         })?;
         let mut pairs = Vec::new();
         for tag in tags.tag_set.tags {
@@ -653,7 +655,7 @@ impl CosCore {
         let mut req = Request::post(&url);
 
         let content = quick_xml::se::to_string(&CompleteMultipartUploadRequest { part: parts })
-            .map_err(new_xml_serialize_error)?;
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
         // Make sure content length has been set to avoid post with chunked encoding.
         req = req.header(CONTENT_LENGTH, content.len());
         // Set content-type to `application/xml` to avoid mixed with form post.

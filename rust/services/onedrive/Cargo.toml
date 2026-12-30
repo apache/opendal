@@ -43,7 +43,6 @@ reqsign-oauth2 = { version = "1.0.0", default-features = false }
 reqsign-onedrive = { version = "1.0.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 futures = { workspace = true }

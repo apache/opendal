@@ -21,10 +21,6 @@ use crate::*;
 
 pub use jiff::SignedDuration;
 pub use std::time::{Duration, UNIX_EPOCH};
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub use std::time::{Instant, SystemTime};
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub use web_time::{Instant, SystemTime};
 
 /// Parse an ISO 8601 timestamp from a service response.
 pub fn parse_timestamp(s: &str) -> Result<Timestamp> {

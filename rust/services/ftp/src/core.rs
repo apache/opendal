@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use asyncband::pool::{ManageObject, ObjectStatus, bounded};
-use log::warn;
+use log::debug;
 use suppaftp::FtpError;
 use suppaftp::Status;
 use suppaftp::tokio::AsyncRustlsConnector;
@@ -45,13 +45,13 @@ fn build_tls_config_from_parts(
     errors: Vec<rustls_native_certs::Error>,
 ) -> Result<Arc<ClientConfig>> {
     for err in &errors {
-        warn!("failed to load native certificate: {err}");
+        debug!("failed to load native certificate: {err}");
     }
 
     let mut root_store = RootCertStore::empty();
     let (added, ignored) = root_store.add_parsable_certificates(certs);
     if ignored > 0 {
-        warn!("ignored {ignored} unparsable native certificate(s)");
+        debug!("ignored {ignored} unparsable native certificate(s)");
     }
 
     if added == 0 {

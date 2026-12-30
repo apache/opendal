@@ -46,6 +46,7 @@ tokio = { workspace = true, features = ["time"] }
 uuid = { workspace = true, features = ["js", "v4"] }
 wasm-bindgen-futures = "0.4.39"
 wasm-bindgen-test = "0.3.41"
+web-time = "1.1.0"
 
 # The shared modules also compile in the facade's native behavior target.
 [lints.rust]

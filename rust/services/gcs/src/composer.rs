@@ -15,7 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::core::ErrorContext;
@@ -23,13 +22,11 @@ use super::core::GcsComposeSource;
 use super::core::GcsCore;
 use super::core::parse_error;
 use super::deleter::GcsDeleter;
-use opendal_core::raw::oio::Delete;
+use opendal_core::raw::oio::BatchDelete;
 use opendal_core::raw::*;
 use opendal_core::*;
 
 const GCS_COMPOSE_MAX_SOURCES: usize = 32;
-const MAX_TEMPORARY_RETRIES: usize = 3;
-const COMPOSE_TOKEN_KEY: &str = "opendal-compose-token";
 
 pub struct GcsComposer {
     core: Arc<GcsCore>,
@@ -37,8 +34,7 @@ pub struct GcsComposer {
     to: String,
     args: OpCompose,
     buffered: Vec<GcsComposeSource>,
-    tasks: ConcurrentTasks<GcsComposeTask, GcsComposeSource>,
-    level0_outputs: Vec<GcsComposeSource>,
+    tasks: ConcurrentTasks<GcsComposeTask, Result<GcsComposeSource>>,
     input_count: usize,
     intermediates: Vec<GcsComposeSource>,
     metadata: Option<Metadata>,
@@ -47,7 +43,19 @@ pub struct GcsComposer {
 
 impl GcsComposer {
     pub fn new(core: Arc<GcsCore>, ctx: OperationContext, to: &str, args: OpCompose) -> Self {
-        let tasks = new_tasks(ctx.executor().clone(), args.concurrent());
+        // Return RPC errors as data so ConcurrentTasks neither retries a request nor
+        // cancels siblings. Disable prefetch to observe results before admitting more work.
+        let tasks = ConcurrentTasks::new(
+            ctx.executor().clone(),
+            args.concurrent().max(1),
+            0,
+            |task: GcsComposeTask| {
+                Box::pin(async move {
+                    let result = task.run().await;
+                    (task, Ok(result))
+                })
+            },
+        );
         Self {
             core,
             ctx,
@@ -55,7 +63,6 @@ impl GcsComposer {
             args,
             buffered: Vec::with_capacity(GCS_COMPOSE_MAX_SOURCES + 1),
             tasks,
-            level0_outputs: Vec::new(),
             input_count: 0,
             intermediates: Vec::new(),
             metadata: None,
@@ -63,109 +70,52 @@ impl GcsComposer {
         }
     }
 
-    fn new_intermediate_task(&self, sources: Vec<GcsComposeSource>) -> Result<GcsComposeTask> {
-        let token = uuid::Uuid::new_v4().to_string();
-        let to = format!("__opendal/compose/{token}");
-        let mut metadata = HashMap::new();
-        metadata.insert(COMPOSE_TOKEN_KEY.to_string(), token.clone());
-        let mut options = options::ComposeOptions::default();
-        options.if_not_exists = true;
-        options.content_type = Some("application/octet-stream".to_string());
-        options.user_metadata = Some(metadata);
-        let args = OpCompose::from_options(&self.core.capability, options)?;
-
-        Ok(GcsComposeTask {
-            core: self.core.clone(),
-            ctx: self.ctx.clone(),
-            sources,
-            to,
-            args,
-            token,
-        })
-    }
-
-    async fn drain_ready_outputs(
-        tasks: &mut ConcurrentTasks<GcsComposeTask, GcsComposeSource>,
-        outputs: &mut Vec<GcsComposeSource>,
-        intermediates: &mut Vec<GcsComposeSource>,
-    ) {
-        while tasks.has_result() {
-            if let Some(Ok(output)) = tasks.next().await {
-                intermediates.push(output.clone());
-                outputs.push(output);
-            } else {
-                break;
-            }
+    async fn submit(&mut self, sources: Vec<GcsComposeSource>) -> Result<()> {
+        if !self.tasks.has_remaining() {
+            self.collect_one().await?;
         }
-    }
-
-    async fn collect_tasks(
-        tasks: &mut ConcurrentTasks<GcsComposeTask, GcsComposeSource>,
-        outputs: &mut Vec<GcsComposeSource>,
-        intermediates: &mut Vec<GcsComposeSource>,
-    ) -> Result<()> {
-        let mut retries = 0;
-        while let Some(output) = tasks.next().await {
-            match output {
-                Ok(output) => {
-                    retries = 0;
-                    intermediates.push(output.clone());
-                    outputs.push(output);
-                }
-                Err(err) if err.is_temporary() && retries < MAX_TEMPORARY_RETRIES => {
-                    retries += 1;
-                    continue;
-                }
-                Err(err) => {
-                    tasks.clear();
-                    return Err(err);
-                }
-            }
+        self.tasks
+            .execute(GcsComposeTask {
+                core: self.core.clone(),
+                ctx: self.ctx.clone(),
+                sources,
+            })
+            .await?;
+        // Sequential execution completes inline, including any failure.
+        if self.tasks.has_result() {
+            self.collect_one().await?;
         }
         Ok(())
     }
 
-    async fn execute_task(
-        tasks: &mut ConcurrentTasks<GcsComposeTask, GcsComposeSource>,
-        task: GcsComposeTask,
-    ) -> Result<()> {
-        let mut retries = 0;
-        loop {
-            match tasks.execute(task.clone()).await {
-                Ok(()) => return Ok(()),
-                Err(err) if err.is_temporary() && retries < MAX_TEMPORARY_RETRIES => {
-                    retries += 1;
-                    continue;
-                }
-                Err(err) => {
-                    tasks.clear();
-                    return Err(err);
-                }
-            }
-        }
+    async fn collect_one(&mut self) -> Result<bool> {
+        let Some(output) = self.tasks.next().await else {
+            return Ok(false);
+        };
+        self.intermediates.push(output??);
+        Ok(true)
+    }
+
+    async fn finish_level(&mut self, start: usize) -> Result<Vec<GcsComposeSource>> {
+        while self.collect_one().await? {}
+        Ok(self.intermediates[start..].to_vec())
     }
 
     async fn reduce_level(
         &mut self,
         sources: Vec<GcsComposeSource>,
     ) -> Result<Vec<GcsComposeSource>> {
-        let mut tasks = new_tasks(self.ctx.executor().clone(), self.args.concurrent());
-        let mut outputs = Vec::new();
+        let start = self.intermediates.len();
         let mut carried = None;
-
         for chunk in sources.chunks(GCS_COMPOSE_MAX_SOURCES) {
             if chunk.len() == 1 {
                 carried = Some(chunk[0].clone());
-                continue;
+            } else {
+                self.submit(chunk.to_vec()).await?;
             }
-            Self::execute_task(&mut tasks, self.new_intermediate_task(chunk.to_vec())?).await?;
-            Self::drain_ready_outputs(&mut tasks, &mut outputs, &mut self.intermediates).await;
         }
-
-        Self::collect_tasks(&mut tasks, &mut outputs, &mut self.intermediates).await?;
-        if let Some(source) = carried {
-            outputs.push(source);
-        }
+        let mut outputs = self.finish_level(start).await?;
+        outputs.extend(carried);
         Ok(outputs)
     }
 
@@ -184,39 +134,51 @@ impl GcsComposer {
         GcsCore::build_metadata_from_object_response(&self.to, resp.into_body())
     }
 
-    async fn cleanup_intermediates(&mut self) -> Result<()> {
-        let intermediates = std::mem::take(&mut self.intermediates);
-        if intermediates.is_empty() {
-            return Ok(());
-        }
-        let mut deleter = oio::BatchDeleter::new(
-            GcsDeleter::new(self.core.clone(), self.ctx.clone()),
-            self.core.capability.delete_max_size(),
-        );
-        for source in &intermediates {
-            let Some(version) = source.version.as_deref() else {
-                continue;
-            };
-            let mut options = options::DeleteOptions::default();
-            options.if_version_match = Some(version.to_string());
-            let args = OpDelete::from_options(&self.core.capability, options)?;
-            deleter.delete(&source.path, args).await?;
-        }
-        deleter.close().await
-    }
-
     async fn cleanup_intermediates_best_effort(&mut self) {
-        if self.intermediates.is_empty() {
-            return;
+        let deleter = GcsDeleter::new(self.core.clone(), self.ctx.clone());
+        let limit = self.core.capability.delete_max_size().unwrap_or(1) as usize;
+        // BatchDeleter resubmits temporary failures on close. Try each generation once.
+        for chunk in self.intermediates.chunks_mut(limit.max(1)) {
+            let mut batch = Vec::with_capacity(chunk.len());
+            for source in chunk {
+                let Some(version) = source.version.take() else {
+                    continue;
+                };
+                let mut options = options::DeleteOptions::default();
+                options.if_version_match = Some(version);
+                match OpDelete::from_options(&self.core.capability, options) {
+                    Ok(args) => batch.push((std::mem::take(&mut source.path), args)),
+                    Err(err) => log::debug!("failed to prepare GCS compose cleanup: {err}"),
+                }
+            }
+            let result = match batch.len() {
+                0 => continue,
+                1 => {
+                    let (path, args) = batch.pop().unwrap();
+                    deleter.delete_once(path, args).await
+                }
+                _ => deleter.delete_batch(batch).await.and_then(|result| {
+                    match result.failed.into_iter().next() {
+                        Some((_, _, err)) => Err(err),
+                        None => Ok(()),
+                    }
+                }),
+            };
+            if let Err(err) = result {
+                log::debug!("failed to clean GCS compose intermediate objects: {err}");
+            }
         }
-        if let Err(err) = self.cleanup_intermediates().await {
-            log::warn!("failed to clean GCS compose intermediate objects: {err}");
-        }
+        self.intermediates.clear();
     }
 
     async fn abort(&mut self) {
         self.errored = true;
-        self.tasks.clear();
+        // Only a successful response identifies a generation safe to delete.
+        while let Some(Ok(result)) = self.tasks.next().await {
+            if let Ok(output) = result {
+                self.intermediates.push(output);
+            }
+        }
         self.cleanup_intermediates_best_effort().await;
     }
 
@@ -228,8 +190,7 @@ impl GcsComposer {
             ));
         }
 
-        let mut sources = std::mem::take(&mut self.level0_outputs);
-        Self::collect_tasks(&mut self.tasks, &mut sources, &mut self.intermediates).await?;
+        let mut sources = self.finish_level(0).await?;
         sources.append(&mut self.buffered);
 
         while sources.len() > GCS_COMPOSE_MAX_SOURCES {
@@ -280,23 +241,10 @@ impl oio::Compose for GcsComposer {
         if self.buffered.len() > GCS_COMPOSE_MAX_SOURCES {
             let remaining = self.buffered.split_off(GCS_COMPOSE_MAX_SOURCES);
             let sources = std::mem::replace(&mut self.buffered, remaining);
-            let task = match self.new_intermediate_task(sources) {
-                Ok(task) => task,
-                Err(err) => {
-                    self.abort().await;
-                    return Err(err);
-                }
-            };
-            if let Err(err) = Self::execute_task(&mut self.tasks, task).await {
+            if let Err(err) = self.submit(sources).await {
                 self.abort().await;
                 return Err(err);
             }
-            Self::drain_ready_outputs(
-                &mut self.tasks,
-                &mut self.level0_outputs,
-                &mut self.intermediates,
-            )
-            .await;
         }
         Ok(())
     }
@@ -312,79 +260,46 @@ impl oio::Compose for GcsComposer {
             return Ok(metadata);
         }
 
-        let result = self.close_inner().await;
-        if result.is_err() {
-            self.tasks.clear();
-        }
-        self.cleanup_intermediates_best_effort().await;
-        match result {
+        match self.close_inner().await {
             Ok(metadata) => {
+                self.cleanup_intermediates_best_effort().await;
                 self.metadata = Some(metadata.clone());
                 Ok(metadata)
             }
             Err(err) => {
-                self.errored = true;
+                self.abort().await;
                 Err(err)
             }
         }
     }
 }
 
-#[derive(Clone)]
 struct GcsComposeTask {
     core: Arc<GcsCore>,
     ctx: OperationContext,
     sources: Vec<GcsComposeSource>,
-    to: String,
-    args: OpCompose,
-    token: String,
 }
 
 impl GcsComposeTask {
     async fn run(&self) -> Result<GcsComposeSource> {
+        let to = format!("__opendal/compose/{}", uuid::Uuid::new_v4());
+        let mut options = options::ComposeOptions::default();
+        options.if_not_exists = true;
+        options.content_type = Some("application/octet-stream".to_string());
+        let args = OpCompose::from_options(&self.core.capability, options)?;
         let resp = self
             .core
-            .gcs_compose_object(&self.ctx, &self.sources, &self.to, &self.args)
+            .gcs_compose_object(&self.ctx, &self.sources, &to, &args)
             .await?;
         if !resp.status().is_success() {
-            let err = parse_error(
+            return Err(parse_error(
                 ErrorContext::new(ServiceOperation("ComposeObject"))
-                    .with_caller_condition(self.args.is_conditional())
+                    .with_caller_condition(args.is_conditional())
                     .with_internal_condition(true),
                 resp,
-            );
-            if err.kind() == ErrorKind::Conflict
-                && let Some(source) = self.recover_completed_intermediate().await?
-            {
-                return Ok(source);
-            }
-            return Err(err);
+            ));
         }
-
-        let metadata = GcsCore::build_metadata_from_object_response(&self.to, resp.into_body())?;
-        self.output_from_metadata(metadata)
-    }
-
-    async fn recover_completed_intermediate(&self) -> Result<Option<GcsComposeSource>> {
-        let resp = self
-            .core
-            .gcs_get_object_metadata(&self.ctx, &self.to, &OpStat::new())
-            .await?;
-        if !resp.status().is_success() {
-            return Ok(None);
-        }
-        let metadata = GcsCore::build_metadata_from_object_response(&self.to, resp.into_body())?;
-        if metadata
-            .user_metadata()
-            .and_then(|values| values.get(COMPOSE_TOKEN_KEY))
-            != Some(&self.token)
-        {
-            return Ok(None);
-        }
-        self.output_from_metadata(metadata).map(Some)
-    }
-
-    fn output_from_metadata(&self, metadata: Metadata) -> Result<GcsComposeSource> {
+        let metadata = GcsCore::build_metadata_from_object_response(&to, resp.into_body())?;
         let version = metadata.version().ok_or_else(|| {
             Error::new(
                 ErrorKind::Unexpected,
@@ -392,23 +307,11 @@ impl GcsComposeTask {
             )
         })?;
         Ok(GcsComposeSource {
-            path: self.to.clone(),
+            path: to,
             version: Some(version.to_string()),
             if_version_match: None,
         })
     }
-}
-
-fn new_tasks(
-    executor: Executor,
-    concurrent: usize,
-) -> ConcurrentTasks<GcsComposeTask, GcsComposeSource> {
-    ConcurrentTasks::new(executor, concurrent.max(1), concurrent.max(1), |task| {
-        Box::pin(async move {
-            let result = task.run().await;
-            (task, result)
-        })
-    })
 }
 
 #[cfg(test)]
@@ -505,65 +408,54 @@ mod tests {
         }
     }
 
-    struct RecoveryTransport {
-        intermediate_posts: AtomicUsize,
-        metadata_reads: AtomicUsize,
-        token: Mutex<Option<String>>,
+    struct LostReplyTransport {
+        fail_at: usize,
+        conflict: bool,
+        attempts: AtomicUsize,
+        failed: Latch,
+        deleted: Mutex<Vec<String>>,
     }
 
     #[derive(Clone)]
-    struct SharedRecoveryTransport(Arc<RecoveryTransport>);
+    struct SharedLostReplyTransport(Arc<LostReplyTransport>);
 
-    impl HttpTransport for SharedRecoveryTransport {
+    impl HttpTransport for SharedLostReplyTransport {
         async fn fetch(&self, req: http::Request<Buffer>) -> Result<Response<HttpBody>> {
             if req.method() == Method::DELETE {
+                let mut deleted = self.0.deleted.lock().await;
+                deleted.push(req.uri().to_string());
+                // Cleanup failures must not replace the compose error or skip later deletes.
+                if deleted.len() == 1 {
+                    return ComposeTransport::response(http::StatusCode::FORBIDDEN, Buffer::new());
+                }
                 return ComposeTransport::response(http::StatusCode::NO_CONTENT, Buffer::new());
             }
-
-            if req.method() == Method::GET {
-                self.0.metadata_reads.fetch_add(1, Ordering::SeqCst);
-                let token = self.0.token.lock().await.clone().unwrap();
-                let body = Buffer::from(
-                    serde_json::to_vec(&serde_json::json!({
-                        "size": "32",
-                        "generation": "7",
-                        "metadata": {(COMPOSE_TOKEN_KEY): token},
-                    }))
-                    .unwrap(),
-                );
-                return ComposeTransport::response(http::StatusCode::OK, body);
-            }
-
-            if req.uri().path().contains("__opendal%2Fcompose%2F") {
-                let value: serde_json::Value = serde_json::from_slice(&req.body().to_bytes())
-                    .expect("compose request body must be valid JSON");
-                let token = value["destination"]["metadata"][COMPOSE_TOKEN_KEY]
-                    .as_str()
-                    .unwrap()
-                    .to_string();
-                *self.0.token.lock().await = Some(token);
-
-                if self.0.intermediate_posts.fetch_add(1, Ordering::SeqCst) == 0 {
-                    return Err(Error::new(
-                        ErrorKind::Unexpected,
-                        "compose response was lost after the object was created",
-                    )
-                    .set_temporary());
+            assert_eq!(req.method(), Method::POST);
+            assert!(req.uri().path().contains("__opendal%2Fcompose%2F"));
+            assert_eq!(req.uri().query(), Some("ifGenerationMatch=0"));
+            let index = self.0.attempts.fetch_add(1, Ordering::SeqCst);
+            if index == self.0.fail_at {
+                self.0.failed.count_down();
+                if self.0.conflict {
+                    return ComposeTransport::response(
+                        http::StatusCode::PRECONDITION_FAILED,
+                        Buffer::from(
+                            r#"{"error":{"code":412,"message":"condition failed","errors":[{"reason":"conditionNotMet"}]}}"#,
+                        ),
+                    );
                 }
-                return ComposeTransport::response(
-                    http::StatusCode::PRECONDITION_FAILED,
-                    Buffer::new(),
+                return Err(
+                    Error::new(ErrorKind::Unexpected, "lost compose response").set_temporary()
                 );
             }
-
-            let body = Buffer::from(
-                serde_json::to_vec(&serde_json::json!({
-                    "size": "33",
-                    "generation": "8",
-                }))
-                .unwrap(),
-            );
-            ComposeTransport::response(http::StatusCode::OK, body)
+            if index > self.0.fail_at {
+                self.0.failed.wait().await;
+                tokio::task::yield_now().await;
+            }
+            ComposeTransport::response(
+                http::StatusCode::OK,
+                Buffer::from(format!(r#"{{"size":"32","generation":"{}"}}"#, index + 1)),
+            )
         }
     }
 
@@ -660,27 +552,65 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_compose_recovers_ambiguous_intermediate_completion() {
-        let transport = Arc::new(RecoveryTransport {
-            intermediate_posts: AtomicUsize::new(0),
-            metadata_reads: AtomicUsize::new(0),
-            token: Mutex::new(None),
-        });
-        let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(
-            SharedRecoveryTransport(transport.clone()),
-        ));
-        let mut composer = GcsComposer::new(test_core(), ctx, "target", OpCompose::new());
-
-        for index in 0..33 {
-            composer
-                .compose(&format!("source-{index:02}"), OpRead::new())
-                .await
-                .expect("source must be accepted");
+    async fn test_compose_drains_siblings_without_recovering_failed_requests() {
+        // 97 inputs force backpressure before a third request. With 1057 inputs,
+        // the second level has two siblings after 33 successful intermediates.
+        for (count, concurrent, fail_at, attempts, conflict) in [
+            (33, 1, 0, 1, false),
+            (65, 2, 0, 2, false),
+            (97, 2, 0, 2, true),
+            (1057, 2, 33, 35, false),
+        ] {
+            let transport = Arc::new(LostReplyTransport {
+                fail_at,
+                conflict,
+                attempts: AtomicUsize::new(0),
+                failed: Latch::new(1),
+                deleted: Mutex::new(Vec::new()),
+            });
+            let ctx = OperationContext::default()
+                .with_http_transport(HttpTransporter::new(SharedLostReplyTransport(
+                    transport.clone(),
+                )))
+                .with_executor(Executor::with(TokioTestExecutor));
+            let core = test_core();
+            let mut options = options::ComposeOptions::default();
+            options.concurrent = concurrent;
+            let args = OpCompose::from_options(&core.capability, options).unwrap();
+            let mut composer = GcsComposer::new(core, ctx, "target", args);
+            let err = tokio::time::timeout(Duration::from_secs(5), async {
+                for index in 0..count {
+                    composer
+                        .compose(&format!("source-{index}"), OpRead::new())
+                        .await?;
+                }
+                composer.close().await
+            })
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.is_temporary(), !conflict);
+            assert_eq!(
+                err.kind(),
+                if conflict {
+                    ErrorKind::Conflict
+                } else {
+                    ErrorKind::Unexpected
+                }
+            );
+            assert!(composer.close().await.is_err());
+            assert!(composer.compose("extra", OpRead::new()).await.is_err());
+            assert_eq!(transport.attempts.load(Ordering::SeqCst), attempts);
+            let deleted = transport.deleted.lock().await;
+            assert_eq!(deleted.len(), attempts - 1);
+            for generation in (1..=attempts).filter(|&i| i != fail_at + 1) {
+                assert!(
+                    deleted
+                        .iter()
+                        .any(|uri| uri.ends_with(&format!("?ifGenerationMatch={generation}")))
+                );
+            }
         }
-        composer.close().await.expect("composition must recover");
-
-        assert_eq!(transport.intermediate_posts.load(Ordering::SeqCst), 2);
-        assert_eq!(transport.metadata_reads.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -846,10 +776,7 @@ mod tests {
 
         assert_eq!(err.kind(), ErrorKind::Unexpected);
         assert!(err.is_temporary());
-        assert_eq!(
-            transport.intermediate_attempts.load(Ordering::SeqCst),
-            MAX_TEMPORARY_RETRIES + 1
-        );
+        assert_eq!(transport.intermediate_attempts.load(Ordering::SeqCst), 1);
         // The first intermediate created before the failing chunk must be cleaned up.
         let deleted = transport.deleted_uris.lock().await;
         assert_eq!(deleted.len(), 1);
@@ -899,7 +826,7 @@ mod tests {
 
         assert_eq!(err.kind(), ErrorKind::Unexpected);
         assert!(err.is_temporary());
-        assert!(transport.intermediate_attempts.load(Ordering::SeqCst) > MAX_TEMPORARY_RETRIES);
+        assert_eq!(transport.intermediate_attempts.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

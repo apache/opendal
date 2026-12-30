@@ -19,9 +19,17 @@ use asyncband::pool::ManageObject;
 use asyncband::pool::ObjectStatus;
 use asyncband::pool::bounded;
 use etcd_client::Client;
+use etcd_client::Compare;
+use etcd_client::CompareOp;
 use etcd_client::ConnectOptions;
 use etcd_client::Error as EtcdError;
+use etcd_client::GetOptions;
+use etcd_client::KeyValue;
 use etcd_client::KvClient;
+use etcd_client::PutOptions;
+use etcd_client::Txn;
+use etcd_client::TxnOp;
+use etcd_client::TxnOpResponse;
 use std::fmt::Debug;
 use std::sync::Arc;
 use tonic::Code;
@@ -170,6 +178,98 @@ impl EtcdCore {
         let _ = client.delete(key, None).await.map_err(format_etcd_error)?;
         Ok(())
     }
+
+    pub async fn rename(&self, from: &str, to: &str, if_not_exists: bool) -> Result<()> {
+        let client = self.conn().await?;
+        let mut kv = self.kv_client(&client);
+        let mut response = kv.get(from, None).await.map_err(format_etcd_error)?;
+        let source = response.take_kvs().pop().ok_or_else(|| {
+            Error::new(ErrorKind::NotFound, "rename source not found").set_persistent()
+        })?;
+
+        rename_from_snapshot(&mut kv, source, to, if_not_exists).await
+    }
+}
+
+pub(super) async fn rename_from_snapshot(
+    kv: &mut KvClient,
+    source: KeyValue,
+    to: &str,
+    if_not_exists: bool,
+) -> Result<()> {
+    let revision = source.mod_revision();
+    let lease = source.lease();
+    let (from, value) = source.into_key_value();
+    let mut checks = vec![Compare::mod_revision(
+        from.as_slice(),
+        CompareOp::Equal,
+        revision,
+    )];
+    if if_not_exists {
+        checks.push(Compare::create_revision(to, CompareOp::Equal, 0));
+    }
+
+    let options = (lease != 0).then(|| PutOptions::new().with_lease(lease));
+    let mut or_else = vec![TxnOp::get(
+        from.as_slice(),
+        Some(GetOptions::new().with_count_only()),
+    )];
+    if if_not_exists {
+        or_else.push(TxnOp::get(to, Some(GetOptions::new().with_count_only())));
+    }
+    let txn = Txn::new()
+        .when(checks)
+        .and_then([TxnOp::put(to, value, options), TxnOp::delete(from, None)])
+        .or_else(or_else);
+    let response = kv
+        .txn(txn)
+        .await
+        .map_err(|e| format_rename_txn_error(e, lease))?;
+    if response.succeeded() {
+        return Ok(());
+    }
+
+    // Counts reflect the failed comparison at the same revision.
+    let responses = response.op_responses();
+    let (source, destination) = match (if_not_exists, responses.as_slice()) {
+        (true, [TxnOpResponse::Get(source), TxnOpResponse::Get(destination)]) => {
+            (source, Some(destination))
+        }
+        (false, [TxnOpResponse::Get(source)]) => (source, None),
+        _ => {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "invalid etcd rename response",
+            ));
+        }
+    };
+    if let Some(destination) = destination
+        && destination.count() != 0
+    {
+        return Err(Error::new(
+            ErrorKind::ConditionNotMatch,
+            "rename destination already exists",
+        )
+        .set_persistent());
+    }
+    if source.count() == 0 {
+        return Err(Error::new(ErrorKind::NotFound, "rename source not found").set_persistent());
+    }
+    // The failed comparison guarantees that a retry cannot replay a committed move.
+    Err(Error::new(ErrorKind::Conflict, "rename source changed").set_temporary())
+}
+
+pub(super) fn format_rename_txn_error(e: EtcdError, lease: i64) -> Error {
+    if lease != 0
+        && let EtcdError::GRpcStatus(status) = &e
+        && status.code() == Code::NotFound
+    {
+        return Error::new(ErrorKind::NotFound, "rename source lease not found")
+            .set_source(e)
+            .set_persistent();
+    }
+    // A lost response can hide a committed rename. Replaying it could report a missing source.
+    format_etcd_error(e).set_persistent()
 }
 
 /// Returns the key under `root` that is read to check an idle client.

@@ -223,6 +223,8 @@ impl EtcdBackend {
             .with_write(true)
             .with_write_can_empty(true)
             .with_delete(true)
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true)
             .with_stat(true)
             .with_list(true)
             .with_list_with_recursive(true);
@@ -366,14 +368,15 @@ impl Service for EtcdBackend {
     async fn rename(
         &self,
         _ctx: &OperationContext,
-        _from: &str,
-        _to: &str,
-        _args: OpRename,
+        from: &str,
+        to: &str,
+        args: OpRename,
     ) -> Result<RpRename> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        let root = self.info.root();
+        let from = build_absolute_path(&root, from);
+        let to = build_absolute_path(&root, to);
+        self.core.rename(&from, &to, args.if_not_exists()).await?;
+        Ok(RpRename::default())
     }
 
     async fn presign(
@@ -392,6 +395,137 @@ impl Service for EtcdBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::{format_rename_txn_error, rename_from_snapshot};
+    use etcd_client::PutOptions;
+    use tonic::Status;
+
+    #[test]
+    fn rename_transaction_errors_are_not_retried() {
+        let err = format_rename_txn_error(Status::unavailable("response lost").into(), 0);
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_persistent());
+
+        let status = Status::not_found("etcdserver: requested lease not found");
+        let err = format_rename_txn_error(status.into(), 42);
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert!(err.is_persistent());
+    }
+
+    fn rename_fixture() -> (Operator, Arc<EtcdCore>) {
+        let endpoints = std::env::var("OPENDAL_ETCD_ENDPOINTS").unwrap();
+        let endpoints = endpoints.split(',').map(str::to_owned).collect();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = format!("/opendal_rename_{}_{nanos}/", std::process::id());
+        let core = EtcdCore::new(endpoints, ConnectOptions::new(), &root, None);
+        let backend = Arc::new(EtcdBackend::new(core, &root));
+        let op = Operator::from_parts(OperationContext::new(), backend.clone());
+        (op, backend.core.clone())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires etcd at OPENDAL_ETCD_ENDPOINTS"]
+    async fn rename_preserves_source_lease() -> Result<()> {
+        let (op, core) = rename_fixture();
+        let mut client = core.conn().await?;
+        let lease = client.lease_grant(60, None).await.unwrap().id();
+        let root = op.info().root();
+        let from = build_absolute_path(&root, "source");
+        let to = build_absolute_path(&root, "target");
+        client
+            .put(
+                from.as_str(),
+                "leased",
+                Some(PutOptions::new().with_lease(lease)),
+            )
+            .await
+            .unwrap();
+
+        op.rename("source", "target").await?;
+        assert!(client.get(from, None).await.unwrap().kvs().is_empty());
+        let response = client.get(to, None).await.unwrap();
+        assert_eq!(response.kvs()[0].lease(), lease);
+        assert_eq!(response.kvs()[0].value(), b"leased");
+        client.lease_revoke(lease).await.unwrap();
+        assert!(!op.exists("target").await?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires etcd at OPENDAL_ETCD_ENDPOINTS"]
+    async fn rename_if_not_exists_has_one_winner() -> Result<()> {
+        let (op, _) = rename_fixture();
+        let sources = ["first", "second", "third"];
+        for source in sources {
+            op.write(source, source).await?;
+        }
+        let rename =
+            async |source: &str| op.rename_with(source, "target").if_not_exists(true).await;
+        let (a, b, c) = tokio::join!(rename(sources[0]), rename(sources[1]), rename(sources[2]));
+        let results = [a, b, c];
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        for (source, result) in sources.into_iter().zip(results) {
+            match result {
+                Ok(()) => {
+                    assert!(!op.exists(source).await?);
+                    assert_eq!(op.read("target").await?.to_vec(), source.as_bytes());
+                }
+                Err(err) => {
+                    assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+                    assert!(err.is_persistent());
+                    assert_eq!(op.read(source).await?.to_vec(), source.as_bytes());
+                    op.delete(source).await?;
+                }
+            }
+        }
+        op.delete("target").await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires etcd at OPENDAL_ETCD_ENDPOINTS"]
+    async fn rename_rejects_stale_source_before_overwriting() -> Result<()> {
+        let (op, core) = rename_fixture();
+        let client = core.conn().await?;
+        let mut kv = core.kv_client(&client);
+        let root = op.info().root();
+        let from = build_absolute_path(&root, "source");
+        let to = build_absolute_path(&root, "target");
+        op.write("source", "old").await?;
+        op.write("target", "original").await?;
+
+        // Interleave a write between the source read and the rename transaction.
+        let source = kv.get(from, None).await.unwrap().take_kvs().pop().unwrap();
+        op.write("source", "new").await?;
+        let err = rename_from_snapshot(&mut kv, source.clone(), &to, false)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+        assert!(err.is_temporary());
+        assert_eq!(op.read("source").await?.to_vec(), b"new");
+        assert_eq!(op.read("target").await?.to_vec(), b"original");
+
+        op.rename("source", "target").await?;
+        assert!(!op.exists("source").await?);
+        let err = rename_from_snapshot(&mut kv, source.clone(), &to, true)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+        assert!(err.is_persistent());
+        let err = rename_from_snapshot(&mut kv, source, &to, false)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert!(err.is_persistent());
+        let err = op.rename("source", "target").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert!(err.is_persistent());
+        assert_eq!(op.read("target").await?.to_vec(), b"new");
+        op.delete("target").await?;
+        Ok(())
+    }
 
     #[tokio::test]
     #[ignore = "requires an empty, isolated etcd at OPENDAL_ETCD_ENDPOINTS"]

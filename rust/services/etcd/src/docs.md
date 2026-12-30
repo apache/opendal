@@ -9,11 +9,26 @@ Depending on its configuration and the backing system, this service can expose:
 - [x] delete
 - [x] list
 - [ ] copy
-- [ ] rename
+- [x] rename
 - [ ] ~~presign~~
 
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
+
+## Rename
+
+Rename reads the source value through the client, subject to
+`max_decoding_message_size`. A single etcd transaction checks the source
+revision, writes the destination with the source lease (if any), and deletes
+the source. Rename overwrites an existing destination by default.
+With `if_not_exists(true)`, the transaction also checks that the destination
+is absent and returns `ConditionNotMatch` if it exists.
+
+A concurrent source update returns a temporary `Conflict` that `RetryLayer`
+can retry. If the transaction response is lost, the rename may already have
+committed. `RetryLayer` does not retry transaction errors returned by the
+service, though a `TimeoutLayer` applied before `RetryLayer` can still cause a
+replay after an uncertain commit.
 
 ## Configuration
 

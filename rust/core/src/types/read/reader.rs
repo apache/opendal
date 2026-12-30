@@ -574,8 +574,8 @@ impl Reader {
     pub(crate) async fn into_buffered_reader(
         self,
         range: impl Into<BytesRange>,
-    ) -> Result<BufferedReader> {
-        BufferedReader::new(self.ctx, range).await
+    ) -> Result<FuturesAsyncReader> {
+        FuturesAsyncReader::new(self.ctx, range).await
     }
 
     /// Convert reader into [`FuturesAsyncReader`] which implements [`futures_io::AsyncRead`],

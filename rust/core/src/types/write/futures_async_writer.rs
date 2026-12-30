@@ -23,7 +23,7 @@ use std::task::Context;
 use std::task::Poll;
 use std::task::ready;
 
-use super::buffer_sink::WriteBuffer;
+use super::buffer_sink::BufferSink;
 #[cfg(feature = "futures")]
 use futures_io::AsyncWrite;
 
@@ -42,23 +42,23 @@ use crate::*;
 /// To use this adapter with a known payload size, set `chunk(size)` with
 /// [`Operator::writer_with`] so the underlying writer buffers the full payload
 /// in one chunk.
-pub struct BufferedWriter {
-    sink: WriteBuffer,
+pub struct FuturesAsyncWriter {
+    sink: BufferSink,
     buf: oio::FlexBuf,
 }
 
-impl fmt::Debug for BufferedWriter {
+impl fmt::Debug for FuturesAsyncWriter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FuturesAsyncWriter").finish_non_exhaustive()
     }
 }
 
-impl BufferedWriter {
+impl FuturesAsyncWriter {
     /// NOTE: don't allow users to create directly.
     #[inline]
     pub(crate) fn new(w: WriteState) -> Self {
-        BufferedWriter {
-            sink: WriteBuffer::new(w),
+        FuturesAsyncWriter {
+            sink: BufferSink::new(w),
             buf: oio::FlexBuf::new(256 * 1024),
         }
     }
@@ -130,7 +130,7 @@ impl BufferedWriter {
 }
 
 #[cfg(feature = "futures")]
-impl AsyncWrite for BufferedWriter {
+impl AsyncWrite for FuturesAsyncWriter {
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,

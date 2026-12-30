@@ -33,13 +33,13 @@ use crate::*;
 /// StdReader also implements [`Send`] and [`Sync`].
 pub struct StdReader {
     handle: tokio::runtime::Handle,
-    r: Option<BufferedReader>,
+    r: Option<FuturesAsyncReader>,
 }
 
 impl StdReader {
     /// NOTE: don't allow users to create StdReader directly.
     #[inline]
-    pub(super) fn new(handle: tokio::runtime::Handle, r: BufferedReader) -> Self {
+    pub(super) fn new(handle: tokio::runtime::Handle, r: FuturesAsyncReader) -> Self {
         Self { handle, r: Some(r) }
     }
 

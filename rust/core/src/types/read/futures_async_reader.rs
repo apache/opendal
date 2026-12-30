@@ -48,7 +48,7 @@ use crate::*;
 /// use the planned end until the read learns a longer length.
 ///
 /// FuturesAsyncReader also implements [`Unpin`], [`Send`] and [`Sync`]
-pub struct BufferedReader {
+pub struct FuturesAsyncReader {
     ctx: Arc<ReadContext>,
 
     stream: BufferStream,
@@ -81,9 +81,9 @@ struct StreamingSuffix {
 
 // SAFETY: Only exclusive access can poll the pending futures. Shared access
 // reads the buffered bytes and offsets, which are Sync.
-unsafe impl Sync for BufferedReader {}
+unsafe impl Sync for FuturesAsyncReader {}
 
-impl fmt::Debug for BufferedReader {
+impl fmt::Debug for FuturesAsyncReader {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FuturesAsyncReader")
             .field("start", &self.start)
@@ -93,7 +93,7 @@ impl fmt::Debug for BufferedReader {
     }
 }
 
-impl BufferedReader {
+impl FuturesAsyncReader {
     #[inline]
     pub(super) async fn new(ctx: Arc<ReadContext>, range: impl Into<BytesRange>) -> Result<Self> {
         let range = range.into();
@@ -546,7 +546,7 @@ impl BufferedReader {
 }
 
 #[cfg(feature = "futures")]
-impl AsyncBufRead for BufferedReader {
+impl AsyncBufRead for FuturesAsyncReader {
     fn poll_fill_buf(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<&[u8]>> {
         let reader = self.get_mut();
         ready!(reader.poll_fill(cx))?;
@@ -559,7 +559,7 @@ impl AsyncBufRead for BufferedReader {
 }
 
 #[cfg(feature = "futures")]
-impl AsyncRead for BufferedReader {
+impl AsyncRead for FuturesAsyncReader {
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -570,7 +570,7 @@ impl AsyncRead for BufferedReader {
 }
 
 #[cfg(feature = "futures")]
-impl AsyncSeek for BufferedReader {
+impl AsyncSeek for FuturesAsyncReader {
     fn poll_seek(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,

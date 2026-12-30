@@ -397,8 +397,8 @@ impl Writer {
     }
 
     #[cfg(feature = "blocking")]
-    pub(crate) fn into_buffered_writer(self) -> BufferedWriter {
-        BufferedWriter::new(self.inner)
+    pub(crate) fn into_buffered_writer(self) -> FuturesAsyncWriter {
+        FuturesAsyncWriter::new(self.inner)
     }
 
     /// Convert this writer into a [`FuturesAsyncWriter`] that implements [`futures_io::AsyncWrite`].

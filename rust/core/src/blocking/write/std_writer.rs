@@ -35,7 +35,7 @@ use crate::*;
 /// retry a failed `close`.
 pub struct StdWriter {
     handle: tokio::runtime::Handle,
-    w: Option<BufferedWriter>,
+    w: Option<FuturesAsyncWriter>,
     /// Whether an attempted `close` left the sink open.
     ///
     /// A failed `close` leaves the sink open, so Drop must not close it again: the retry could
@@ -145,7 +145,7 @@ mod tests {
 
     const PAYLOAD: &[u8] = b"hello, world";
 
-    /// Buffer capacity inside [`BufferedWriter`]. Writes that fill it leave data the sink still
+    /// Buffer capacity inside [`FuturesAsyncWriter`]. Writes that fill it leave data the sink still
     /// has to send.
     const WRITER_BUFFER_SIZE: usize = 256 * 1024;
 
@@ -216,7 +216,7 @@ mod tests {
 
         StdWriter {
             handle: tokio::runtime::Handle::current(),
-            w: Some(BufferedWriter::new(write_state)),
+            w: Some(FuturesAsyncWriter::new(write_state)),
             close_failed: false,
             has_error: false,
         }

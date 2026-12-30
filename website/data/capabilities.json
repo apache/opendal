@@ -1563,6 +1563,8 @@
         "list": true,
         "list_with_recursive": true,
         "read": true,
+        "rename": true,
+        "rename_with_if_not_exists": true,
         "shared": true,
         "stat": true,
         "write": true,

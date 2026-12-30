@@ -177,7 +177,9 @@ impl MysqlBackend {
             .with_write(true)
             .with_create_dir(true)
             .with_write_can_empty(true)
-            .with_delete(true);
+            .with_delete(true)
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true);
 
         Self {
             core: Arc::new(core),
@@ -286,14 +288,14 @@ impl Service for MysqlBackend {
     async fn rename(
         &self,
         _ctx: &OperationContext,
-        _from: &str,
-        _to: &str,
-        _args: OpRename,
+        from: &str,
+        to: &str,
+        args: OpRename,
     ) -> Result<RpRename> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        let from = build_absolute_path(&self.root, from);
+        let to = build_absolute_path(&self.root, to);
+        self.core.rename(&from, &to, args.if_not_exists()).await?;
+        Ok(RpRename::new())
     }
 
     async fn presign(
@@ -319,6 +321,130 @@ mod tests {
             table: Some("data".to_string()),
             ..Default::default()
         }
+    }
+
+    async fn with_rename_table<F>(test: impl FnOnce(Operator, sqlx::MySqlPool) -> F) -> Result<()>
+    where
+        F: Future<Output = Result<()>> + Send + 'static,
+    {
+        let url = std::env::var("OPENDAL_MYSQL_CONNECTION_STRING").unwrap();
+        let pool = sqlx::MySqlPool::connect(&url).await.unwrap();
+        let id: u64 = sqlx::query_scalar("SELECT CAST(UUID_SHORT() AS UNSIGNED)")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let table = format!("opendal_rename_{id}");
+        let op = Operator::new(
+            MysqlBuilder::default()
+                .connection_string(&url)
+                .table(&table),
+        )?;
+        // Temporary tables are invisible to the operator's other connections.
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE TABLE {table} (
+                `key` VARCHAR(255) PRIMARY KEY, `value` LONGBLOB
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Drop the table even if an assertion panics.
+        let result = tokio::spawn(test(op, pool.clone())).await;
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE {table}")))
+            .execute(&pool)
+            .await
+            .unwrap();
+        result.unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "requires mysql"]
+    async fn rename_respects_case_insensitive_key_collation() -> Result<()> {
+        with_rename_table(|op, _| async move {
+            op.write("a", "content").await?;
+            let err = op
+                .rename_with("a", "A")
+                .if_not_exists(true)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+            assert_eq!(op.list("/").await?[0].path(), "a");
+            assert_eq!(op.read("a").await?.to_vec(), b"content");
+
+            op.rename("a", "A").await?;
+            assert_eq!(op.list("/").await?[0].path(), "A");
+            assert_eq!(op.read("A").await?.to_vec(), b"content");
+            Ok(())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires mysql"]
+    async fn rename_preserves_rows_on_unrelated_unique_conflict() -> Result<()> {
+        with_rename_table(|op, pool| async move {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "CREATE UNIQUE INDEX prefix_value ON {} (`key`(6), `value`(16))",
+                op.info().name()
+            )))
+            .execute(&pool)
+            .await
+            .unwrap();
+            op.write("source", "source value").await?;
+            op.write("target-neighbor", "source value").await?;
+
+            let err = op
+                .rename_with("source", "target")
+                .if_not_exists(true)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Conflict);
+            assert!(!op.exists("target").await?);
+            assert_eq!(op.read("source").await?.to_vec(), b"source value");
+
+            op.write("target", "target value").await?;
+            let err = op.rename("source", "target").await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Conflict);
+            assert_eq!(op.read("source").await?.to_vec(), b"source value");
+            assert_eq!(op.read("target").await?.to_vec(), b"target value");
+            assert_eq!(op.read("target-neighbor").await?.to_vec(), b"source value");
+            Ok(())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires mysql"]
+    async fn conditional_rename_has_one_winner_without_retries() -> Result<()> {
+        with_rename_table(|op, _| async move {
+            for _ in 0..8 {
+                for source in ["a", "b", "c"] {
+                    op.write(source, source).await?;
+                }
+                let rename =
+                    async |source: &str| op.rename_with(source, "target").if_not_exists(true).await;
+                let (a, b, c) = tokio::join!(rename("a"), rename("b"), rename("c"));
+                let mut winners = 0;
+                for (source, result) in [("a", a), ("b", b), ("c", c)] {
+                    match result {
+                        Ok(()) => {
+                            winners += 1;
+                            assert!(!op.exists(source).await?);
+                            assert_eq!(op.read("target").await?.to_vec(), source.as_bytes());
+                        }
+                        Err(err) => {
+                            assert_eq!(err.kind(), ErrorKind::ConditionNotMatch, "{err:?}");
+                            assert_eq!(op.read(source).await?.to_vec(), source.as_bytes());
+                        }
+                    }
+                }
+                assert_eq!(winners, 1);
+                op.delete("target").await?;
+            }
+            Ok(())
+        })
+        .await
     }
 
     #[test]

@@ -9,11 +9,14 @@ Depending on its configuration and the backing system, this service can expose:
 - [x] delete
 - [ ] list
 - [ ] copy
-- [ ] rename
+- [x] rename
 - [ ] ~~presign~~
 
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
+
+Rename moves the value in one FoundationDB transaction. Set `if_not_exists`
+to preserve an existing destination and get `ConditionNotMatch`.
 
 **Note**: As for [Known Limitations - FoundationDB](https://apple.github.io/foundationdb/known-limitations), keys cannot exceed 10,000 bytes in size, and values cannot exceed 100,000 bytes in size. Errors will be raised by OpenDAL if these limits are exceeded.
 

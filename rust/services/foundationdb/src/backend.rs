@@ -100,6 +100,9 @@ impl FoundationdbBackend {
             .with_stat(true)
             .with_write(true)
             .with_write_can_empty(true)
+            .with_write_total_max_size(Some(100_000))
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true)
             .with_delete(true);
 
         Self {
@@ -204,14 +207,14 @@ impl Service for FoundationdbBackend {
     async fn rename(
         &self,
         _ctx: &OperationContext,
-        _from: &str,
-        _to: &str,
-        _args: OpRename,
+        from: &str,
+        to: &str,
+        args: OpRename,
     ) -> Result<RpRename> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        let from = build_absolute_path(&self.root, from);
+        let to = build_absolute_path(&self.root, to);
+        self.core.rename(&from, &to, args.if_not_exists()).await?;
+        Ok(RpRename::new())
     }
 
     async fn presign(

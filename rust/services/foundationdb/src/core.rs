@@ -21,6 +21,7 @@ use std::sync::Arc;
 use foundationdb::Database;
 use foundationdb::FdbError;
 use foundationdb::api::NetworkAutoStop;
+use foundationdb::options::TransactionOption;
 
 use super::FOUNDATIONDB_SCHEME;
 use opendal_core::*;
@@ -62,6 +63,54 @@ impl FoundationdbCore {
         }
     }
 
+    pub async fn rename(&self, from: &str, to: &str, if_not_exists: bool) -> Result<()> {
+        let transaction = self.db.create_trx().map_err(parse_read_error)?;
+        let from = from.as_bytes();
+        let to = to.as_bytes();
+        let value = transaction
+            .get(from, false)
+            .await
+            .map_err(parse_read_error)?
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "foundationdb: key not found"))?;
+
+        if if_not_exists {
+            transaction
+                .set_option(TransactionOption::ReportConflictingKeys)
+                .map_err(parse_read_error)?;
+            if transaction
+                .get(to, false)
+                .await
+                .map_err(parse_read_error)?
+                .is_some()
+            {
+                return Err(Error::new(
+                    ErrorKind::ConditionNotMatch,
+                    "destination already exists",
+                ));
+            }
+        }
+
+        transaction.set(to, &value);
+        transaction.clear(from);
+        match transaction.commit().await {
+            Ok(_) => Ok(()),
+            // A not_committed conflict can also be caused by a concurrent source update.
+            Err(e) if e.code() == 1020 => {
+                if if_not_exists
+                    && let Ok(ranges) = e.conflicting_keys().await
+                    && ranges.iter().any(|r| r.begin() <= to && to < r.end())
+                {
+                    return Err(Error::new(
+                        ErrorKind::ConditionNotMatch,
+                        "destination changed",
+                    ));
+                }
+                Err(parse_transaction_commit_error(e).set_temporary())
+            }
+            Err(e) => Err(parse_transaction_commit_error(e)),
+        }
+    }
+
     pub async fn delete(&self, path: &str) -> Result<()> {
         let transaction = self.db.create_trx().expect("Unable to create transaction");
         transaction.clear(path.as_bytes());
@@ -94,6 +143,7 @@ mod tests {
     use std::process;
 
     use foundationdb::options::DatabaseOption;
+    use opendal_core::raw::OpRename;
     use opendal_core::raw::OpStat;
     use opendal_core::raw::Service;
 
@@ -114,7 +164,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_failed_read_is_not_reported_as_not_found() {
+    async fn test_failed_reads_are_not_reported_as_not_found() {
         // Nothing listens on this port, so every read ends with
         // transaction_timed_out.
         let cluster_file =
@@ -135,9 +185,18 @@ mod tests {
         let stat = backend
             .stat(&OperationContext::new(), "file", OpStat::default())
             .await;
+        let rename = backend
+            .rename(
+                &OperationContext::new(),
+                "file",
+                "target",
+                OpRename::default(),
+            )
+            .await;
         fs::remove_file(&cluster_file).unwrap();
 
         assert_eq!(read.unwrap_err().kind(), ErrorKind::Unexpected);
         assert_eq!(stat.err().unwrap().kind(), ErrorKind::Unexpected);
+        assert_eq!(rename.err().unwrap().kind(), ErrorKind::Unexpected);
     }
 }

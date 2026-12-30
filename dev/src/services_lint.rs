@@ -28,7 +28,11 @@ use toml_edit::DocumentMut;
 const POLICY_CRATES: &[&str] = &["backon", "governor", "tracing", "metrics"];
 type Aliases = HashMap<String, String>;
 
-fn manifest(source: &str, violations: &mut Vec<String>) -> Result<Aliases> {
+fn manifest(
+    source: &str,
+    workspace_deps: &toml_edit::Table,
+    violations: &mut Vec<String>,
+) -> Result<Aliases> {
     let doc = source.parse::<DocumentMut>()?;
     let mut aliases = Aliases::new();
     let targets = doc
@@ -42,8 +46,15 @@ fn manifest(source: &str, violations: &mut Vec<String>) -> Result<Aliases> {
                 continue;
             };
             for (name, dep) in deps.iter() {
+                let dep = if dep.get("workspace").and_then(|v| v.as_bool()) == Some(true) {
+                    workspace_deps
+                        .get(name)
+                        .with_context(|| format!("missing workspace dependency {name}"))?
+                } else {
+                    dep
+                };
                 let package = dep.get("package").and_then(|p| p.as_str()).unwrap_or(name);
-                if POLICY_CRATES.contains(&package) {
+                if POLICY_CRATES.contains(&package) || matches!(package, "lru" | "quick_cache") {
                     violations.push(format!("{target}[{section}] {name} ({package})"));
                 }
                 if name != package {
@@ -58,7 +69,10 @@ fn manifest(source: &str, violations: &mut Vec<String>) -> Result<Aliases> {
 fn forbidden(path: &str) -> bool {
     path.split_once("::")
         .is_some_and(|(root, _)| POLICY_CRATES.contains(&root))
-        || path.split("::").any(|part| part == "RateLimiter")
+        || path.split("::").any(|part| {
+            matches!(part, "RateLimiter" | "MAX_MONITOR_ATTEMPT")
+                || part.starts_with("MAX_") && part.contains("RETR")
+        })
         || matches!(path, "tokio::time::sleep" | "tokio::time::timeout_at")
 }
 
@@ -229,10 +243,11 @@ impl Source {
     }
 }
 
-fn check_service(root: &Path) -> Result<Vec<String>> {
+fn check_service(root: &Path, workspace_deps: &toml_edit::Table) -> Result<Vec<String>> {
     let mut violations = Vec::new();
     let aliases = manifest(
         &fs::read_to_string(root.join("Cargo.toml"))?,
+        workspace_deps,
         &mut violations,
     )?;
     let mut sites: Vec<_> = violations
@@ -282,11 +297,17 @@ fn check_service(root: &Path) -> Result<Vec<String>> {
 }
 
 pub fn run() -> Result<()> {
+    let workspace = fs::read_to_string("rust/Cargo.toml")?.parse::<DocumentMut>()?;
+    let deps = workspace
+        .get("workspace")
+        .and_then(|table| table.get("dependencies"))
+        .and_then(|deps| deps.as_table())
+        .context("missing workspace dependencies")?;
     let mut sites = Vec::new();
     for entry in fs::read_dir("rust/services")? {
         let root = entry?.path();
         if root.join("Cargo.toml").is_file() {
-            sites.extend(check_service(&root)?);
+            sites.extend(check_service(&root, deps)?);
         }
     }
     sites.sort();
@@ -305,28 +326,45 @@ mod tests {
 
     #[test]
     fn production_dependencies() -> Result<()> {
+        let deps = r#"log = "1"
+            inherited = { package = "quick_cache", version = "1" }"#
+            .parse::<DocumentMut>()?;
         let mut violations = Vec::new();
         manifest(
             r#"
             [dependencies]
             retry = { package = "backon", version = "1" }
             log.workspace = true
+            cache = { package = "lru", version = "1" }
+            tracing = "1"
+            quick_cache = "1"
+            inherited.workspace = true
+            [target.'cfg(windows)'.build-dependencies]
+            fast = { package = "quick_cache", version = "1" }
             [target.'cfg(unix)'.dependencies.governor]
             version = "1"
             [build-dependencies]
             metrics = "1"
             [dev-dependencies]
             tracing = "1"
+            lru = "1"
+            cache_dev = { package = "quick_cache", version = "1" }
             [target.'cfg(unix)'.dev-dependencies]
             backon = "1"
         "#,
+            deps.as_table(),
             &mut violations,
         )?;
         assert_eq!(
             violations,
             [
                 "[dependencies] retry (backon)",
+                "[dependencies] cache (lru)",
+                "[dependencies] tracing (tracing)",
+                "[dependencies] quick_cache (quick_cache)",
+                "[dependencies] inherited (quick_cache)",
                 "[build-dependencies] metrics (metrics)",
+                "cfg(windows)[build-dependencies] fast (quick_cache)",
                 "cfg(unix)[dependencies] governor (governor)"
             ]
         );
@@ -382,7 +420,7 @@ mod tests {
             }
         "#,
         )?;
-        let mut sites = check_service(&root)?;
+        let mut sites = check_service(&root, &toml_edit::Table::new())?;
         fs::remove_dir_all(&root)?;
         sites.sort();
         let lines: Vec<_> = sites
@@ -443,6 +481,13 @@ mod tests {
             "backon::Retryable",
             "governor::Quota",
             "RateLimiter::direct(q)",
+            "const MAX_RETRIES: usize = 3;",
+            "const MAX_UPLOAD_RETRY_COUNT: u32 = 2;",
+            "Self::MAX_MONITOR_ATTEMPT",
+            "warn!()",
+            "info!()",
+            "error!()",
+            "log::warn!()",
             "log::info!()",
             "log::error!()",
             "tracing::debug!()",
@@ -460,6 +505,10 @@ mod tests {
     fn driver_primitives_are_allowed() -> Result<()> {
         let source = r#"use tokio::{sync::Semaphore, time::timeout};
             use std::thread::sleep;
+            const MAX_CONCURRENT_HANDSHAKES: usize = 4;
+            const MAX_MONITOR_ATTEMPTS: usize = 2;
+            const MIN_RETRY: usize = 1;
+            #[cfg(test)] mod nested { const MAX_RETRIES: usize = 2; }
             async fn driver() {
                 let permits = Semaphore::new(4);
                 timeout(delay, permits.acquire()).await;

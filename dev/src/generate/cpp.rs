@@ -28,7 +28,7 @@
 //! core. All four are rendered from `OPTIONS`.
 
 use super::capability;
-use super::checksum;
+use super::checksum::{self, WriteChecksumForm};
 use super::core_options::{self, OptionKind};
 use super::metadata::{self, MetadataKind};
 use super::rustdoc::rewrite_code_spans;
@@ -573,7 +573,8 @@ struct OptionsSpec {
     ///
     /// Callers may brace-initialize the public struct by position or with
     /// designated initializers, so this order is append-only. A core field
-    /// that is not listed is not exposed in C++ and keeps its core default.
+    /// outside the shared kinds, such as `WriteOptions::checksum`, is
+    /// appended by `options_models`.
     fields: &'static [(&'static str, OptionKind)],
     /// C++-specific paragraphs, in core's doc syntax, that open the struct
     /// doc before core's details. They tell C++ callers when core's struct
@@ -801,8 +802,9 @@ const OPTIONS: &[OptionsSpec] = {
             ],
             cpp_doc: &[],
             cpp_member_docs: &[],
-            // C++ has no `if_not_changed`, `if_version_match`, or reader
-            // metadata, and `Operator::Write` is its one-shot write.
+            // C++ omits `if_not_changed` and `if_version_match` and uses
+            // `Operator::Write` for one-shot writes. It exposes neither write
+            // result metadata nor `Writer::copy_from`.
             cpp_rewrites: &[
                 (
                     "Creating a writer does not access storage, so depending on the service, \
@@ -819,6 +821,30 @@ const OPTIONS: &[OptionsSpec] = {
                      without `chunk` pass the whole buffer to the service writer as one write.",
                     "`opendal::Operator::Write` without `chunk` passes the whole buffer to the \
                      service writer as one write.",
+                ),
+                (
+                    "[`WriteChecksum::Any`] and [`WriteChecksum::Fast`] allow verification \
+                     at the part or block level. [`WriteChecksum::Algo`] and \
+                     [`WriteChecksum::Expected`] require full-file verification before \
+                     commit. The write result's [`Metadata::checksum`] carries a verified \
+                     full-file checksum when the service produces one.",
+                    "`opendal::WriteChecksum::Any()` allows verification at the part or block \
+                     level. `opendal::WriteChecksum::Algorithm()` and \
+                     `opendal::WriteChecksum::Expected()` require full-file verification \
+                     before commit.",
+                ),
+                (
+                    "A writer with a checksum reads every copied range from the source and \
+                     uploads it again when using [`crate::Writer::copy_from`]. Each copied \
+                     byte costs download and upload bandwidth.",
+                    "",
+                ),
+                (
+                    "Append always rejects `Algo` and `Expected`. An expected digest of the \
+                     wrong length returns",
+                    "Append always rejects `opendal::WriteChecksum::Algorithm()` and \
+                     `opendal::WriteChecksum::Expected()`. An unknown algorithm name or \
+                     an expected digest of the wrong length returns",
                 ),
             ],
         },
@@ -940,8 +966,7 @@ const APPENDED_OPTIONALS: &[(&str, &str)] = &[
     ("DeleteOptions", "if_not_changed"),
 ];
 
-/// Render model of one options struct. Every per-kind decision is made in
-/// `option_member`, so the templates stay structural.
+/// Render model of one options struct.
 #[derive(Debug, Serialize)]
 struct OptionsModel {
     /// Core struct name, also the public C++ struct name.
@@ -950,7 +975,7 @@ struct OptionsModel {
     bridge_name: String,
     /// `@brief` of the public C++ struct.
     brief: &'static str,
-    /// Carried fields, in `OptionsSpec::fields` order.
+    /// Shared fields in `OptionsSpec::fields` order, then binding-specific fields.
     members: Vec<OptionMember>,
     /// Core fields that C++ does not expose, in core order.
     unexposed: Vec<String>,
@@ -1462,6 +1487,26 @@ fn options_models(
             members.push(option_member(spec.name, name, kind, &doc, names)?);
             member_docs.push(doc);
         }
+        // The shared parser leaves WriteChecksum to each binding. Keep it
+        // last and default-initialized for positional C++ initializers.
+        if spec.name == "WriteOptions" {
+            let field = core
+                .unmirrored
+                .iter()
+                .find(|f| f.name == "checksum")
+                .context("missing core WriteOptions::checksum for the C++ binding")?;
+            let doc = rewrite_doc(&field.doc, spec.cpp_rewrites, &mut rewritten);
+            members.push(OptionMember {
+                name: field.name.clone(),
+                hpp_doc_lines: option_doc_lines(&doc, HPP_DOC_PREFIX, names),
+                hpp_member: "std::optional<WriteChecksum> checksum{};".to_string(),
+                bridge_type: "OptionalWriteChecksum",
+                cpp_value: "ToFfiOptionalWriteChecksum(options.checksum)".to_string(),
+                rust_value: "optional_write_checksum(opts.checksum)?".to_string(),
+                fallible: true,
+            });
+            member_docs.push(doc);
+        }
         let core_doc = rewrite_doc(&core.doc, spec.cpp_rewrites, &mut rewritten);
         if let Some(i) = rewritten.iter().position(|matched| !matched) {
             bail!(
@@ -1474,7 +1519,7 @@ fn options_models(
         for line in core_doc.iter().chain(member_docs.iter().copied().flatten()) {
             for reference in line.split("`Self::").skip(1) {
                 let member = reference.split('`').next().unwrap_or_default();
-                if !spec.fields.iter().any(|(name, _)| *name == member) {
+                if !members.iter().any(|m| m.name == member) {
                     bail!(
                         "`{}` docs name `Self::{member}`, which C++ does not expose",
                         spec.name
@@ -1498,14 +1543,10 @@ fn options_models(
         let unexposed: Vec<String> = core
             .fields
             .iter()
-            .filter(|f| !spec.fields.iter().any(|(listed, _)| *listed == f.name))
-            .map(|f| f.name.clone())
-            .chain(
-                core_options::NOT_MIRRORED
-                    .iter()
-                    .filter(|(options, _)| *options == spec.name)
-                    .map(|(_, name)| name.to_string()),
-            )
+            .map(|f| &f.name)
+            .chain(core.unmirrored.iter().map(|f| &f.name))
+            .filter(|&name| !members.iter().any(|m| &m.name == name))
+            .cloned()
             .collect();
         let bridge_name = format!("Ffi{}", spec.name);
         let converter_decl = to_ffi_options_signature(&bridge_name, spec.name, ";");
@@ -1536,13 +1577,41 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn options_context(options: &[OptionsModel], checksum_source: &str) -> Result<minijinja::Value> {
+    checksum::check_checksum_variants(checksum_source)?;
+    // The public C++ tags stay fixed regardless of core declaration order.
+    let mut intents = BTreeMap::new();
+    for &(variant, form) in checksum::WRITE_CHECKSUMS {
+        let (name, tag) = match form {
+            WriteChecksumForm::Name("any") => ("any", 0),
+            WriteChecksumForm::Algorithm => ("algorithm", 1),
+            WriteChecksumForm::Digest => ("expected", 2),
+            WriteChecksumForm::Deferred => continue,
+            WriteChecksumForm::Name(name) => bail!("unmapped C++ write checksum intent: {name}"),
+        };
+        if intents.insert(name, context! { tag, variant }).is_some() {
+            bail!("duplicate C++ write checksum intent: {name}");
+        }
+    }
+    Ok(context! {
+        options => Serde(options),
+        algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+        intents,
+    })
+}
+
 /// Render every options output as `(path relative to workspace, content)`.
 fn render_options(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
     let parsed = core_options::parse(&workspace_dir.join("rust/core/src/types/options.rs"))?;
     let names = CppNames::parse(workspace_dir)?;
     let options = options_models(&parsed, OPTIONS, &names)?;
+    let context = options_context(
+        &options,
+        &fs::read_to_string(workspace_dir.join("rust/core/src/types/checksum.rs"))?,
+    )?;
 
     let mut env = Environment::new();
+    env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
     env.add_template_owned(
         "options_hpp",
         include_str!("cpp/options_hpp.j2").replace("\r\n", "\n"),
@@ -1574,9 +1643,7 @@ fn render_options(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
     ];
     let mut rendered = Vec::with_capacity(outputs.len());
     for (template, relative) in outputs {
-        let content = env
-            .get_template(template)?
-            .render(context! { options => Serde(&options) })?;
+        let content = env.get_template(template)?.render(&context)?;
         rendered.push((relative, content));
     }
     Ok(rendered)
@@ -1736,6 +1803,33 @@ mod tests {
             .expect("parse core options")
     }
 
+    fn core_checksum() -> String {
+        fs::read_to_string(workspace_dir().join("rust/core/src/types/checksum.rs")).unwrap()
+    }
+
+    #[test]
+    fn test_options_reject_checksum_drift() {
+        let source = core_checksum();
+        for name in ["ChecksumAlgo", "WriteChecksum"] {
+            let changed =
+                source.replace(&format!("enum {name} {{"), &format!("enum {name} {{ New,"));
+            let err = options_context(&[], &changed).unwrap_err();
+            assert!(err.to_string().contains(&format!("{name}::New")), "{err}");
+        }
+        let mut parsed = parsed_options();
+        let write = parsed
+            .iter_mut()
+            .find(|s| s.name == "WriteOptions")
+            .unwrap();
+        write.unmirrored.retain(|f| f.name != "checksum");
+        assert_eq!(
+            options_models(&parsed, OPTIONS, &core_names())
+                .unwrap_err()
+                .to_string(),
+            "missing core WriteOptions::checksum for the C++ binding"
+        );
+    }
+
     fn rendered_options(path: &str) -> String {
         render_options(&workspace_dir())
             .unwrap()
@@ -1781,10 +1875,18 @@ mod tests {
                 ][..],
             ),
             (
+                "WriteChecksum",
+                &[
+                    "enum class Type : std::uint8_t",
+                    "std::vector<std::uint8_t> digest;",
+                ][..],
+            ),
+            (
                 "WriteOptions",
                 &[
                     "std::size_t concurrent{0};",
                     "std::optional<std::size_t> chunk;",
+                    "std::optional<WriteChecksum> checksum{};",
                 ][..],
             ),
             (
@@ -1810,7 +1912,7 @@ mod tests {
                 .lines()
                 .filter(|line| line.trim_start().starts_with("struct "))
                 .count(),
-            13
+            14
         );
     }
 
@@ -1886,7 +1988,7 @@ mod tests {
         let header = Environment::new()
             .render_str(
                 &include_str!("cpp/options_hpp.j2").replace("\r\n", "\n"),
-                context! { options => Serde(&models) },
+                options_context(&models, &core_checksum()).unwrap(),
             )
             .unwrap();
         for spec in OPTIONS {
@@ -1927,6 +2029,23 @@ mod tests {
         }
         let doc = |name| struct_comment(&header, name).join(" ");
         let member = |name, field| member_comment(&header, name, field).join(" ");
+
+        let checksum = paragraphs(member_comment(&header, "WriteOptions", "checksum"));
+        assert_eq!(
+            checksum[1],
+            "`opendal::WriteChecksum::Any()` allows verification at the part or block level. \
+             `opendal::WriteChecksum::Algorithm()` and `opendal::WriteChecksum::Expected()` \
+             require full-file verification before commit."
+        );
+        assert_eq!(
+            checksum[2],
+            "Returns `Unsupported` before I/O if the service lacks \
+             `opendal::Capability::write_with_checksum` or cannot fulfill the requested \
+             intent, algorithm, or write mode. Append always rejects \
+             `opendal::WriteChecksum::Algorithm()` and `opendal::WriteChecksum::Expected()`. \
+             An unknown algorithm name or an expected digest of the wrong length returns \
+             `ConfigInvalid`."
+        );
 
         for (name, phrase) in [
             (
@@ -2260,6 +2379,12 @@ mod tests {
             "auto-simulate",
             "ErrorKind::",
             "`Capability::",
+            "`WriteChecksum::",
+            "WriteChecksum::Fast",
+            "`Algo`",
+            "`Expected`",
+            "copy_from",
+            "write result's",
             "Self::",
             "Some(",
             "`None`",
@@ -2730,7 +2855,7 @@ class Operator {
         let bridge = Environment::new()
             .render_str(
                 include_str!("cpp/options_rs.j2"),
-                context! { options => Serde(&after) },
+                options_context(&after, &core_checksum()).unwrap(),
             )
             .unwrap();
         assert!(bridge.contains("let mut options = Self::default();"));
@@ -2738,7 +2863,24 @@ class Operator {
     }
 
     #[test]
-    fn test_unexposed_lists_unmirrored_fields() {
+    fn test_unhandled_unmirrored_field_stays_unexposed() {
+        let mut parsed = parsed_options();
+        let write = parsed
+            .iter_mut()
+            .find(|s| s.name == "WriteOptions")
+            .unwrap();
+        write.unmirrored.push(core_options::UnmirroredField {
+            name: "unhandled".to_string(),
+            doc: Vec::new(),
+        });
+
+        let models = options_models(&parsed, OPTIONS, &core_names()).unwrap();
+        let write = models.iter().find(|m| m.name == "WriteOptions").unwrap();
+        assert!(write.unexposed.iter().any(|name| name == "unhandled"));
+    }
+
+    #[test]
+    fn test_unexposed_fields() {
         let parsed = parsed_options();
         let models = options_models(&parsed, OPTIONS, &core_names()).unwrap();
         let list = models.iter().find(|m| m.name == "ListOptions").unwrap();
@@ -2756,6 +2898,12 @@ class Operator {
         );
         assert!(list.unexposed.is_empty());
         let write = models.iter().find(|m| m.name == "WriteOptions").unwrap();
+        assert!(write.fallible);
+        assert_eq!(write.members.last().unwrap().name, "checksum");
+        for name in ["ReadOptions", "ReaderOptions", "StatOptions"] {
+            let model = models.iter().find(|m| m.name == name).unwrap();
+            assert!(model.unexposed.iter().any(|field| field == "checksum"));
+        }
         assert_eq!(
             write.unexposed,
             [
@@ -2764,7 +2912,6 @@ class Operator {
                 "if_version_match",
                 "if_version_not_match",
                 "if_not_changed",
-                "checksum",
             ]
         );
         let copy = models.iter().find(|m| m.name == "CopyOptions").unwrap();
@@ -3238,12 +3385,14 @@ class Operator {
                     reword(&mut core.doc);
                 } else {
                     for &field in fields {
-                        let member = core
+                        let doc = core
                             .fields
                             .iter_mut()
-                            .find(|f| f.name == field)
+                            .map(|f| (&f.name, &mut f.doc))
+                            .chain(core.unmirrored.iter_mut().map(|f| (&f.name, &mut f.doc)))
+                            .find_map(|(name, doc)| (name == field).then_some(doc))
                             .unwrap_or_else(|| panic!("missing fixture field {name}::{field}"));
-                        reword(&mut member.doc);
+                        reword(doc);
                     }
                 }
                 assert_eq!(
@@ -3326,6 +3475,9 @@ class Operator {
                     "pass the whole buffer",
                     "send the whole buffer",
                 ),
+                (&["checksum"], "WriteChecksum::Fast", "WriteChecksum::Other"),
+                (&["checksum"], "Writer::copy_from", "Writer::copy"),
+                (&["checksum"], "Append always rejects", "Append rejects"),
             ],
         );
         check(

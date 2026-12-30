@@ -23,8 +23,8 @@ use reqsign_core::Context;
 /// [`reqsign_core::crypto::install_default`] before the operator is built takes
 /// precedence. The context otherwise uses RustCrypto when enabled by a signing
 /// service with the `opendal` facade defaults or by the `reqsign-rustcrypto`
-/// feature. The explicit feature enables all RustCrypto default algorithms for
-/// the target.
+/// feature. The explicit feature also enables RSA, P-256, and AES-GCM on
+/// supported targets. Upyun enables MD5 separately.
 ///
 /// Without a provider, [`Context::crypto_provider`] returns
 /// [`reqsign_core::ErrorKind::ConfigInvalid`]. If that error reaches

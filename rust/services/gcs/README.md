@@ -17,8 +17,7 @@ service builder, then pass it to `opendal::Operator::new`.
 
 ## Use with `opendal-core`
 
-For OpenDAL versions using Reqsign 0.21, enable `reqsign-rustcrypto` on
-`opendal-core` to sign with a GCS service-account key on native targets.
+Enable `reqsign-rustcrypto` on `opendal-core` to sign with a GCS service-account key on native targets.
 
 ```shell
 cargo add opendal-core --features reqsign-rustcrypto

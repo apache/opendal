@@ -265,7 +265,7 @@ mode for your deployment.
 
 ### Request signing with a custom crypto provider
 
-Reqsign 0.21 selects a separate crypto provider for request signing. To use S3
+Reqsign selects a separate crypto provider for request signing. To use S3
 with the TLS configuration above, keep OpenDAL's default features disabled,
 enable `services-s3`, and add `reqsign-crypto-boring = "1.0"` under
 `[dependencies]`. Install the signing provider before constructing the operator

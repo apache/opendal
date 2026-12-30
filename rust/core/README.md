@@ -47,8 +47,7 @@ behavior explicitly:
   `OperationContext`.
 
 The following dependencies compose S3, retry, and the reqwest HTTP transport.
-For OpenDAL versions using Reqsign 0.21, enable `reqsign-rustcrypto` on
-`opendal-core` to sign S3 requests with RustCrypto.
+Enable `reqsign-rustcrypto` on `opendal-core` to sign S3 requests with RustCrypto.
 
 ```shell
 cargo add opendal-core --features reqsign-rustcrypto

@@ -27,8 +27,6 @@ cmake@0.1.58	X									X
 cmov@0.5.4	X									X			
 combine@4.6.9										X			
 const-oid@0.10.3	X									X			
-const-random@0.1.20	X									X			
-const-random-macro@0.1.18	X									X			
 core-foundation@0.10.1	X									X			
 core-foundation@0.9.4	X									X			
 core-foundation-sys@0.8.7	X									X			
@@ -37,7 +35,6 @@ cpubits@0.1.1	X									X
 cpufeatures@0.3.1	X									X			
 crc-fast@1.10.0	X									X			
 crossbeam-utils@0.8.23	X									X			
-crunchy@0.2.4										X			
 crypto-bigint@0.7.11	X									X			
 crypto-common@0.1.7	X									X			
 crypto-common@0.2.2	X									X			
@@ -50,7 +47,6 @@ der@0.8.3	X									X
 digest@0.10.7	X									X			
 digest@0.11.3	X									X			
 displaydoc@0.2.7	X									X			
-dlv-list@0.5.2	X									X			
 dotenvy@0.15.7										X			
 dunce@1.0.5	X					X					X		
 ecdsa@0.17.0	X									X			
@@ -73,14 +69,12 @@ futures-io@0.3.34	X									X
 futures-macro@0.3.34	X									X			
 futures-sink@0.3.34	X									X			
 futures-task@0.3.34	X									X			
-futures-timer@3.0.4	X									X			
 futures-util@0.3.34	X									X			
 generic-array@0.14.7										X			
 getrandom@0.2.17	X									X			
 getrandom@0.3.4	X									X			
 getrandom@0.4.3	X									X			
 ghash@0.6.0	X									X			
-gloo-timers@0.4.1	X									X			
 goosefs-sdk@0.2.2	X												
 group@0.14.0	X									X			
 h2@0.4.21										X			
@@ -129,7 +123,6 @@ linux-raw-sys@0.12.1	X	X								X
 litemap@0.8.3												X	
 lock_api@0.4.14	X									X			
 log@0.4.35	X									X			
-md-5@0.11.0	X									X			
 memchr@2.8.3										X			X
 mime@0.3.18	X									X			
 mio@1.2.5										X			
@@ -151,7 +144,6 @@ opendal-service-opfs@0.60.0	X
 opendal-service-s3@0.60.0	X												
 opendal-testkit@0.60.0	X												
 openssl-probe@0.2.2	X									X			
-ordered-multimap@0.7.3										X			
 p256@0.14.0	X									X			
 parking_lot_core@0.9.12	X									X			
 pem-rfc7468@1.0.0	X									X			
@@ -172,7 +164,6 @@ primeorder@0.14.0	X									X
 proc-macro2@1.0.107	X									X			
 prost@0.14.6	X												
 prost-derive@0.14.6	X												
-quick-xml@0.42.0										X			
 quick-xml@0.43.0										X			
 quote@1.0.47	X									X			
 r-efi@5.3.0	X								X	X			
@@ -183,18 +174,17 @@ rand_chacha@0.9.0	X									X
 rand_core@0.10.1	X									X			
 rand_core@0.9.5	X									X			
 redox_syscall@0.5.18										X			
-reqsign@0.21.0	X												
-reqsign-aws-core@4.0.0	X												
-reqsign-aws-v4@4.0.0	X												
+reqsign@0.22.0	X												
+reqsign-aws-core@4.1.0	X												
+reqsign-aws-v4@4.1.0	X												
 reqsign-command-execute-tokio@4.0.0	X												
-reqsign-core@4.0.0	X												
-reqsign-crypto-rustcrypto@1.0.0	X												
+reqsign-core@4.1.0	X												
+reqsign-crypto-rustcrypto@2.0.0	X												
 reqsign-file-read-tokio@4.0.0	X												
 reqwest@0.13.5	X									X			
 rfc6979@0.6.0	X									X			
 ring@0.17.14	X							X					
 rsa@0.10.0	X									X			
-rust-ini@0.21.3										X			
 rustc_version@0.4.1	X									X			
 rustix@1.1.7	X	X								X			
 rustls@0.23.46	X							X		X			
@@ -204,7 +194,6 @@ rustls-platform-verifier@0.7.1	X									X
 rustls-platform-verifier-android@0.2.0	X									X			
 rustls-webpki@0.103.17								X					
 rustversion@1.0.23	X									X			
-ryu@1.0.23	X				X								
 same-file@1.0.6										X			X
 schannel@0.1.30										X			
 scopeguard@1.2.0	X									X			
@@ -217,7 +206,6 @@ serde@1.0.230	X									X
 serde_core@1.0.230	X									X			
 serde_derive@1.0.230	X									X			
 serde_json@1.0.157	X									X			
-serde_urlencoded@0.7.1	X									X			
 sha1@0.11.0	X									X			
 sha2@0.11.2	X									X			
 shlex@2.0.1	X									X			
@@ -240,7 +228,6 @@ system-configuration@0.7.0	X									X
 system-configuration-sys@0.6.0	X									X			
 thiserror@2.0.21	X									X			
 thiserror-impl@2.0.21	X									X			
-tiny-keccak@2.0.2						X							
 tinystr@0.8.5												X	
 tokio@1.55.0										X			
 tokio-macros@2.7.2										X			

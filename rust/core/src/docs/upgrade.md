@@ -1,5 +1,13 @@
 # Unreleased
 
+## MD5 in the Reqsign RustCrypto provider
+
+With Reqsign 0.22, Upyun enables MD5 when RustCrypto is selected. The
+`reqsign-rustcrypto` feature alone still enables RSA, P-256, and AES-GCM
+on supported targets. If you use `opendal::raw::reqsign_context` for your
+own MD5 signing without Upyun, enable the `md5` feature on
+`reqsign-crypto-rustcrypto` 2 or install a provider that supports MD5.
+
 ## Share asyncband 0.9 semaphores with `ConcurrentLimitLayer` in Rust 0.61
 
 If you pass an `Arc<Semaphore>` to `ConcurrentLimitLayer::with_semaphore` or

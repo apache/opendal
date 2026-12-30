@@ -71,11 +71,6 @@ pub use serde_util::*;
 mod time;
 pub use time::*;
 
-#[cfg(feature = "internal-tokio-rt")]
-mod tokio_util;
-#[cfg(feature = "internal-tokio-rt")]
-pub use tokio_util::*;
-
 mod std_io_util;
 pub use std_io_util::*;
 

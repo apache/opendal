@@ -641,7 +641,6 @@ mod tests {
     use bytes::Buf;
     use bytes::BufMut;
     use bytes::Bytes;
-    use log::debug;
     use pretty_assertions::assert_eq;
     use rand::{Rng, RngExt, rng};
     use sha2::Digest;
@@ -669,7 +668,6 @@ mod tests {
     impl Write for MockWriter {
         async fn write(&mut self, bs: Buffer) -> Result<()> {
             let size = bs.len();
-            debug!("test_fuzz_exact_buf_writer: flush size: {}", size);
 
             let mut write_sizes = self.write_sizes.lock().await;
             write_sizes.push(size);
@@ -2246,14 +2244,8 @@ mod tests {
         Ok(())
     }
 
-    fn setup() {
-        let _ = logforth::starter_log::testing().try_install();
-    }
-
     #[tokio::test]
     async fn test_inexact_buf_writer_accepts_entire_writes() -> Result<()> {
-        setup();
-
         let data = b"abcdefghijklmnopqrstuvwxyz0123456789AB";
         for sizes in [&[15][..], &[15, 5, 15], &[15, 5, 3, 15]] {
             let buf = Arc::new(Mutex::new(vec![]));
@@ -2280,8 +2272,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_fuzz_exact_buf_writer() -> Result<()> {
-        setup();
-
         let mut rng = rng();
         let mut expected = vec![];
 
@@ -2295,11 +2285,9 @@ mod tests {
             Some(buffer_size),
             true,
         );
-        debug!("test_fuzz_exact_buf_writer: buffer size: {buffer_size}");
 
         for _ in 0..1000 {
             let size = rng.random_range(1..20);
-            debug!("test_fuzz_exact_buf_writer: write size: {size}");
             let mut content = vec![0; size];
             rng.fill_bytes(&mut content);
 
@@ -2321,8 +2309,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_exact_buf_writer_chunk_sizes() -> Result<()> {
-        setup();
-
         for (data, expected_sizes) in [
             ("abcde", &[5][..]),
             ("abcdefghijklmnopqrstuvwxy", &[10, 10, 5]),

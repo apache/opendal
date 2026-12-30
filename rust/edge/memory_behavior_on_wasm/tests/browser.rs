@@ -22,9 +22,9 @@ use std::future::Future;
 use futures::future::LocalBoxFuture;
 use gloo_timers::future::sleep;
 use opendal::raw::BoxedStaticFuture;
-use opendal::raw::Instant;
 use opendal::*;
 use wasm_bindgen_test::{console_log, wasm_bindgen_test, wasm_bindgen_test_configure};
+use web_time::Instant;
 
 #[macro_use]
 #[path = "../../../opendal/tests/behavior/utils.rs"]

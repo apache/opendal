@@ -18,8 +18,6 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use base64::Engine;
-use base64::engine::general_purpose;
 use http::HeaderMap;
 use http::HeaderName;
 use http::HeaderValue;
@@ -340,12 +338,36 @@ pub fn parse_prefixed_headers(headers: &HeaderMap, prefix: &str) -> HashMap<Stri
         .collect()
 }
 
+fn encode_base64_standard(input: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let digit = |index: u8| ALPHABET[index as usize] as char;
+    let mut encoded = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let mut block = [0; 3];
+        block[..chunk.len()].copy_from_slice(chunk);
+        let [a, b, c] = block;
+        encoded.push(digit(a >> 2));
+        encoded.push(digit((a & 0x03) << 4 | b >> 4));
+        encoded.push(if chunk.len() > 1 {
+            digit((b & 0x0f) << 2 | c >> 6)
+        } else {
+            '='
+        });
+        encoded.push(if chunk.len() > 2 {
+            digit(c & 0x3f)
+        } else {
+            '='
+        });
+    }
+    encoded
+}
+
 /// format content md5 header by given input.
 pub fn format_content_md5(bs: &[u8]) -> String {
     let mut hasher = Md5::new();
     hasher.update(bs);
 
-    general_purpose::STANDARD.encode(hasher.finalize())
+    encode_base64_standard(&hasher.finalize())
 }
 
 /// format content md5 header by given iter of bytes.
@@ -360,7 +382,7 @@ where
         hasher.update(b.as_ref());
     }
 
-    general_purpose::STANDARD.encode(hasher.finalize())
+    encode_base64_standard(&hasher.finalize())
 }
 
 /// format authorization header by basic auth.
@@ -376,7 +398,7 @@ pub fn format_authorization_by_basic(username: &str, password: &str) -> Result<S
         ));
     }
 
-    let value = general_purpose::STANDARD.encode(format!("{username}:{password}"));
+    let value = encode_base64_standard(format!("{username}:{password}").as_bytes());
 
     Ok(format!("Basic {value}"))
 }
@@ -545,6 +567,23 @@ mod tests {
         );
         headers.insert(DATE, headers[RETRY_AFTER].clone());
         assert_eq!(parse_retry_after(&headers, now), None);
+    }
+
+    #[test]
+    fn test_encode_base64_standard() {
+        // RFC 4648 test vectors plus the two non-alphanumeric digits.
+        for (input, expected) in [
+            (&b""[..], ""),
+            (b"f", "Zg=="),
+            (b"fo", "Zm8="),
+            (b"foo", "Zm9v"),
+            (b"foob", "Zm9vYg=="),
+            (b"fooba", "Zm9vYmE="),
+            (b"foobar", "Zm9vYmFy"),
+            (b"\xfb\xff\xff", "+///"),
+        ] {
+            assert_eq!(encode_base64_standard(input), expected);
+        }
     }
 
     /// Test cases is from https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObjects.html

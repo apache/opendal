@@ -7,7 +7,7 @@ description: Task-oriented recipes for OpenDAL in Node.js — read, write, strea
 # Common tasks
 
 These recipes assume an `op` built as in
-[Getting started](./02-getting-started.md). For full signatures, see the
+the [S3 example](./01-overview.md#amazon-s3). For full signatures, see the
 [API reference](https://opendal.apache.org/docs/nodejs/).
 
 A few conventions used throughout:

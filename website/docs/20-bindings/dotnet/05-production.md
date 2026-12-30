@@ -167,7 +167,7 @@ The binding wraps native handles, so deterministic disposal matters:
 - Layered operators (`WithLayer`) and `Duplicate()` handles inherit the base
   operator's executor.
 
-See [Getting started — Executors](./02-getting-started.md#executors) for how to
+See [Executors](./01-overview.md#executors) for how to
 create and bind one.
 
 ## Path conventions

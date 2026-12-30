@@ -146,6 +146,39 @@ test("aliases share lazy imports, retry failures and forward raw inputs to indep
   await b[Symbol.asyncDispose]();
 });
 
+test("lazy aliases share the import when a loader starts another load", async () => {
+  const registry = new OperatorRegistry();
+  const schemes = ["cache", "cache-alias"];
+  let imports = 0;
+  let aliasLoad;
+  registry.registerLoader(schemes, async () => {
+    imports++;
+    if (imports === 1) aliasLoad = registry.load("cache-alias");
+    return {
+      ...memory,
+      schemes,
+      async instantiate(host) {
+        const instance = await memory.instantiate(host);
+        return {
+          ...instance,
+          createAdapter(_uri, options, transport) {
+            return instance.createAdapter("memory", options, transport);
+          },
+        };
+      },
+    };
+  });
+
+  const first = await registry.load("cache");
+  const alias = await aliasLoad;
+  try {
+    assert.equal(imports, 1);
+  } finally {
+    await first[Symbol.asyncDispose]();
+    await alias[Symbol.asyncDispose]();
+  }
+});
+
 test("bounded reads settle reader.closed after delivering the final chunk", async () => {
   const op = await memoryRegistry().load("memory");
   try {

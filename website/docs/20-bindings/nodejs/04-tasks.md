@@ -79,25 +79,30 @@ export default {
 };
 ```
 
-Pass the reader's Web Stream directly to `Response`. Cancelling the response
-body stops further reads. A pending read can still advance the reader's cursor.
+With npm `opendal@0.50.0`, convert the reader's Node.js stream using
+`Readable.toWeb()` before passing it to `Response`.
 
 For example, put a public file at `downloads/report.csv` under your project
 root and create `app/api/report/route.js`.
 
 ```javascript
 import { Operator } from "opendal";
+import { Readable } from "node:stream";
 
 export const runtime = "nodejs";
 
 export async function GET() {
   const op = new Operator("fs", { root: process.cwd() });
   const reader = await op.reader("downloads/report.csv");
-  return new Response(reader.createReadableStream(), {
+  return new Response(Readable.toWeb(reader.createReadStream()), {
     headers: { "Content-Type": "text/csv" },
   });
 }
 ```
+
+With a binding built from `main`, you can pass `reader.createReadableStream()`
+directly to `Response`. Cancelling that stream stops further reads. A pending
+read can still advance the reader's cursor.
 
 Make sure your deployment includes the file. For a direct browser upload,
 authorize the destination in a server-side handler, call
@@ -138,15 +143,21 @@ By default, when the stream is destroyed, it waits for pending I/O and tries
 to abort any uncommitted upload. Depending on the service, partial data may
 remain at the destination.
 
-For a Web Stream such as a Fetch response body, use `pipeTo()`. By default,
-it closes the writer and waits for the upload to commit. If the source fails
-or the writer fails to write or close, the stream attempts to abort the upload.
+For a Web Stream such as a Fetch response body, use `Writable.toWeb()` with
+the writer's Node.js stream. By default, `pipeTo()` closes the destination
+and waits for the upload to commit.
 
 ```javascript
+import { Writable } from "node:stream";
+
 if (!response.ok || !response.body) throw new Error("Download failed");
 const writer = await op.writer("big.bin");
-await response.body.pipeTo(writer.createWritableStream());
+await response.body.pipeTo(Writable.toWeb(writer.createWriteStream()));
 ```
+
+With a binding built from `main`, you can pass `writer.createWritableStream()`
+directly to `pipeTo()`. If the source fails or the writer fails to write or
+close, that stream attempts to abort the upload.
 
 ## Upload concurrently
 

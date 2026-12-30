@@ -109,8 +109,21 @@ still contain a `Buffer`.
 
 ## Web Streams
 
-Use `createReadableStream()` and `createWritableStream()` with Web APIs such
-as `Response` and `pipeTo()`. Both adapters use `Uint8Array` chunks.
+With npm `opendal@0.50.0`, use `Readable.toWeb()` and `Writable.toWeb()` to
+connect OpenDAL's Node.js streams to Web APIs such as `Response` and `pipeTo()`.
+
+```javascript
+import { Readable, Writable } from "node:stream";
+
+const reader = await op.reader("hello.txt");
+const writer = await op.writer("copy.txt");
+await Readable.toWeb(reader.createReadStream()).pipeTo(
+  Writable.toWeb(writer.createWriteStream()),
+);
+```
+
+Build the binding from `main` to use `createReadableStream()` and
+`createWritableStream()` directly. Both adapters use `Uint8Array` chunks.
 
 ```javascript
 const reader = await op.reader("hello.txt");

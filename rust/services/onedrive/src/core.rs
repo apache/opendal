@@ -362,6 +362,31 @@ impl OneDriveCore {
         ctx.http_transport().fetch(request).await
     }
 
+    /// Download a file range directly via a previously resolved [`HttpRedirect`].
+    ///
+    /// Keeps the Graph `/content` URL on the request for diagnostics and does
+    /// not attach the Graph `Authorization` header because the redirected
+    /// storage URL carries its own pre-authenticated token.
+    pub(crate) async fn onedrive_get_content_with_redirect(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        range: BytesRange,
+        redirect: HttpRedirect,
+    ) -> Result<Response<HttpBody>> {
+        let url: String = format!("{}:/content", self.onedrive_item_url(path));
+
+        let request = Request::get(&url)
+            .header(header::RANGE, range.to_header())
+            .extension(Operation::Read)
+            .extension(ServiceOperation("DownloadContent"))
+            .extension(redirect)
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
+
+        ctx.http_transport().fetch(request).await
+    }
+
     /// Upload a file
     ///
     /// When creating a file,

@@ -28,12 +28,14 @@ use jni::sys::jsize;
 use opendal::blocking;
 
 use crate::Result;
-use crate::convert::{bytes_to_jbytearray, jstring_to_string};
+use crate::convert::{
+    bytes_to_jbytearray, jstring_to_string, read_compose_sources, read_string_array,
+};
 use crate::error::ThrowException;
 use crate::make_metadata;
 use crate::{
-    make_copy_options, make_delete_options, make_entry, make_list_options, make_restore_options,
-    make_stat_options, make_write_options,
+    make_compose_options, make_copy_options, make_delete_options, make_entry, make_list_options,
+    make_restore_options, make_stat_options, make_write_options,
 };
 
 /// # Safety
@@ -261,6 +263,52 @@ fn intern_copy<'local>(
 
     let _ = op.copy_options(&source_path, &target_path, options)?;
     Ok(())
+}
+
+/// # Safety
+///
+/// This function should not be called before the Operator is ready.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_apache_opendal_Operator_compose<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    op: *const blocking::Operator,
+    sources: JObjectArray<'local, JString<'local>>,
+    target: JString<'local>,
+    options: JObject<'local>,
+) -> JObject<'local> {
+    env.with_env(|env| {
+        let op_ref = unsafe { &*op };
+        let sources = read_string_array(env, &sources)?;
+        let target = jstring_to_string(env, &target)?;
+        let options = make_compose_options(env, &options)?;
+        let metadata = op_ref.compose_options(sources, &target, options)?;
+        make_metadata(env, metadata)
+    })
+    .resolve::<ThrowException>()
+}
+
+/// # Safety
+///
+/// This function should not be called before the Operator is ready.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_apache_opendal_Operator_composeSources<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    op: *const blocking::Operator,
+    sources: JObjectArray<'local>,
+    target: JString<'local>,
+    options: JObject<'local>,
+) -> JObject<'local> {
+    env.with_env(|env| {
+        let op_ref = unsafe { &*op };
+        let sources = read_compose_sources(env, &sources)?;
+        let target = jstring_to_string(env, &target)?;
+        let options = make_compose_options(env, &options)?;
+        let metadata = op_ref.compose_options(sources, &target, options)?;
+        make_metadata(env, metadata)
+    })
+    .resolve::<ThrowException>()
 }
 
 /// # Safety

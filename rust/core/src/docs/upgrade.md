@@ -29,10 +29,16 @@ Review these differences before upgrading:
 - **Chunked reads and invalidation:** `CacheLayer` caches aligned read chunks
   (1 MiB by default) and source metadata (60 s TTL by default) instead of
   buffering entire objects on read misses or write-through caching on `write`.
-  Single-path mutations invalidate cached metadata on completion; unversioned
-  external writes and recursive deletes are bounded by metadata TTL (set
-  `CacheLayer::with_ttl(Duration::ZERO)` to revalidate before each read) rather
-  than clearing the entire Foyer cache.
+  Single-path mutations invalidate cached metadata on completion rather than
+  clearing the entire Foyer cache on recursive delete. For unversioned reads,
+  external writes and recursive deletes rely on metadata TTL revalidation
+  (`CacheLayer::with_ttl(Duration::ZERO)` forces metadata revalidation before
+  each unversioned read), while explicit immutable `version` reads skip TTL
+  revalidation until invalidated or evicted. When a backend lacks an immutable
+  `version` or strong `etag` and falls back to `last_modified` +
+  `content_length`, an equal-length overwrite with an unchanged `last_modified`
+  timestamp can keep the same chunk identity and still serve cached chunks
+  after revalidation.
 - **No 1:1 `with_size_limit` equivalent:** `CacheLayer::with_policy` passes a
   `CacheReadRequest` exposing `path()` only, not object size. Replace
   `FoyerLayer::with_size_limit` with `CacheLayer::with_chunk_size`, path-based

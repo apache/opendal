@@ -4,7 +4,7 @@
 
 The `opendal` facade re-exports `opendal::reqsign_core` when you enable a
 signing service or `reqsign-rustcrypto`. If you use that re-export without
-either, enable the facade's `opendal-reqsign` feature. Default builds without
+either, enable the facade's `reqsign` feature. Default builds without
 a signing service no longer depend on Reqsign.
 
 For split crates, replace `opendal_core::reqsign_core` with

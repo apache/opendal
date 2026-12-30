@@ -26,11 +26,6 @@ on:
       - main
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "rust/layers/concurrent-limit/**"
-      - "rust/layers/retry/**"
-      - "rust/layers/throttle/**"
-      - "rust/layers/timeout/**"
-      - "rust/core/src/types/metadata.rs"
       - "dev/src/generate/**"
       - "bindings/ruby/**"
       - ".github/actions/setup/**"

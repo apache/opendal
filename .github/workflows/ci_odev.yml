@@ -23,10 +23,18 @@ on:
       - main
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "**/*.rs"
+      - "rust/core/src/types/capability.rs"
+      - "rust/core/src/types/checksum.rs"
+      - "rust/core/src/types/error.rs"
+      - "rust/core/src/types/metadata.rs"
+      - "rust/core/src/types/options.rs"
+      - "rust/core/src/services/**"
+      - "rust/services/*/src/backend.rs"
+      - "rust/services/*/src/config.rs"
+      - "rust/services/s3/src/compatible_services.md"
+      - "rust/services/gcs-grpc/proto/**"
       - "dev/**"
       - "justfile"
-      - "rust/services/gcs-grpc/proto/**"
       - ".github/actions/setup/action.yaml"
       - ".github/workflows/ci_odev.yml"
       - ".github/workflows/release_go*.yml"
@@ -35,6 +43,12 @@ on:
       - ".github/workflows/release_publish.yml"
       - ".github/workflows/release-compose.yml"
   workflow_call:
+    inputs:
+      run_reproduce:
+        description: "Run cross-platform source package reproducibility checks when called from another workflow"
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
   group: ci-odev-${{ github.ref }}-${{ github.event_name }}
@@ -86,8 +100,39 @@ jobs:
         working-directory: dev
         run: cargo test
 
-  reproduce:
+  reproduce_scope:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-slim
+    outputs:
+      run_reproduce: ${{ steps.scope.outputs.run_reproduce }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine whether to run source reproducibility
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          INPUT_RUN_REPRODUCE: ${{ inputs.run_reproduce }}
+        run: |
+          run_reproduce="true"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            changed=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+            if ! grep -Eq '^(dev/|justfile$|\.github/workflows/(ci_odev|release|weekly_release))' <<< "$changed"; then
+              run_reproduce="false"
+            fi
+          elif [ "$INPUT_RUN_REPRODUCE" = "false" ]; then
+            run_reproduce="false"
+          fi
+          echo "run_reproduce=$run_reproduce" >> "$GITHUB_OUTPUT"
+
+  reproduce:
+    needs: [reproduce_scope]
+    if: needs.reproduce_scope.outputs.run_reproduce == 'true'
     strategy:
       fail-fast: false
       matrix:

@@ -26,8 +26,6 @@ on:
       - main
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "rust/core/src/types/capability.rs"
-      - "rust/core/src/types/metadata.rs"
       - "dev/src/generate/**"
       - "bindings/ocaml/**"
       - ".github/actions/setup-ocaml/**"

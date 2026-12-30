@@ -26,16 +26,7 @@ on:
       - main
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      # The panicking operator in bindings/dotnet/src/panic_test.rs implements
-      # the traits that these files define.
-      - "rust/core/src/raw/**"
-      - "rust/core/src/types/capability.rs"
-      - "rust/layers/concurrent-limit/**"
-      - "rust/layers/logging/**"
-      - "rust/layers/mime-guess/**"
-      - "rust/layers/retry/**"
-      - "rust/layers/throttle/**"
-      - "rust/layers/timeout/**"
+      - "dev/src/generate/**"
       - "bindings/dotnet/**"
       - ".github/actions/setup/**"
       - ".github/workflows/ci_bindings_dotnet.yml"

@@ -255,6 +255,14 @@ def plan_fork_ci(
         f.startswith("bindings/java/") or f == ".github/workflows/ci_bindings_java.yml"
         for f in normalized_files
     )
+    result["odev_reproduce"] = any(
+        f.startswith("dev/")
+        or f == "justfile"
+        or f.startswith(".github/workflows/ci_odev")
+        or f.startswith(".github/workflows/release")
+        or f.startswith(".github/workflows/weekly_release")
+        for f in normalized_files
+    )
     result["selected"] = selected
     return result
 

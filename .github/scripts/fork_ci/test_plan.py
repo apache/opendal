@@ -111,19 +111,34 @@ class PlanForkCiTests(unittest.TestCase):
         self.assertFalse(result["binding_python"])
         self.assertFalse(result["behavior"])
 
-    def test_s3_service_change_runs_core_and_behavior_only(self):
+    def test_s3_service_change_runs_core_behavior_and_skips_reproduce(self):
         result = plan.plan_fork_ci(["rust/services/s3/src/backend.rs"])
         self.assertTrue(result["check"])
         self.assertTrue(result["core"])
         self.assertTrue(result["behavior"])
         self.assertTrue(result["edge"])
+        self.assertTrue(result["generated"])
+        self.assertTrue(result["odev"])
+        self.assertFalse(result["odev_reproduce"])
         self.assertFalse(result["binding_java"])
         self.assertFalse(result["binding_python"])
 
-    def test_core_change_uses_narrow_java_matrix_while_java_change_uses_full(self):
-        core_change = plan.plan_fork_ci(["rust/core/src/types/operator/operator.rs"])
-        self.assertTrue(core_change["binding_java"])
-        self.assertFalse(core_change["java_full"])
+    def test_core_internal_change_does_not_fan_out_to_bindings_odev_or_generated(self):
+        result = plan.plan_fork_ci(["rust/core/src/types/operator/operator.rs"])
+        self.assertTrue(result["check"])
+        self.assertTrue(result["core"])
+        self.assertFalse(result["generated"])
+        self.assertFalse(result["odev"])
+        for key in plan.PATH_FILTERED_WORKFLOWS:
+            if key.startswith("binding_"):
+                self.assertFalse(result[key], f"unexpected binding trigger: {key}")
+
+    def test_generator_change_uses_narrow_java_matrix_while_java_change_uses_full(self):
+        gen_change = plan.plan_fork_ci(["dev/src/generate/java.rs"])
+        self.assertTrue(gen_change["binding_java"])
+        self.assertFalse(gen_change["java_full"])
+        self.assertTrue(gen_change["odev"])
+        self.assertTrue(gen_change["odev_reproduce"])
 
         java_change = plan.plan_fork_ci(["bindings/java/src/lib.rs"])
         self.assertTrue(java_change["binding_java"])

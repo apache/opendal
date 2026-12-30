@@ -285,7 +285,7 @@ OpenDAL runs CI with GitHub Actions workflows defined in `.github/workflows`. Be
 
 - **Run iterative checks in your fork (`Fork CI`):** Enable GitHub Actions in your fork of OpenDAL. Pushing to any branch other than `main` (or triggering `Fork CI` manually via `workflow_dispatch`) runs only the workflows matching your branch's changed files against `main`, using your fork's runner quota instead of queuing on ASF runners.
 - **Draft pull requests stay lightweight:** Opening or updating a draft pull request on `apache/opendal` runs lightweight static checks (`Check`, `ASF Allowlist Check`, and breaking-change declaration checks) while skipping heavy compilation, binding, and behavior-test workflows.
-- **Ready pull requests run full upstream verification:** Marking a pull request ready for review automatically runs all applicable workflows on `apache/opendal` against the merge commit.
+- **Ready pull requests run full upstream verification:** Marking a pull request ready for review automatically runs all applicable workflows on `apache/opendal` against the merge commit. Language binding CI workflows trigger only on changes to their own binding or code generators, while `Nightly Tier A` covers full cross-binding regression against `main`.
 
 When iterating frequently or working with a coding agent, develop on a branch in your fork (or open a draft PR) until `Fork CI` passes, then mark the pull request ready for review.
 

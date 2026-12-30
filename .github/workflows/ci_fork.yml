@@ -119,6 +119,8 @@ jobs:
     needs: [plan]
     if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).odev
     uses: ./.github/workflows/ci_odev.yml
+    with:
+      run_reproduce: ${{ fromJson(needs.plan.outputs.plan).odev_reproduce }}
 
   generated:
     needs: [plan]

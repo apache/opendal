@@ -61,7 +61,9 @@ on:
 class PathMatchingTests(unittest.TestCase):
     def test_glob_and_negation_order(self):
         patterns = ["rust/core/src/**", "!rust/core/src/docs/**"]
-        self.assertFalse(plan.matches_paths(["rust/core/src/docs/specs/op.md"], patterns))
+        self.assertFalse(
+            plan.matches_paths(["rust/core/src/docs/specs/op.md"], patterns)
+        )
         self.assertTrue(plan.matches_paths(["rust/core/src/lib.rs"], patterns))
         self.assertTrue(
             plan.matches_paths(
@@ -133,12 +135,39 @@ class PlanForkCiTests(unittest.TestCase):
             if key.startswith("binding_"):
                 self.assertFalse(result[key], f"unexpected binding trigger: {key}")
 
+    def test_label_change_keeps_odev_checks_without_rebuilding_archives(self):
+        result = plan.plan_fork_ci(["dev/scripts/label.py"])
+        self.assertTrue(result["odev"])
+        self.assertFalse(result["odev_reproduce"])
+
+    def test_source_release_inputs_run_odev_and_reproduction(self):
+        for path in (
+            "dev/src/release/package.rs",
+            "dev/src/main.rs",
+            "dev/Cargo.toml",
+            "dev/Cargo.lock",
+            "dev/scripts/verify_source_reproducibility.py",
+            "dev/scripts/sign_source_release.py",
+            "dev/scripts/release_inventory.py",
+            "LICENSE",
+            "NOTICE",
+            "CHANGELOG.md",
+            "justfile",
+            ".github/workflows/ci_odev.yml",
+            ".github/workflows/release-compose.yml",
+            ".github/workflows/weekly_release.yml",
+        ):
+            with self.subTest(path=path):
+                result = plan.plan_fork_ci([path])
+                self.assertTrue(result["odev"])
+                self.assertTrue(result["odev_reproduce"])
+
     def test_generator_change_uses_narrow_java_matrix_while_java_change_uses_full(self):
         gen_change = plan.plan_fork_ci(["dev/src/generate/java.rs"])
         self.assertTrue(gen_change["binding_java"])
         self.assertFalse(gen_change["java_full"])
         self.assertTrue(gen_change["odev"])
-        self.assertTrue(gen_change["odev_reproduce"])
+        self.assertFalse(gen_change["odev_reproduce"])
 
         java_change = plan.plan_fork_ci(["bindings/java/src/lib.rs"])
         self.assertTrue(java_change["binding_java"])

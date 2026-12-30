@@ -168,8 +168,7 @@ def extract_pr_paths(workflow_text: str) -> list[str] | None:
 
 def glob_to_regex(pattern: str) -> re.Pattern[str]:
     """Convert a GitHub Actions path filter glob into a full-match regex."""
-    if pattern.startswith("./"):
-        pattern = pattern[2:]
+    pattern = pattern.removeprefix("./")
     out: list[str] = ["^"]
     i = 0
     n = len(pattern)
@@ -202,7 +201,7 @@ def matches_paths(changed_files: list[str], patterns: list[str]) -> bool:
         compiled.append((negated, glob_to_regex(pat)))
 
     for path in changed_files:
-        normalized = path[2:] if path.startswith("./") else path
+        normalized = path.removeprefix("./")
         matched = False
         for negated, regex in compiled:
             if regex.match(normalized):
@@ -221,6 +220,35 @@ def load_workflow_paths(workflows_dir: Path = WORKFLOWS_DIR) -> dict[str, list[s
             raise ValueError(f"Missing on.pull_request.paths in {wf_path}")
         result[key] = patterns
     return result
+
+
+def needs_reproduction(files: list[str]) -> bool:
+    # Check the archive builder, files shared by every archive, and release tooling.
+    return matches_paths(
+        files,
+        [
+            "dev/Cargo.toml",
+            "dev/Cargo.lock",
+            "dev/src/main.rs",
+            "dev/src/release/**",
+            "dev/scripts/verify_source_reproducibility.py",
+            "dev/scripts/sign_source_release.py",
+            "dev/scripts/compose_atr.py",
+            "dev/scripts/dependencies.py",
+            "dev/scripts/release_*.py",
+            "dev/scripts/release_go/**",
+            "LICENSE",
+            "NOTICE",
+            "CHANGELOG.md",
+            "justfile",
+            ".github/workflows/ci_odev.yml",
+            ".github/workflows/release_go*.yml",
+            ".github/workflows/weekly_release.yml",
+            ".github/workflows/release_lifecycle.yml",
+            ".github/workflows/release_publish.yml",
+            ".github/workflows/release-compose.yml",
+        ],
+    )
 
 
 def plan_fork_ci(
@@ -255,14 +283,7 @@ def plan_fork_ci(
         f.startswith("bindings/java/") or f == ".github/workflows/ci_bindings_java.yml"
         for f in normalized_files
     )
-    result["odev_reproduce"] = any(
-        f.startswith("dev/")
-        or f == "justfile"
-        or f.startswith(".github/workflows/ci_odev")
-        or f.startswith(".github/workflows/release")
-        or f.startswith(".github/workflows/weekly_release")
-        for f in normalized_files
-    )
+    result["odev_reproduce"] = needs_reproduction(normalized_files)
     result["selected"] = selected
     return result
 
@@ -275,6 +296,11 @@ def main(argv: list[str] | None = None) -> int:
         "--files-stdin",
         action="store_true",
         help="Read newline-separated changed files from stdin.",
+    )
+    parser.add_argument(
+        "--reproduce-only",
+        action="store_true",
+        help="Print only the source reproducibility decision for odev CI.",
     )
     parser.add_argument(
         "--always-check",
@@ -291,6 +317,10 @@ def main(argv: list[str] | None = None) -> int:
     files = list(args.files)
     if args.files_stdin:
         files.extend(line.strip() for line in sys.stdin if line.strip())
+
+    if args.reproduce_only:
+        print(json.dumps(needs_reproduction(files)))
+        return 0
 
     output = plan_fork_ci(files, always_check=args.always_check)
     print(json.dumps(output))

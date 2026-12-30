@@ -34,6 +34,9 @@ on:
       - "rust/services/s3/src/compatible_services.md"
       - "rust/services/gcs-grpc/proto/**"
       - "dev/**"
+      - "LICENSE"
+      - "NOTICE"
+      - "CHANGELOG.md"
       - "justfile"
       - ".github/actions/setup/action.yaml"
       - ".github/workflows/ci_odev.yml"
@@ -109,24 +112,19 @@ jobs:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
       - name: Determine whether to run source reproducibility
         id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           INPUT_RUN_REPRODUCE: ${{ inputs.run_reproduce }}
+        shell: bash
         run: |
-          run_reproduce="true"
+          run_reproduce="$INPUT_RUN_REPRODUCE"
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            changed=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
-            if ! grep -Eq '^(dev/|justfile$|\.github/workflows/(ci_odev|release|weekly_release))' <<< "$changed"; then
-              run_reproduce="false"
-            fi
-          elif [ "$INPUT_RUN_REPRODUCE" = "false" ]; then
-            run_reproduce="false"
+            run_reproduce=$(git diff --name-only --no-renames HEAD^1 HEAD |
+              python3 .github/scripts/fork_ci/plan.py --files-stdin --reproduce-only)
           fi
           echo "run_reproduce=$run_reproduce" >> "$GITHUB_OUTPUT"
 

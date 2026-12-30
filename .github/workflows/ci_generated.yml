@@ -78,7 +78,7 @@ jobs:
         with:
           # Compare the tested merge commit with its first parent on PRs, or
           # fetch full history when a reusable caller passes an explicit base SHA.
-          fetch-depth: ${{ inputs.base_sha != '' && 0 || 2 }}
+          fetch-depth: ${{ inputs.base_sha != '' && '0' || '2' }}
           persist-credentials: false
 
       - name: Select binding-only generators

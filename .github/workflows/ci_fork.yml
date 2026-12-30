@@ -74,7 +74,7 @@ jobs:
 
           changed_files=""
           if [ -n "$base_sha" ]; then
-            changed_files=$(git diff --name-only "$base_sha" HEAD)
+            changed_files=$(git diff --name-only --no-renames "$base_sha" HEAD)
           fi
 
           args=(--files-stdin)

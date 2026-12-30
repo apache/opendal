@@ -119,7 +119,7 @@ jobs:
               base_sha=$(git rev-parse HEAD~1)
             fi
             if [ -n "$base_sha" ]; then
-              files_changed=$(git diff --name-only "$base_sha" HEAD)
+              files_changed=$(git diff --name-only --no-renames "$base_sha" HEAD)
             fi
             echo "Files changed (${base_sha:-none}..HEAD):"
             echo "$files_changed"

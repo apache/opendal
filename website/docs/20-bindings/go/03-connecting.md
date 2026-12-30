@@ -15,7 +15,7 @@ import opendal "github.com/apache/opendal/bindings/go"
 ## Build an operator from a URI
 
 This operator reads `2025.csv` from `s3://my-bucket/reports/2025.csv`.
-As in [Getting started](./02-getting-started.md), return errors from `run`
+As in the [S3 example](./01-overview.md#amazon-s3), return errors from `run`
 so that deferred cleanup runs before the program exits.
 
 ```go
@@ -62,7 +62,7 @@ S3 can use an EC2 instance role or `AWS_ACCESS_KEY_ID` and
 `AWS_SECRET_ACCESS_KEY` from the environment. Include `AWS_SESSION_TOKEN`
 for temporary credentials. For an S3-compatible service, set `endpoint` and
 `region` and supply that service's `access_key_id` and `secret_access_key`.
-See the [R2 example](./02-getting-started.md#cloudflare-r2-and-s3-compatible-storage).
+See the [R2 example](./01-overview.md#cloudflare-r2-and-s3-compatible-storage).
 
 For Google Cloud Storage, use Application Default Credentials or pass the
 path to a credentials file explicitly.
@@ -78,7 +78,7 @@ op, err := opendal.NewOperator("gcs", opendal.OperatorOptions{
 
 `Check` takes a `context.Context` and lists the operator root. On Amazon S3,
 this requires `s3:ListBucket` on the bucket. If you only need to write,
-read, stat, and delete an object, run the [getting started example](./02-getting-started.md)
+read, stat, and delete an object, run the [S3 example](./01-overview.md#amazon-s3)
 to verify those operations without granting `s3:ListBucket`.
 
 ```go

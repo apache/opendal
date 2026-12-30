@@ -17,26 +17,22 @@
  * under the License.
  */
 
-.row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 1rem;
-  margin-bottom: 2rem;
-}
+import React from "react";
+import CommunityPage from "../ui/CommunityPage";
 
-.row > * {
-  min-width: 0;
-  margin-bottom: 0;
-}
-
-.description {
-  font-size: 0.9rem;
-  color: var(--ifm-color-emphasis-700);
-}
-
-@media (max-width: 480px) {
-  .row {
-    grid-template-columns: 1fr;
-    gap: 0.75rem;
-  }
+export default function CommunityServicePage({ data }) {
+  const { entry, category, registry } = data;
+  return (
+    <CommunityPage
+      entry={entry}
+      section="Services"
+      rootHref="/services/"
+      name={entry.scheme}
+      tag={category}
+      registry={registry}
+    >
+      Install this service as a separate dependency. The <code>opendal</code>{" "}
+      crate does not include it as a <code>services-*</code> feature.
+    </CommunityPage>
+  );
 }

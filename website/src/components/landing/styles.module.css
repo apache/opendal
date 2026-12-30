@@ -436,10 +436,8 @@
   background: var(--odl-surface-2);
   text-decoration: none;
 }
-.bindingIcon {
-  width: 30px;
-  height: 30px;
-  object-fit: contain;
+.bindingCard:focus-visible {
+  outline-offset: -2px;
 }
 .bindingName {
   font-family: var(--odl-font-mono);

@@ -17,22 +17,13 @@
  * under the License.
  */
 
-// Building blocks shared by every surface that lists community projects: the
-// index, detail pages, language guides, /services, and the landing page. Data
-// comes from plugins/ecosystem-docs-plugin.js through global plugin data.
-
 import React from "react";
-import { usePluginData } from "@docusaurus/useGlobalData";
 import { useBaseUrlUtils } from "@docusaurus/useBaseUrl";
-import styles from "./styles.module.css";
-
-export function useEcosystem() {
-  return usePluginData("opendal-ecosystem-docs");
-}
+import languages from "@site/data/bindings";
+import styles from "./community.module.css";
 
 // Decorative: every use sits next to the language name.
 export function LanguageIcon({ language, size = 16 }) {
-  const { languages } = useEcosystem();
   const { withBaseUrl } = useBaseUrlUtils();
   const { icon, mono } = languages[language];
   return (

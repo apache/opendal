@@ -52,22 +52,26 @@ impl WebdavLister {
             .with_context("href", href));
         }
 
-        let stripped = if self.core.server_path.is_empty() {
-            raw_path
-        } else if raw_path == self.core.server_path {
-            ""
-        } else if let Some(rest) = raw_path.strip_prefix(&self.core.server_path)
-            && rest.starts_with('/')
+        // The endpoint and the server can escape the same path differently, such as
+        // `user%40example.com` and `user@example.com`. Compare decoded segments.
+        let server_path = self.core.server_path.as_str();
+        let end = raw_path
+            .match_indices('/')
+            .nth(server_path.matches('/').count())
+            .map_or(raw_path.len(), |(idx, _)| idx);
+        let (prefix, stripped) = raw_path.split_at(end);
+        if !prefix
+            .split('/')
+            .map(percent_decode_path)
+            .eq(server_path.split('/').map(percent_decode_path))
         {
-            rest
-        } else {
             return Err(Error::new(
                 ErrorKind::Unexpected,
                 "webdav propfind href does not start with server path",
             )
             .with_context("href", href)
-            .with_context("server_path", &self.core.server_path));
-        };
+            .with_context("server_path", server_path));
+        }
 
         let mut path = percent_decode_path(stripped);
 
@@ -311,6 +315,67 @@ mod tests {
         paths.sort();
 
         assert_eq!(paths, vec!["/".to_string(), "a.txt".to_string()]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_list_ignores_percent_encoding_differences_in_server_path() -> Result<()> {
+        let list = async |server_path: &str, href_path: &str| {
+            let xml = format!(
+                r#"<?xml version="1.0" encoding="utf-8"?>
+                <D:multistatus xmlns:D="DAV:">
+                  <D:response>
+                    <D:href>{href_path}/</D:href>
+                    <D:propstat>
+                      <D:prop>
+                        <D:resourcetype><D:collection/></D:resourcetype>
+                      </D:prop>
+                      <D:status>HTTP/1.1 200 OK</D:status>
+                    </D:propstat>
+                  </D:response>
+                  <D:response>
+                    <D:href>{href_path}/a%2520b.txt</D:href>
+                    <D:propstat>
+                      <D:prop>
+                        <D:getcontentlength>3</D:getcontentlength>
+                        <D:resourcetype/>
+                      </D:prop>
+                      <D:status>HTTP/1.1 200 OK</D:status>
+                    </D:propstat>
+                  </D:response>
+                </D:multistatus>"#
+            );
+            let endpoint = format!("http://localhost:8080{server_path}");
+            let entries = operator_with_propfind(&endpoint, "/", &xml)?
+                .list("")
+                .await?;
+            Ok::<_, Error>(
+                entries
+                    .into_iter()
+                    .map(|e| e.path().to_string())
+                    .collect::<Vec<_>>(),
+            )
+        };
+
+        for (server_path, href_path) in [
+            // Reserved characters that either side can leave unescaped.
+            ("/files/user%40example.com", "/files/user@example.com"),
+            ("/files/user@example.com", "/files/user%40example.com"),
+            // SabreDAV writes escapes in lowercase.
+            ("/files/%D0%98", "/files/%d0%98"),
+        ] {
+            assert_eq!(
+                list(server_path, href_path).await?,
+                ["/", "a%20b.txt"],
+                "{server_path} and {href_path}"
+            );
+        }
+
+        // An escaped slash belongs to a segment and does not separate two.
+        for (server_path, href_path) in [("/a%2Fb/c", "/a/b%2Fc"), ("/a/b", "/a%2Fb")] {
+            let err = list(server_path, href_path).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+        }
         Ok(())
     }
 

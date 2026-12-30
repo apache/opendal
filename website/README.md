@@ -26,7 +26,31 @@ This command generates static content into the `build` directory and can be serv
 
 ## LLM documentation
 
-Both `pnpm build` and `pnpm llms` generate six task guides linked from `llms.txt`.
+Run `pnpm build` to publish the static files below. Run `pnpm llms` to
+regenerate them from an existing build. Paths are relative to the published
+site root, including its version prefix. Every HTML page advertises
+`llms.txt` with a `text/plain` alternate link.
+
+- `llms.txt` links to task guides, compact indexes, HTML directories, JSON
+  catalogs and the rest of the documentation.
+- `llms-full.txt` includes one Markdown page per catalog entry, with all
+  available binding examples. Language tabs share the same page.
+- `llms-services.txt`, `llms-layers.txt` and `llms-ecosystem.txt` list
+  storage backends, operator layers and community projects respectively.
+
+| Markdown page | JSON catalog | Contents |
+| --- | --- | --- |
+| `services/{scheme}.md` | `llms/services.json` | Built-in configuration and examples, community packages and maintainers |
+| `layers/{slug}.md` | `llms/layers.json` | Categories, Cargo features and bindings |
+| `ecosystem/{slug}.md` | `llms/ecosystem.json` | Community integrations and tools, versions and upstream links |
+| Service pages and the [capability matrix](https://opendal.apache.org/services/capabilities/) | `llms/capabilities.json` | All capability groups, fields, native declarations, conditions and limits |
+
+The build reads the same catalog data as the HTML directories. Each detail
+page advertises its Markdown URL with a `text/markdown` alternate link and
+offers **Copy Markdown** and **.md** beside the breadcrumb. The JSON catalogs
+link to these pages through `url` and `markdownUrl` and omit example bodies.
+
+The six task guides cover Rust, Python, Node.js, Go, Java and operator URIs.
 Edit the package's `LLMS.md` for the runnable example and compact reference.
 The website adds recipes from each language's `04-tasks.md` and shared connection
 advice from `config/operator-uri.md`. The URI guide also includes the operator

@@ -1,20 +1,11 @@
 # Unreleased
 
-## Choose Rust futures adapters in 0.61
+## `FastmetricsLayer` uses `fastmetrics` 0.8 in Rust 0.61
 
-The `opendal` crate enables the `futures` feature by default. If you depend
-directly on `opendal-core` or disable the facade's defaults, enable `futures`
-to use the `Stream`, `Sink`, and asynchronous I/O adapters or stream-based
-deletion methods. Blocking I/O works independently.
-
-`Lister::next` and `BufferStream::next` now return `Result<Option<T>>`.
-Use `while let Some(item) = stream.next().await? { ... }`. For the previous
-`Option<Result<T>>` order, call `StreamExt::next(&mut stream)` explicitly
-with the `futures` feature enabled.
-
-HTTP transports now implement `HttpBodyStream::poll_next` for their body
-streams. `HttpBody::new`, `map_inner`, and `into_stream` use this trait.
-Use `HttpBody::empty()` or `HttpBody::from_buffer(buf)` for fixed bodies.
+If you pass a `Registry` to `FastmetricsLayerBuilder::register`, update your
+application's `fastmetrics` dependency from 0.7 to 0.8. Keep the same
+`use fastmetrics::registry::Registry;` import. A `Registry` from 0.7 no longer
+matches the method signature.
 
 ## Share asyncband 0.9 semaphores with `ConcurrentLimitLayer` in Rust 0.61
 
@@ -72,6 +63,22 @@ Direct implementations of `raw::oio::WriteDyn` must implement
 Restore checkpoints in the synchronous write factory. Transparent wrappers
 must forward `resume_token` or clear `write_with_resume_token`. Include the
 saved offset in final size checks and count only new bytes in transfer metrics.
+
+## Choose Rust futures adapters in 0.61
+
+The `opendal` crate enables the `futures` feature by default. If you depend
+directly on `opendal-core` or disable the facade's defaults, enable `futures`
+to use the `Stream`, `Sink`, and asynchronous I/O adapters or stream-based
+deletion methods. Blocking I/O works independently.
+
+`Lister::next` and `BufferStream::next` now return `Result<Option<T>>`.
+Use `while let Some(item) = stream.next().await? { ... }`. For the previous
+`Option<Result<T>>` order, call `StreamExt::next(&mut stream)` explicitly
+with the `futures` feature enabled.
+
+HTTP transports now implement `HttpBodyStream::poll_next` for their body
+streams. `HttpBody::new`, `map_inner`, and `into_stream` use this trait.
+Use `HttpBody::empty()` or `HttpBody::from_buffer(buf)` for fixed bodies.
 
 ## Stream writes from Rust readers
 
@@ -253,11 +260,16 @@ and version selectors with `Unsupported`. To target a particular file version
 or check a condition, delete the named file directly.
 
 Native recursive delete implementations must preserve the configured root or
-reject `/` with `Unsupported`. The `azdls`, `dropbox`, `gdrive`, and `hf3fs`
-services reject root deletion. On these services, delete named children
-individually. On `opfs`, recursively deleting `/` clears the contents of the
-origin root or configured subdirectory and preserves the root directory itself.
-Non-recursive deletion of a configured subdirectory root returns `Unsupported`.
+reject `/` with `Unsupported`. With `azdls`, an unconditional recursive delete
+of `/` without a version selector clears a configured directory in place. It
+buffers all direct child paths before deleting them. If the configured root is
+the root of the Azure file system, `azdls` returns `Unsupported`.
+
+The `dropbox`, `gdrive`, and `hf3fs` services reject root deletion. On these
+services, delete named children individually. On `opfs`, recursively deleting `/`
+clears the contents of the origin root or configured subdirectory and preserves
+the root directory itself. Non-recursive deletion of a configured subdirectory
+root returns `Unsupported`.
 
 For `opendal::Operator`, enable recursion on `delete_with`.
 

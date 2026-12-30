@@ -92,7 +92,7 @@ using var executor = new Executor(4);
 using var op = new Operator("s3", options, executor);
 ```
 
-See [Getting started — Executors](./02-getting-started.md#executors).
+See [Executors](./01-overview.md#executors).
 
 ## Credentials
 

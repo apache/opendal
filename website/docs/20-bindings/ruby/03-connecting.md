@@ -46,7 +46,7 @@ op = OpenDal::Operator.new("s3", {
 })
 ```
 
-For Cloudflare R2, use the [account endpoint and signing region](./02-getting-started.md#cloudflare-r2-and-s3-compatible-storage).
+For Cloudflare R2, use the [account endpoint and signing region](./01-overview.md#cloudflare-r2-and-s3-compatible-storage).
 For Google Cloud Storage, use Application Default Credentials or pass the
 path to a credentials file explicitly.
 

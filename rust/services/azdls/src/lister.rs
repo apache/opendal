@@ -126,7 +126,19 @@ impl oio::PageList for AzdlsLister {
             }
             meta.last_modified(parse_rfc2822(&object.last_modified)?);
 
-            let mut path = build_relative_path(&self.core.root, &object.name);
+            // Recursive deletion consumes these paths as targets. Check the prefix before stripping it.
+            let mut path = object
+                .name
+                .strip_prefix('/')
+                .unwrap_or(&object.name)
+                .strip_prefix(self.core.root.trim_start_matches('/'))
+                .ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::Unexpected,
+                        "listed path is outside the configured root",
+                    )
+                })?
+                .to_owned();
             if mode.is_dir() {
                 path += "/"
             };

@@ -62,6 +62,46 @@ OPENDAL_TEST_F(WriteBehaviorTest, WriteSmallContent) {
     EXPECT_EQ(result, content);
 }
 
+OPENDAL_TEST_F(WriteBehaviorTest, WriteWithChecksum) {
+  OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+  if (!capability_.write_with_checksum || !capability_.read) {
+    GTEST_SKIP() << "Requires write checksums and reads";
+  }
+
+  WriteOptions options;
+  options.checksum = WriteChecksum::Any();
+  const auto path = random_path();
+  op_.Write(path, "original", options);
+  ASSERT_EQ(op_.Read(path), "original");
+
+  WriteOptions wrong_expected_options;
+  // CRC32C("updated") is 0x38597a5d.
+  wrong_expected_options.checksum =
+      WriteChecksum::Expected("crc32c", {0x00, 0x00, 0x00, 0x00});
+  EXPECT_THROW(op_.Write(path, "updated", wrong_expected_options),
+               std::exception);
+  EXPECT_EQ(op_.Read(path), "original");
+
+  const auto writer_path = random_path();
+  auto writer = op_.GetWriter(writer_path, options);
+  writer.Write("buffered");
+  writer.Close();
+  EXPECT_EQ(op_.Read(writer_path), "buffered");
+
+  // Only Any() is guaranteed. An unsupported algorithm must leave the file
+  // intact.
+  options.checksum = WriteChecksum::Algorithm("crc32c");
+  std::string expected = "original";
+  try {
+    op_.Write(path, "replacement", options);
+    expected = "replacement";
+  } catch (const std::exception& err) {
+    ASSERT_EQ(std::string_view(err.what()).find("Unsupported"), 0u)
+        << err.what();
+  }
+  EXPECT_EQ(op_.Read(path), expected);
+}
+
 // Test writing large content
 OPENDAL_TEST_F(WriteBehaviorTest, WriteLargeContent) {
     OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();

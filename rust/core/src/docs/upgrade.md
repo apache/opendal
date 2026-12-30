@@ -1,5 +1,12 @@
 # Unreleased
 
+## `FastmetricsLayer` uses `fastmetrics` 0.8 in Rust 0.61
+
+If you pass a `Registry` to `FastmetricsLayerBuilder::register`, update your
+application's `fastmetrics` dependency from 0.7 to 0.8. Keep the same
+`use fastmetrics::registry::Registry;` import. A `Registry` from 0.7 no longer
+matches the method signature.
+
 ## Share asyncband 0.9 semaphores with `ConcurrentLimitLayer` in Rust 0.61
 
 If you pass an `Arc<Semaphore>` to `ConcurrentLimitLayer::with_semaphore` or

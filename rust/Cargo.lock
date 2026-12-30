@@ -1601,7 +1601,7 @@ dependencies = [
  "once_cell",
  "pastey",
  "polling",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "smallvec",
  "socket2 0.6.5",
  "synchrony",
@@ -1636,7 +1636,7 @@ dependencies = [
  "futures-util",
  "libc",
  "pin-project-lite",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "widestring",
  "windows-sys 0.61.2",
 ]
@@ -1653,7 +1653,7 @@ dependencies = [
  "libc",
  "pastey",
  "pin-project-lite",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "synchrony",
  "windows-sys 0.61.2",
 ]
@@ -3253,7 +3253,7 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8640e34b88f7652208ce9e88b1a37a2ae95227d84abec377ccd3c5cfeb141ed4"
 dependencies = [
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-sys 0.59.0",
 ]
 
@@ -4045,7 +4045,7 @@ dependencies = [
  "itoa",
  "libc",
  "memmap2 0.9.12",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "smallvec",
 ]
 
@@ -4273,7 +4273,7 @@ dependencies = [
  "gix-config-value",
  "gix-error",
  "parking_lot 0.13.0",
- "rustix 1.1.6",
+ "rustix 1.1.7",
 ]
 
 [[package]]
@@ -4869,9 +4869,9 @@ dependencies = [
 
 [[package]]
 name = "hdfs-native"
-version = "0.16.0"
+version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d8ea9b9b6096d0ea4517616b156aac736a01adcfa2a5c824389c627eef78d3e"
+checksum = "71e798a907d455ddf2c26c5f29d5244003f3b371810124a0a1d94934e81a79e9"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -7650,7 +7650,7 @@ dependencies = [
  "compio",
  "opendal-core",
  "rand 0.10.5",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "serde",
  "tempfile",
  "tokio",
@@ -7778,7 +7778,7 @@ dependencies = [
  "log",
  "opendal-core",
  "opendal-executor-tokio",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "serde",
  "tempfile",
  "tokio",
@@ -9103,7 +9103,7 @@ dependencies = [
  "concurrent-queue",
  "hermit-abi",
  "pin-project-lite",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-sys 0.61.2",
 ]
 
@@ -9781,7 +9781,7 @@ checksum = "20d23b61573e4e96a48e3196327eedc4d50e30ba1ea1eae3f08187b44542e642"
 dependencies = [
  "cfg-if",
  "libc",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-sys 0.61.2",
 ]
 
@@ -10669,9 +10669,9 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.6"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
  "bitflags 2.13.2",
  "errno",
@@ -11677,9 +11677,9 @@ dependencies = [
 
 [[package]]
 name = "surrealdb"
-version = "4.1.2"
+version = "4.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "185407b6e5f478751ad542efc726f53793481bfc765ab98e16a2914210dc9a8d"
+checksum = "d391010684dcbac3263e5aedbdab900ce86f806e3da6080de5a9eb0534211a33"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -12066,7 +12066,7 @@ dependencies = [
  "fastrand",
  "getrandom 0.4.4",
  "once_cell",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-sys 0.61.2",
 ]
 
@@ -12076,7 +12076,7 @@ version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
 dependencies = [
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-sys 0.61.2",
 ]
 
@@ -13584,7 +13584,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "963d6fab92d5504b971dc8bd90ca743c2575e590bc8071ea5bc571598667ae08"
 dependencies = [
  "libc",
- "rustix 1.1.6",
+ "rustix 1.1.7",
 ]
 
 [[package]]

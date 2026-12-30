@@ -399,6 +399,7 @@ pub struct ListResponse {
 pub struct Entry {
     pub path: String,
     pub sha: String,
+    pub git_url: Option<String>,
     pub size: u64,
     #[serde(rename = "type")]
     pub type_field: String,

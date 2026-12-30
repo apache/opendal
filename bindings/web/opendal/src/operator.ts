@@ -50,6 +50,12 @@ function checkedStream(stream: ReadableStream<Uint8Array>, size: bigint, exact: 
   let remaining = size;
   let pendingRead = Promise.resolve();
   let cancelled = false;
+  const cancelSource = (reason: unknown) => {
+    cancelled = true;
+    const completion = source.cancel(reason);
+    source.releaseLock();
+    return completion;
+  };
   return new ReadableStream<Uint8Array>(
     {
       start(controller) {
@@ -59,13 +65,18 @@ function checkedStream(stream: ReadableStream<Uint8Array>, size: bigint, exact: 
           .then(
             () => {
               if (cancelled) return;
+              source.releaseLock();
               if (exact && remaining !== 0n) {
                 controller.error(new OpenDALError("Unexpected", "read", "reader got too little data"));
               } else {
                 controller.close();
               }
             },
-            (error) => controller.error(error),
+            (error) => {
+              if (cancelled) return;
+              source.releaseLock();
+              controller.error(error);
+            },
           );
       },
       pull(controller) {
@@ -74,19 +85,15 @@ function checkedStream(stream: ReadableStream<Uint8Array>, size: bigint, exact: 
           remaining -= BigInt(value.byteLength);
           if (remaining < 0n) {
             const error = new OpenDALError("Unexpected", "read", "reader got too much data");
-            cancelled = true;
             controller.error(error);
-            await source.cancel(error);
+            await cancelSource(error);
             return;
           }
           controller.enqueue(value);
         });
         return pendingRead;
       },
-      cancel(reason) {
-        cancelled = true;
-        return source.cancel(reason);
-      },
+      cancel: cancelSource,
     },
     { highWaterMark: 0 },
   );

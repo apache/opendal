@@ -24,6 +24,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       # The panicking operator in bindings/dotnet/src/panic_test.rs implements
       # the traits that these files define.
@@ -50,6 +51,7 @@ permissions:
 
 jobs:
   lint:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -73,6 +75,7 @@ jobs:
         run: cargo clippy --release --all-targets --all-features -- -D warnings
 
   test:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

@@ -87,9 +87,10 @@ jobs:
           tool: just
       - name: Check shared behavior tests and documented setup skips
         run: just lint
-      - name: Test behavior planner and nightly reporter
+      - name: Test behavior planner, fork CI planner, and nightly reporter
         run: |
           python3 -m unittest discover -s .github/scripts/test_behavior -p 'test_*.py'
+          python3 -m unittest discover -s .github/scripts/fork_ci -p 'test_*.py'
           python3 -m unittest discover -s .github/scripts/nightly -p 'test_*.py'
           python3 -m unittest discover -s .github/scripts -p 'test_check_docsrs.py'
 

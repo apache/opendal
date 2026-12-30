@@ -24,6 +24,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "rust/core/src/types/capability.rs"
       - "rust/core/src/types/error.rs"
@@ -50,6 +51,7 @@ permissions:
 
 jobs:
   test:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
 
     steps:
@@ -143,6 +145,7 @@ jobs:
           ninja docs
 
   test-windows:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: windows-latest
     strategy:
       fail-fast: false

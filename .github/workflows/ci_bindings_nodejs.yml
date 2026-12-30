@@ -32,6 +32,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "rust/Cargo.toml"
       - "rust/opendal/Cargo.toml"
@@ -64,6 +65,7 @@ concurrency:
 
 jobs:
   test:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     # Notes: this defaults only apply on run tasks.

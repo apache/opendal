@@ -39,6 +39,7 @@ concurrency:
 
 jobs:
   asf-allowlist-check:
+    if: github.event_name != 'push' || github.repository == 'apache/opendal'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

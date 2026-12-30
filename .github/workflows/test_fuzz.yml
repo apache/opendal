@@ -21,6 +21,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "rust/fuzz/**"
       - ".github/actions/fuzz_test/**"
@@ -48,7 +49,7 @@ env:
 
 jobs:
   fuzz:
-    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
+    if: (github.event_name != 'schedule' || github.repository == 'apache/opendal') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     name: ${{ matrix.cases.service }} / ${{ matrix.cases.setup }} / ${{ matrix.target }}
     # Fuzz targets link against libFuzzer from LLVM 14, which is not
     # packaged on the default ubuntu-26.04 runner image.

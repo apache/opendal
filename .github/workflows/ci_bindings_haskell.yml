@@ -24,6 +24,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "bindings/haskell/**"
       - ".github/actions/setup/**"
@@ -40,6 +41,7 @@ permissions:
 
 jobs:
   test:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # GHC's hsc2hs links with -fuse-ld=gold, which Ubuntu 26.04's
     # binutils no longer ships.
     runs-on: ubuntu-24.04
@@ -103,6 +105,7 @@ jobs:
         run: cabal haddock --haddock-html --haddock-quickjump --haddock-hyperlink-source -j
 
   test-windows-metadata:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:

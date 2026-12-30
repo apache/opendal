@@ -24,6 +24,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "rust/layers/concurrent-limit/**"
       - "rust/layers/retry/**"
@@ -51,6 +52,7 @@ permissions:
 
 jobs:
   lint:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     env: # $BUNDLE_GEMFILE must be set at the job level, so it is set for all steps
@@ -91,6 +93,7 @@ jobs:
           bundle exec rake standard
 
   examples:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     env: # $BUNDLE_GEMFILE must be set at the job level, so it is set for all steps

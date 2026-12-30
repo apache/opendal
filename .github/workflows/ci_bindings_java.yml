@@ -24,6 +24,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "rust/Cargo.toml"
       - "rust/opendal/Cargo.toml"
@@ -45,6 +46,12 @@ on:
       - ".github/actions/setup/**"
       - ".github/workflows/ci_bindings_java.yml"
   workflow_call:
+    inputs:
+      full_matrix:
+        description: "Run the full OS and JDK test matrix when called from another workflow"
+        required: false
+        default: true
+        type: boolean
   workflow_dispatch:
 
 concurrency:
@@ -56,6 +63,7 @@ permissions:
 
 jobs:
   scope:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-slim
     outputs:
       cache_os: ${{ steps.scope.outputs.cache_os }}
@@ -68,6 +76,8 @@ jobs:
           fetch-depth: 0
       - name: Determine Java test matrix scope
         id: scope
+        env:
+          FULL_MATRIX: ${{ inputs.full_matrix }}
         run: |
           full="true"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -75,6 +85,8 @@ jobs:
             if ! grep -Eq '^(bindings/java/|\.github/workflows/ci_bindings_java\.yml$)' <<< "$changed"; then
               full="false"
             fi
+          elif [ "${FULL_MATRIX}" = "false" ]; then
+            full="false"
           fi
           if [ "$full" = "true" ]; then
             echo 'cache_os=["ubuntu-latest","macos-latest","windows-latest"]' >> "$GITHUB_OUTPUT"

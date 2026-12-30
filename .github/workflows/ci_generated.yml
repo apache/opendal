@@ -21,6 +21,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       # Include the PR paths of each binding workflow that skips regeneration.
       - "rust/Cargo.toml"
@@ -57,6 +58,12 @@ on:
       - ".github/workflows/ci_bindings_ocaml.yml"
       - ".github/workflows/ci_bindings_ruby.yml"
   workflow_call:
+    inputs:
+      base_sha:
+        description: "Optional base commit SHA to scope binding-only generators"
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: ci-generated-${{ github.ref }}-${{ github.event_name }}
@@ -67,21 +74,31 @@ permissions:
 
 jobs:
   check_generated:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          # Compare the tested merge commit with its first parent on PRs.
-          fetch-depth: 2
+          # Compare the tested merge commit with its first parent on PRs, or
+          # fetch full history when a reusable caller passes an explicit base SHA.
+          fetch-depth: ${{ inputs.base_sha != '' && 0 || 2 }}
           persist-credentials: false
 
       - name: Select binding-only generators
         id: scope
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || inputs.base_sha != ''
+        env:
+          BASE_SHA: ${{ inputs.base_sha }}
+          EVENT_NAME: ${{ github.event_name }}
         shell: bash
         run: |
           # Leaving the scope empty selects the full set of generators.
-          changed_paths=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            diff_base="HEAD^1"
+          else
+            diff_base="$BASE_SHA"
+          fi
+          changed_paths=$(git diff --name-only --no-renames "$diff_base" HEAD)
           declare -A languages=()
           while IFS= read -r path; do
             case "$path" in

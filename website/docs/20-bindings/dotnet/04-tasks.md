@@ -186,10 +186,18 @@ await using (var gzip = new GZipStream(writer, CompressionMode.Compress, leaveOp
 await writer.CompleteAsync();
 ```
 
-If a write to the service fails or is canceled, disposing the wrapper can throw
-`InvalidOperationException`, which replaces the original exception. To handle the
-original exception, catch it inside the inner scope, and rethrow it so that the code
-does not reach `CompleteAsync`.
+Handle errors outside the inner scope. If a write to the service fails or is canceled,
+disposing the wrapper can throw an `InvalidOperationException`, which replaces the
+original exception and keeps it as its `InnerException`. A handler for
+`OpenDALException` does not catch it. To handle the storage error, add
+`catch (InvalidOperationException e) when (e.InnerException is OpenDALException)`.
+
+If you call `AbortAsync` (or `Abort`) yourself, do that outside the scope, too.
+Otherwise, the wrapper can write to an aborted stream, and the resulting exception
+replaces even an error from the source.
+
+NuGet 0.4.0 does not set `InnerException`. With that version, catch the original
+exception inside the scope, and rethrow it.
 
 `OpenWriteStream` also accepts a `bufferSize` argument that controls how much is
 buffered before flushing to the backend.

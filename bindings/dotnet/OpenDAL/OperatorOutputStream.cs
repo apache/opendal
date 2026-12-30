@@ -50,6 +50,9 @@ internal sealed class OutputStreamHandle : SafeHandle
 /// <remarks>
 /// Only <see cref="Complete"/> and <see cref="CompleteAsync"/> commit the write.
 /// Disposing or closing the stream without completing it discards the write.
+/// If a failed or canceled call makes the stream unusable, later writes throw an
+/// <see cref="InvalidOperationException"/> with the first error as its inner
+/// exception.
 /// </remarks>
 public sealed class OperatorOutputStream : Stream
 {
@@ -68,6 +71,7 @@ public sealed class OperatorOutputStream : Stream
     private readonly byte[] buffer;
     private bool abortOnDispose;
     private WriteState writeState;
+    private Exception? failure;
     private int buffered;
     private bool disposed;
 
@@ -204,9 +208,9 @@ public sealed class OperatorOutputStream : Stream
             var result = NativeMethods.operator_output_stream_close(handle);
             Operator.ThrowIfErrorAndRelease(result);
         }
-        catch
+        catch (Exception error)
         {
-            writeState = WriteState.Abandoned;
+            Abandon(error);
             throw;
         }
 
@@ -236,10 +240,10 @@ public sealed class OperatorOutputStream : Stream
 
             Operator.ThrowIfErrorAndRelease(submit);
         }
-        catch
+        catch (Exception error)
         {
             AsyncStateRegistry.Unregister(context);
-            writeState = WriteState.Abandoned;
+            Abandon(error);
             throw;
         }
 
@@ -248,9 +252,9 @@ public sealed class OperatorOutputStream : Stream
         {
             await state.Completion.Task.ConfigureAwait(false);
         }
-        catch
+        catch (Exception error)
         {
-            writeState = WriteState.Abandoned;
+            Abandon(error);
             throw;
         }
 
@@ -276,9 +280,9 @@ public sealed class OperatorOutputStream : Stream
             Operator.ThrowIfErrorAndRelease(NativeMethods.operator_output_stream_abort(handle));
             writeState = WriteState.Aborted;
         }
-        catch
+        catch (Exception error)
         {
-            writeState = WriteState.Abandoned;
+            Abandon(error);
             throw;
         }
     }
@@ -302,10 +306,10 @@ public sealed class OperatorOutputStream : Stream
             await state.Completion.Task.ConfigureAwait(false);
             writeState = WriteState.Aborted;
         }
-        catch
+        catch (Exception error)
         {
             AsyncStateRegistry.Unregister(context);
-            writeState = WriteState.Abandoned;
+            Abandon(error);
             throw;
         }
     }
@@ -342,11 +346,10 @@ public sealed class OperatorOutputStream : Stream
 
             Operator.ThrowIfErrorAndRelease(submit);
         }
-        catch
+        catch (Exception error)
         {
             AsyncStateRegistry.Unregister(context);
-            writeState = WriteState.Abandoned;
-            buffered = 0;
+            Abandon(error);
             throw;
         }
 
@@ -355,13 +358,12 @@ public sealed class OperatorOutputStream : Stream
         {
             await state.Completion.Task.ConfigureAwait(false);
         }
-        catch
+        catch (Exception error)
         {
             // The submitted bytes already belong to the native writer, so the
             // stream cannot tell what landed. Poison it rather than risk
             // flushing the same bytes twice.
-            writeState = WriteState.Abandoned;
-            buffered = 0;
+            Abandon(error);
             throw;
         }
 
@@ -404,14 +406,25 @@ public sealed class OperatorOutputStream : Stream
             var result = NativeMethods.operator_output_stream_write(handle, buffer, (nuint)buffered);
             Operator.ThrowIfErrorAndRelease(result);
         }
-        catch
+        catch (Exception error)
         {
-            writeState = WriteState.Abandoned;
-            buffered = 0;
+            Abandon(error);
             throw;
         }
 
         buffered = 0;
+    }
+
+    /// <summary>
+    /// Stops accepting writes after an error and keeps the first one as the cause to
+    /// report. A wrapper such as <see cref="StreamWriter"/> flushes the stream when
+    /// it is disposed, and the exception from that call replaces the original one.
+    /// </summary>
+    private void Abandon(Exception error)
+    {
+        failure ??= error;
+        buffered = 0;
+        writeState = WriteState.Abandoned;
     }
 
     private void ThrowIfNotWritable()
@@ -420,7 +433,7 @@ public sealed class OperatorOutputStream : Stream
         if (writeState == WriteState.Abandoned)
         {
             throw new InvalidOperationException(
-                "The stream no longer accepts writes after a failed flush, close, or abort.");
+                "The stream no longer accepts writes after a failed flush, close, or abort.", failure);
         }
     }
 
@@ -432,9 +445,10 @@ public sealed class OperatorOutputStream : Stream
             case WriteState.Completed:
                 throw new InvalidOperationException("The stream was already completed. Open a new write stream for further writes.");
             case WriteState.Aborting:
-                throw new InvalidOperationException("An abort is in progress.");
+                throw new InvalidOperationException("An abort is in progress.", failure);
             case WriteState.Aborted:
-                throw new InvalidOperationException("The stream was already aborted. Open a new write stream for further writes.");
+                throw new InvalidOperationException(
+                    "The stream was already aborted. Open a new write stream for further writes.", failure);
         }
     }
 

@@ -234,14 +234,14 @@ public sealed class NativePanicTest
 
             // The native writer panics in its first call, which is the write if
             // there is something to write, and forwards every later call.
-            await Assert.ThrowsAsync<OpenDALPanicException>(() => Complete(stream));
+            var panic = await Assert.ThrowsAsync<OpenDALPanicException>(() => Complete(stream));
 
             Assert.False(stream.CanWrite);
             Assert.Throws<InvalidOperationException>(() => stream.WriteByte(1));
             await Assert.ThrowsAsync<InvalidOperationException>(() => stream.WriteAsync(new byte[1], CT).AsTask());
             Assert.Throws<InvalidOperationException>(stream.Flush);
             await Assert.ThrowsAsync<InvalidOperationException>(() => stream.FlushAsync(CT));
-            Assert.Throws<InvalidOperationException>(stream.Complete);
+            Assert.Same(panic, Assert.Throws<InvalidOperationException>(stream.Complete).InnerException);
             await Assert.ThrowsAsync<InvalidOperationException>(() => stream.CompleteAsync(CT));
         }
 
@@ -303,9 +303,10 @@ public sealed class NativePanicTest
 
         await using (var stream = op.OpenWriteStream("panic"))
         {
-            await Assert.ThrowsAsync<OpenDALPanicException>(stream.AbortAsync);
+            var panic = await Assert.ThrowsAsync<OpenDALPanicException>(stream.AbortAsync);
             Assert.False(stream.CanWrite);
             await stream.AbortAsync();
+            Assert.Same(panic, Assert.Throws<InvalidOperationException>(stream.Flush).InnerException);
         }
     }
 

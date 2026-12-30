@@ -19,6 +19,7 @@
 
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using OpenDAL.Layer;
 using OpenDAL.Options;
 
@@ -258,7 +259,7 @@ public sealed class StreamLifecycleTest
             Assert.False(output.CanWrite);
             Assert.Throws<InvalidOperationException>(() => output.Write(new byte[1]));
             Assert.Throws<InvalidOperationException>(output.Flush);
-            Assert.Throws<InvalidOperationException>(output.Complete);
+            Assert.Same(ex, Assert.Throws<InvalidOperationException>(output.Complete).InnerException);
         }
         finally
         {
@@ -300,11 +301,12 @@ public sealed class StreamLifecycleTest
         Assert.False(completion.IsCompleted);
         cancelCts.Cancel();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => completion);
+        var canceled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => completion);
 
         Assert.False(output.CanWrite);
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await output.WriteAsync(new byte[1], CT));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => output.CompleteAsync(CT));
+        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() => output.CompleteAsync(CT));
+        Assert.Same(canceled, rejected.InnerException);
 
         var disposal = Task.Run(() => DisposeAsync(output, useAsync), CT);
         if (!abortOnDispose)
@@ -380,9 +382,10 @@ public sealed class StreamLifecycleTest
 
             // This tail exceeds the throttle burst. Abort must discard it without flushing.
             output.Write("discarded"u8);
+            OpenDALException? error = null;
             if (failFlush)
             {
-                var error = useAsync
+                error = useAsync
                     ? await Assert.ThrowsAsync<OpenDALException>(() => output.FlushAsync(CT))
                     : Assert.Throws<OpenDALException>(output.Complete);
                 Assert.Equal(ErrorCode.RateLimited, error.Code);
@@ -404,7 +407,7 @@ public sealed class StreamLifecycleTest
 
                 Assert.False(output.CanWrite);
                 Assert.Throws<InvalidOperationException>(() => output.WriteByte(1));
-                Assert.Throws<InvalidOperationException>(output.Complete);
+                Assert.Same(error, Assert.Throws<InvalidOperationException>(output.Complete).InnerException);
                 Assert.Equal(0, fs.CountStagedFiles());
             }
         }
@@ -511,7 +514,10 @@ public sealed class StreamLifecycleTest
         Assert.Same(original, await Record.ExceptionAsync(() => useAsync ? FailAsync() : Task.Run(Fail, CT)));
 
         using var output = OpenUnfinishedWrite();
-        Assert.Equal(ErrorCode.Unsupported, Assert.Throws<OpenDALException>(output.Abort).Code);
+        var first = Assert.Throws<OpenDALException>(output.Abort);
+        Assert.Equal(ErrorCode.Unsupported, first.Code);
+        Assert.Throws<OpenDALException>(output.Abort);
+        Assert.Same(first, Assert.Throws<InvalidOperationException>(output.Flush).InnerException);
 
         void Fail()
         {
@@ -566,6 +572,67 @@ public sealed class StreamLifecycleTest
         Stream stored = op.OpenReadStream("wrapped");
         using var reader = new StreamReader(gzip ? new GZipStream(stored, CompressionMode.Decompress) : stored);
         Assert.Equal(text, await reader.ReadToEndAsync(CT));
+    }
+
+    [Theory(Timeout = 30_000)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public async Task OutputStream_WrapperDisposedAfterFailedWrite_ReportsTheCause(
+        bool gzip, bool useAsync, bool cancel)
+    {
+        using var op = new Operator("memory");
+        using var throttled = op.WithLayer(new ThrottleLayer(bandwidth: 1, burst: 64));
+
+        // A native write of 128 bytes exceeds the burst and fails. One of 64 bytes
+        // uses up the quota, so the call cannot finish before it is canceled.
+        using var output = throttled.OpenWriteStream("target", bufferSize: cancel ? 64 : 128);
+        var wrapper = gzip
+            ? new StreamWriter(new GZipStream(output, CompressionMode.Compress, leaveOpen: true))
+            : new StreamWriter(output, leaveOpen: true);
+        // GZipStream has to write before it is disposed, so give it random text.
+        var text = Convert.ToBase64String(RandomNumberGenerator.GetBytes(100_000));
+        using var cancelCts = CancellationTokenSource.CreateLinkedTokenSource(CT);
+        Exception? cause = null;
+
+        var reported = await Assert.ThrowsAsync<InvalidOperationException>(useAsync ? WriteAsync : Write);
+
+        Assert.Equal(cancel ? typeof(TaskCanceledException) : typeof(OpenDALException), cause?.GetType());
+        Assert.Same(cause, reported.InnerException);
+
+        if (cancel)
+        {
+            // The abort waits for the native write, which is still running.
+            _ = output.AbortAsync();
+            Assert.Same(cause, Assert.Throws<InvalidOperationException>(output.Flush).InnerException);
+        }
+
+        Task Write()
+        {
+            using (wrapper)
+            {
+                cause = Record.Exception(() => wrapper.Write(text));
+            }
+
+            return Task.CompletedTask;
+        }
+
+        async Task WriteAsync()
+        {
+            await using (wrapper)
+            {
+                var write = wrapper.WriteAsync(text.AsMemory(), cancelCts.Token);
+                if (cancel)
+                {
+                    cancelCts.Cancel();
+                }
+
+                cause = await Record.ExceptionAsync(() => write);
+            }
+        }
     }
 
     private static async Task DisposeAsync(OperatorOutputStream output, bool useAsync)

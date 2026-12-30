@@ -19,7 +19,6 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use futures::FutureExt as _;
 
 use super::budget::{BudgetEvent, TestBudget};
 use super::*;
@@ -389,8 +388,7 @@ async fn reopen_rejects_midstream_weak_etag_without_backoff_notify_or_budget() -
             "case={label}"
         );
 
-        let err = oio::ReadStream::read(&mut stream)
-            .now_or_never()
+        let err = poll_once(oio::ReadStream::read(&mut stream))
             .expect("mid-stream weak ETag rejection must not sleep")
             .expect_err("mid-stream resume with weak ETag must fail");
         assert_eq!(err.kind(), ErrorKind::Conflict, "case={label}");
@@ -399,8 +397,7 @@ async fn reopen_rejects_midstream_weak_etag_without_backoff_notify_or_budget() -
         assert_eq!(budget.available(), tokens, "case={label}");
         assert!(budget.take_events().is_empty(), "case={label}");
 
-        let err2 = oio::ReadStream::read(&mut stream)
-            .now_or_never()
+        let err2 = poll_once(oio::ReadStream::read(&mut stream))
             .expect("terminal conflict must not sleep")
             .expect_err("failed stream must remain terminal");
         assert_eq!(err2.kind(), ErrorKind::Conflict, "case={label}");
@@ -448,8 +445,7 @@ async fn midstream_weak_etag_preserves_error_when_retries_disabled() -> Result<(
         Bytes::from_static(b"AAAA")
     );
 
-    let err = oio::ReadStream::read(&mut stream)
-        .now_or_never()
+    let err = poll_once(oio::ReadStream::read(&mut stream))
         .expect("disabled retries must not sleep")
         .expect_err("temporary failure must be returned when retries are disabled");
     assert_eq!(err.kind(), ErrorKind::RateLimited);
@@ -490,8 +486,7 @@ async fn midstream_weak_etag_completed_range_returns_eof_without_conflict() -> R
         oio::ReadStream::read(&mut stream).await?.to_bytes(),
         Bytes::from_static(b"AAAA")
     );
-    let eof = oio::ReadStream::read(&mut stream)
-        .now_or_never()
+    let eof = poll_once(oio::ReadStream::read(&mut stream))
         .expect("completed range must return EOF immediately")?;
     assert!(eof.is_empty());
     assert_eq!(opens.lock().unwrap().len(), 1);
@@ -750,9 +745,19 @@ async fn reopen_rejects_dropping_strong_etag_when_only_length_and_last_modified_
 
 #[tokio::test]
 async fn http_partial_content_unknown_total_size_reopens_cleanly() -> Result<()> {
-    use futures::stream;
     use http::{Request, Response, StatusCode};
     use opendal_service_http::Http;
+
+    struct PartialBody(std::array::IntoIter<Result<Buffer>, 2>);
+
+    impl HttpBodyStream for PartialBody {
+        fn poll_next(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<Buffer>>> {
+            std::task::Poll::Ready(self.0.next())
+        }
+    }
 
     #[derive(Debug)]
     struct PartialUnknownSizeTransport {
@@ -779,10 +784,7 @@ async fn http_partial_content_unknown_total_size_reopens_cleanly() -> Result<()>
                     .header("content-length", "4")
                     .header("etag", "\"e1\"")
                     .body(HttpBody::new(
-                        stream::iter([
-                            Ok(Buffer::from(Bytes::from_static(b"AB"))),
-                            Err(transient_err()),
-                        ]),
+                        PartialBody([Ok(Buffer::from("AB")), Err(transient_err())].into_iter()),
                         Some(4),
                     ))
                     .expect("first response must build"),
@@ -791,10 +793,7 @@ async fn http_partial_content_unknown_total_size_reopens_cleanly() -> Result<()>
                     .header("content-range", "bytes 2-3/*")
                     .header("content-length", "2")
                     .header("etag", "\"e1\"")
-                    .body(HttpBody::new(
-                        stream::iter([Ok(Buffer::from(Bytes::from_static(b"CD")))]),
-                        Some(2),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from("CD")))
                     .expect("second response must build"),
                 _ => unreachable!("unexpected HTTP request attempt {attempt}"),
             };

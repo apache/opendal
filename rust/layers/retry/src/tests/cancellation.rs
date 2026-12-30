@@ -497,7 +497,7 @@ async fn deleter_cancel_mid_flight_preserves_queued_paths_and_releases_budget() 
     // Cancel while inner `close()` is pending.
     {
         let mut fut = pin!(deleter.close());
-        assert!(futures::poll!(&mut fut).is_pending());
+        assert!(poll_once(&mut fut).is_none());
     }
     assert!(state.deleted_paths.lock().unwrap().is_empty());
     assert!(budget.take_events().is_empty());
@@ -505,7 +505,7 @@ async fn deleter_cancel_mid_flight_preserves_queued_paths_and_releases_budget() 
     // Cancel while `RetryLayer` is sleeping in backoff; the permit must be released.
     {
         let mut fut = pin!(deleter.close());
-        assert!(futures::poll!(&mut fut).is_pending());
+        assert!(poll_once(&mut fut).is_none());
         assert_eq!(budget.available(), 0);
         assert_eq!(budget.take_events(), [Reserve(RetryOperation::Delete)]);
     }
@@ -534,7 +534,7 @@ async fn copier_abort_cancel_mid_flight_remains_abortable() -> Result<()> {
     let mut copier = op.copier("from", "to").await?;
     {
         let mut fut = pin!(copier.abort());
-        assert!(futures::poll!(&mut fut).is_pending());
+        assert!(poll_once(&mut fut).is_none());
     }
     assert_eq!(state.copy_abort_attempts.load(Ordering::SeqCst), 1);
     assert!(!state.copy_aborted.load(Ordering::SeqCst));
@@ -649,7 +649,7 @@ async fn writer_close_and_abort_cancel_mid_flight_recover() -> Result<()> {
     writer.write("hello!").await?;
     {
         let mut fut = pin!(writer.close());
-        assert!(futures::poll!(&mut fut).is_pending());
+        assert!(poll_once(&mut fut).is_none());
     }
     let meta = writer.close().await?;
     assert_eq!(meta.content_length(), 6);
@@ -660,7 +660,7 @@ async fn writer_close_and_abort_cancel_mid_flight_recover() -> Result<()> {
     writer.write("hello!").await?;
     {
         let mut fut = pin!(writer.abort());
-        assert!(futures::poll!(&mut fut).is_pending());
+        assert!(poll_once(&mut fut).is_none());
     }
     assert_eq!(state.write_abort_attempts.load(Ordering::SeqCst), 1);
     assert!(!state.write_aborted.load(Ordering::SeqCst));
@@ -686,7 +686,7 @@ async fn writer_copy_from_cancel_mid_flight_resumes_under_retry_layer() -> Resul
     let mut writer = op.writer_with("target").chunk(10).await?;
     {
         let mut fut = pin!(writer.copy_from("source", 0..20));
-        assert!(futures::poll!(&mut fut).is_pending());
+        assert!(poll_once(&mut fut).is_none());
     }
 
     writer.copy_from("source", 0..20).await?;
@@ -721,7 +721,7 @@ async fn lister_cancel_mid_flight_does_not_poison() -> Result<()> {
 
     {
         let mut fut = pin!(lister.next());
-        assert!(futures::poll!(&mut fut).is_pending());
+        assert!(poll_once(&mut fut).is_none());
     }
     assert!(budget.take_events().is_empty());
 
@@ -754,7 +754,7 @@ async fn read_stream_cancel_mid_flight_preserves_reopen_guard_with_budget() -> R
     let (_, mut stream) = reader.open(BytesRange::from(0..13)).await?;
     {
         let mut fut = pin!(stream.read());
-        assert!(futures::poll!(&mut fut).is_pending());
+        assert!(poll_once(&mut fut).is_none());
     }
 
     let err = stream
@@ -794,7 +794,7 @@ async fn read_stream_cancel_mid_flight_preserves_reopen_guard_with_budget() -> R
     );
     {
         let mut fut = pin!(stream.read());
-        assert!(futures::poll!(&mut fut).is_pending());
+        assert!(poll_once(&mut fut).is_none());
     }
     assert_eq!(
         stream.read().await?.to_bytes(),

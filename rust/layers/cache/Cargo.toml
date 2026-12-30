@@ -33,7 +33,6 @@ all-features = true
 
 [dependencies]
 bytes = { workspace = true }
-futures = { workspace = true, features = ["alloc"] }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 sha2 = { workspace = true }
 
@@ -43,7 +42,6 @@ tokio = { workspace = true, features = ["sync"] }
 tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
-futures = { workspace = true, features = ["executor"] }
 http = { workspace = true }
 # The FS origin tests use suffix reads provided by the default operator stack.
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [

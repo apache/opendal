@@ -22,8 +22,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use futures::FutureExt;
-use futures::channel::oneshot;
+use asyncband::oneshot;
 use http::Request;
 use http::Response;
 use opendal_core::Buffer;
@@ -94,14 +93,18 @@ fn operator(transport: impl HttpTransport) -> Operator {
 
 #[wasm_bindgen_test]
 async fn submitted_task_runs_in_the_background() {
-    let (tx, mut rx) = oneshot::channel();
+    let (tx, rx) = oneshot::channel();
     WebExecutor::default()
         .try_execute(Box::pin(async move {
             tx.send(()).unwrap();
         }))
         .unwrap();
 
-    assert_eq!(rx.try_recv(), Ok(None), "submission must not poll the task");
+    assert_eq!(
+        rx.try_recv(),
+        Err(oneshot::TryRecvError::Empty),
+        "submission must not poll the task"
+    );
     rx.await.unwrap();
 }
 
@@ -122,7 +125,8 @@ async fn dropping_a_pending_sleep_clears_its_timer() {
     let mut sleep = WebExecutor::default()
         .sleep(Duration::from_secs(60))
         .unwrap();
-    assert!(sleep.as_mut().now_or_never().is_none());
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(sleep.as_mut().poll(&mut cx).is_pending());
     assert_eq!(spy.eval("String(timerSpy.cleared.length)"), "0");
 
     drop(sleep);
@@ -158,7 +162,7 @@ async fn retry_layer_backs_off_with_the_web_timer() {
                 0 => Err(Error::new(ErrorKind::RateLimited, "temporary failure").set_temporary()),
                 1 => Ok(Response::builder()
                     .header(http::header::CONTENT_LENGTH, "8")
-                    .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                    .body(HttpBody::empty())
                     .unwrap()),
                 _ => panic!("unexpected stat attempt"),
             }

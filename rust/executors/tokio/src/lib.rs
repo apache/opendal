@@ -85,7 +85,7 @@ pub fn install_default() {
 
 #[cfg(test)]
 mod tests {
-    use futures::channel::oneshot;
+    use tokio::sync::oneshot;
     use tokio::time::timeout;
 
     use super::*;

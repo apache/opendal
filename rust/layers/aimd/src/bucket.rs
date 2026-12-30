@@ -20,7 +20,6 @@ use std::time::Duration;
 
 use asyncband::event::ManualResetEvent;
 use asyncband::mutex::Mutex as AsyncMutex;
-use futures::future::select;
 use opendal_core::raw::{Instant, Operation};
 use opendal_core::{Error, ErrorKind, Execute, Result};
 
@@ -243,14 +242,20 @@ impl Bucket {
                     wait
                 }
             };
-            let Some(timer) = executor.sleep(wait) else {
+            let Some(mut timer) = executor.sleep(wait) else {
                 return Err(Error::new(
                     ErrorKind::ConfigInvalid,
                     "AIMD admission requires an executor with timer support",
                 ));
             };
-            let changed = std::pin::pin!(self.changed.wait());
-            select(timer, changed).await;
+            let mut changed = std::pin::pin!(self.changed.wait());
+            std::future::poll_fn(|cx| {
+                if timer.as_mut().poll(cx).is_ready() {
+                    return std::task::Poll::Ready(());
+                }
+                changed.as_mut().poll(cx)
+            })
+            .await;
         }
     }
 
@@ -284,10 +289,8 @@ impl Bucket {
 mod tests {
     use std::task::Poll;
 
-    use futures::{executor::block_on, poll};
-
     use super::*;
-    use crate::tests::PendingExecutor;
+    use crate::tests::{PendingExecutor, poll_once};
 
     fn config() -> AimdConfig {
         AimdConfig {
@@ -371,43 +374,44 @@ mod tests {
         }
     }
 
-    #[test]
-    fn fifo_admission_and_cancellation_leave_no_token_debt() {
-        block_on(async {
-            let bucket = Bucket::new(
-                AimdConfig {
-                    min_rate: 0.001,
-                    ..config()
-                },
-                0.001,
-                Default::default(),
-            );
-            bucket.acquire(&PendingExecutor).await.unwrap();
-            let mut head = Box::pin(bucket.acquire(&PendingExecutor));
-            let mut cancelled = Box::pin(bucket.acquire(&PendingExecutor));
-            let mut tail = Box::pin(bucket.acquire(&PendingExecutor));
-            assert!(poll!(&mut head).is_pending());
-            assert!(poll!(&mut cancelled).is_pending());
-            assert!(poll!(&mut tail).is_pending());
-            drop(cancelled);
-            bucket.state.lock().unwrap().tokens = 1.0;
-            bucket.changed.set();
-            assert!(poll!(&mut tail).is_pending(), "the queue head goes first");
-            assert!(matches!(poll!(&mut head), Poll::Ready(Ok(()))));
-            assert!(
-                poll!(&mut tail).is_pending(),
-                "only one token was available"
-            );
-            drop(tail);
+    #[tokio::test]
+    async fn fifo_admission_and_cancellation_leave_no_token_debt() {
+        let bucket = Bucket::new(
+            AimdConfig {
+                min_rate: 0.001,
+                ..config()
+            },
+            0.001,
+            Default::default(),
+        );
+        bucket.acquire(&PendingExecutor).await.unwrap();
+        let mut head = Box::pin(bucket.acquire(&PendingExecutor));
+        let mut cancelled = Box::pin(bucket.acquire(&PendingExecutor));
+        let mut tail = Box::pin(bucket.acquire(&PendingExecutor));
+        assert!(poll_once(&mut head).is_pending());
+        assert!(poll_once(&mut cancelled).is_pending());
+        assert!(poll_once(&mut tail).is_pending());
+        drop(cancelled);
+        bucket.state.lock().unwrap().tokens = 1.0;
+        bucket.changed.set();
+        assert!(
+            poll_once(&mut tail).is_pending(),
+            "the queue head goes first"
+        );
+        assert!(matches!(poll_once(&mut head), Poll::Ready(Ok(()))));
+        assert!(
+            poll_once(&mut tail).is_pending(),
+            "only one token was available"
+        );
+        drop(tail);
 
-            let mut cancelled_head = Box::pin(bucket.acquire(&PendingExecutor));
-            let mut next = Box::pin(bucket.acquire(&PendingExecutor));
-            assert!(poll!(&mut cancelled_head).is_pending());
-            assert!(poll!(&mut next).is_pending());
-            drop(cancelled_head);
-            bucket.state.lock().unwrap().tokens = 1.0;
-            bucket.changed.set();
-            assert!(matches!(poll!(&mut next), Poll::Ready(Ok(()))));
-        });
+        let mut cancelled_head = Box::pin(bucket.acquire(&PendingExecutor));
+        let mut next = Box::pin(bucket.acquire(&PendingExecutor));
+        assert!(poll_once(&mut cancelled_head).is_pending());
+        assert!(poll_once(&mut next).is_pending());
+        drop(cancelled_head);
+        bucket.state.lock().unwrap().tokens = 1.0;
+        bucket.changed.set();
+        assert!(matches!(poll_once(&mut next), Poll::Ready(Ok(()))));
     }
 }

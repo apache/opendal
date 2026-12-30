@@ -39,7 +39,7 @@ opendal-core = { path = "../../core", version = "0.60.0", default-features = fal
 wasm-bindgen-futures = "0.4.50"
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
-futures = { workspace = true }
+asyncband = { workspace = true, features = ["oneshot"] }
 http = { workspace = true }
 js-sys = "0.3.77"
 opendal-layer-retry = { path = "../../layers/retry", version = "0.60.0" }

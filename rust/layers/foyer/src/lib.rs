@@ -2440,12 +2440,12 @@ mod tests {
 
         // Newer reader R2 starts at epoch 1 and joins R1's inflight Foyer fetch.
         let r2_reader = service.read(&ctx, "target", OpRead::default()).unwrap();
-        let r2_fut = async {
+        let mut r2_fut = std::pin::pin!(async {
             let (_, mut stream) = r2_reader.open(BytesRange::new(0, None)).await.unwrap();
             stream.read_all().await.unwrap()
-        };
-        futures::pin_mut!(r2_fut);
-        assert!(futures::poll!(&mut r2_fut).is_pending());
+        });
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(r2_fut.as_mut().poll(&mut cx).is_pending());
 
         // Update backend to "new" and invalidate "target" so R1's fetch becomes Stale.
         let mut w = mem.write(&ctx, "target", OpWrite::new()).unwrap();

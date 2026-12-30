@@ -68,6 +68,14 @@ Replay unchanged input from `token.offset()`, even if GCS has already received
 later chunks. Chunk size and concurrency can change. Discard saved tokens after
 successful close or abort.
 
+## Composing objects
+
+For more than 32 sources, GCS composition creates temporary objects under
+`__opendal/compose/` in the configured root. The composer attempts to delete
+known generations when it finishes or fails. It does not retry failed requests
+or look up missing generations. Each lost response can leave a temporary object
+behind, as can a failed delete or an interrupted composition.
+
 ## Documentation
 
 - [Service configuration and examples](https://opendal.apache.org/services/gcs)

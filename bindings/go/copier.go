@@ -59,26 +59,16 @@ type Copier struct {
 	ffi   *bindings
 }
 
-// Copier creates a Copier to copy a file from src to dest.
-//
-// Copier is a wrapper around the C-binding function `opendal_operator_copier_with_cancel`.
-//
-// # Parameters
-//
-//   - ctx: The context controlling cancellation and deadlines.
-//   - src: The source file path.
-//   - dest: The destination file path.
-//   - opts: Optional copy options (shared with Copy).
-//
-// # Returns
-//
-//   - *Copier: A Copier used to drive the copy, or an error if the operation fails.
-//
-// # Behavior
-//
-//   - Both src and dest must be file paths, not directories.
-//   - The returned Copier must be released with Close.
-func (op *Operator) Copier(ctx context.Context, src, dest string, opts ...WithCopyFn) (*Copier, error) {
+// Copier creates a [Copier] to copy the file at src to dest with default options.
+// Call [Copier.Next] to advance the copy and [Copier.Close] to release it.
+func (op *Operator) Copier(ctx context.Context, src, dest string) (*Copier, error) {
+	return op.CopierWith(ctx, src, dest, nil)
+}
+
+// CopierWith creates a [Copier] using the same options as [Operator.CopyWith].
+// Passing nil is equivalent to calling [Operator.Copier]. Call [Copier.Close]
+// when the copy completes or you stop advancing it.
+func (op *Operator) CopierWith(ctx context.Context, src, dest string, opts *CopyOptions) (*Copier, error) {
 	opInner, release, err := op.acquire()
 	if err != nil {
 		return nil, err
@@ -89,9 +79,8 @@ func (op *Operator) Copier(ctx context.Context, src, dest string, opts ...WithCo
 	}
 
 	var cOpts *opendalCopyOptions
-	if len(opts) > 0 {
-		o := parseCopyOptions(opts...)
-		cOpts, err = newOpendalCopyOptions(op.ffi, o)
+	if opts != nil {
+		cOpts, err = newOpendalCopyOptions(op.ffi, opts)
 		if err != nil {
 			return nil, err
 		}

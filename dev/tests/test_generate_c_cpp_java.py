@@ -138,11 +138,14 @@ def test_c_go_docs_name_released_api(generated):
     )
     methods = set(re.findall(r"^func \(\w+ \*?(\w+)\) (\w+)\(", sources, re.MULTILINE))
     released = {key for spec in c_options.RELEASED_OPTIONS for key, _, _ in spec.fields}
-    for span in set(
-        re.findall(r"`([^`\n]+)`", "\n".join(line for line in go.splitlines() if line.startswith("//")))
-    ):
+    copy_fields = go.split("type CopyOptions struct {", 1)[1].split("\n}", 1)[0]
+    comments = "\n".join(line for line in go.splitlines() if line.lstrip().startswith("//"))
+    for span in set(re.findall(r"`([^`\n]+)`", comments)):
         assert "::" not in span and span not in released
-        if re.fullmatch(r"[A-Z]\w+\.\w+", span):
+        if span.startswith("CopyOptions."):
+            field = span.removeprefix("CopyOptions.")
+            assert re.search(rf"^\t{re.escape(field)} ", copy_fields, re.MULTILINE)
+        elif re.fullmatch(r"[A-Z]\w+\.\w+", span):
             assert tuple(span.split(".")) in methods
         elif re.fullmatch(r"Code\w+", span):
             assert re.search(rf"^\s*{span}(?: ErrorCode.*)?$", sources, re.MULTILINE)
@@ -276,13 +279,39 @@ def test_c_range_docs_and_unreleased_fields(options, c_docs):
             c_options.options_model(core, replace(spec, rewrites=[(source, "", "")]), c_docs)
 
 
+@pytest.mark.parametrize("name", ["content_disposition", "content_encoding", "cache_control"])
+def test_copy_header_setters_require_optional_strings(options, c_docs, name):
+    spec = next(s for s in c_options.RELEASED_OPTIONS if s.core == "CopyOptions")
+    core = options[spec.core]
+    field = next(f for f in core.fields if f.name == name)
+    field.kind = OptionKind.OPTION_STRING_MAP
+    with pytest.raises(ValueError, match=f"field {name} has kind .*released C setter needs"):
+        c_options.options_model(core, spec, c_docs)
+    core.fields.remove(field)
+    with pytest.raises(ValueError, match=f"missing released C field {name}"):
+        c_options.options_model(core, spec, c_docs)
+
+
 def test_c_go_docs_follow_core_and_preserve_lifetimes(options, c_docs):
     spec = next(s for s in c_options.RELEASED_OPTIONS if s.core == "CopyOptions")
     core = options[spec.core]
     next(f for f in core.fields if f.name == "source_version").doc = ["Choose [`Self::source_version`]."]
     model = c_options.options_model(core, spec, c_docs)
     fields = {f["name"]: f for f in model["fields"]}
-    assert "Choose `CopyWithSourceVersion`." in fields["source_version"]["go_doc"]
+    assert model["go_doc"][:3] == [
+        "CopyOptions configures [Operator.CopyWith] and [Operator.CopierWith].",
+        "",
+        "A nil string pointer omits the option. An empty string is an explicit value.",
+    ]
+    assert fields["source_version"]["go_doc"] == ["Choose `CopyOptions.SourceVersion`."]
+    assert "A nil value leaves the condition unset." in fields["if_not_changed"]["go_doc"]
+    assert "A pointer to zero asserts an empty source." in " ".join(
+        fields["source_content_length_hint"]["go_doc"]
+    )
+    assert {name for name, field in fields.items() if "A value of 0 leaves it unset." in field["go_doc"]} == {
+        "concurrent",
+        "chunk",
+    }
     assert "The setter copies the string before returning." in " ".join(
         fields["source_version"]["setter_doc"]
     )

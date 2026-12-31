@@ -24,10 +24,9 @@ use opendal::Operator;
 ///
 /// Notes
 /// -----
-/// All operators wrapped by this layer will share a common semaphore. This
-/// allows you to reuse the same layer across multiple operators, ensuring
-/// that the total number of concurrent requests across the entire
-/// application does not exceed the limit.
+/// Operators that reuse this layer share its permits. Operations with a
+/// dedicated limit use only their own permits. All other operations share
+/// the default permits, so total concurrency can exceed ``limit``.
 #[pyclass(module = "opendal.layers", extends = Layer)]
 #[derive(Clone)]
 pub struct ConcurrentLimitLayer(ocore::layers::ConcurrentLimitLayer);
@@ -44,8 +43,13 @@ impl ConcurrentLimitLayer {
     /// Parameters
     /// ----------
     /// limit : int
-    ///     Maximum number of concurrent operations allowed. Must be greater
-    ///     than ``0``.
+    ///     Number of permits shared by operations without a dedicated limit.
+    /// read_permits : Optional[int]
+    ///     Dedicated read permits. If omitted, reads share ``limit``.
+    /// write_permits : Optional[int]
+    ///     Dedicated write permits. If omitted, writes share ``limit``.
+    /// list_permits : Optional[int]
+    ///     Dedicated list permits. If omitted, listings share ``limit``.
     ///
     /// Returns
     /// -------
@@ -54,18 +58,55 @@ impl ConcurrentLimitLayer {
     /// Raises
     /// ------
     /// ConfigInvalid
-    ///     If ``limit`` is ``0``.
+    ///     If ``limit`` or any supplied permit count is ``0``.
     #[new]
-    #[pyo3(signature = (limit))]
-    fn new(py: Python, limit: usize) -> PyResult<PyClassInitializer<Self>> {
-        if limit == 0 {
-            return Err(ConfigInvalid::new_err("limit must be greater than 0"));
+    #[pyo3(signature = (
+        limit,
+        read_permits = None,
+        write_permits = None,
+        list_permits = None
+    ))]
+    fn new(
+        py: Python,
+        limit: usize,
+        read_permits: Option<usize>,
+        write_permits: Option<usize>,
+        list_permits: Option<usize>,
+    ) -> PyResult<PyClassInitializer<Self>> {
+        for (name, permits) in [
+            ("limit", Some(limit)),
+            ("read_permits", read_permits),
+            ("write_permits", write_permits),
+            ("list_permits", list_permits),
+        ] {
+            if permits == Some(0) {
+                return Err(ConfigInvalid::new_err(format!(
+                    "{name} must be greater than 0"
+                )));
+            }
         }
 
-        let concurrent_limit = Self(ocore::layers::ConcurrentLimitLayer::new(limit));
+        let mut layer = ocore::layers::ConcurrentLimitLayer::new(limit);
+        if let Some(permits) = read_permits {
+            layer = layer.with_read_concurrent_limit(permits);
+        }
+        if let Some(permits) = write_permits {
+            layer = layer.with_write_concurrent_limit(permits);
+        }
+        if let Some(permits) = list_permits {
+            layer = layer.with_list_concurrent_limit(permits);
+        }
+
+        let constructor_args = match (read_permits, write_permits, list_permits) {
+            (None, None, None) => (limit,).into_pyobject(py)?.unbind(),
+            _ => (limit, read_permits, write_permits, list_permits)
+                .into_pyobject(py)?
+                .unbind(),
+        };
+        let concurrent_limit = Self(layer);
         let class = PyClassInitializer::from(Layer {
             inner: Box::new(concurrent_limit.clone()),
-            constructor_args: (limit,).into_pyobject(py)?.unbind(),
+            constructor_args,
         })
         .add_subclass(concurrent_limit);
 

@@ -141,8 +141,8 @@ Bundled releases include the matching library.
 #### Native operation options
 
 The C list, stat, delete, read, reader, write, and copy options are now opaque
-handles that own their strings and write metadata. Go callers continue to use
-the existing functional options.
+handles that own their strings and write metadata. For the new Go copy API,
+see [Copy options](#copy-options).
 
 `StatWithIfVersionMatch` and `StatWithIfVersionNotMatch` condition `Stat` on
 an object's version. For `Reader`, use `ReaderWithIfVersionMatch` or
@@ -188,42 +188,49 @@ or upgrade it alongside the Go binding. The first operator resolves
 `opendal_write_options_set_if_version_match` and
 `opendal_write_options_set_if_version_not_match` even for unconditional writes.
 
-`CopyWithIfNoneMatch`, `CopyWithIfVersionMatch` and `CopyWithIfVersionNotMatch`
-apply to the destination of `Copy` and `Copier`. Rebuild or upgrade an external
-`libopendal_c` alongside the Go binding. The first operator resolves these
-setters even if you never copy an object.
-
-Pass the destination's `Stat` result to `CopyWithIfNotChanged` on `Copy` or
-`Copier`. The first operator resolves `opendal_metadata_new_for_condition`
-and `opendal_copy_options_set_if_not_changed` even if you omit this option.
-Rebuild or upgrade any external `libopendal_c` alongside the Go binding.
-
-Use `CopyWithReplaceMetadata(true)` with `Copy` or `Copier` to clear the
-copied metadata, including for a same-path copy. Check the operator's
-`CopyWithReplaceMetadata()` capability before enabling the option.
-
-Use `CopyWithContentType` and `CopyWithContentLanguage` with
-`CopyWithReplaceMetadata(true)` to request destination headers. Services
-apply them on a best-effort basis. Rebuild or upgrade an external `libopendal_c`
-to match the Go binding. The first operator resolves both setters even when
-you omit these options.
-
-Use `CopyWithUserMetadata` with `CopyWithReplaceMetadata(true)` to supply the
-complete destination user metadata for `Copy` or `Copier`. A nil map leaves
-this option unset. An empty, non-nil map requires `CopyWithUserMetadata()`
-support. Rebuild or upgrade an external `libopendal_c` alongside the Go binding.
-The first operator resolves `opendal_copy_options_set_user_metadata` even if
-you omit the option.
-
 If you supply your own `libopendal_c`, rebuild or upgrade it to match the Go
 binding. The first operator loads `opendal_list_options_set_glob` even if you
 never call `ListWithGlob`. Bundled releases include the matching library.
+
+#### Copy options
+
+Calls to `Copy(ctx, src, dest)` and `Copier(ctx, src, dest)` without options
+stay the same. Replace `WithCopyFn` and the package-level `CopyWith*`
+constructors with fields on `CopyOptions`. Pass a pointer to `CopyWith` or
+`CopierWith`. Both methods accept `nil` for the defaults. For example,
+`opendal.CopyWithIfNotExists(true)` becomes `IfNotExists: true`.
+
+```go
+err := op.CopyWith(ctx, src, dest, &opendal.CopyOptions{
+    ReplaceMetadata:    true,
+    ContentDisposition: new("attachment"),
+    ContentEncoding:    new("gzip"),
+    CacheControl:       new("max-age=60"),
+})
+```
+
+All optional strings use `*string`. A nil pointer omits the option and
+`new("")` passes an explicit empty string. Conditions apply to the destination.
+Use `IfMatch: &etag` or pass the destination's `Stat` result as `IfNotChanged`.
+Use `SourceContentLengthHint: new(uint64(0))` for a known empty source.
+
+Check `op.Info().GetCapability().CopyWithReplaceMetadata()` before setting
+`ReplaceMetadata`. Replacement resets omitted fields to service defaults or
+leaves them unset, including on same-path copies. Supply every header you
+want to keep, including `ContentType` and `ContentLanguage`. Services apply
+headers on a best-effort basis. Use `Stat` to verify the result. A non-nil
+`UserMetadata` map supplies the complete set and requires the
+`CopyWithUserMetadata()` capability, even when empty.
+
+Rebuild or upgrade an external `libopendal_c` alongside the Go binding. The
+first operator resolves all copy option setters, including the three new
+header setters, even if you never copy an object.
 
 #### `context.Context` parameter on I/O operations
 
 All `Operator` I/O methods and non-stdlib handle methods now accept `context.Context` as their first parameter to support cooperative cancellation and deadlines via `opendal_cancel_token`:
 
-- `Operator`: `Read`, `Reader`, `Write`, `Writer`, `CreateDir`, `Delete`, `Stat`, `IsExist`, `List`, `Copy`, `Rename`, `Check`, `Copier`, `Deleter`, `WithDeleter`, `Remove`, `PresignRead`, `PresignWrite`, `PresignDelete`, `PresignStat`
+- `Operator`: `Read`, `Reader`, `Write`, `Writer`, `CreateDir`, `Delete`, `Stat`, `IsExist`, `List`, `Copy`, `CopyWith`, `Rename`, `Check`, `Copier`, `CopierWith`, `Deleter`, `WithDeleter`, `Remove`, `PresignRead`, `PresignWrite`, `PresignDelete`, `PresignStat`
 - `Writer`: `Close(ctx)`
 - `Lister`: `Next(ctx)`
 - `Copier`: `Next(ctx)`, `Abort(ctx)`

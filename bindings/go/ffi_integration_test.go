@@ -587,7 +587,7 @@ func TestLiveCFFIValidationAndInvariants(t *testing.T) {
 		t.Fatalf("lister.Error() after successful retry = %v, want nil", lister.Error())
 	}
 
-	// Live fs operator verifies LastModified UTC, CopyWithSourceContentLengthHint(0), and nil options.
+	// Live fs operator verifies LastModified UTC, an explicit zero source length, and nil options.
 	fsOp, err := NewOperator("fs", OperatorOptions{"root": t.TempDir()})
 	if err != nil {
 		t.Fatalf("NewOperator(fs): %v", err)
@@ -597,8 +597,8 @@ func TestLiveCFFIValidationAndInvariants(t *testing.T) {
 	if _, err := fsOp.Write(ctx, "empty.txt", nil, nil); err != nil {
 		t.Fatalf("fsOp.Write with nil option: %v", err)
 	}
-	if err := fsOp.Copy(ctx, "empty.txt", "empty-copy.txt", nil, CopyWithSourceContentLengthHint(0), nil); err != nil {
-		t.Fatalf("fsOp.Copy with CopyWithSourceContentLengthHint(0) and nil option: %v", err)
+	if err := fsOp.CopyWith(ctx, "empty.txt", "empty-copy.txt", &CopyOptions{SourceContentLengthHint: new(uint64(0))}); err != nil {
+		t.Fatalf("fsOp.CopyWith(SourceContentLengthHint = 0): %v", err)
 	}
 	if data, err := fsOp.Read(ctx, "empty-copy.txt", nil); err != nil || len(data) != 0 {
 		t.Fatalf("fsOp.Read with nil option = (%q, %v), want empty, nil", data, err)

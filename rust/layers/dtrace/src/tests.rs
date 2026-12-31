@@ -16,6 +16,7 @@
 // under the License.
 
 use std::cell::RefCell;
+use std::ffi::CStr;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
@@ -32,11 +33,34 @@ thread_local! {
     // Tokio's current-thread test runtime keeps operation futures on the test thread.
     static PROBES: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
     static PROBE_ARGS: RefCell<Vec<(&'static str, Vec<isize>)>> = const { RefCell::new(Vec::new()) };
+    static PROBE_PATHS: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
 }
 
 pub(super) fn record_probe(name: &'static str, args: &[isize]) {
     PROBES.with_borrow_mut(|probes| probes.push(name));
     PROBE_ARGS.with_borrow_mut(|probes| probes.push((name, args.to_vec())));
+}
+
+pub(super) fn record_probe_paths(paths: &[&CStr]) {
+    // Snapshot the strings while the probe's pointers are still valid.
+    let paths = paths
+        .iter()
+        .map(|p| p.to_str().unwrap().to_owned())
+        .collect();
+    PROBE_PATHS.with_borrow_mut(|probes| probes.push(paths));
+}
+
+pub(super) fn assert_copy_probes(from: &str, to: &str, expected: &[&str]) {
+    PROBES.with_borrow(|probes| assert_eq!(probes.as_slice(), expected));
+    PROBE_PATHS.with_borrow(|probes| {
+        assert_eq!(probes.len(), expected.len());
+        for (paths, &name) in probes.iter().zip(expected) {
+            match name {
+                "copy_start" | "copy_end" => assert_eq!(paths.as_slice(), [from], "{name}"),
+                _ => assert_eq!(paths.as_slice(), [from, to], "{name}"),
+            }
+        }
+    });
 }
 
 struct TestBody<I>(I);
@@ -255,7 +279,7 @@ async fn traces_service_and_io_operations() -> Result<()> {
     op.write("dir/file", "data").await?;
     assert!(op.stat("dir/file").await?.is_file());
     assert_eq!(op.read("dir/file").await?.to_vec(), b"data");
-    let _ = op.copy("dir/file", "dir/copy").await;
+    op.copy("dir/file", "dir/copy").await?;
 
     let expire = std::time::Duration::from_secs(60);
     let error = op.presign_read("dir/file", expire).await.unwrap_err();
@@ -297,6 +321,10 @@ async fn traces_service_and_io_operations() -> Result<()> {
                 "reader_read_ok",
                 "copy_start",
                 "copy_end",
+                "copier_next_start",
+                "copier_next_ok",
+                "copier_close_start",
+                "copier_close_ok",
                 "presign_start",
                 "presign_end",
             ]

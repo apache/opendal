@@ -351,6 +351,9 @@ RELEASED_OPTIONS = [
             ("source_content_length_hint", "optional_u64", "length"),
             ("content_type", "string", "contentType"),
             ("content_language", "string", "contentLanguage"),
+            ("content_disposition", "string", "contentDisposition"),
+            ("content_encoding", "string", "contentEncoding"),
+            ("cache_control", "string", "cacheControl"),
             ("user_metadata", "metadata_pairs", "userMetadata"),
             ("concurrent", "usize", "concurrent"),
             ("chunk", "optional_usize", "chunk"),
@@ -396,8 +399,8 @@ RELEASED_OPTIONS = [
                     "the copier from `opendal_operator_copier_with()`."
                 ),
                 (
-                    "Sets concurrent copy operations for `Operator.Copy` and for the `Copier`\n"
-                    "from `Operator.Copier`."
+                    "Sets concurrent copy operations for `Operator.CopyWith` and for the `Copier`\n"
+                    "from `Operator.CopierWith`."
                 ),
             ),
         ],
@@ -484,6 +487,8 @@ class Docs:
         def rewrite(code):
             name = code.removeprefix(spec.core + "::").removeprefix("Self::")
             if name in fields:
+                if go and spec.core == "CopyOptions":
+                    return "CopyOptions." + pascal(name)
                 return prefix + "With" + pascal(name) if go else name
             path = code.removeprefix("crate::")
             kind = path.removeprefix("ErrorKind::")
@@ -577,7 +582,10 @@ def notes(representation, core, param):
         case "string":
             c_note = "The setter copies the string before returning. An empty string is an explicit value."
             c_param = "A readable NUL-terminated UTF-8 string, or NULL to clear."
-            go_note = "An empty string is an explicit value. Omit this option to leave it unset."
+            if core != "CopyOptions":
+                go_note = "An empty string is an explicit value. Omit this option to leave it unset."
+        case "optional_u64" if core == "CopyOptions":
+            go_note = "A nil pointer omits the hint. A pointer to zero asserts an empty source."
         case "millis":
             c_note = "An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`."
             c_param = "Milliseconds since the Unix epoch."
@@ -588,7 +596,10 @@ def notes(representation, core, param):
         case "metadata":
             c_note = "The setter copies the metadata before returning. The caller retains ownership."
             c_param = "A valid `opendal_metadata` for the duration of the call, or NULL to clear."
-            go_note = "Pass nil to clear an earlier condition set by this option."
+            if core == "CopyOptions":
+                go_note = "A nil value leaves the condition unset."
+            else:
+                go_note = "Pass nil to clear an earlier condition set by this option."
         case "metadata_pairs":
             c_note = "The setter copies the array and its strings before returning. It skips pairs with a NULL key or value and keeps the last value for a duplicate key."
             if core == "CopyOptions":
@@ -672,6 +683,7 @@ def options_model(core, spec, docs):
     parsed = {f.name: f for f in core.fields}
     rendered = ["\n".join(core.doc)]
     fields = []
+    public_fields = spec.core == "CopyOptions"
     go_struct = []
     for name, rep, param in spec.fields:
         if spec.binding_note and f"`{name}`" not in spec.binding_note:
@@ -705,7 +717,13 @@ def options_model(core, spec, docs):
         lines = spec.docs.get(name, parsed[name].doc)
         c_param, c_note, go_note = notes(rep, spec.core, param)
         setter = [f"\\brief Set `{name}`.", "", *docs.binding_doc(lines, spec, "C")]
-        go_doc = [f"{option} sets the {name} option.", "", *docs.binding_doc(lines, spec, "Go")]
+        go_doc = docs.binding_doc(lines, spec, "Go")
+        if public_fields:
+            go_field = method
+        else:
+            go_doc[:0] = [f"{option} sets the {name} option.", ""]
+            go_field = lower_first(method)
+            go_struct.append((go_field, stored))
         if c_note:
             setter.extend(["", *wrap(c_note)])
         if go_note:
@@ -720,8 +738,6 @@ def options_model(core, spec, docs):
             )
         else:
             setter.append(f"@param {name} {c_param}")
-        go_field = lower_first(method)
-        go_struct.append((go_field, stored))
         item.update(
             c_param_type=c_type,
             setter_doc=setter,
@@ -729,6 +745,7 @@ def options_model(core, spec, docs):
             go_param=param,
             go_param_type=go_type,
             go_field=go_field,
+            go_field_type=stored,
             go_ffi_type=ffi,
         )
 
@@ -777,7 +794,12 @@ def options_model(core, spec, docs):
             if "*/" in line or "/*" in line:
                 raise ValueError(f"{c_name} doc line would break a C comment: {line}")
     go_doc = docs.struct_doc(core.doc, spec, "Go")
-    if go_doc:
+    if not go_doc:
+        raise ValueError(f"missing Go options summary for {spec.core}")
+    if public_fields:
+        go_doc[0] = "CopyOptions configures [Operator.CopyWith] and [Operator.CopierWith]."
+        go_doc[1:1] = ["", "A nil string pointer omits the option. An empty string is an explicit value."]
+    else:
         go_doc[0] = f"With{prefix}Fn is a functional option for " + go_doc[0].removeprefix("Options for ")
     width = max((len(key) for key, _ in go_struct), default=0)
     return {
@@ -788,8 +810,8 @@ def options_model(core, spec, docs):
         "free_doc": free_doc,
         "fallible": any(f["repr"] == "millis" for f in fields),
         "go_prefix": prefix,
-        "go_fn_doc": go_doc,
-        "go_private": lower_first(prefix) + "Options",
+        "go_doc": go_doc,
+        "go_type": spec.core if public_fields else lower_first(prefix) + "Options",
         "go_struct": [f"{key:<{width}} {ty}" for key, ty in go_struct],
         "fields": fields,
     }

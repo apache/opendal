@@ -143,7 +143,7 @@ func TestOperatorMethodsFailCleanlyAfterClose(t *testing.T) {
 					return op.Delete(bg, "file.txt", DeleteWithVersion("v"))
 				},
 				"Copy":         func(op *Operator) error { return op.Copy(bg, "a.txt", "b.txt") },
-				"CopyWithOpts": func(op *Operator) error { return op.Copy(bg, "a.txt", "b.txt", CopyWithIfNotExists(true)) },
+				"CopyWith":     func(op *Operator) error { return op.CopyWith(bg, "a.txt", "b.txt", &CopyOptions{IfNotExists: true}) },
 				"List":         func(op *Operator) error { _, err := op.List(bg, "dir/"); return err },
 				"ListWithOpts": func(op *Operator) error { _, err := op.List(bg, "dir/", ListWithRecursive(true)); return err },
 				"Reader":       func(op *Operator) error { _, err := op.Reader(bg, "file.txt"); return err },
@@ -156,9 +156,12 @@ func TestOperatorMethodsFailCleanlyAfterClose(t *testing.T) {
 					_, err := op.Writer(bg, "file.txt", WriteWithContentType("text/plain"))
 					return err
 				},
-				"Copier":         func(op *Operator) error { _, err := op.Copier(bg, "a.txt", "b.txt"); return err },
-				"CopierWithOpts": func(op *Operator) error { _, err := op.Copier(bg, "a.txt", "b.txt", CopyWithChunk(1)); return err },
-				"Deleter":        func(op *Operator) error { _, err := op.Deleter(bg); return err },
+				"Copier": func(op *Operator) error { _, err := op.Copier(bg, "a.txt", "b.txt"); return err },
+				"CopierWith": func(op *Operator) error {
+					_, err := op.CopierWith(bg, "a.txt", "b.txt", &CopyOptions{Chunk: 1})
+					return err
+				},
+				"Deleter": func(op *Operator) error { _, err := op.Deleter(bg); return err },
 				"WithDeleter": func(op *Operator) error {
 					return op.WithDeleter(bg, func(*Deleter) error { return nil })
 				},

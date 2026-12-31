@@ -81,13 +81,18 @@ export default function LayersIndex({ data }) {
           <p role="status">No layers match these filters.</p>
         ) : (
           <ul className={styles.grid}>
-            {filtered.map(({ slug, description }) => (
+            {filtered.map(({ slug, description, deprecated }) => (
               <li key={slug}>
                 <Link
                   to={`/layers/${slug}${binding ? `/${binding}` : ""}`}
                   className={styles.card}
                 >
-                  <span className={styles.cardName}>{slug}</span>
+                  <span className={styles.cardName}>
+                    {slug}
+                    {deprecated && (
+                      <span className={styles.badge}>deprecated</span>
+                    )}
+                  </span>
                   <span className={filters.description}>{description}</span>
                 </Link>
               </li>

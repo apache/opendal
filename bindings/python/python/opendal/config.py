@@ -83,7 +83,7 @@ class CapabilityOverrideLayerConfig(TypedDict):
     name: Required[Literal["capability_override"]]
     """The layer name, fixed to ``capability_override``."""
     overrides: Required[str]
-    """Comma-separated capability and storage hint assignments."""
+    """Create a layer from a comma-separated list of `key=value` assignments."""
 
 
 class ConcurrentLimitLayerConfig(TypedDict):
@@ -92,15 +92,15 @@ class ConcurrentLimitLayerConfig(TypedDict):
     name: Required[Literal["concurrent_limit"]]
     """The layer name, fixed to ``concurrent_limit``."""
     permits: Required[int]
-    """Default number of permits. All configured limits must be positive."""
+    """Create a layer with the specified number of default operation permits."""
     read_permits: NotRequired[int]
-    """Dedicated concurrency limit for reads."""
+    """Set a dedicated concurrency limit for reads."""
     write_permits: NotRequired[int]
-    """Dedicated concurrency limit for writes."""
+    """Set a dedicated concurrency limit for writes."""
     list_permits: NotRequired[int]
-    """Dedicated concurrency limit for listing."""
+    """Set a dedicated concurrency limit for lists."""
     http_permits: NotRequired[int]
-    """Dedicated concurrency limit for HTTP requests."""
+    """Set a concurrent limit for HTTP requests."""
 
 
 class LoggingLayerConfig(TypedDict):
@@ -123,15 +123,15 @@ class RetryLayerConfig(TypedDict):
     name: Required[Literal["retry"]]
     """The layer name, fixed to ``retry``."""
     jitter: NotRequired[bool]
-    """Add randomness to retry delays."""
+    """Set jitter of current backoff."""
     factor: NotRequired[float]
-    """Backoff multiplier. Must be finite and at least 1."""
+    """Set factor of current backoff."""
     min_delay: NotRequired[timedelta]
-    """Positive initial delay before a retry."""
+    """Set min_delay of current backoff."""
     max_delay: NotRequired[timedelta]
-    """Positive upper bound for retry delays before jitter."""
+    """Set max_delay of current backoff."""
     max_times: NotRequired[int]
-    """Maximum retries after the initial attempt. Zero disables retries."""
+    """Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer."""
 
 
 class TimeoutLayerConfig(TypedDict):
@@ -140,9 +140,9 @@ class TimeoutLayerConfig(TypedDict):
     name: Required[Literal["timeout"]]
     """The layer name, fixed to ``timeout``."""
     timeout: NotRequired[timedelta]
-    """Deadline for a service operation, such as stat."""
+    """Set the default timeout for control operations such as `stat` and `rename`."""
     io_timeout: NotRequired[timedelta]
-    """Deadline for an I/O step, such as reading a chunk."""
+    """Set the default timeout for I/O body methods and concurrent I/O tasks."""
 
 
 LayerConfig = (

@@ -20,6 +20,7 @@ use crate::generate::checksum::{
     CHECKSUM_ALGORITHMS, WRITE_CHECKSUMS, WriteChecksumForm, check_checksum_variants,
 };
 use crate::generate::core_options::{self, OptionKind, OptionsStruct};
+use crate::generate::layer_parser::{self, Layer, LayerConfigType};
 use crate::generate::metadata::{self, MetadataKind};
 use crate::generate::parser::{Config, ConfigType, Services, service_feature, sorted_services};
 use crate::generate::rustdoc::{
@@ -157,6 +158,73 @@ fn enabled_facade_features(workspace_dir: &Path) -> Result<Vec<String>> {
     Ok(node.features)
 }
 
+#[derive(Serialize)]
+struct PyLayerField {
+    name: String,
+    py_type: &'static str,
+    required: bool,
+    doc: String,
+}
+
+#[derive(Serialize)]
+struct PyLayerConfig {
+    name: String,
+    class_name: String,
+    fields: Vec<PyLayerField>,
+}
+
+fn build_py_layer_configs(
+    workspace_dir: &Path,
+    enabled_features: &[String],
+) -> Result<Vec<PyLayerConfig>> {
+    let parsed_layers = layer_parser::parse(workspace_dir)?;
+    let mut layer_names = vec!["capability_override"];
+    layer_names.extend(LAYER_CONFIGS.iter().copied().filter(|name| {
+        enabled_features.contains(&format!("layers-{}", snake_to_kebab_case(name)))
+    }));
+
+    let mut out = Vec::with_capacity(layer_names.len());
+    for reg_name in layer_names {
+        let layer: &Layer = parsed_layers
+            .iter()
+            .find(|l| l.registry_name.as_deref() == Some(reg_name))
+            .with_context(|| format!("parsed layer not found for registry name `{reg_name}`"))?;
+        let fields = layer
+            .configs
+            .iter()
+            .filter(|c| c.registry_key.is_some())
+            .map(|c| {
+                let py_type = match c.value_type {
+                    LayerConfigType::Bool => "bool",
+                    LayerConfigType::Integer => "int",
+                    LayerConfigType::Float => "float",
+                    LayerConfigType::Duration => "timedelta",
+                    _ => "str",
+                };
+                let doc = c
+                    .comments
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .replace("\"\"\"", "\\\"\\\"\\\"");
+                PyLayerField {
+                    name: c.registry_key.clone().unwrap(),
+                    py_type,
+                    required: c.required,
+                    doc,
+                }
+            })
+            .collect();
+        out.push(PyLayerConfig {
+            name: reg_name.to_string(),
+            class_name: format!("{}LayerConfig", service_to_pascal(reg_name)),
+            fields,
+        });
+    }
+    Ok(out)
+}
+
 pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     let features = enabled_facade_features(&workspace_dir)?;
     let enabled_features: HashSet<String> = features
@@ -170,13 +238,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     let srvs = sorted_services(services, |srv| {
         enabled_features.contains(&service_feature(srv))
     });
-    let mut layers = vec!["capability_override"];
-    layers.extend(
-        LAYER_CONFIGS
-            .iter()
-            .copied()
-            .filter(|name| features.contains(&format!("layers-{}", snake_to_kebab_case(name)))),
-    );
+    let layers = build_py_layer_configs(&workspace_dir, &features)?;
     let names = PyNames::parse(&workspace_dir)?;
     let error_kinds: Vec<String> = names.exceptions.keys().cloned().collect();
     let exceptions = names.exceptions.clone();

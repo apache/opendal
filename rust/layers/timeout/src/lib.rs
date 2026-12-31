@@ -241,6 +241,9 @@ impl TimeoutLayer {
     }
 
     /// Set the default timeout for control operations such as `stat` and `rename`.
+    ///
+    /// <!-- @default 60s -->
+    /// <!-- @example 10s -->
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.id = next_layer_id();
         self.timeout = timeout;
@@ -248,6 +251,9 @@ impl TimeoutLayer {
     }
 
     /// Set the default timeout for I/O body methods and concurrent I/O tasks.
+    ///
+    /// <!-- @default 10s -->
+    /// <!-- @example 30s -->
     pub fn with_io_timeout(mut self, timeout: Duration) -> Self {
         self.id = next_layer_id();
         self.io_timeout = timeout;

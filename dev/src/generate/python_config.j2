@@ -94,48 +94,27 @@ class ContextConfig(TypedDict, total=False):
     http: HttpContextConfig
     """Settings for this operator's HTTP transport."""
 
-{% for name in layers %}
-class {{ service_to_pascal(name) }}LayerConfig(TypedDict):
-    """Configuration for the `{{ name }}` layer."""
+{% for layer in layers %}
+class {{ layer.class_name }}(TypedDict):
+    """Configuration for the `{{ layer.name }}` layer."""
 
-    name: Required[Literal["{{ name }}"]]
-    """The layer name, fixed to ``{{ name }}``."""
-{%- if name == "capability_override" %}
-    overrides: Required[str]
-    """Comma-separated capability and storage hint assignments."""
-{%- elif name == "concurrent_limit" %}
-    permits: Required[int]
-    """Default number of permits. All configured limits must be positive."""
-    read_permits: NotRequired[int]
-    """Dedicated concurrency limit for reads."""
-    write_permits: NotRequired[int]
-    """Dedicated concurrency limit for writes."""
-    list_permits: NotRequired[int]
-    """Dedicated concurrency limit for listing."""
-    http_permits: NotRequired[int]
-    """Dedicated concurrency limit for HTTP requests."""
-{%- elif name == "retry" %}
-    jitter: NotRequired[bool]
-    """Add randomness to retry delays."""
-    factor: NotRequired[float]
-    """Backoff multiplier. Must be finite and at least 1."""
-    min_delay: NotRequired[timedelta]
-    """Positive initial delay before a retry."""
-    max_delay: NotRequired[timedelta]
-    """Positive upper bound for retry delays before jitter."""
-    max_times: NotRequired[int]
-    """Maximum retries after the initial attempt. Zero disables retries."""
-{%- elif name == "timeout" %}
-    timeout: NotRequired[timedelta]
-    """Deadline for a service operation, such as stat."""
-    io_timeout: NotRequired[timedelta]
-    """Deadline for an I/O step, such as reading a chunk."""
-{%- endif %}
+    name: Required[Literal["{{ layer.name }}"]]
+    """The layer name, fixed to ``{{ layer.name }}``."""
+{%- for field in layer.fields %}
+    {%- if field.required %}
+    {{ field.name }}: Required[{{ field.py_type }}]
+    {%- else %}
+    {{ field.name }}: NotRequired[{{ field.py_type }}]
+    {%- endif %}
+    {%- if field.doc %}
+    """{{ field.doc }}"""
+    {%- endif %}
+{%- endfor %}
 
 {% endfor %}
 LayerConfig = (
-{%- for name in layers %}
-{% if loop.first %}    {{ service_to_pascal(name) }}LayerConfig{% else %}    | {{ service_to_pascal(name) }}LayerConfig{% endif %}
+{%- for layer in layers %}
+{% if loop.first %}    {{ layer.class_name }}{% else %}    | {{ layer.class_name }}{% endif %}
 {%- endfor %}
 )
 """Discriminated union of supported declarative layer configs, keyed on `name`."""
@@ -171,8 +150,8 @@ __all__ = [
     "ContextConfig",
     "HttpContextConfig",
     "LayerConfig",
-{%- for name in layers %}
-    "{{ service_to_pascal(name) }}LayerConfig",
+{%- for layer in layers %}
+    "{{ layer.class_name }}",
 {%- endfor %}
     "ServiceConfig",
 {%- for name in srvs %}

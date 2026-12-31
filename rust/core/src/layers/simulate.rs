@@ -81,12 +81,16 @@ impl Default for SimulateLayer {
 
 impl SimulateLayer {
     /// Enable or disable suffix read simulation. Default: true.
+    ///
+    /// <!-- @default true -->
     pub fn with_read_with_suffix(mut self, enabled: bool) -> Self {
         self.read_with_suffix = enabled;
         self
     }
 
     /// Enable or disable recursive list simulation. Default: true.
+    ///
+    /// <!-- @default true -->
     pub fn with_list_recursive(mut self, enabled: bool) -> Self {
         self.list_recursive = enabled;
         self
@@ -103,6 +107,8 @@ impl SimulateLayer {
     /// the layer filters one recursive listing of that subtree. Requests with
     /// a start marker, versions, or deleted entries filter the underlying
     /// listing directly to preserve those options.
+    ///
+    /// <!-- @default true -->
     pub fn with_list_glob(mut self, enabled: bool) -> Self {
         self.list_glob = enabled;
         self
@@ -113,12 +119,16 @@ impl SimulateLayer {
     /// This layer uses a one-entry listing for an unconditional, unversioned
     /// directory stat when the inner service supports stat and list and its
     /// [`Hints::dir_stat`] is false.
+    ///
+    /// <!-- @default true -->
     pub fn with_stat_dir(mut self, enabled: bool) -> Self {
         self.stat_dir = enabled;
         self
     }
 
     /// Enable or disable recursive delete simulation. Default: true.
+    ///
+    /// <!-- @default true -->
     pub fn with_delete_recursive(mut self, enabled: bool) -> Self {
         self.delete_recursive = enabled;
         self

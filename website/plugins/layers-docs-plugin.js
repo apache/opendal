@@ -17,25 +17,26 @@
  * under the License.
  */
 
-const fs = require("node:fs");
+// Generates the `/layers` documentation section from `data/layers.json`
+// (produced by `just generate docs`). Every layer gets a page with language
+// tabs and a language-aware configuration reference, plus deep-linkable URLs
+// such as `/layers/retry/python`.
 
-const layersPath = require.resolve("../data/layers");
-const servicesPath = require.resolve("../data/services.json");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const layersPath = path.resolve(__dirname, "../data/layers.json");
 
 module.exports = function layersDocsPlugin({ baseUrl }) {
   return {
     name: "opendal-layers-docs",
 
     getPathsToWatch() {
-      return [layersPath, servicesPath];
+      return [layersPath];
     },
 
     loadContent() {
-      delete require.cache[layersPath];
-      const layers = require(layersPath);
-      const { bindings } = JSON.parse(fs.readFileSync(servicesPath, "utf8"));
-      bindings.push({ id: "dotnet", label: ".NET", language: "csharp" });
-      return { bindings, layers };
+      return JSON.parse(fs.readFileSync(layersPath, "utf8"));
     },
 
     async contentLoaded({ content, actions }) {
@@ -45,32 +46,22 @@ module.exports = function layersDocsPlugin({ baseUrl }) {
       const labels = Object.fromEntries(bindings.map((b) => [b.id, b.label]));
       const summaries = [];
 
-      for (const { slug, description, note, ...snippets } of layers) {
-        const name = slug
-          .split("-")
-          .map((s) => s[0].toUpperCase() + s.slice(1))
-          .join("") + "Layer";
-        const feature = ["capability-override", "simulate"].includes(slug)
-          ? null
-          : `layers-${slug}`;
-        const examples = bindings
-          .filter(({ id }) => snippets[id])
-          .map(({ id, language }) => ({
-            binding: id,
-            language,
-            minimal: id === "rust"
-              ? `use opendal::layers::${name};\n\n${snippets.rust}`
-              : snippets[id],
-          }));
-        const ids = examples.map((e) => e.binding);
-        summaries.push({ slug, description, bindings: ids });
+      for (const layer of layers) {
+        const ids = layer.examples.map((e) => e.binding);
+        summaries.push({
+          slug: layer.slug,
+          description: layer.description,
+          bindings: ids,
+          configCount: layer.configs.length,
+          deprecated: Boolean(layer.deprecated),
+        });
         const data = await createData(
-          `layer-${slug}.json`,
-          JSON.stringify({ slug, name, description, note, feature, examples, labels })
+          `layer-${layer.slug}.json`,
+          JSON.stringify({ ...layer, labels })
         );
         for (const suffix of ["", ...ids.map((id) => `/${id}`)]) {
           addRoute({
-            path: `${root}/${slug}${suffix}`,
+            path: `${root}/${layer.slug}${suffix}`,
             component: "@site/src/components/layers/LayerPage.jsx",
             modules: { data },
             exact: true,

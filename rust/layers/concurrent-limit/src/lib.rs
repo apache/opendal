@@ -212,21 +212,29 @@ impl ConcurrentLimitLayer<Arc<Semaphore>> {
     /// Create a layer with the specified number of default operation permits.
     ///
     /// Operations without a dedicated semaphore share these permits.
+    ///
+    /// <!-- @example 16 -->
     pub fn new(permits: usize) -> Self {
         Self::with_semaphore(Arc::new(Semaphore::new(permits)))
     }
 
     /// Set a dedicated concurrency limit for reads.
+    ///
+    /// <!-- @option read_permits -->
     pub fn with_read_concurrent_limit(self, permits: usize) -> Self {
         self.with_read_semaphore(Arc::new(Semaphore::new(permits)))
     }
 
     /// Set a dedicated concurrency limit for writes.
+    ///
+    /// <!-- @option write_permits -->
     pub fn with_write_concurrent_limit(self, permits: usize) -> Self {
         self.with_write_semaphore(Arc::new(Semaphore::new(permits)))
     }
 
     /// Set a dedicated concurrency limit for lists.
+    ///
+    /// <!-- @option list_permits -->
     pub fn with_list_concurrent_limit(self, permits: usize) -> Self {
         self.with_list_semaphore(Arc::new(Semaphore::new(permits)))
     }
@@ -237,6 +245,8 @@ impl ConcurrentLimitLayer<Arc<Semaphore>> {
     /// number of permits and calls [`ConcurrentLimitLayer::with_http_semaphore`].
     /// Use [`ConcurrentLimitLayer::with_http_semaphore`] directly when reusing
     /// a shared semaphore.
+    ///
+    /// <!-- @option http_permits -->
     pub fn with_http_concurrent_limit(self, permits: usize) -> Self {
         self.with_http_semaphore(Arc::new(Semaphore::new(permits)))
     }

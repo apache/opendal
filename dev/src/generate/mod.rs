@@ -25,6 +25,8 @@ mod docs;
 mod dotnet;
 mod gcs_grpc;
 mod java;
+mod layer_parser;
+mod layers_docs;
 mod metadata;
 mod nodejs;
 mod ocaml;
@@ -68,7 +70,9 @@ pub fn run(language: &str) -> Result<()> {
         "python" | "py" => python::generate(workspace_dir, services),
         "dotnet" | "cs" => dotnet::generate(workspace_dir, services),
         "docs" => {
+            let layers = layer_parser::parse(&workspace_dir)?;
             capabilities_docs::generate(&workspace_dir, &services)?;
+            layers_docs::generate(&workspace_dir, &layers)?;
             docs::generate(workspace_dir, services)
         }
         _ => anyhow::bail!("unsupported language: {}", language),

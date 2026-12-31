@@ -170,6 +170,8 @@ impl TailCutLayerBuilder {
     /// # Panics
     ///
     /// Panics if percentile is not between 50 and 99.
+    ///
+    /// <!-- @default 95 -->
     pub fn percentile(mut self, percentile: u8) -> Self {
         assert!(
             (50..=99).contains(&percentile),
@@ -189,6 +191,8 @@ impl TailCutLayerBuilder {
     /// # Panics
     ///
     /// Panics if factor is not between 1.0 and 5.0.
+    ///
+    /// <!-- @default 1.3 -->
     pub fn safety_factor(mut self, factor: f64) -> Self {
         assert!(
             (1.0..=5.0).contains(&factor),
@@ -208,6 +212,8 @@ impl TailCutLayerBuilder {
     /// # Panics
     ///
     /// Panics if window is greater than 120 seconds.
+    ///
+    /// <!-- @default 60s -->
     pub fn window(mut self, window: Duration) -> Self {
         assert!(
             window <= Duration::from_millis(MAX_WINDOW_MS),
@@ -224,6 +230,8 @@ impl TailCutLayerBuilder {
     /// cancel any requests to avoid false positives.
     ///
     /// Default: 200
+    ///
+    /// <!-- @default 200 -->
     pub fn min_samples(mut self, min_samples: usize) -> Self {
         self.min_samples = min_samples;
         self
@@ -235,6 +243,8 @@ impl TailCutLayerBuilder {
     /// This prevents overly aggressive cancellation on very fast backends.
     ///
     /// Default: 500ms
+    ///
+    /// <!-- @default 500ms -->
     pub fn min_deadline(mut self, deadline: Duration) -> Self {
         self.min_deadline = deadline;
         self
@@ -246,6 +256,8 @@ impl TailCutLayerBuilder {
     /// This acts as a safety fallback timeout.
     ///
     /// Default: 30s
+    ///
+    /// <!-- @default 30s -->
     pub fn max_deadline(mut self, deadline: Duration) -> Self {
         self.max_deadline = deadline;
         self

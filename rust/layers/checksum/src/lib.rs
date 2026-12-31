@@ -105,12 +105,16 @@ impl ChecksumLayer {
     /// Request [`WriteChecksum::Fast`] on writes without an explicit checksum.
     ///
     /// This is the default write policy.
+    ///
+    /// <!-- @skip -->
     pub fn with_write_fast(mut self) -> Self {
         self.write = Some(WritePolicy::Fast);
         self
     }
 
     /// Request [`WriteChecksum::Any`] on writes without an explicit checksum.
+    ///
+    /// <!-- @skip -->
     pub fn with_write_any(mut self) -> Self {
         self.write = Some(WritePolicy::Any);
         self
@@ -119,6 +123,10 @@ impl ChecksumLayer {
     /// Request a full-file checksum with `algo` on writes without an explicit checksum.
     ///
     /// This applies [`WriteChecksum::Algo`].
+    ///
+    /// <!-- @option write -->
+    /// <!-- @default fast -->
+    /// <!-- @values none, any, fast, crc32c, crc64nvme, crc64ecma, md5, sha1, sha256 -->
     pub fn with_write_algo(mut self, algo: ChecksumAlgo) -> Self {
         self.write = Some(WritePolicy::Algo(algo));
         self
@@ -127,6 +135,8 @@ impl ChecksumLayer {
     /// Disable automatic write checksum requests and the write requirement.
     ///
     /// Explicit per-write checksums still apply.
+    ///
+    /// <!-- @skip -->
     pub fn without_write(mut self) -> Self {
         self.write = None;
         self
@@ -136,6 +146,8 @@ impl ChecksumLayer {
     ///
     /// When the policy is active, writes using it return
     /// [`Unsupported`](ErrorKind::Unsupported) if the service cannot apply it.
+    ///
+    /// <!-- @default false -->
     pub fn with_require_write(mut self, required: bool) -> Self {
         self.require_write = required;
         self
@@ -145,6 +157,8 @@ impl ChecksumLayer {
     ///
     /// Disabling verification also disables automatic checksum requests and
     /// the requirement configured by [`Self::with_require_read`].
+    ///
+    /// <!-- @default true -->
     pub fn with_verify_read(mut self, enabled: bool) -> Self {
         self.verify_read = enabled;
         self
@@ -154,6 +168,8 @@ impl ChecksumLayer {
     ///
     /// If verification is enabled and the response has no supported checksum,
     /// the read returns [`Unsupported`](opendal_core::ErrorKind::Unsupported).
+    ///
+    /// <!-- @default false -->
     pub fn with_require_read(mut self, required: bool) -> Self {
         self.require_read = required;
         self

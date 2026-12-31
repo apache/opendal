@@ -111,6 +111,11 @@ impl ThrottleLayer {
     ///
     /// `bandwidth` sets the rate in bytes per second. `burst` sets the maximum
     /// number of bytes for a single quota acquisition.
+    ///
+    /// <!-- @param bandwidth: Maximum sustained throughput in bytes per second. Must be a positive 32-bit integer. -->
+    /// <!-- @param burst: Maximum bytes for a single quota acquisition. Must be a positive 32-bit integer. -->
+    /// <!-- @example bandwidth=1048576 -->
+    /// <!-- @example burst=8388608 -->
     pub fn new(bandwidth: u32, burst: u32) -> Self {
         assert!(bandwidth > 0);
         assert!(burst > 0);

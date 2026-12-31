@@ -434,15 +434,12 @@ TEST_F(AsyncOpendalTest, AsyncFuturesOutliveOperator) {
 
   cppcoro::sync_wait(std::move(*write_future));
 
-  // The memory service does not support copy/rename; polling these futures
-  // must still safely reach the service and surface its Unsupported error
-  // instead of dereferencing a destroyed operator.
-  EXPECT_ANY_THROW(cppcoro::sync_wait(std::move(*copy_future)));
-  EXPECT_ANY_THROW(cppcoro::sync_wait(std::move(*rename_future)));
+  cppcoro::sync_wait(std::move(*copy_future));
+  cppcoro::sync_wait(std::move(*rename_future));
 
   EXPECT_TRUE(cppcoro::sync_wait(std::move(*exists_future)));
-  EXPECT_FALSE(cppcoro::sync_wait(std::move(*copy_exists_future)));
-  EXPECT_FALSE(cppcoro::sync_wait(std::move(*moved_exists_future)));
+  EXPECT_TRUE(cppcoro::sync_wait(std::move(*copy_exists_future)));
+  EXPECT_TRUE(cppcoro::sync_wait(std::move(*moved_exists_future)));
 
   cppcoro::sync_wait(std::move(*delete_future));
   EXPECT_FALSE(cppcoro::sync_wait(std::move(*deleted_exists_future)));

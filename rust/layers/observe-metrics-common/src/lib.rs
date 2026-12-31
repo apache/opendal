@@ -1286,6 +1286,7 @@ struct MetricsWrapper<R, I: MetricsIntercept> {
 
     start: Instant,
     size: u64,
+    size_known: bool,
     expected_size: Option<u64>,
     completed: bool,
 }
@@ -1308,11 +1309,13 @@ impl<R, I: MetricsIntercept> Drop for MetricsWrapper<R, I> {
             || self.labels.operation == Operation::Write.into_static()
             || self.labels.operation == Operation::Copy.into_static()
         {
-            self.interceptor
-                .observe(self.labels.clone(), MetricValue::OperationBytes(self.size));
-            if let Some(rate) = compute_rate(size, duration) {
+            if self.size_known {
                 self.interceptor
-                    .observe(self.labels.clone(), MetricValue::OperationBytesRate(rate));
+                    .observe(self.labels.clone(), MetricValue::OperationBytes(size));
+                if let Some(rate) = compute_rate(size, duration) {
+                    self.interceptor
+                        .observe(self.labels.clone(), MetricValue::OperationBytesRate(rate));
+                }
             }
         } else {
             self.interceptor.observe(
@@ -1342,6 +1345,7 @@ impl<R, I: MetricsIntercept> MetricsWrapper<R, I> {
             labels,
             start,
             size: 0,
+            size_known: true,
             expected_size: None,
             completed: false,
         }
@@ -1520,6 +1524,13 @@ impl<C: oio::Copy, I: MetricsIntercept> oio::Copy for MetricsWrapper<C, I> {
             .inner
             .close()
             .await
+            .inspect(|meta| {
+                // One-shot copiers only report size at close. Unknown metadata also returns zero.
+                if self.size == 0 {
+                    self.size_known = meta.is_file();
+                    self.size = meta.content_length();
+                }
+            })
             .inspect_err(|err| self.record_error(err));
         self.completed = true;
         result
@@ -2348,6 +2359,89 @@ mod tests {
         assert_eq!(mock.gauge_value("opendal_operation_executing"), 0);
     }
 
+    #[tokio::test]
+    async fn test_one_shot_copy_records_file_size() {
+        for data in ["hello", ""] {
+            let op = Operator::new(services::Memory::default()).unwrap();
+            op.write("src", data).await.unwrap();
+            let mock = MockInterceptor::default();
+            let op = op.layer(MetricsLayer::new(mock.clone()));
+
+            op.copy("src", "dst").await.unwrap();
+
+            assert_eq!(mock.count_metric("opendal_operation_bytes"), 1);
+            assert_eq!(
+                mock.get_value_u64("opendal_operation_bytes"),
+                Some(data.len() as u64)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_copy_preserves_progress_at_close() {
+        struct ProgressCopier {
+            steps: VecDeque<usize>,
+            metadata: Metadata,
+        }
+
+        impl oio::Copy for ProgressCopier {
+            async fn next(&mut self) -> Result<Option<usize>> {
+                Ok(self.steps.pop_front())
+            }
+
+            async fn close(&mut self) -> Result<Metadata> {
+                Ok(self.metadata.clone())
+            }
+
+            async fn abort(&mut self) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        for metadata in [
+            MetadataBuilder::file(5).build(),
+            MetadataBuilder::unknown().build(),
+        ] {
+            let mock = MockInterceptor::default();
+            let labels = MetricLabels::new(test_info(), Operation::Copy.into_static());
+            let inner = ProgressCopier {
+                steps: VecDeque::from([2, 3]),
+                metadata,
+            };
+            let mut copier = MetricsWrapper::new(inner, mock.clone(), labels, past_instant());
+
+            while oio::Copy::next(&mut copier).await.unwrap().is_some() {}
+            oio::Copy::close(&mut copier).await.unwrap();
+            drop(copier);
+
+            assert_eq!(mock.count_metric("opendal_operation_bytes"), 1);
+            assert_eq!(mock.get_value_u64("opendal_operation_bytes"), Some(5));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_one_shot_copy_skips_unknown_size() {
+        let mock = MockInterceptor::default();
+        let labels = MetricLabels::new(test_info(), Operation::Copy.into_static());
+        mock.observe(labels.clone(), MetricValue::OperationExecuting(1));
+        let mut copier = MetricsWrapper::new(
+            oio::OneShotCopier::completed(),
+            mock.clone(),
+            labels,
+            past_instant(),
+        );
+
+        assert_eq!(oio::Copy::next(&mut copier).await.unwrap(), None);
+        oio::Copy::close(&mut copier).await.unwrap();
+        drop(copier);
+
+        assert!(!mock.has_metric("opendal_operation_bytes"));
+        assert!(!mock.has_metric("opendal_operation_bytes_rate"));
+        assert_eq!(mock.count_metric("opendal_operation_duration_seconds"), 1);
+        assert_eq!(mock.count_metric("opendal_operation_errors_total"), 0);
+        assert_eq!(mock.gauge_value("opendal_operation_executing"), 0);
+    }
+
     #[test]
     fn test_list_wrapper_drop_records_operation_entries() {
         let mock = MockInterceptor::default();
@@ -2360,6 +2454,7 @@ mod tests {
             labels,
             start: past_instant(),
             size: 0,
+            size_known: true,
             expected_size: None,
             completed: true,
         };
@@ -2699,6 +2794,7 @@ mod tests {
             labels,
             start: Instant::now(),
             size: 0,
+            size_known: true,
             expected_size: None,
             completed: false,
         };
@@ -2752,6 +2848,7 @@ mod tests {
                     labels,
                     start: Instant::now() + Duration::from_secs(60),
                     size,
+                    size_known: true,
                     expected_size: None,
                     completed: true,
                 };
@@ -2776,6 +2873,7 @@ mod tests {
                 labels,
                 start: past_instant(),
                 size: nonzero_size,
+                size_known: true,
                 expected_size: None,
                 completed: true,
             };
@@ -2795,6 +2893,7 @@ mod tests {
             labels,
             start: past_instant(),
             size: 0,
+            size_known: true,
             expected_size: None,
             completed: true,
         };

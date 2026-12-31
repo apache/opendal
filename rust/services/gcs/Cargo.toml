@@ -39,9 +39,7 @@ crc-fast = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
-opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
-  "google",
-] }
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false }
 percent-encoding = "2.3"
 quick-xml = { workspace = true, features = ["serialize"] }
 reqsign-core = { version = "4.0.0", default-features = false }
@@ -63,7 +61,7 @@ opendal-core = { path = "../../core", version = "0.60.0", default-features = fal
 ] }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
 opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
-  "rustcrypto",
+  "default-crypto",
 ] }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

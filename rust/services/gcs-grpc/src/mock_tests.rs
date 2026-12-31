@@ -41,7 +41,7 @@ use tonic::{Request, Response, Status, Streaming};
 use tonic_prost::ProstCodec;
 
 use crate::core::GcsGrpcCore;
-use crate::generated::google::storage::v2::*;
+use crate::proto::*;
 use crate::writer::GcsGrpcWriter;
 use crate::{GCS_GRPC_SCHEME, GcsGrpc};
 
@@ -258,12 +258,12 @@ impl MockStorageService {
                         state.objects.insert(name.clone(), data);
                         Ok(Response::new(WriteObjectResponse {
                             write_status: Some(write_object_response::WriteStatus::Resource(
-                                Object {
+                                Box::new(Object {
                                     name,
                                     size: new_size,
                                     generation: 1,
                                     ..Default::default()
-                                },
+                                }),
                             )),
                         }))
                     } else {
@@ -278,12 +278,14 @@ impl MockStorageService {
                     let size = payload.len() as i64;
                     state.objects.insert(name.clone(), payload);
                     Ok(Response::new(WriteObjectResponse {
-                        write_status: Some(write_object_response::WriteStatus::Resource(Object {
-                            name,
-                            size,
-                            generation: 1,
-                            ..Default::default()
-                        })),
+                        write_status: Some(write_object_response::WriteStatus::Resource(Box::new(
+                            Object {
+                                name,
+                                size,
+                                generation: 1,
+                                ..Default::default()
+                            },
+                        ))),
                     }))
                 }
             }
@@ -308,7 +310,7 @@ impl MockStorageService {
                 Err(Status::not_found("upload session expired"))
             }
             QueryStatusAction::Finalized(object) => Ok(Response::new(QueryWriteStatusResponse {
-                write_status: Some(query_write_status_response::WriteStatus::Resource(*object)),
+                write_status: Some(query_write_status_response::WriteStatus::Resource(object)),
             })),
             QueryStatusAction::Normal => {
                 let Some((_, buf)) = state.sessions.get(&upload_id) else {

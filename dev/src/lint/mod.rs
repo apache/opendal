@@ -22,6 +22,7 @@ mod dependencies;
 mod generated;
 mod service;
 
+#[cfg(test)]
 use crate::TempDir;
 use anyhow::{Result, bail};
 use std::cell::LazyCell;
@@ -60,7 +61,6 @@ const LINTS: &[Lint] = &[
     behavior_ci::HARNESS,
     behavior_ci::ISSUE,
     generated::BINDINGS,
-    generated::GCS_GRPC,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -188,7 +188,7 @@ mod tests {
                 assert!(!field.trim().is_empty() && !field.contains('\n'));
             }
         }
-        assert_eq!(select(&[]).unwrap().len(), 18);
+        assert_eq!(select(&[]).unwrap().len(), 17);
         let names = [
             "service_no_retry".into(),
             "service_no_cache".into(),

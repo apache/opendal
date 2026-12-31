@@ -118,7 +118,7 @@ import { Readable, Writable } from "node:stream";
 const reader = await op.reader("hello.txt");
 const writer = await op.writer("copy.txt");
 await Readable.toWeb(reader.createReadStream()).pipeTo(
-  Writable.toWeb(writer.createWriteStream()),
+  Writable.toWeb(writer.createWriteStream())
 );
 ```
 

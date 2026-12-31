@@ -442,6 +442,44 @@ test("an abort during deleter creation stops the delete", async () => {
   }
 });
 
+test("a later slice failure preserves the error details without mutating the adapter error", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const capability = adapter.capability();
+  adapter.capability = () => ({ ...capability, writeCanMulti: true });
+  const original = Object.freeze(Object.assign(
+    new OpenDALError("RateLimited", "write", "later slice failed"),
+    { retryStatus: "Temporary", context: [["part", "2"]] },
+  ));
+  let writes = 0;
+  let aborts = 0;
+  adapter.write = async () => ({
+    async write() {
+      if (++writes === 2) throw original;
+    },
+    async close() {
+      assert.fail("a failed write must not close");
+    },
+    async abort() {
+      aborts++;
+    },
+  });
+  await using op = new Operator(adapter, instance);
+  const bytes = new Uint8Array(8 * 1024 * 1024 + 1);
+  await assert.rejects(op.write("file", bytes, { maxSingleWriteBytes: BigInt(bytes.length) }), (error) => {
+    assert.ok(error instanceof OpenDALError);
+    assert.equal(error.kind, original.kind);
+    assert.equal(error.operation, original.operation);
+    assert.equal(error.message, original.message);
+    assert.equal(error.context, original.context);
+    assert.equal(error.retryStatus, "Persistent");
+    assert.equal(error.cause, original);
+    return true;
+  });
+  assert.equal(original.retryStatus, "Temporary");
+  assert.equal(aborts, 1);
+});
+
 test("a failed write keeps its original error when abort also fails", async () => {
   const instance = await memory.instantiate({});
   const adapter = await instance.createAdapter("memory", [], fetch);

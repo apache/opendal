@@ -221,7 +221,12 @@ export class Operator implements AsyncDisposable {
       }
       if (offset > 0 && offset < bytes.byteLength && error instanceof OpenDALError) {
         // Rust sees separate writes, but the caller cannot replay just the failed slice.
-        Object.assign(error, { retryStatus: "Persistent" });
+        throw Object.assign(new OpenDALError(error.kind, error.operation, error.message), {
+          retryStatus: "Persistent",
+          requestSigningFailure: error.requestSigningFailure,
+          context: error.context,
+          cause: error,
+        });
       }
       throw error;
     }

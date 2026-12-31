@@ -17,6 +17,12 @@ dependency.
   `opendal_reqsign::reqsign_core::crypto::install_default` before building the
   operator.
 
+## Remove the `services-memory` feature in Rust 0.61
+
+Remove `services-memory` from the feature lists for `opendal` and `opendal-core`
+in `Cargo.toml` and from Cargo commands. Both crates include Memory even with
+`default-features = false`.
+
 ## Switch the default Reqsign crypto provider to AWS-LC in Rust 0.61
 
 OpenDAL now uses Reqsign 0.22 (`reqsign-core` 4.1) and selects AWS-LC

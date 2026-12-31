@@ -22,7 +22,7 @@ BINDINGS_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 SERVICE := $(OPENDAL_TEST)
 ifneq ($(filter r2 oci supabase,$(SERVICE)),)
     NATIVE_FEATURES := opendal/services-s3
-else
+else ifneq ($(SERVICE),memory)
     NATIVE_FEATURES := opendal/services-$(subst _,-,$(SERVICE))
 endif
 ifeq ($(SERVICE),b2)
@@ -48,7 +48,7 @@ check-env:
 	@test -n "$(SERVICE)" || { echo "Set OPENDAL_TEST to the service to test (e.g., fs or s3)." >&2; exit 1; }
 
 build-native: check-env
-	cd "$(BINDINGS_DIR)/c" && cargo build --locked --features "$(NATIVE_FEATURES)"
+	cd "$(BINDINGS_DIR)/c" && cargo build --locked $(if $(NATIVE_FEATURES),--features "$(NATIVE_FEATURES)")
 
 tests: build-native
 ifeq ($(SERVICE),fs)

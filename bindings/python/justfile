@@ -133,7 +133,7 @@ docs-setup:
     @echo "{{ BOLD }}--- Installing documentation dependencies ---{{ NORMAL }}"
     @uv sync --locked --managed-python --group docs
     @echo "{{ BOLD }}--- Building the extension for API documentation ---{{ NORMAL }}"
-    @uv run maturin develop --no-default-features --features services-memory
+    @uv run maturin develop --no-default-features
 
 # Convert the example notebooks to Markdown so MyST can render them
 [group('docs')]

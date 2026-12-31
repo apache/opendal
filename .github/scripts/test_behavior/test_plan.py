@@ -58,7 +58,10 @@ class BehaviorTestPlan(unittest.TestCase):
         for directory in ("rust/core/benches", "rust/opendal/benches", "rust/core/src/docs"):
             self.assertFalse(plan([f"{directory}/example.rs"])["components"]["core"])
         memory = plan(["rust/core/src/services/memory/backend.rs"])
-        self.assertEqual({case["service"] for job in memory["core"] for case in job["cases"]}, {"memory"})
+        self.assertEqual(
+            {(case["service"], case["feature"]) for job in memory["core"] for case in job["cases"]},
+            {("memory", "default")},
+        )
 
     def test_single_service_change_is_core_only_without_binding_fanout(self):
         result = plan(["rust/services/fs/src/lib.rs"])

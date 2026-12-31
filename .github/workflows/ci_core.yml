@@ -279,7 +279,6 @@ jobs:
             services-hf
             services-hf3fs
             services-memcached
-            services-memory
             services-mini-moka
             services-moka
             services-obs

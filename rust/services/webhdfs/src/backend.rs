@@ -185,7 +185,7 @@ fn normalize_endpoint(endpoint: Option<String>) -> Result<String> {
         return Ok(WEBHDFS_DEFAULT_ENDPOINT.to_string());
     };
 
-    validate_http_endpoint(&endpoint)?;
+    parse_http_endpoint(&endpoint, Some(http::uri::Scheme::HTTP))?;
     let endpoint = endpoint.trim_end_matches('/');
     Ok(if let Some((scheme, rest)) = endpoint.split_once("://") {
         if scheme.contains('/') {

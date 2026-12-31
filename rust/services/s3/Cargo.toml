@@ -44,7 +44,6 @@ reqsign-aws-v4 = { version = "4.0.0", default-features = false }
 reqsign-core = { version = "4.0.0", default-features = false }
 reqsign-file-read-tokio = { version = "4.0.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }
-url = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqsign-command-execute-tokio = { version = "4.0.0", default-features = false }

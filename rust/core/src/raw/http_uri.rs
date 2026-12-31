@@ -37,12 +37,12 @@ use percent_encoding::percent_decode_str;
 /// as `/seafhttp/upload-api/<token>` or `/seafhttp/files/<token>/<name>`, is
 /// also masked. Other path segments remain intact.
 #[derive(Clone)]
-pub struct HttpUri {
+pub struct RedactedHttpUri {
     original: Arc<str>,
     redacted: Arc<str>,
 }
 
-impl HttpUri {
+impl RedactedHttpUri {
     /// Retain the original URI and compute its diagnostic representation once.
     pub fn new(uri: impl Into<Arc<str>>) -> Self {
         let original = uri.into();
@@ -80,47 +80,10 @@ impl HttpUri {
     }
 }
 
-impl Debug for HttpUri {
+impl Debug for RedactedHttpUri {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("HttpUri")
+        f.debug_tuple("RedactedHttpUri")
             .field(&self.redacted_uri())
-            .finish()
-    }
-}
-
-/// A reusable HTTP redirect handled by the transport.
-///
-/// A transport that supports this extension may return it with a response after
-/// following redirects. Services can copy it into later request extensions to
-/// reuse that destination while keeping the original request URI for diagnostics.
-/// The transport must send to the destination and apply its redirect credential
-/// policy, including credentials supplied by client defaults.
-///
-/// The destination retains its original and redacted representations in
-/// [`HttpUri`]. Only the transport should use the original as a request URI.
-/// Services may inspect it to determine whether reuse is valid, but must use
-/// the redacted representation for diagnostics. This extension alone does not
-/// establish that the original path still selects the same object. Transports
-/// that do not support reusable redirects must not return it.
-#[derive(Clone)]
-pub struct HttpRedirect(HttpUri);
-
-impl HttpRedirect {
-    /// Record a destination that this transport can reuse.
-    pub fn new(uri: http::Uri) -> Self {
-        Self(HttpUri::new(uri.to_string()))
-    }
-
-    /// Return the destination's original and diagnostic representations.
-    pub fn uri(&self) -> &HttpUri {
-        &self.0
-    }
-}
-
-impl Debug for HttpRedirect {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("HttpRedirect")
-            .field(&self.0.redacted_uri())
             .finish()
     }
 }
@@ -267,7 +230,7 @@ mod tests {
                 "sv=2024-08-04&X-Amz-Expires=60&x-oss-signature-version=OSS4-HMAC-SHA256&flag";
             let original =
                 format!("https://example.com/object?{metadata}&{key}=test-value&{key}=other-value");
-            let uri = HttpUri::new(original.clone());
+            let uri = RedactedHttpUri::new(original.clone());
             assert_eq!(uri.original_uri(), original);
             assert_eq!(
                 uri.redacted_uri(),
@@ -301,7 +264,7 @@ mod tests {
             "X-Tos-Credential",
         ] {
             let original = format!("https://example.com/object?{key}=fixture%2Fvalue&version=3");
-            let uri = HttpUri::new(original.clone());
+            let uri = RedactedHttpUri::new(original.clone());
             assert_eq!(uri.original_uri(), original);
             assert_eq!(
                 uri.redacted_uri(),
@@ -314,7 +277,7 @@ mod tests {
     #[test]
     fn redacts_swift_temp_url_signature_and_preserves_scope() {
         let original = "/container?temp_url_sig=sha256%3Afixture&temp_url_expires=1234567890&temp_url_prefix=images%2F";
-        let uri = HttpUri::new(original);
+        let uri = RedactedHttpUri::new(original);
         assert_eq!(uri.original_uri(), original);
         assert_eq!(
             uri.redacted_uri(),
@@ -343,7 +306,7 @@ mod tests {
                 "/seafhttp/files/[REDACTED]/file.txt",
             ),
         ] {
-            let uri = HttpUri::new(original);
+            let uri = RedactedHttpUri::new(original);
             assert_eq!(uri.original_uri(), original);
             assert_eq!(uri.redacted_uri(), redacted);
             assert!(!format!("{uri:?}").contains("fixture-value"));
@@ -354,7 +317,7 @@ mod tests {
             "https://example.com/bucket/upload-api/object-id",
             "https://example.com/object?prefix=/seafhttp/files/object-id/file.txt",
         ] {
-            assert_eq!(HttpUri::new(original).redacted_uri(), original);
+            assert_eq!(RedactedHttpUri::new(original).redacted_uri(), original);
         }
     }
 }

@@ -50,7 +50,17 @@ impl WebhdfsWriter {
     }
 }
 
+fn block_path(dir: &str, id: &str) -> Result<String> {
+    let id = Uuid::try_parse(id)
+        .map_err(|_| Error::new(ErrorKind::ConfigInvalid, "invalid WebHDFS block ID"))?;
+    Ok(format!("{dir}{id}"))
+}
+
 impl oio::BlockWrite for WebhdfsWriter {
+    fn new_block_id(&self) -> String {
+        Uuid::new_v4().to_string()
+    }
+
     async fn write_once(&self, size: u64, body: Buffer) -> Result<Metadata> {
         let resp = self
             .core
@@ -67,7 +77,7 @@ impl oio::BlockWrite for WebhdfsWriter {
         }
     }
 
-    async fn write_block(&self, block_id: Uuid, size: u64, body: Buffer) -> Result<()> {
+    async fn write_block(&self, block_id: &str, size: u64, body: Buffer) -> Result<()> {
         let Some(ref atomic_write_dir) = self.core.atomic_write_dir else {
             return Err(Error::new(
                 ErrorKind::Unsupported,
@@ -78,7 +88,7 @@ impl oio::BlockWrite for WebhdfsWriter {
             .core
             .webhdfs_create_object(
                 &self.ctx,
-                &format!("{atomic_write_dir}{block_id}"),
+                &block_path(atomic_write_dir, block_id)?,
                 Some(size),
                 &self.op,
                 body,
@@ -95,19 +105,25 @@ impl oio::BlockWrite for WebhdfsWriter {
         }
     }
 
-    async fn complete_block(&self, block_ids: Vec<Uuid>) -> Result<Metadata> {
+    async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata> {
         let Some(ref atomic_write_dir) = self.core.atomic_write_dir else {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "write multi is not supported when atomic is not set",
             ));
         };
-        let first_block_id = format!("{}{}", atomic_write_dir, block_ids[0].clone());
-        if block_ids.len() >= 2 {
-            let sources: Vec<String> = block_ids[1..]
+        let Some(((first, _), rest)) = blocks.split_first() else {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "empty WebHDFS block list",
+            ));
+        };
+        let first_block_id = block_path(atomic_write_dir, first)?;
+        if !rest.is_empty() {
+            let sources = rest
                 .iter()
-                .map(|s| format!("{atomic_write_dir}{s}"))
-                .collect();
+                .map(|(id, _)| block_path(atomic_write_dir, id))
+                .collect::<Result<Vec<_>>>()?;
             // concat blocks
             let resp = self
                 .core
@@ -190,17 +206,17 @@ impl oio::BlockWrite for WebhdfsWriter {
         }
     }
 
-    async fn abort_block(&self, block_ids: Vec<Uuid>) -> Result<()> {
+    async fn abort_block(&self, blocks: &[(String, u64)]) -> Result<()> {
         let Some(ref atomic_write_dir) = self.core.atomic_write_dir else {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "write multi is not supported when atomic is not set",
             ));
         };
-        for block_id in block_ids {
+        for (block_id, _) in blocks {
             let resp = self
                 .core
-                .webhdfs_delete(&self.ctx, &format!("{atomic_write_dir}{block_id}"), false)
+                .webhdfs_delete(&self.ctx, &block_path(atomic_write_dir, block_id)?, false)
                 .await?;
             match resp.status() {
                 StatusCode::OK => {}
@@ -344,6 +360,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn abort_deletes_only_the_staged_block_paths() -> Result<()> {
+        let (writer, requests) = writer_with_responses(
+            "dest",
+            vec![Response::new(Buffer::new()), Response::new(Buffer::new())],
+        );
+        let blocks = [(writer.new_block_id(), 2), (writer.new_block_id(), 1)];
+        assert_ne!(blocks[0].0, blocks[1].0);
+        writer.abort_block(&blocks).await?;
+        let captured = requests.lock().unwrap();
+        assert_eq!(captured.len(), 2);
+        for (id, _) in blocks {
+            assert!(captured.contains(&(
+                "DELETE".into(),
+                format!(
+                    "http://127.0.0.1:9870/webhdfs/v1/.opendal_tmp/{id}?op=DELETE&recursive=false"
+                )
+            )));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reject_non_uuid_staging_paths_before_io() {
+        let (writer, requests) = writer_with_responses("dest", vec![]);
+        let invalid = "../other";
+        let blocks = [(invalid.to_owned(), 1)];
+        for err in [
+            writer
+                .write_block(invalid, 1, Buffer::from("a"))
+                .await
+                .unwrap_err(),
+            writer.complete_block(&blocks).await.unwrap_err(),
+            writer.abort_block(&blocks).await.unwrap_err(),
+        ] {
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        }
+        assert!(requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn complete_block_creates_parent_dir_and_checks_rename_boolean() -> Result<()> {
         let block1 = Uuid::new_v4();
         let block2 = Uuid::new_v4();
@@ -374,11 +430,15 @@ mod tests {
             ],
         );
 
-        writer.complete_block(vec![block1, block2]).await?;
+        writer
+            .complete_block(&[(block1.to_string(), 1), (block2.to_string(), 1)])
+            .await?;
 
         let captured = requests.lock().unwrap();
         assert_eq!(captured.len(), 4);
         assert!(captured[0].1.contains("op=CONCAT"));
+        assert!(captured[0].1.contains(&block1.to_string()));
+        assert!(captured[0].1.contains(&block2.to_string()));
         assert_eq!(
             captured[1],
             (
@@ -389,6 +449,7 @@ mod tests {
         );
         assert!(captured[2].1.contains("op=DELETE"));
         assert!(captured[3].1.contains("op=RENAME"));
+        assert!(captured[3].1.contains(&block1.to_string()));
 
         Ok(())
     }
@@ -418,7 +479,10 @@ mod tests {
             ],
         );
 
-        let err = writer.complete_block(vec![block1]).await.unwrap_err();
+        let err = writer
+            .complete_block(&[(block1.to_string(), 1)])
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unexpected);
         assert_eq!(requests.lock().unwrap().len(), 3);
     }
@@ -440,7 +504,10 @@ mod tests {
             ],
         );
 
-        let err = writer.complete_block(vec![block1]).await.unwrap_err();
+        let err = writer
+            .complete_block(&[(block1.to_string(), 1)])
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::NotADirectory);
         // Must not call DELETE when parent directory creation failed.
         let captured = requests.lock().unwrap();
@@ -468,7 +535,7 @@ mod tests {
             ],
         );
 
-        writer.complete_block(vec![block1]).await?;
+        writer.complete_block(&[(block1.to_string(), 1)]).await?;
 
         let captured = requests.lock().unwrap();
         assert_eq!(captured.len(), 2);

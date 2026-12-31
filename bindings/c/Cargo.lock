@@ -3362,8 +3362,6 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_json",
- "url",
- "uuid",
 ]
 
 [[package]]
@@ -3841,6 +3839,7 @@ dependencies = [
  "moka",
  "opendal-core",
  "serde",
+ "uuid",
 ]
 
 [[package]]
@@ -3983,7 +3982,6 @@ dependencies = [
  "reqsign-core",
  "reqsign-file-read-tokio",
  "serde",
- "url",
 ]
 
 [[package]]

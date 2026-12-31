@@ -57,7 +57,7 @@ impl GhacWriter {
                         ErrorKind::Unexpected,
                         "ghac returns invalid signed url",
                     )
-                    .with_context("url", HttpUri::new(url).redacted_uri()));
+                    .with_context("url", RedactedHttpUri::new(url).redacted_uri()));
                 };
                 let endpoint = format!("{scheme}://{authority}");
                 let Some((container, path)) = pq.path().trim_matches('/').split_once("/") else {
@@ -65,14 +65,14 @@ impl GhacWriter {
                         ErrorKind::Unexpected,
                         "ghac returns invalid signed url that bucket or path is missing",
                     )
-                    .with_context("url", HttpUri::new(url).redacted_uri()));
+                    .with_context("url", RedactedHttpUri::new(url).redacted_uri()));
                 };
                 let Some(query) = pq.query() else {
                     return Err(Error::new(
                         ErrorKind::Unexpected,
                         "ghac returns invalid signed url that sas is missing",
                     )
-                    .with_context("url", HttpUri::new(url).redacted_uri()));
+                    .with_context("url", RedactedHttpUri::new(url).redacted_uri()));
                 };
                 let azure_core = Arc::new(AzblobCore {
                     info: ServiceInfo::new("azblob", "/", container),

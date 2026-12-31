@@ -90,7 +90,7 @@ impl Builder for DbfsBuilder {
                 .with_operation("Builder::build")
                 .with_context("service", DBFS_SCHEME)),
         }?;
-        validate_http_endpoint(&endpoint)?;
+        parse_http_endpoint(&endpoint, Some(http::uri::Scheme::HTTP))?;
         debug!("backend use endpoint: {}", endpoint);
 
         let token = match self.config.token {

@@ -53,10 +53,6 @@ jobs:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_odev.yml
 
-  generated:
-    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
-    uses: ./.github/workflows/ci_generated.yml
-
   website:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_website.yml
@@ -166,7 +162,6 @@ jobs:
       - core
       - docsrs
       - odev
-      - generated
       - website
       - edge_local
       - behavior_local

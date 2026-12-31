@@ -23,18 +23,18 @@ use anyhow::Result;
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
 use serde::Serialize;
-use std::fs;
+
 use std::path::Path;
 
-pub fn generate(workspace_dir: &Path) -> Result<()> {
-    generate_capability(workspace_dir)?;
-    generate_metadata(workspace_dir)
+pub fn generate(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
+    generate_capability(out, workspace_dir)?;
+    generate_metadata(out, workspace_dir)
 }
 
 /// Render `bindings/ruby/src/capability.rs` from
 /// `rust/core/src/types/capability.rs`, so that `OpenDal::Capability` exposes
 /// every core capability field with its core doc comment.
-fn generate_capability(workspace_dir: &Path) -> Result<()> {
+fn generate_capability(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let fields: Vec<_> = manifest
@@ -53,7 +53,7 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
         .render(context! { fields => Serde(&fields), hints => Serde(&manifest.hints) })?;
 
     let output = workspace_dir.join("bindings/ruby/src/capability.rs");
-    fs::write(output, format!("{rendered}\n"))?;
+    out.write(output, format!("{rendered}\n"))?;
     Ok(())
 }
 
@@ -73,7 +73,7 @@ struct MetadataMethod {
 /// Render `bindings/ruby/src/metadata.rs` from
 /// `rust/core/src/types/metadata.rs`, so that `OpenDal::Metadata` exposes
 /// every core accessor with its core doc comment.
-fn generate_metadata(workspace_dir: &Path) -> Result<()> {
+fn generate_metadata(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let methods: Vec<MetadataMethod> = metadata::parse(&source)?
         .into_iter()
@@ -95,7 +95,7 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         .render(context! { methods => Serde(&methods) })?;
 
     let output = workspace_dir.join("bindings/ruby/src/metadata.rs");
-    fs::write(output, format!("{rendered}\n"))?;
+    out.write(output, format!("{rendered}\n"))?;
     Ok(())
 }
 

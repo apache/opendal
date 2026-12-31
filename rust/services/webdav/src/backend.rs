@@ -170,7 +170,7 @@ impl Builder for WebdavBuilder {
                     .with_context("service", WEBDAV_SCHEME));
             }
         };
-        validate_http_endpoint(endpoint)?;
+        parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
 
         // Some services might return the path with suffix `/remote.php/webdav/`, we need to trim them.
         let server_path = http::Uri::from_str(endpoint)

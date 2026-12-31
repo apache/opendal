@@ -115,9 +115,6 @@ mod tests {
 
     #[test]
     fn from_uri_accepts_localhost() {
-        // `file://localhost/...` is normalized by the URL parser before it
-        // reaches the service, so `fs://localhost/...` is the case that
-        // exercises the service's own host check.
         for (base, expected) in [
             ("file://localhost/tmp/data", "/tmp/data"),
             ("fs://localhost/data", "/data"),
@@ -130,7 +127,11 @@ mod tests {
 
     #[test]
     fn from_uri_rejects_host() {
-        for base in ["fs://tmp/data", "file://server/share/data", "fs://C:/data"] {
+        // A drive in the authority has an empty port and fails before service configuration.
+        let err = OperatorUri::new("fs://C:/data", []).unwrap_err();
+        assert_eq!(err.kind(), opendal_core::ErrorKind::ConfigInvalid);
+
+        for base in ["fs://tmp/data", "file://server/share/data"] {
             let uri = OperatorUri::new(base, Vec::<(String, String)>::new()).unwrap();
             let err = FsConfig::from_uri(&uri).unwrap_err();
             assert_eq!(err.kind(), opendal_core::ErrorKind::ConfigInvalid, "{base}");

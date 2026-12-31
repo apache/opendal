@@ -145,7 +145,7 @@ impl Builder for EtcdBuilder {
         let endpoints: Vec<String> = endpoints.split(',').map(|s| s.to_string()).collect();
 
         for endpoint in &endpoints {
-            validate_http_endpoint(endpoint)?;
+            parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
         }
 
         let mut options = ConnectOptions::new();

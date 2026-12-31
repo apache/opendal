@@ -215,11 +215,11 @@ impl Builder for SwiftBuilder {
 
         let auth_url = self.config.auth_url.filter(|url| !url.is_empty());
         if let Some(auth_url) = &auth_url {
-            parse_http_endpoint(auth_url)?;
+            parse_http_endpoint(auth_url, None)?;
         }
         let endpoint = match self.config.endpoint {
             Some(endpoint) => {
-                validate_http_endpoint(&endpoint)?;
+                parse_http_endpoint(&endpoint, Some(http::uri::Scheme::HTTP))?;
                 let endpoint = endpoint.trim_end_matches('/');
                 if endpoint
                     .split_once("://")

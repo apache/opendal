@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -49,19 +49,21 @@ const ASF_HEADER: &str = r#"// Licensed to the Apache Software Foundation (ASF) 
 
 "#;
 
-pub fn generate(workspace_dir: PathBuf) -> Result<()> {
+pub const GENERATED: &str = "rust/services/gcs-grpc/src/generated";
+
+pub fn generate(workspace_dir: &Path, output_dir: &Path) -> Result<()> {
     let service_dir = workspace_dir.join("rust/services/gcs-grpc");
     let proto_dir = service_dir.join("proto");
-    let output_dir = service_dir.join("src/generated");
     let descriptor_path = output_dir.join("descriptor.bin");
-    fs::create_dir_all(&output_dir)?;
-    remove_generated_files(&output_dir)?;
+    fs::create_dir_all(output_dir)?;
+    remove_generated_files(output_dir)?;
 
     tonic_prost_build::configure()
+        .emit_rerun_if_changed(false)
         .build_server(false)
         .build_client(true)
         .bytes(".")
-        .out_dir(&output_dir)
+        .out_dir(output_dir)
         .file_descriptor_set_path(&descriptor_path)
         .compile_protos(
             &[proto_dir.join("google/storage/v2/storage.proto")],
@@ -74,7 +76,7 @@ pub fn generate(workspace_dir: PathBuf) -> Result<()> {
     let upstream_descriptor = fs::read(proto_dir.join("upstream-descriptor.bin"))?;
     validate_compatibility(&descriptor, &upstream_descriptor)?;
 
-    for entry in fs::read_dir(&output_dir)? {
+    for entry in fs::read_dir(output_dir)? {
         let path = entry?.path();
         if path.file_name().and_then(|v| v.to_str()) == Some("mod.rs")
             || path.extension().and_then(|v| v.to_str()) != Some("rs")

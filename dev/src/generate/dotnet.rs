@@ -215,15 +215,19 @@ const EXPOSED_OPTIONS: &[(&str, &str)] = &[
     ("ComposeSourceOptions", "compose_source"),
 ];
 
-pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
-    generate_capability(&workspace_dir)?;
-    generate_checksum(&workspace_dir)?;
-    generate_metadata(&workspace_dir)?;
-    generate_options(&workspace_dir)?;
-    generate_service_configs(&workspace_dir, services)
+pub fn generate(
+    out: &mut crate::generate::Output,
+    workspace_dir: PathBuf,
+    services: Services,
+) -> Result<()> {
+    generate_capability(out, &workspace_dir)?;
+    generate_checksum(out, &workspace_dir)?;
+    generate_metadata(out, &workspace_dir)?;
+    generate_options(out, &workspace_dir)?;
+    generate_service_configs(out, &workspace_dir, services)
 }
 
-fn generate_capability(workspace_dir: &Path) -> Result<()> {
+fn generate_capability(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let dotnet_field = |field: capability::ManifestEntry| CapabilityField {
@@ -254,6 +258,7 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
         fields => Serde(&fields), hints => Serde(&hints),
     })?;
     write_rendered(
+        out,
         &workspace_dir.join("bindings/dotnet/src/capability.rs"),
         rendered,
     )?;
@@ -270,14 +275,14 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
             let rendered = env.get_template(template)?.render(context! {
                 name => name, fields => Serde(fields),
             })?;
-            write_rendered(&path, rendered)?;
+            write_rendered(out, &path, rendered)?;
         }
     }
 
     Ok(())
 }
 
-fn generate_metadata(workspace_dir: &Path) -> Result<()> {
+fn generate_metadata(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let fields: Vec<MetadataField> = metadata::parse_accessors(&source)?
         .into_iter()
@@ -310,13 +315,13 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
     for (template, relative) in outputs {
         let tmpl = env.get_template(template)?;
         let rendered = tmpl.render(context! { fields => Serde(&fields) })?;
-        write_rendered(&workspace_dir.join(relative), rendered)?;
+        write_rendered(out, &workspace_dir.join(relative), rendered)?;
     }
 
     Ok(())
 }
 
-fn generate_checksum(workspace_dir: &Path) -> Result<()> {
+fn generate_checksum(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     checksum::check_checksum_variants(&fs::read_to_string(
         workspace_dir.join("rust/core/src/types/checksum.rs"),
     )?)?;
@@ -352,7 +357,7 @@ fn generate_checksum(workspace_dir: &Path) -> Result<()> {
         ),
     ] {
         let rendered = env.render_str(&template.replace("\r\n", "\n"), &context)?;
-        write_rendered(&workspace_dir.join(path), rendered)?;
+        write_rendered(out, &workspace_dir.join(path), rendered)?;
     }
     Ok(())
 }
@@ -606,7 +611,7 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
     }
 }
 
-fn generate_options(workspace_dir: &Path) -> Result<()> {
+fn generate_options(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/options.rs");
     let structs = core_options::parse(&source)?;
 
@@ -632,6 +637,7 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
         .get_template("options_rs")?
         .render(context! { classes => Serde(&classes) })?;
     write_rendered(
+        out,
         &workspace_dir.join("bindings/dotnet/src/options.rs"),
         rendered,
     )?;
@@ -641,7 +647,7 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
         let rendered = tmpl.render(context! { class => Serde(class) })?;
         let output =
             workspace_dir.join(format!("bindings/dotnet/OpenDAL/Options/{}.cs", class.name));
-        write_rendered(&output, rendered)?;
+        write_rendered(out, &output, rendered)?;
     }
 
     Ok(())
@@ -1080,7 +1086,11 @@ fn service_identity(srv: &str) -> (String, String) {
     }
 }
 
-fn generate_service_configs(workspace_dir: &Path, services: Services) -> Result<()> {
+fn generate_service_configs(
+    out: &mut crate::generate::Output,
+    workspace_dir: &Path,
+    services: Services,
+) -> Result<()> {
     let error_kinds = error_kind_variants(&workspace_dir.join("rust/core/src/types/error.rs"))?;
     let srvs = sorted_services(services, enabled_service);
 
@@ -1110,7 +1120,7 @@ fn generate_service_configs(workspace_dir: &Path, services: Services) -> Result<
         let output = workspace_dir.join(format!(
             "bindings/dotnet/OpenDAL/ServiceConfig/{class_name}ServiceConfig.cs"
         ));
-        write_rendered(&output, rendered)?;
+        write_rendered(out, &output, rendered)?;
     }
 
     Ok(())
@@ -1227,11 +1237,15 @@ fn cs_escape(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-fn write_rendered(output: &std::path::Path, mut rendered: String) -> Result<()> {
+fn write_rendered(
+    out: &mut crate::generate::Output,
+    output: &std::path::Path,
+    mut rendered: String,
+) -> Result<()> {
     if !rendered.ends_with('\n') {
         rendered.push('\n');
     }
-    fs::write(output, rendered)?;
+    out.write(output, rendered)?;
     Ok(())
 }
 

@@ -111,12 +111,17 @@ impl GithubLister {
                 if path.ends_with(".gitkeep") {
                     continue;
                 }
-                let size = t.size.ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::Unexpected,
-                        "github tree response does not contain blob size",
-                    )
-                })?;
+                let size = match t.size {
+                    Some(size) => size,
+                    // The Contents API reports submodules as zero-byte files.
+                    None if t.type_field == "commit" => 0,
+                    None => {
+                        return Err(Error::new(
+                            ErrorKind::Unexpected,
+                            "github tree response does not contain blob size",
+                        ));
+                    }
+                };
                 let mut m = MetadataBuilder::file(size);
                 m.etag(t.sha);
                 Entry::new(&path, m.build())

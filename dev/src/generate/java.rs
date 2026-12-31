@@ -377,15 +377,23 @@ fn enabled_service(srv: &str) -> bool {
     }
 }
 
-pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
-    generate_service_config(&workspace_dir, services)?;
-    generate_capability(&workspace_dir)?;
-    let metadata_fields = generate_metadata(&workspace_dir)?;
-    generate_write_checksum(&workspace_dir)?;
-    generate_options(&workspace_dir, &metadata_fields)
+pub fn generate(
+    out: &mut crate::generate::Output,
+    workspace_dir: PathBuf,
+    services: Services,
+) -> Result<()> {
+    generate_service_config(out, &workspace_dir, services)?;
+    generate_capability(out, &workspace_dir)?;
+    let metadata_fields = generate_metadata(out, &workspace_dir)?;
+    generate_write_checksum(out, &workspace_dir)?;
+    generate_options(out, &workspace_dir, &metadata_fields)
 }
 
-fn generate_service_config(workspace_dir: &Path, services: Services) -> Result<()> {
+fn generate_service_config(
+    out: &mut crate::generate::Output,
+    workspace_dir: &Path,
+    services: Services,
+) -> Result<()> {
     let error_kinds = error_kind_variants(&workspace_dir.join("rust/core/src/types/error.rs"))?;
     let srvs = sorted_services(services, enabled_service);
     let mut env = Environment::new();
@@ -400,11 +408,11 @@ fn generate_service_config(workspace_dir: &Path, services: Services) -> Result<(
     let output =
         workspace_dir.join("bindings/java/src/main/java/org/apache/opendal/ServiceConfig.java");
     let rendered = tmpl.render(context! { srvs => Serde(&srvs) })?;
-    fs::write(output, format!("{rendered}\n"))?;
+    out.write(output, format!("{rendered}\n"))?;
     Ok(())
 }
 
-fn generate_capability(workspace_dir: &Path) -> Result<()> {
+fn generate_capability(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let java_field = |field: capability::ManifestEntry| CapabilityField {
@@ -453,7 +461,7 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
             fields => Serde(&fields), jni_sig => &jni_sig,
             hints => Serde(&hints), hints_jni_sig => &hints_jni_sig,
         })?;
-        fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
+        out.write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
 
     Ok(())
@@ -604,7 +612,10 @@ fn build_metadata_fields(parsed: Vec<metadata::MetadataAccessor>) -> Result<Vec<
         .collect()
 }
 
-fn generate_metadata(workspace_dir: &Path) -> Result<Vec<MetadataField>> {
+fn generate_metadata(
+    out: &mut crate::generate::Output,
+    workspace_dir: &Path,
+) -> Result<Vec<MetadataField>> {
     let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let fields = build_metadata_fields(metadata::parse_accessors(&source)?)?;
     checksum::check_checksum_variants(&fs::read_to_string(
@@ -634,7 +645,7 @@ fn generate_metadata(workspace_dir: &Path) -> Result<Vec<MetadataField>> {
             fields => Serde(&fields),
             algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
         })?;
-        fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
+        out.write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
 
     Ok(fields)
@@ -686,7 +697,7 @@ fn write_checksum_spec() -> Result<WriteChecksumSpec> {
     })
 }
 
-fn generate_write_checksum(workspace_dir: &Path) -> Result<()> {
+fn generate_write_checksum(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     checksum::check_checksum_variants(&fs::read_to_string(
         workspace_dir.join("rust/core/src/types/checksum.rs"),
     )?)?;
@@ -701,14 +712,18 @@ fn generate_write_checksum(workspace_dir: &Path) -> Result<()> {
             digest_tag => spec.digest_tag,
         },
     )?;
-    fs::write(
+    out.write(
         workspace_dir.join("bindings/java/src/main/java/org/apache/opendal/WriteChecksum.java"),
         format!("{rendered}\n"),
     )?;
     Ok(())
 }
 
-fn generate_options(workspace_dir: &Path, metadata_fields: &[MetadataField]) -> Result<()> {
+fn generate_options(
+    out: &mut crate::generate::Output,
+    workspace_dir: &Path,
+    metadata_fields: &[MetadataField],
+) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/options.rs");
     let parsed = core_options::parse(&source)?;
     let checksum_spec = write_checksum_spec()?;
@@ -720,7 +735,7 @@ fn generate_options(workspace_dir: &Path, metadata_fields: &[MetadataField]) -> 
     let classes = options_classes(&parsed, metadata_fields)?;
     for class in &classes {
         let rendered = template.render(context! { class => Serde(class) })?;
-        fs::write(
+        out.write(
             java_dir.join(format!("{}.java", class.name)),
             format!("{rendered}\n"),
         )?;
@@ -739,7 +754,7 @@ fn generate_options(workspace_dir: &Path, metadata_fields: &[MetadataField]) -> 
             digest_tag => checksum_spec.digest_tag,
         },
     )?;
-    fs::write(
+    out.write(
         workspace_dir.join("bindings/java/src/options.rs"),
         format!("{rendered}\n"),
     )?;

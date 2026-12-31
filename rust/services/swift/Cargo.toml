@@ -49,5 +49,8 @@ sha1 = "0.11.0"
 sha2 = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { workspace = true, features = ["js"] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

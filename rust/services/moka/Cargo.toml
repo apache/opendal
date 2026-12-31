@@ -37,5 +37,8 @@ moka = { version = "0.12", features = ["future", "sync"] }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+uuid = { workspace = true, features = ["js"] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -20,6 +20,7 @@ use std::fmt::Formatter;
 
 use http::Request;
 
+use crate::raw::RedactedHttpUri;
 use crate::*;
 
 /// Reply for `create_dir` operation
@@ -57,7 +58,7 @@ pub struct PresignedRequest {
 
 impl Debug for PresignedRequest {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        let uri = HttpUri::new(self.uri.to_string());
+        let uri = RedactedHttpUri::new(self.uri.to_string());
         let headers = std::fmt::from_fn(|f| {
             f.debug_map()
                 .entries(self.headers.keys().map(|name| (name, "[REDACTED]")))

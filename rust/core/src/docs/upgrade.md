@@ -14,6 +14,30 @@ The following crates have been moved out of `apache/opendal` into community-supp
 
 To continue using any of these crates, depend on the standalone crate directly alongside `opendal-core` (or `opendal`) and construct operators via `Operator::new(...)`, or register the scheme on `OperatorRegistry` for `Operator::from_uri` / `Operator::via_iter`.
 
+## Use ASCII hosts and the unified HTTP endpoint parser
+
+`opendal-core` and `opendal-service-s3` no longer use `url` or perform IDNA
+conversion. Supply ASCII hosts in `OperatorUri` and HTTP endpoints. For example,
+use `xn--bcher-kva.example` for `bücher.example`. Raw Unicode and percent-encoded
+hosts now return `ConfigInvalid`. `OperatorUri` lowercases hosts for HTTP,
+HTTPS, WS, WSS, FTP and file URLs.
+Other schemes preserve case in opaque names such as `Orders.db` in
+`sqlite://Orders.db/kv`.
+An explicit port must be a decimal number from 0 to 65535. For Windows drives,
+use `file:///C:/data` so the drive belongs to the path.
+
+For service authors, replace `raw::validate_http_endpoint`,
+`raw::parse_http_endpoint_url` and one-argument `raw::parse_http_endpoint` calls
+with `raw::parse_http_endpoint(input, default_scheme)`. Pass `None` to require
+an explicit HTTP(S) scheme or `Some(http::uri::Scheme::HTTPS)` to default bare
+hosts to HTTPS. The resulting `http::Uri` retains explicit ports and has no
+trailing slash on non-root paths. Use `raw::format_http_endpoint(&uri)` for
+a base string without a trailing slash, including at the root.
+
+`HttpUri` moved to `raw::RedactedHttpUri`. Custom HTTP transports can now call
+`HttpRedirect::original_uri()` and `HttpRedirect::redacted_uri()` directly.
+Remove the intermediate `.uri()` call and use the redacted value for diagnostics.
+
 ## Remove the `services-memory` feature in Rust 0.61
 
 Remove `services-memory` from the feature lists for `opendal` and `opendal-core`
@@ -165,6 +189,36 @@ and monitor the URL in the `Location` response header until the job finishes.
 Alternatively, read the source and write the destination through OpenDAL.
 This transfers the data through your client.
 
+## Generate block IDs in storage services in Rust 0.61
+
+Applications using `Operator` need no changes. `opendal-core` no longer depends
+on `uuid`. If your service generates UUIDs, depend on `uuid` directly with
+the `v4` feature. Enable `js` for browser Wasm targets.
+
+Implement `fn new_block_id(&self) -> String` on both `raw::oio::BlockWrite`
+and `raw::oio::BlockCopy`. Generate a fresh, nonempty ID for each block that
+is unique across concurrent uploads and process restarts. The adapters keep
+that ID for retries. Replace the `Uuid` and `Vec<Uuid>` arguments as follows
+(using async implementation signatures).
+
+```text
+// BlockWrite
+async fn write_block(&self, block_id: &str, size: u64, body: Buffer) -> Result<()>
+// BlockCopy
+async fn copy_block(&self, block_id: &str, range: BytesRange) -> Result<()>
+// Both traits
+async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata>
+async fn abort_block(&self, blocks: &[(String, u64)]) -> Result<()>
+```
+
+Each pair contains the service ID and byte length in source order. Commit
+all pairs on completion. Abort can receive unconfirmed blocks as well.
+Resumable writers with format constraints should override
+`fn validate_block_id(&self, block_id: &str) -> Result<()>` on `BlockWrite`
+and return `ErrorKind::ConfigInvalid` locally for incompatible checkpoint IDs.
+Azure Blob keeps UUID text in checkpoints and sends the Base64 encoding of
+the 16 UUID bytes in requests.
+
 ## Resume multipart writes in Rust 0.61
 
 Save the `WriteResumeToken` from `Writer::resume_token()` as writes
@@ -205,7 +259,7 @@ Use `HttpBody::empty()` or `HttpBody::from_buffer(buf)` for fixed bodies.
 
 Operator write methods now accept `impl Into<WriteInput>`. Existing `Into<Buffer>` arguments still work. Code naming the underlying `FutureWrite` argument tuple must replace `(WriteOptions, Buffer)` with `(WriteOptions, WriteInput)`. Incremental writers still accept buffers.
 
-Native WebDAV and remoteStorage accept `(reader, start..end)` as one PUT regardless of chunk settings. Native S3 sends one PUT up to the effective chunk size and schedules larger inputs as independent multipart ranges. Choose a chunk size large enough for at most 10,000 parts. Streamed input rejects append, explicit or required write checksums and S3 `checksum_algorithm` before I/O. Pin the source version or ETag, or keep it unchanged until completion. Use separate source and destination concurrency pools. Replaying an ambiguous write can create another version or fail a condition after an earlier successful commit. Metadata updates can fail after the PUT has committed.
+Native WebDAV and remoteStorage accept `(reader, start..end)` as one PUT regardless of chunk settings. Native OneDrive accepts `(reader, start..end)` in one PUT up to 4 MiB and streams larger inputs as sequential upload-session fragments regardless of chunk settings. Native S3 sends one PUT up to the effective chunk size and schedules larger inputs as independent multipart ranges. Choose a chunk size large enough for at most 10,000 parts. Streamed input rejects append, explicit or required write checksums and S3 `checksum_algorithm` before I/O. Pin the source version or ETag, or keep it unchanged until completion. Use separate source and destination concurrency pools. Replaying an ambiguous write can create another version or fail a condition after an earlier successful commit. Metadata updates can fail after the PUT has committed.
 
 The filesystem service (`fs`) also accepts reader ranges with `direct_io` disabled. Without `atomic_write_dir`, a source failure can leave a partial file. For large transfers with `TimeoutLayer`, set `chunk` to split the range or increase the write deadline with `with_operation_timeout`.
 

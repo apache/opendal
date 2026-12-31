@@ -31,7 +31,6 @@ pub use http_transport::HttpRedirect;
 pub use http_transport::HttpTransport;
 pub(crate) use http_transport::HttpTransportDyn;
 pub use http_transport::HttpTransporter;
-pub use http_transport::HttpUri;
 
 mod entry;
 pub use entry::Entry;

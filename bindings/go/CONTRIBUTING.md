@@ -76,7 +76,7 @@ OPENDAL_TEST_SKIP=ReadFull,WriteOnly go test -tags opendal_external_lib -v -run 
 ```
 
 Run `just lint` from the repository root and remove obsolete entries
-from `.github/scripts/test_behavior/go-allowlist.txt`.
+from `dev/src/lint/allowlists/`.
 
 ### Benchmarks
 

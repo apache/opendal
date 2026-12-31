@@ -37,6 +37,7 @@ use magnus::RString;
 use magnus::Symbol;
 use magnus::TryConvert;
 use magnus::Value;
+use magnus::encoding::Coderange;
 use magnus::encoding::Encoding;
 use magnus::encoding::EncodingCapable;
 use magnus::encoding::Index as EncIndex;
@@ -1080,6 +1081,21 @@ impl Io {
 
         let ext_enc = RbEncoding::from(ext_idx);
 
+        let binary_idx = ruby.ascii8bit_encindex();
+        if ext_idx == binary_idx
+            && let Some(s) = sep
+            && s.enc_get() != binary_idx
+            && s.enc_coderange_scan() != Coderange::SevenBit
+        {
+            return Err(Error::new(
+                ruby.exception_arg_error(),
+                format!(
+                    "encoding mismatch: ASCII-8BIT IO with {} RS",
+                    RbEncoding::from(s.enc_get()).name()
+                ),
+            ));
+        }
+
         // `gets(0)` returns an empty string immediately without advancing or bumping `lineno`.
         if limit == Some(0) {
             return Ok(Some(ruby.enc_str_new(b"", ext_enc)));
@@ -1093,8 +1109,6 @@ impl Io {
             Some(s) => s.to_bytes().as_ref() == b"\n",
             None => false,
         };
-
-        let binary_idx = ruby.ascii8bit_encindex();
 
         // Encode separator (and newline/CRLF for chomp/paragraph mode) into the stream's external encoding.
         let encode_to_ext = |s: RString| -> Result<Vec<u8>, Error> {
@@ -1273,10 +1287,13 @@ impl Io {
     /// A complete record increments {#lineno} and sets `$.` to that number.
     /// A byte limit that cuts a record short leaves both numbers unchanged.
     /// A zero limit returns an empty string without advancing the stream.
+    /// Binary streams accept ASCII-only separators or strings encoded as `ASCII-8BIT`.
+    /// Use `separator.b` to match the separator's raw bytes.
     /// @param sep [String, Integer, nil] record separator, byte limit, or `nil` to read to EOF
     /// @param limit [Integer, nil] maximum bytes per read
     /// @param chomp [Boolean] strip the trailing record separator when true
     /// @return [String, nil]
+    /// @raise [ArgumentError] when the separator is incompatible with a binary stream
     /// @raise [IOError] when operate on a closed or non-readable stream
     fn gets(ruby: &Ruby, rb_self: &Self, args: &[Value]) -> Result<Option<RString>, Error> {
         let (sep, limit, chomp) = parse_gets_args(ruby, args)?;

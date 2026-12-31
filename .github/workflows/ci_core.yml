@@ -21,10 +21,17 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "rust/**"
       - ".github/workflows/ci_core.yml"
   workflow_call:
+    inputs:
+      skip_all_platforms:
+        description: "Skip cross-platform all-services build matrix"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: ci-core-${{ github.ref }}-${{ github.event_name }}
@@ -32,6 +39,7 @@ concurrency:
 
 jobs:
   check_docs:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -65,6 +73,7 @@ jobs:
             --target wasm32-unknown-unknown
 
   check_clippy:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -92,6 +101,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
   check_msrv:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     env:
       # OpenDAL's MSRV is 1.95.
@@ -113,6 +123,7 @@ jobs:
         run: cargo +${OPENDAL_MSRV} clippy --locked --features services-fs -- -D warnings
 
   check_tls_features:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -146,6 +157,7 @@ jobs:
           fi
 
   build_default_features:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -166,6 +178,7 @@ jobs:
         run: cargo build --locked
 
   run_examples:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -182,7 +195,7 @@ jobs:
         run: cargo run -p opendal-examples-getting-started
 
   build_all_platforms:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.skip_all_platforms
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -262,6 +275,7 @@ jobs:
 
   # We only support some services(see `available_services` below) for now.
   build_under_wasm:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     steps:
@@ -287,6 +301,7 @@ jobs:
           cargo build --target wasm32-unknown-unknown --no-default-features --features="${FEATURES[*]}" --locked
 
   unit:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     steps:
@@ -338,6 +353,7 @@ jobs:
   # Catches regressions that only appear without default features, such as
   # explicit HTTP context initialization and reqwest provider selection.
   unit_no_default_features:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     steps:
@@ -381,6 +397,7 @@ jobs:
             --test reqsign_missing_provider
 
   doc-test:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     steps:

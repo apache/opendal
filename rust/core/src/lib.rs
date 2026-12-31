@@ -45,8 +45,6 @@ pub use types::*;
 pub use jiff::Timestamp;
 
 // Public modules, they will be accessed like `opendal::layers::Xxxx`
-#[cfg(feature = "blocking")]
-pub mod blocking;
 pub mod docs;
 pub mod layers;
 pub mod raw;

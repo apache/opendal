@@ -95,6 +95,41 @@ fn read_write_checksum(
     }
 }
 
+pub(crate) fn make_compose_options(
+    env: &mut Env<'_>,
+    options: &JObject,
+) -> Result<opendal::options::ComposeOptions> {
+    let concurrent =
+        convert::read_positive_jint_to_usize(env, options, "concurrent", ErrorKind::ConfigInvalid)?;
+    let if_not_changed = convert::read_metadata_condition_field(env, options, "ifNotChanged")?;
+    let mut result = opendal::options::ComposeOptions::default();
+    result.cache_control = convert::read_string_field(env, options, "cacheControl")?;
+    result.content_type = convert::read_string_field(env, options, "contentType")?;
+    result.content_disposition = convert::read_string_field(env, options, "contentDisposition")?;
+    result.content_encoding = convert::read_string_field(env, options, "contentEncoding")?;
+    result.user_metadata = convert::read_map_field(env, options, "userMetadata")?;
+    result.if_match = convert::read_string_field(env, options, "ifMatch")?;
+    result.if_none_match = convert::read_string_field(env, options, "ifNoneMatch")?;
+    result.if_version_match = convert::read_string_field(env, options, "ifVersionMatch")?;
+    result.if_version_not_match = convert::read_string_field(env, options, "ifVersionNotMatch")?;
+    result.if_not_exists = convert::read_bool_field(env, options, "ifNotExists")?;
+    result.if_not_changed = if_not_changed;
+    result.concurrent = concurrent;
+    Ok(result)
+}
+
+pub(crate) fn make_compose_source_options(
+    env: &mut Env<'_>,
+    options: &JObject,
+) -> Result<opendal::options::ComposeSourceOptions> {
+    let if_not_changed = convert::read_metadata_condition_field(env, options, "ifNotChanged")?;
+    let mut result = opendal::options::ComposeSourceOptions::default();
+    result.version = convert::read_string_field(env, options, "version")?;
+    result.if_match = convert::read_string_field(env, options, "ifMatch")?;
+    result.if_not_changed = if_not_changed;
+    Ok(result)
+}
+
 pub(crate) fn make_copy_options(
     env: &mut Env<'_>,
     options: &JObject,

@@ -254,7 +254,10 @@ const config = {
                 sitemap: "sitemap.xml",
                 patterns: {
                   includePatterns: ["**/community/**"],
-                  ignorePatterns: ["**/blog/**", "**/community/category/**"],
+                  ignorePatterns: [
+                    "**/blog/**", "**/community/category/**",
+                    "**/community/contributors/*", "**/community/contributors/*/",
+                  ],
                   orderPatterns: orderByPathDepth,
                 },
               },

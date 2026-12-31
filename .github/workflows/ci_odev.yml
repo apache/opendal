@@ -21,11 +21,23 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "**/*.rs"
-      - "dev/**"
-      - "justfile"
+      - "rust/core/src/types/capability.rs"
+      - "rust/core/src/types/checksum.rs"
+      - "rust/core/src/types/error.rs"
+      - "rust/core/src/types/metadata.rs"
+      - "rust/core/src/types/options.rs"
+      - "rust/core/src/services/**"
+      - "rust/services/*/src/backend.rs"
+      - "rust/services/*/src/config.rs"
+      - "rust/services/s3/src/compatible_services.md"
       - "rust/services/gcs-grpc/proto/**"
+      - "dev/**"
+      - "LICENSE"
+      - "NOTICE"
+      - "CHANGELOG.md"
+      - "justfile"
       - ".github/actions/setup/action.yaml"
       - ".github/workflows/ci_odev.yml"
       - ".github/workflows/release_go*.yml"
@@ -34,6 +46,12 @@ on:
       - ".github/workflows/release_publish.yml"
       - ".github/workflows/release-compose.yml"
   workflow_call:
+    inputs:
+      run_reproduce:
+        description: "Run cross-platform source package reproducibility checks when called from another workflow"
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
   group: ci-odev-${{ github.ref }}-${{ github.event_name }}
@@ -41,6 +59,7 @@ concurrency:
 
 jobs:
   check_clippy:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -60,6 +79,7 @@ jobs:
         run: cargo clippy --all-targets --all-features -- -D warnings
 
   test_signing:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -69,6 +89,7 @@ jobs:
       - run: python3 -m unittest discover -s dev/scripts -p 'test_*.py'
 
   test_dev:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -82,7 +103,34 @@ jobs:
         working-directory: dev
         run: cargo test
 
+  reproduce_scope:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-slim
+    outputs:
+      run_reproduce: ${{ steps.scope.outputs.run_reproduce }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Determine whether to run source reproducibility
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_RUN_REPRODUCE: ${{ inputs.run_reproduce }}
+        shell: bash
+        run: |
+          run_reproduce="$INPUT_RUN_REPRODUCE"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            run_reproduce=$(git diff --name-only --no-renames HEAD^1 HEAD |
+              python3 .github/scripts/fork_ci/plan.py --files-stdin --reproduce-only)
+          fi
+          echo "run_reproduce=$run_reproduce" >> "$GITHUB_OUTPUT"
+
   reproduce:
+    needs: [reproduce_scope]
+    if: needs.reproduce_scope.outputs.run_reproduce == 'true'
     strategy:
       fail-fast: false
       matrix:

@@ -267,6 +267,72 @@ public class Operator extends NativeObject {
         useHandle(handle -> copyWithOptions(handle, sourcePath, targetPath, options));
     }
 
+    /**
+     * Composes complete source objects into a single destination object with default options.
+     *
+     * @param sources ordered source object paths
+     * @param target destination object path
+     * @return metadata of the composed destination object
+     * @throws OpenDALException if composition is unsupported, inputs are invalid, or composition fails
+     * @see #compose(List, String, ComposeOptions)
+     */
+    public Metadata compose(List<String> sources, String target) {
+        return compose(sources, target, ComposeOptions.builder().build());
+    }
+
+    /**
+     * Composes complete source objects into a single destination object with the supplied options.
+     *
+     * @param sources ordered source object paths
+     * @param target destination object path
+     * @param options destination metadata, condition, and execution options
+     * @return metadata of the composed destination object
+     * @throws OpenDALException if options or inputs are invalid, an option is unsupported,
+     *     a condition fails, or composition fails
+     * @see ComposeOptions
+     */
+    public Metadata compose(List<String> sources, String target, ComposeOptions options) {
+        final String[] sourcePaths = ComposeSource.copySourcePaths(sources);
+        Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(options, "options");
+        return withHandle(handle -> compose(handle, sourcePaths, target, options));
+    }
+
+    /**
+     * Composes complete source objects with per-source options into a single destination object
+     * using default destination options.
+     *
+     * @param sources ordered compose sources
+     * @param target destination object path
+     * @return metadata of the composed destination object
+     * @throws OpenDALException if composition is unsupported, inputs are invalid,
+     *     a condition fails, or composition fails
+     * @see #composeSources(List, String, ComposeOptions)
+     */
+    public Metadata composeSources(List<ComposeSource> sources, String target) {
+        return composeSources(sources, target, ComposeOptions.builder().build());
+    }
+
+    /**
+     * Composes complete source objects with per-source options into a single destination object
+     * with the supplied destination options.
+     *
+     * @param sources ordered compose sources
+     * @param target destination object path
+     * @param options destination metadata, condition, and execution options
+     * @return metadata of the composed destination object
+     * @throws OpenDALException if options or inputs are invalid, an option is unsupported,
+     *     a condition fails, or composition fails
+     * @see ComposeSource
+     * @see ComposeOptions
+     */
+    public Metadata composeSources(List<ComposeSource> sources, String target, ComposeOptions options) {
+        final ComposeSource[] composeSources = ComposeSource.copyComposeSources(sources);
+        Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(options, "options");
+        return withHandle(handle -> composeSources(handle, composeSources, target, options));
+    }
+
     public void rename(String sourcePath, String targetPath) {
         useHandle(handle -> rename(handle, sourcePath, targetPath));
     }
@@ -345,6 +411,11 @@ public class Operator extends NativeObject {
     private static native void copy(long op, String sourcePath, String targetPath);
 
     private static native void copyWithOptions(long op, String sourcePath, String targetPath, CopyOptions options);
+
+    private static native Metadata compose(long op, String[] sources, String target, ComposeOptions options);
+
+    private static native Metadata composeSources(
+            long op, ComposeSource[] sources, String target, ComposeOptions options);
 
     private static native void rename(long op, String sourcePath, String targetPath);
 

@@ -21,19 +21,24 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "bindings/web/**"
       - ".github/workflows/ci_bindings_web.yml"
+
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-bindings-web-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-bindings-web-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   web-tests:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: Web binding tests
     runs-on: ubuntu-latest
     defaults:

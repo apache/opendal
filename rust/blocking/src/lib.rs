@@ -15,7 +15,11 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! blocking module provides blocking APIs for OpenDAL.
+#![doc = include_str!("../README.md")]
+#![deny(missing_docs)]
+
+#[cfg(test)]
+mod tests;
 
 mod copy;
 pub use copy::*;

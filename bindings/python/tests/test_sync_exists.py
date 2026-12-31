@@ -28,3 +28,15 @@ def test_sync_exists(service_name, operator, async_operator):
     operator.write(target, content)
     assert operator.exists(target)
     assert not operator.exists(target + "1")
+
+
+@pytest.mark.need_capability("create_dir", "delete")
+def test_sync_exists_dir_marker(operator):
+    dir_path = f"dir_{uuid4()}/"
+    assert not operator.exists(dir_path)
+    operator.create_dir(dir_path)
+    try:
+        assert operator.exists(dir_path)
+    finally:
+        operator.delete(dir_path)
+    assert not operator.exists(dir_path)

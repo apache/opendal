@@ -252,6 +252,17 @@ impl SftpClient {
     pub fn is_retired(&self) -> bool {
         self.retired.load(Ordering::Relaxed)
     }
+
+    pub(super) fn check_usable(&self) -> Result<()> {
+        if !self.is_retired() && !self._ssh.is_closed() {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorKind::Unexpected,
+                "SFTP connection is closed or retired",
+            ))
+        }
+    }
 }
 
 /// Retires the connection if a request is dropped before its reply arrives.
@@ -791,14 +802,7 @@ impl ManageObject for Manager {
         o: &mut Self::Object,
         _: &ObjectStatus,
     ) -> Result<(), Self::Error> {
-        if !o.is_retired() && !o._ssh.is_closed() {
-            Ok(())
-        } else {
-            Err(Error::new(
-                ErrorKind::Unexpected,
-                "SFTP connection is closed or retired",
-            ))
-        }
+        o.check_usable()
     }
 }
 

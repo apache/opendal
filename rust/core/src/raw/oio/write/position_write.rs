@@ -94,7 +94,7 @@ impl<W: PositionWrite> PositionTask<W> {
         let mut stream = self
             .with_timeout(
                 self.offset,
-                reader.clone().open_upload_stream(range.clone()),
+                open_upload_stream(reader.clone(), range.clone()),
             )
             .await?;
         let mut remaining = range.end - range.start;

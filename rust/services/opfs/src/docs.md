@@ -29,4 +29,9 @@ subdirectory. Non-recursive deletion of a configured subdirectory root returns
 Use [`crate::OpfsConfig`] for serializable configuration and this builder's
 methods for direct construction. The field and method documentation defines
 accepted values, defaults, and environment interaction.
+
+For registry construction use `opfs` or `opfs://` and set the `root` option.
+OPFS uses the current origin. An authority or nonempty URI path returns
+`Unsupported`.
+
 ## Example

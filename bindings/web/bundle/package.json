@@ -1,0 +1,16 @@
+{
+  "name": "@opendal/web-bundle",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@opendal/web": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "5.9.2"
+  },
+  "bin": {
+    "opendal-web": "./opendal-web"
+  }
+}

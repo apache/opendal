@@ -47,12 +47,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ ubuntu-latest ]
+        # Swift 5.10.1 has an Ubuntu 24.04 toolchain but no Ubuntu 26.04 build.
+        os: [ ubuntu-24.04 ]
     steps:
       - uses: actions/checkout@v7
 
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
+
+      # setup-swift verifies Swiftly before importing any keys on Linux.
+      # Swift Automatic Signing Key #4: https://www.swift.org/install/linux/tarball/
+      - name: Import the Swiftly signing key
+        run: gpg --batch --keyserver hkps://keyserver.ubuntu.com:443 --recv-keys E813C892820A6FA13755B268F167DF1ACF9CE069
 
       - name: Setup Swift toolchain
         uses: swift-actions/setup-swift@364295d9c23900ce04d4e5cc708387921b4e50f9 # v3.0.0-beta.1

@@ -557,6 +557,31 @@ test("a failed adapter open keeps its original error when disposal also fails", 
   assert.equal(disposals, 1);
 });
 
+test("operator disposal keeps the first failure and attempts both cleanups", async () => {
+  for (const adapterFails of [true, false]) {
+    const instance = await memory.instantiate({});
+    const adapter = await instance.createAdapter("memory", [], fetch);
+    const first = new OpenDALError("PermissionDenied", "dispose", "Adapter cleanup failed");
+    const second = new Error("Instance cleanup failed");
+    const calls = [];
+    adapter[Symbol.asyncDispose] = async () => {
+      calls.push("adapter");
+      if (adapterFails) throw first;
+    };
+    instance[Symbol.asyncDispose] = async () => {
+      calls.push("instance");
+      throw second;
+    };
+    const op = new Operator(adapter, instance);
+    await assert.rejects(
+      op[Symbol.asyncDispose](),
+      (error) => error === (adapterFails ? first : second),
+    );
+    await op[Symbol.asyncDispose]();
+    assert.deepEqual(calls, ["adapter", "instance"]);
+  }
+});
+
 test("concurrent operator disposals wait for the same cleanup", async () => {
   const instance = await memory.instantiate({});
   const adapter = await instance.createAdapter("memory", [], fetch);

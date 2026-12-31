@@ -27,9 +27,10 @@ use heck::ToUpperCamelCase;
 use serde::{Deserialize, Serialize};
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Expr, ExprArray, ExprCall, ExprLit, ExprMethodCall, ExprTuple, FnArg,
+    Attribute, Expr, ExprArray, ExprCall, ExprLit, ExprMethodCall, ExprTuple, Fields, FnArg,
     GenericArgument, GenericParam, ImplItem, ImplItemFn, Item, ItemFn, ItemImpl, ItemStruct, Lit,
-    LitStr, Pat, PathArguments, Type, TypePath, Visibility,
+    LitStr, Pat, PathArguments, ReceiverKind, ReturnType, Type, TypeParamBound, TypePath,
+    Visibility,
 };
 use toml_edit::{DocumentMut, Item as TomlItem};
 
@@ -96,6 +97,18 @@ pub struct LayerConfigField {
     pub registry_key: Option<String>,
     /// Rust constructor or setter method name on the layer/builder.
     pub rust_method: String,
+    /// Exact Rust parameter type signature formatted from the AST (e.g. `usize`, `Duration`).
+    #[serde(skip)]
+    pub rust_type: String,
+    /// True when the option is a method on `*LayerBuilder` rather than `*Layer`.
+    #[serde(skip)]
+    pub is_builder_method: bool,
+    /// True when the method takes `&mut self` (mutator returning `()`, not chainable).
+    #[serde(skip)]
+    pub mut_ref_self: bool,
+    /// True when the single parameter is owned `String` (requires `.to_string()` in Rust).
+    #[serde(skip)]
+    pub takes_owned_string: bool,
     /// True when the option takes a Rust-only trait, closure, or crate type.
     pub rust_only: bool,
     /// Deprecation metadata when the method is marked `#[deprecated]`.
@@ -103,6 +116,25 @@ pub struct LayerConfigField {
     pub deprecated: Option<AttrDeprecated>,
     /// Cleaned human-readable description extracted from rustdoc comments.
     pub comments: String,
+}
+
+/// Terminal method discovered on `*LayerBuilder` (e.g. `build`, `register_global`).
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct BuilderTerminal {
+    pub method: String,
+    pub arg_count: usize,
+    pub returns_result: bool,
+}
+
+/// Constructor and builder shape extracted directly from a layer's Rust AST.
+#[derive(Debug, Clone, Eq, PartialEq, Default)]
+pub struct LayerCtor {
+    pub is_unit_struct: bool,
+    pub has_new: bool,
+    pub has_zero_arg_new: bool,
+    pub new_returns_result: bool,
+    pub has_builder: bool,
+    pub builder_terminals: Vec<BuilderTerminal>,
 }
 
 /// A layer discovered from `rust/opendal/Cargo.toml` and `rust/core/src/layers/`.
@@ -130,6 +162,9 @@ pub struct Layer {
     /// Runtime keys extracted from `register_*_layer` (used to verify zero drift).
     #[serde(skip)]
     pub registry_keys: Vec<String>,
+    /// Constructor and builder metadata extracted from the Rust AST.
+    #[serde(skip)]
+    pub ctor: LayerCtor,
     /// Primary Rust source path for diagnostics.
     #[serde(skip)]
     pub source_path: PathBuf,
@@ -308,10 +343,15 @@ fn parse_layer_source(source: &LayerSource) -> Result<Layer> {
 
     let mut configs = Vec::new();
     let mut seen_names = HashSet::new();
+    let mut ctor = LayerCtor {
+        is_unit_struct: matches!(layer_struct.fields, Fields::Unit),
+        ..LayerCtor::default()
+    };
 
     for item_impl in &impl_blocks {
         let is_builder = impl_target_ident(item_impl).as_deref() == Some(expected_builder.as_str());
         let impl_generics = collect_type_params(&item_impl.generics);
+        let impl_bounds = collect_generic_bounds(&item_impl.generics);
 
         for impl_item in &item_impl.items {
             let ImplItem::Fn(method) = impl_item else {
@@ -320,7 +360,14 @@ fn parse_layer_source(source: &LayerSource) -> Result<Layer> {
             if !matches!(method.vis, Visibility::Public(_)) {
                 continue;
             }
-            let parsed = parse_method_configs(method, is_builder, &impl_generics, &registry_keys)?;
+            record_ctor_metadata(method, is_builder, &mut ctor);
+            let parsed = parse_method_configs(
+                method,
+                is_builder,
+                &impl_generics,
+                &impl_bounds,
+                &registry_keys,
+            )?;
             for field in parsed {
                 if seen_names.insert(field.name.clone()) {
                     configs.push(field);
@@ -343,6 +390,7 @@ fn parse_layer_source(source: &LayerSource) -> Result<Layer> {
         note,
         configs,
         registry_keys,
+        ctor,
         source_path: source.files[0].clone(),
     })
 }
@@ -480,6 +528,7 @@ fn parse_doc_marker(line: &str) -> Option<(&'static str, String)> {
         "group" => Some(("group", value)),
         "default" => Some(("default", value)),
         "example" => Some(("example", value)),
+        "param-example" => Some(("param-example", value)),
         "values" => Some(("values", value)),
         "registry-key" => Some(("registry-key", value)),
         "required" => Some(("required", value)),
@@ -502,17 +551,12 @@ fn parse_method_markers(attrs: &[Attribute]) -> MethodMarkers {
             "option" => markers.option = Some(value),
             "group" => markers.group = Some(value),
             "default" => markers.default_value = Some(value),
-            "example" => {
-                if let Some((param, val)) = value.split_once('=')
-                    && param
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-                {
+            "example" => markers.example = Some(value),
+            "param-example" => {
+                if let Some((param, val)) = value.split_once(char::is_whitespace) {
                     markers
                         .param_examples
-                        .insert(param.to_string(), val.to_string());
-                } else {
-                    markers.example = Some(value);
+                        .insert(param.trim().to_string(), val.trim().to_string());
                 }
             }
             "values" => {
@@ -841,10 +885,171 @@ fn simplify_rust_symbol(code: &str) -> &str {
         .unwrap_or(code)
 }
 
+fn record_ctor_metadata(method: &ImplItemFn, is_builder: bool, ctor: &mut LayerCtor) {
+    let name = method.sig.ident.to_string();
+    let has_self = method
+        .sig
+        .inputs
+        .iter()
+        .any(|arg| matches!(arg, FnArg::Receiver(_)));
+    let non_self_args = method
+        .sig
+        .inputs
+        .iter()
+        .filter(|arg| matches!(arg, FnArg::Typed(_)))
+        .count();
+    let returns_result = return_type_is_result(&method.sig.output);
+
+    if !is_builder {
+        if name == "new" && !has_self {
+            ctor.has_new = true;
+            if non_self_args == 0 {
+                ctor.has_zero_arg_new = true;
+            }
+            ctor.new_returns_result = returns_result;
+        } else if name == "builder" && !has_self {
+            ctor.has_builder = true;
+        }
+    } else if has_self
+        && matches!(
+            name.as_str(),
+            "build" | "register" | "register_default" | "register_global"
+        )
+    {
+        ctor.builder_terminals.push(BuilderTerminal {
+            method: name,
+            arg_count: non_self_args,
+            returns_result,
+        });
+    }
+}
+
+fn return_type_is_result(output: &ReturnType) -> bool {
+    let ReturnType::Type(_, ty) = output else {
+        return false;
+    };
+    if let Type::Path(TypePath { path, .. }) = ty.as_ref()
+        && let Some(seg) = path.segments.last()
+    {
+        return seg.ident == "Result";
+    }
+    false
+}
+
+fn is_owned_string_type(ty: &Type) -> bool {
+    matches!(ty, Type::Path(TypePath { path, .. }) if path.segments.last().is_some_and(|s| s.ident == "String"))
+}
+
+fn format_path_short(path: &syn::Path, generics: &HashMap<String, String>) -> String {
+    let Some(seg) = path.segments.last() else {
+        return String::new();
+    };
+    let ident = seg.ident.to_string();
+    if let Some(bound) = generics.get(&ident) {
+        return bound.clone();
+    }
+    match &seg.arguments {
+        PathArguments::None => ident,
+        PathArguments::AngleBracketed(args) => {
+            let inner: Vec<String> = args
+                .args
+                .iter()
+                .filter_map(|a| match a {
+                    GenericArgument::Type(t) => Some(format_rust_type(t, generics)),
+                    GenericArgument::Lifetime(lt) => Some(lt.to_string()),
+                    _ => None,
+                })
+                .collect();
+            if inner.is_empty() {
+                ident
+            } else {
+                format!("{ident}<{}>", inner.join(", "))
+            }
+        }
+        PathArguments::Parenthesized(args) => {
+            let inputs: Vec<String> = args
+                .inputs
+                .iter()
+                .map(|arg| format_rust_type(&arg.ty, generics))
+                .collect();
+            let output = match &args.output {
+                ReturnType::Default => String::new(),
+                ReturnType::Type(_, ty) => format!(" -> {}", format_rust_type(ty, generics)),
+            };
+            format!("{ident}({}){output}", inputs.join(", "))
+        }
+    }
+}
+
+fn format_trait_bounds<'a>(
+    bounds: impl IntoIterator<Item = &'a TypeParamBound>,
+    generics: &HashMap<String, String>,
+) -> String {
+    let mut parts = Vec::new();
+    for bound in bounds {
+        match bound {
+            TypeParamBound::Trait(tb) => {
+                let s = format_path_short(&tb.path, generics);
+                // Omit standard marker bounds so the table stays concise.
+                if !matches!(s.as_str(), "Send" | "Sync") {
+                    parts.push(s);
+                }
+            }
+            TypeParamBound::Lifetime(_) => {}
+            _ => {}
+        }
+    }
+    if parts.is_empty() {
+        "impl Trait".to_string()
+    } else {
+        format!("impl {}", parts.join(" + "))
+    }
+}
+
+fn format_rust_type(ty: &Type, generics: &HashMap<String, String>) -> String {
+    match ty {
+        Type::Reference(r) => {
+            let mutability = if r.mutability.is_some() { "mut " } else { "" };
+            format!("&{mutability}{}", format_rust_type(&r.elem, generics))
+        }
+        Type::ImplTrait(it) => format_trait_bounds(&it.bounds, generics),
+        Type::Path(TypePath { path, .. }) => format_path_short(path, generics),
+        _ => "custom".to_string(),
+    }
+}
+
+fn collect_generic_bounds(generics: &syn::Generics) -> HashMap<String, String> {
+    let empty = HashMap::new();
+    let mut map = HashMap::new();
+    for param in &generics.params {
+        if let GenericParam::Type(t) = param {
+            let ident = t.ident.to_string();
+            if t.bounds.is_empty() {
+                map.insert(ident.clone(), ident);
+            } else {
+                map.insert(ident, format_trait_bounds(&t.bounds, &empty));
+            }
+        }
+    }
+    if let Some(where_clause) = &generics.where_clause {
+        for pred in &where_clause.predicates {
+            if let syn::WherePredicate::Type(pt) = pred
+                && let Type::Path(TypePath { path, .. }) = &pt.bounded_ty
+                && let Some(ident) = path.get_ident()
+                && !pt.bounds.is_empty()
+            {
+                map.insert(ident.to_string(), format_trait_bounds(&pt.bounds, &empty));
+            }
+        }
+    }
+    map
+}
+
 fn parse_method_configs(
     method: &ImplItemFn,
     is_builder: bool,
     impl_generics: &HashSet<String>,
+    impl_bounds: &HashMap<String, String>,
     registry_keys: &[String],
 ) -> Result<Vec<LayerConfigField>> {
     let method_name = method.sig.ident.to_string();
@@ -856,9 +1061,13 @@ fn parse_method_configs(
     // Collect non-receiver parameters.
     let mut params: Vec<(String, &Type)> = Vec::new();
     let mut has_self = false;
+    let mut mut_ref_self = false;
     for arg in &method.sig.inputs {
         match arg {
-            FnArg::Receiver(_) => has_self = true,
+            FnArg::Receiver(r) => {
+                has_self = true;
+                mut_ref_self = matches!(r.kind, ReceiverKind::Reference(_, _, Some(_)));
+            }
             FnArg::Typed(pat_type) => {
                 let param_name = match pat_type.pat.as_ref() {
                     Pat::Ident(ident) => ident.ident.to_string(),
@@ -886,6 +1095,8 @@ fn parse_method_configs(
 
     let mut method_generics = impl_generics.clone();
     method_generics.extend(collect_type_params(&method.sig.generics));
+    let mut generic_bounds = impl_bounds.clone();
+    generic_bounds.extend(collect_generic_bounds(&method.sig.generics));
 
     let deprecated = parse_attr_deprecated(&method.attrs)?;
     let method_doc = clean_doc_prose(&method.attrs);
@@ -923,6 +1134,10 @@ fn parse_method_configs(
                 values: markers.values.clone(),
                 registry_key,
                 rust_method: method_name.clone(),
+                rust_type: format_rust_type(ty, &generic_bounds),
+                is_builder_method: is_builder,
+                mut_ref_self: false,
+                takes_owned_string: is_owned_string_type(ty),
                 rust_only,
                 deprecated: deprecated.clone(),
                 comments,
@@ -952,6 +1167,10 @@ fn parse_method_configs(
             values: Vec::new(),
             registry_key,
             rust_method: method_name,
+            rust_type: "bool".to_string(),
+            is_builder_method: is_builder,
+            mut_ref_self,
+            takes_owned_string: false,
             rust_only: markers.rust_only.unwrap_or(false),
             deprecated,
             comments: method_doc,
@@ -973,12 +1192,23 @@ fn parse_method_configs(
         .to_string();
     let name = markers.option.clone().unwrap_or(default_name);
 
-    let (value_type, inferred_rust_only) = if params.len() == 1 {
-        classify_type(params[0].1, &method_generics, !markers.values.is_empty())
+    let (value_type, inferred_rust_only, rust_type, takes_owned_string) = if params.len() == 1 {
+        let (vt, ro) = classify_type(params[0].1, &method_generics, !markers.values.is_empty());
+        (
+            vt,
+            ro,
+            format_rust_type(params[0].1, &generic_bounds),
+            is_owned_string_type(params[0].1),
+        )
     } else {
         // Multi-argument builder setters such as `route(pattern, op)` or
         // `with_operation_timeout(operation, timeout)` are structured non-scalar options.
-        (LayerConfigType::Custom, false)
+        let sig = params
+            .iter()
+            .map(|(_, ty)| format_rust_type(ty, &generic_bounds))
+            .collect::<Vec<_>>()
+            .join(", ");
+        (LayerConfigType::Custom, false, sig, false)
     };
 
     let rust_only = markers.rust_only.unwrap_or(inferred_rust_only);
@@ -994,6 +1224,10 @@ fn parse_method_configs(
         values: markers.values,
         registry_key,
         rust_method: method_name,
+        rust_type,
+        is_builder_method: is_builder,
+        mut_ref_self,
+        takes_owned_string,
         rust_only,
         deprecated,
         comments: method_doc,
@@ -1111,8 +1345,8 @@ mod tests {
     fn parses_all_workspace_layers_and_matches_registry_keys() {
         let layers = parse(&workspace_dir()).expect("workspace layers must parse");
         assert!(
-            layers.len() >= 29,
-            "expected at least 29 layers, got {}",
+            layers.len() >= 28,
+            "expected at least 28 layers, got {}",
             layers.len()
         );
 
@@ -1191,5 +1425,77 @@ mod tests {
         assert_eq!(write.registry_key.as_deref(), Some("write"));
         assert!(write.values.contains(&"crc32c".to_string()));
         assert!(write.values.contains(&"none".to_string()));
+    }
+
+    #[test]
+    fn parses_examples_with_equals_and_param_examples_and_ctor_shapes() {
+        let layers = parse(&workspace_dir()).expect("workspace layers must parse");
+
+        // `@example` values containing `=` must not be mis-parsed as parameter examples.
+        let cap = layers
+            .iter()
+            .find(|l| l.slug == "capability-override")
+            .expect("capability-override layer");
+        let overrides = cap
+            .configs
+            .iter()
+            .find(|c| c.name == "overrides")
+            .expect("overrides option");
+        assert_eq!(
+            overrides.example.as_deref(),
+            Some("write_with_if_not_exists=false")
+        );
+
+        // `@param-example` binds per-parameter examples for multi-arg constructors.
+        let throttle = layers
+            .iter()
+            .find(|l| l.slug == "throttle")
+            .expect("throttle layer");
+        let bandwidth = throttle
+            .configs
+            .iter()
+            .find(|c| c.name == "bandwidth")
+            .expect("bandwidth option");
+        let burst = throttle
+            .configs
+            .iter()
+            .find(|c| c.name == "burst")
+            .expect("burst option");
+        assert_eq!(bandwidth.example.as_deref(), Some("1048576"));
+        assert_eq!(burst.example.as_deref(), Some("8388608"));
+        assert_eq!(bandwidth.rust_type, "u32");
+
+        // Builder-only layers record `has_builder = true` and `has_new = false`.
+        for slug in [
+            "fastmetrics",
+            "prometheus",
+            "prometheus-client",
+            "otel-metrics",
+        ] {
+            let layer = layers
+                .iter()
+                .find(|l| l.slug == slug)
+                .unwrap_or_else(|| panic!("missing {slug}"));
+            assert!(layer.ctor.has_builder, "{slug} must record has_builder");
+            assert!(!layer.ctor.has_new, "{slug} must not record has_new");
+            assert!(
+                !layer.ctor.builder_terminals.is_empty(),
+                "{slug} must record builder terminal methods"
+            );
+        }
+
+        // `&mut self` mutator with owned `String` is recorded accurately.
+        let imm = layers
+            .iter()
+            .find(|l| l.slug == "immutable-index")
+            .expect("immutable-index layer");
+        let keys = imm
+            .configs
+            .iter()
+            .find(|c| c.name == "keys")
+            .expect("keys option");
+        assert!(keys.mut_ref_self);
+        assert!(keys.takes_owned_string);
+        assert_eq!(keys.rust_type, "String");
     }
 }

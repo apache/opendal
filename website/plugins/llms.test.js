@@ -202,8 +202,22 @@ async function checkGuides(t, publication) {
           entry.bindings,
           source.examples.map((e) => e.binding),
         );
-        for (const { language, minimal } of source.examples) {
+        if (source.deprecated?.note) {
+          assert.ok(md.includes(source.deprecated.note), `${route} deprecated note`);
+        }
+        for (const { language, minimal, note, extra_configs: extraConfigs } of source.examples) {
           assert.ok(md.includes(`\`\`\`${language}\n${minimal.trimEnd()}\n\`\`\``), route);
+          if (note) {
+            assert.ok(md.includes(note), `${route} example note`);
+          }
+          for (const extra of extraConfigs ?? []) {
+            assert.ok(md.includes(`\`${extra.name}\``), `${route} extra config ${extra.name}`);
+          }
+        }
+        for (const c of source.configs) {
+          for (const val of c.values ?? []) {
+            assert.ok(md.includes(`\`${val}\``), `${route} ${c.name} value ${val}`);
+          }
         }
       }
     }

@@ -219,14 +219,32 @@ export default function LayerPage({ data }) {
           {(example) => {
             const bindingLabel = labels[example.binding] || example.binding;
             const bindingConfigs = example.configs || {};
+            const extraConfigs = example.extra_configs || [];
             const mappedCount = configs.filter(
               (c) => Boolean(bindingConfigs[c.name])
             ).length;
+            const totalBindingCount = mappedCount + extraConfigs.length;
             const unmappedCount = configs.length - mappedCount;
-            const visibleConfigs =
-              showOtherOptions || mappedCount === 0
+            const extraRows = extraConfigs.map((c) => ({
+              ...c,
+              group: "General",
+              _bindingSpecific: true,
+            }));
+            const extraBindingMap = Object.fromEntries(
+              extraConfigs.map((c) => [
+                c.name,
+                { name: c.name, type: c.type, default: c.default },
+              ])
+            );
+            const mergedBindingConfigs = {
+              ...bindingConfigs,
+              ...extraBindingMap,
+            };
+            const baseVisibleConfigs =
+              showOtherOptions || totalBindingCount === 0
                 ? configs
                 : configs.filter((c) => Boolean(bindingConfigs[c.name]));
+            const visibleConfigs = [...extraRows, ...baseVisibleConfigs];
             const groupList = groups.length ? groups : ["General"];
 
             return (
@@ -295,12 +313,12 @@ export default function LayerPage({ data }) {
                     Configuration reference
                   </Heading>
 
-                  {configs.length === 0 ? (
+                  {configs.length === 0 && extraConfigs.length === 0 ? (
                     <p>This layer takes no configuration options.</p>
                   ) : (
                     <>
                       <p className={styles.hint}>
-                        {mappedCount > 0 ? (
+                        {totalBindingCount > 0 ? (
                           <>
                             Showing {bindingLabel} option names, types, and
                             defaults
@@ -328,7 +346,7 @@ export default function LayerPage({ data }) {
                         )}
                       </p>
 
-                      {mappedCount > 0 && unmappedCount > 0 && (
+                      {totalBindingCount > 0 && unmappedCount > 0 && (
                         <div className={styles.serviceCapControls}>
                           <label className={styles.layerToggle}>
                             <input
@@ -366,7 +384,7 @@ export default function LayerPage({ data }) {
                             </summary>
                             <LayerConfigTable
                               rows={rows}
-                              bindingConfigs={bindingConfigs}
+                              bindingConfigs={mergedBindingConfigs}
                               registryName={registryName}
                               bindingLabel={bindingLabel}
                             />

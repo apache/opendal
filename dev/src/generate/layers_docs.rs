@@ -33,7 +33,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use heck::{ToLowerCamelCase, ToUpperCamelCase};
+use heck::ToUpperCamelCase;
 use serde::Serialize;
 use toml_edit::{DocumentMut, Item};
 
@@ -79,7 +79,6 @@ const CATEGORIES: &[CategoryMeta] = &[
             "fastmetrics",
             "fastrace",
             "dtrace",
-            "async-backtrace",
             "await-tree",
             "hotpath",
         ],
@@ -241,6 +240,21 @@ struct LayerExample {
     /// Per-option projection keyed by canonical `LayerConfigDoc.name`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     configs: BTreeMap<String, BindingConfigMeta>,
+    /// Additional binding-specific options that do not map to a Rust layer setter
+    /// (for example Node.js `LoggingLayerOptions`: `output`, `level`, `onLog`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    extra_configs: Vec<BindingExtraConfig>,
+}
+
+#[derive(Clone, Serialize)]
+struct BindingExtraConfig {
+    name: String,
+    #[serde(rename = "type")]
+    type_name: String,
+    required: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default: Option<String>,
+    comments: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -552,6 +566,10 @@ fn sample_value(field: &LayerConfigField) -> &str {
     }
 }
 
+fn string_literal(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 fn format_typed_value(binding: &str, field: &LayerConfigField, raw: &str) -> String {
     match field.value_type {
         LayerConfigType::Bool => match binding {
@@ -591,10 +609,24 @@ fn format_typed_value(binding: &str, field: &LayerConfigField, raw: &str) -> Str
             }
             _ => raw.to_string(),
         },
-        LayerConfigType::String | LayerConfigType::Enum => format!("\"{raw}\""),
+        LayerConfigType::String | LayerConfigType::Enum => {
+            let lit = string_literal(raw);
+            if binding == "rust" && field.takes_owned_string {
+                format!("{lit}.to_string()")
+            } else {
+                lit
+            }
+        }
         LayerConfigType::Duration => format_duration(binding, raw),
         LayerConfigType::FloatList => format!("vec!{raw}"),
-        LayerConfigType::StringList => format!("\"{raw}\""),
+        LayerConfigType::StringList => {
+            let lit = string_literal(raw);
+            if binding == "rust" && field.takes_owned_string {
+                format!("{lit}.to_string()")
+            } else {
+                lit
+            }
+        }
         LayerConfigType::Operator | LayerConfigType::Custom => raw.to_string(),
     }
 }
@@ -648,7 +680,11 @@ fn render_registry_snippet(binding: &str, reg_name: &str, configs: &[LayerConfig
                     out.push_str(&format!("    // {doc}\n"));
                 }
                 let prefix = if active { "    " } else { "    // " };
-                out.push_str(&format!("{prefix}(\"{k}\", \"{v}\"),\n"));
+                out.push_str(&format!(
+                    "{prefix}({}.to_string(), {}.to_string()),\n",
+                    string_literal(&k),
+                    string_literal(&v),
+                ));
             }
             out.push_str("])?;");
             out
@@ -662,7 +698,11 @@ fn render_registry_snippet(binding: &str, reg_name: &str, configs: &[LayerConfig
                     out.push_str(&format!("// {doc}\n"));
                 }
                 let prefix = if active { "" } else { "// " };
-                out.push_str(&format!("{prefix}config.put(\"{k}\", \"{v}\");\n"));
+                out.push_str(&format!(
+                    "{prefix}config.put({}, {});\n",
+                    string_literal(&k),
+                    string_literal(&v),
+                ));
             }
             out.push_str("Operator op = Operator.of(\"memory\", config);");
             out
@@ -676,7 +716,11 @@ fn render_registry_snippet(binding: &str, reg_name: &str, configs: &[LayerConfig
                     out.push_str(&format!("        # {doc}\n"));
                 }
                 let prefix = if active { "        " } else { "        # " };
-                out.push_str(&format!("{prefix}\"{k}\": \"{v}\",\n"));
+                out.push_str(&format!(
+                    "{prefix}{}: {},\n",
+                    string_literal(&k),
+                    string_literal(&v),
+                ));
             }
             out.push_str("    },\n)");
             out
@@ -690,7 +734,11 @@ fn render_registry_snippet(binding: &str, reg_name: &str, configs: &[LayerConfig
                     out.push_str(&format!("  // {doc}\n"));
                 }
                 let prefix = if active { "  " } else { "  // " };
-                out.push_str(&format!("{prefix}\"{k}\": \"{v}\",\n"));
+                out.push_str(&format!(
+                    "{prefix}{}: {},\n",
+                    string_literal(&k),
+                    string_literal(&v),
+                ));
             }
             out.push_str("});");
             out
@@ -703,7 +751,8 @@ fn render_registry_snippet(binding: &str, reg_name: &str, configs: &[LayerConfig
                     out.push_str(&format!("  # {doc}\n"));
                 }
                 let prefix = if active { "  " } else { "  # " };
-                out.push_str(&format!("{prefix}\"{k}\" => \"{v}\",\n"));
+                let val = string_literal(&v).replace('#', "\\#");
+                out.push_str(&format!("{prefix}{} => {val},\n", string_literal(&k)));
             }
             out.push_str("})");
             out
@@ -717,34 +766,41 @@ fn render_registry_snippet(binding: &str, reg_name: &str, configs: &[LayerConfig
                     out.push_str(&format!("\t// {doc}\n"));
                 }
                 let prefix = if active { "\t" } else { "\t// " };
-                out.push_str(&format!("{prefix}\"{k}\": \"{v}\",\n"));
+                out.push_str(&format!(
+                    "{prefix}{}: {},\n",
+                    string_literal(&k),
+                    string_literal(&v),
+                ));
             }
             out.push_str("})");
             out
         }
         "c" => {
-            let mut out =
-                String::from("opendal_operator_options *opts = opendal_operator_options_new();\n");
+            let mut out = String::from(
+                "#include \"opendal.h\"\n\nopendal_operator_options *opts = opendal_operator_options_new();\n",
+            );
             for (k, v, active, doc) in entries {
                 if !doc.is_empty() {
                     out.push_str(&format!("// {doc}\n"));
                 }
                 let prefix = if active { "" } else { "// " };
                 out.push_str(&format!(
-                    "{prefix}opendal_operator_options_set(opts, \"{k}\", \"{v}\");\n"
+                    "{prefix}opendal_operator_options_set(opts, {}, {});\n",
+                    string_literal(&k),
+                    string_literal(&v),
                 ));
             }
-            out.push_str(
-                "\nopendal_operator *op = NULL;\n\
-opendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\n\
-opendal_operator_options_free(opts);\n\
-if (err) {\n\
-    opendal_error_free(err);\n\
-    return 1;\n\
-}\n\
-// Use op here.\n\
-opendal_operator_free(op);",
-            );
+            out.push_str(concat!(
+                "\nopendal_operator *op = NULL;\n",
+                "opendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\n",
+                "opendal_operator_options_free(opts);\n",
+                "if (err) {\n",
+                "    opendal_error_free(err);\n",
+                "    return 1;\n",
+                "}\n",
+                "// Use op here.\n",
+                "opendal_operator_free(op);",
+            ));
             out
         }
         "cpp" => {
@@ -756,7 +812,11 @@ opendal_operator_free(op);",
                     out.push_str(&format!("    // {doc}\n"));
                 }
                 let prefix = if active { "    " } else { "    // " };
-                out.push_str(&format!("{prefix}{{\"{k}\", \"{v}\"}},\n"));
+                out.push_str(&format!(
+                    "{prefix}{{{}, {}}},\n",
+                    string_literal(&k),
+                    string_literal(&v),
+                ));
             }
             out.push_str("};\nopendal::Operator op(\"memory\", config);");
             out
@@ -770,7 +830,11 @@ opendal_operator_free(op);",
                     out.push_str(&format!("    // {doc}\n"));
                 }
                 let prefix = if active { "    " } else { "    // " };
-                out.push_str(&format!("{prefix}[\"{k}\"] = \"{v}\",\n"));
+                out.push_str(&format!(
+                    "{prefix}[{}] = {},\n",
+                    string_literal(&k),
+                    string_literal(&v),
+                ));
             }
             out.push_str("});");
             out
@@ -782,21 +846,6 @@ opendal_operator_free(op);",
 // ---------------------------------------------------------------------------
 // Per-binding renderers
 // ---------------------------------------------------------------------------
-
-fn rust_type_label(field: &LayerConfigField) -> &'static str {
-    match field.value_type {
-        LayerConfigType::Bool => "bool",
-        LayerConfigType::Integer => "usize / u32",
-        LayerConfigType::Float => "f64 / f32",
-        LayerConfigType::String => "&str / String",
-        LayerConfigType::Duration => "Duration",
-        LayerConfigType::Enum => "ChecksumAlgo / policy",
-        LayerConfigType::FloatList => "Vec<f64>",
-        LayerConfigType::StringList => "String",
-        LayerConfigType::Operator => "Operator",
-        LayerConfigType::Custom => "Rust type / trait",
-    }
-}
 
 fn render_rust(layer: &Layer, registry: Option<String>) -> LayerExample {
     let name = &layer.name;
@@ -822,7 +871,7 @@ fn render_rust(layer: &Layer, registry: Option<String>) -> LayerExample {
             c.name.clone(),
             BindingConfigMeta {
                 name: display_name,
-                type_name: rust_type_label(c).to_string(),
+                type_name: c.rust_type.clone(),
                 unit: None,
                 default: formatted_default,
             },
@@ -875,6 +924,9 @@ fn render_rust(layer: &Layer, registry: Option<String>) -> LayerExample {
         "timeout" => format!(
             "use std::time::Duration;\nuse opendal::layers::{name};\n\nlet op = op.layer(\n    {name}::new()\n        .with_timeout(Duration::from_secs(10))\n        .with_io_timeout(Duration::from_secs(30)),\n);"
         ),
+        _ if layer.ctor.is_unit_struct => {
+            format!("use opendal::layers::{name};\n\nlet op = op.layer({name});")
+        }
         _ => format!("use opendal::layers::{name};\n\nlet op = op.layer({name}::new());"),
     };
 
@@ -888,6 +940,18 @@ fn render_rust(layer: &Layer, registry: Option<String>) -> LayerExample {
         registry,
         note: None,
         configs,
+        extra_configs: Vec::new(),
+    }
+}
+
+fn format_rust_setter_call(layer_slug: &str, f: &LayerConfigField) -> String {
+    if f.rust_method == "with_jitter" || f.rust_method.starts_with("without_") {
+        format!(".{}()", f.rust_method)
+    } else if f.value_type == LayerConfigType::Enum && layer_slug == "checksum" {
+        ".with_write_fast()".to_string()
+    } else {
+        let val = format_typed_value("rust", f, sample_value(f));
+        format!(".{}({val})", f.rust_method)
     }
 }
 
@@ -895,7 +959,7 @@ fn render_rust_full(layer: &Layer) -> Option<String> {
     let setters: Vec<&LayerConfigField> = layer
         .configs
         .iter()
-        .filter(|c| !c.rust_only && c.rust_method != "new" && c.rust_method != "from_overrides")
+        .filter(|c| c.rust_method != "new" && c.rust_method != "from_overrides")
         .filter(|c| {
             !matches!(
                 c.value_type,
@@ -916,129 +980,170 @@ fn render_rust_full(layer: &Layer) -> Option<String> {
     }
     out.push_str(&format!("use opendal::layers::{};\n\n", layer.name));
 
-    let (open, close) = match layer.slug.as_str() {
-        "aimd" => (
-            format!("let layer = {}::builder()\n", layer.name),
-            "    .build()?;\nlet op = op.layer(layer);".to_string(),
+    // Mutating `&mut self` methods (such as `ImmutableIndexLayer::insert`) cannot be chained.
+    if setters.iter().all(|c| c.mut_ref_self) {
+        if !layer.ctor.has_zero_arg_new {
+            return None;
+        }
+        out.push_str(&format!("let mut layer = {}::new();\n", layer.name));
+        for f in setters {
+            out.push_str(&comment_block(&f.comments, "", "// "));
+            let call = format_rust_setter_call(&layer.slug, f);
+            out.push_str(&format!("// layer{call};\n"));
+        }
+        out.push_str("let op = op.layer(layer);");
+        return Some(out);
+    }
+
+    // Builder-configured layers derive their open/close syntax from the parsed AST.
+    if setters.iter().all(|c| c.is_builder_method) {
+        if !layer.ctor.has_builder {
+            return None;
+        }
+        let terminals = &layer.ctor.builder_terminals;
+        let (preamble, terminal) =
+            if let Some(t) = terminals.iter().find(|t| t.method == "register_global") {
+                let q = if t.returns_result { "?" } else { "" };
+                (String::new(), format!("    .register_global(){q};"))
+            } else if let Some(t) = terminals.iter().find(|t| t.method == "register_default") {
+                let q = if t.returns_result { "?" } else { "" };
+                (String::new(), format!("    .register_default(){q};"))
+            } else if let Some(t) = terminals.iter().find(|t| t.method == "build") {
+                let q = if t.returns_result { "?" } else { "" };
+                (String::new(), format!("    .build(){q};"))
+            } else {
+                let t = terminals.iter().find(|t| t.method == "register")?;
+                let q = if t.returns_result { "?" } else { "" };
+                match layer.slug.as_str() {
+                    "prometheus-client" => (
+                        "let mut registry = prometheus_client::registry::Registry::default();\n"
+                            .to_string(),
+                        format!("    .register(&mut registry){q};"),
+                    ),
+                    "otel-metrics" => (
+                        "let meter = opentelemetry::global::meter(\"opendal\");\n".to_string(),
+                        format!("    .register(&meter){q};"),
+                    ),
+                    _ => return None,
+                }
+            };
+
+        out.push_str(&preamble);
+        out.push_str(&format!("let layer = {}::builder()\n", layer.name));
+        for f in setters {
+            out.push_str(&comment_block(&f.comments, "    ", "// "));
+            let call = format_rust_setter_call(&layer.slug, f);
+            out.push_str(&format!("    // {call}\n"));
+        }
+        out.push_str(&format!("{terminal}\nlet op = op.layer(layer);"));
+        return Some(out);
+    }
+
+    // Fluent `mut self -> Self` setters directly on the layer struct.
+    let open = match layer.slug.as_str() {
+        "cache" => format!(
+            "let cache = opendal::Operator::new(opendal::services::Memory::default())?;\nlet layer = {}::new(cache)?\n",
+            layer.name
         ),
-        "tail-cut" => (
-            format!("let layer = {}::builder()\n", layer.name),
-            "    .build();\nlet op = op.layer(layer);".to_string(),
-        ),
-        "cache" => (
-            format!(
-                "let cache = opendal::Operator::new(opendal::services::Memory::default())?;\nlet layer = {}::new(cache)?\n",
-                layer.name
-            ),
-            ";\nlet op = op.layer(layer);".to_string(),
-        ),
-        "concurrent-limit" => (
-            format!("let layer = {}::new(16)\n", layer.name),
-            ";\nlet op = op.layer(layer);".to_string(),
-        ),
-        "checksum" => (
-            format!("let layer = {}::new()\n", layer.name),
-            ";\nlet op = op.layer(layer);".to_string(),
-        ),
-        _ => (
-            format!("let layer = {}::new()\n", layer.name),
-            ";\nlet op = op.layer(layer);".to_string(),
-        ),
+        "concurrent-limit" => format!("let layer = {}::new(16)\n", layer.name),
+        _ if layer.ctor.has_zero_arg_new => format!("let layer = {}::new()\n", layer.name),
+        _ => return None,
     };
 
     out.push_str(&open);
     for f in setters {
         out.push_str(&comment_block(&f.comments, "    ", "// "));
-        let call = if f.rust_method == "with_jitter" || f.rust_method.starts_with("without_") {
-            format!(".{}()", f.rust_method)
-        } else if f.value_type == LayerConfigType::Enum && layer.slug == "checksum" {
-            ".with_write_fast()".to_string()
-        } else {
-            let val = format_typed_value("rust", f, sample_value(f));
-            format!(".{}({val})", f.rust_method)
-        };
+        let call = format_rust_setter_call(&layer.slug, f);
         out.push_str(&format!("    // {call}\n"));
     }
-    if close.starts_with(';') {
-        // Trim trailing newline before semicolon when closing chained calls.
-        out.push_str("    ;\nlet op = op.layer(layer);");
-    } else {
-        out.push_str(&close);
-    }
+    out.push_str("    ;\nlet op = op.layer(layer);");
     Some(out)
 }
 
+/// `(canonical_name, binding_name, binding_type, optional_unit)`
+type OptionSpec = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+);
+
 fn java_wrap(layer_expr: &str) -> String {
     format!(
-        "import org.apache.opendal.AsyncOperator;\n\
-import org.apache.opendal.layer.*;\n\n\
-try (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n\
-     AsyncOperator op = base.layer({layer_expr})) {{\n\
-    // Use op here.\n\
-}}"
+        concat!(
+            "import org.apache.opendal.AsyncOperator;\n",
+            "import org.apache.opendal.layer.*;\n\n",
+            "try (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n",
+            "     AsyncOperator op = base.layer({layer_expr})) {{\n",
+            "    // Use op here.\n",
+            "}}",
+        ),
+        layer_expr = layer_expr
     )
 }
 
-fn java_type_label(field: &LayerConfigField) -> &'static str {
-    match field.value_type {
-        LayerConfigType::Bool => "boolean",
-        LayerConfigType::Integer => "long / int",
-        LayerConfigType::Float => {
-            if field.name == "factor" {
-                "float"
-            } else {
-                "double"
-            }
-        }
-        LayerConfigType::String | LayerConfigType::Enum => "String",
-        LayerConfigType::Duration => "java.time.Duration",
-        LayerConfigType::Operator => "AsyncOperator / Operator",
-        LayerConfigType::StringList => "String...",
-        _ => "Object",
-    }
-}
-
 fn render_java(layer: &Layer, registry: Option<String>) -> Option<LayerExample> {
-    let supported_options: &[&str] = match layer.slug.as_str() {
-        "cache" => &["cache", "chunk_size", "ttl"],
-        "capability-override" => &["overrides"],
-        "chaos" => &["error_ratio"],
+    let supported_options: &[OptionSpec] = match layer.slug.as_str() {
+        "cache" => &[
+            ("cache", "cache", "AsyncOperator / Operator", None),
+            ("chunk_size", "chunkSize", "long", Some("bytes")),
+            ("ttl", "ttl", "java.time.Duration", None),
+        ],
+        "capability-override" => &[("overrides", "overrides", "String", None)],
+        "chaos" => &[("error_ratio", "errorRatio", "double", None)],
         "concurrent-limit" => &[
-            "permits",
-            "read_permits",
-            "write_permits",
-            "list_permits",
-            "http_permits",
+            ("permits", "permits", "long", None),
+            ("read_permits", "readPermits", "long", None),
+            ("write_permits", "writePermits", "long", None),
+            ("list_permits", "listPermits", "long", None),
+            ("http_permits", "httpPermits", "long", None),
         ],
         "hedge" => &[
-            "delay",
-            "stat_delay",
-            "read_delay",
-            "max_hedges",
-            "hedge_stat",
-            "hedge_read",
+            ("delay", "delay", "java.time.Duration", None),
+            ("stat_delay", "statDelay", "java.time.Duration", None),
+            ("read_delay", "readDelay", "java.time.Duration", None),
+            ("max_hedges", "maxHedges", "int", None),
+            ("hedge_stat", "hedgeStat", "boolean", None),
+            ("hedge_read", "hedgeRead", "boolean", None),
         ],
-        "immutable-index" => &["keys"],
+        "immutable-index" => &[("keys", "keys", "String...", None)],
         "logging" | "mime-guess" | "sanity-check" => &[],
-        "retry" => &["jitter", "factor", "min_delay", "max_delay", "max_times"],
-        "route" => &["route"],
-        "tail-cut" => &[
-            "percentile",
-            "safety_factor",
-            "window",
-            "min_samples",
-            "min_deadline",
-            "max_deadline",
+        "retry" => &[
+            ("jitter", "jitter", "boolean", None),
+            ("factor", "factor", "float", None),
+            ("min_delay", "minDelay", "java.time.Duration", None),
+            ("max_delay", "maxDelay", "java.time.Duration", None),
+            ("max_times", "maxTimes", "long", None),
         ],
-        "throttle" => &["bandwidth", "burst"],
-        "timeout" => &["timeout", "io_timeout", "operation_timeout"],
+        "route" => &[("route", "route", "String, AsyncOperator / Operator", None)],
+        "tail-cut" => &[
+            ("percentile", "percentile", "int", None),
+            ("safety_factor", "safetyFactor", "double", None),
+            ("window", "window", "java.time.Duration", None),
+            ("min_samples", "minSamples", "int", None),
+            ("min_deadline", "minDeadline", "java.time.Duration", None),
+            ("max_deadline", "maxDeadline", "java.time.Duration", None),
+        ],
+        "throttle" => &[
+            ("bandwidth", "bandwidth", "long", Some("bytes/sec")),
+            ("burst", "burst", "long", Some("bytes")),
+        ],
+        "timeout" => &[
+            ("timeout", "timeout", "java.time.Duration", None),
+            ("io_timeout", "ioTimeout", "java.time.Duration", None),
+            (
+                "operation_timeout",
+                "operationTimeout",
+                "Operation, java.time.Duration",
+                None,
+            ),
+        ],
         _ => return None,
     };
 
     let mut configs = BTreeMap::new();
-    for opt in supported_options {
-        if let Some(field) = layer.configs.iter().find(|c| c.name == *opt) {
-            let java_name = field.name.to_lower_camel_case();
+    for &(canonical, java_name, java_type, unit) in supported_options {
+        if let Some(field) = layer.configs.iter().find(|c| c.name == canonical) {
             let formatted_default = field.default_value.as_deref().map(|d| {
                 if field.value_type == LayerConfigType::Duration {
                     format_duration("java", d)
@@ -1049,9 +1154,9 @@ fn render_java(layer: &Layer, registry: Option<String>) -> Option<LayerExample> 
             configs.insert(
                 field.name.clone(),
                 BindingConfigMeta {
-                    name: java_name,
-                    type_name: java_type_label(field).to_string(),
-                    unit: None,
+                    name: java_name.to_string(),
+                    type_name: java_type.to_string(),
+                    unit: unit.map(ToString::to_string),
                     default: formatted_default,
                 },
             );
@@ -1091,14 +1196,21 @@ fn render_java(layer: &Layer, registry: Option<String>) -> Option<LayerExample> 
         registry,
         note: None,
         configs,
+        extra_configs: Vec::new(),
     })
 }
 
-fn render_java_builder_full(layer: &Layer, options: &[&str]) -> String {
-    let fields: Vec<&LayerConfigField> = options
+fn render_java_builder_full(layer: &Layer, options: &[OptionSpec]) -> String {
+    let fields: Vec<(&LayerConfigField, &str)> = options
         .iter()
-        .filter_map(|opt| layer.configs.iter().find(|c| c.name == *opt))
-        .filter(|c| {
+        .filter_map(|&(canonical, java_name, _, _)| {
+            layer
+                .configs
+                .iter()
+                .find(|c| c.name == canonical)
+                .map(|c| (c, java_name))
+        })
+        .filter(|(c, _)| {
             !matches!(
                 c.value_type,
                 LayerConfigType::Custom | LayerConfigType::Operator
@@ -1107,13 +1219,13 @@ fn render_java_builder_full(layer: &Layer, options: &[&str]) -> String {
         .collect();
     let uses_duration = fields
         .iter()
-        .any(|f| f.value_type == LayerConfigType::Duration);
+        .any(|(f, _)| f.value_type == LayerConfigType::Duration);
     let mut out = String::new();
     if uses_duration {
         out.push_str("import java.time.Duration;\n");
     }
     out.push_str(&format!(
-        "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.{};\n\n",
+        "import java.util.Collections;\nimport org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.{};\n\n",
         layer.name
     ));
     let builder_open = if layer.slug == "concurrent-limit" {
@@ -1122,26 +1234,19 @@ fn render_java_builder_full(layer: &Layer, options: &[&str]) -> String {
         format!("{} layer = {}.builder()\n", layer.name, layer.name)
     };
     out.push_str(&builder_open);
-    for f in fields {
+    for (f, method) in fields {
         if layer.slug == "concurrent-limit" && f.name == "permits" {
             continue;
         }
         out.push_str(&comment_block(&f.comments, "    ", "// "));
-        let method = f.name.to_lower_camel_case();
         let val = format_typed_value("java", f, sample_value(f));
         out.push_str(&format!("    // .{method}({val})\n"));
     }
-    out.push_str("    .build();\nAsyncOperator op = base.layer(layer);");
+    out.push_str(
+        "    .build();\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", Collections.emptyMap());\n     AsyncOperator op = base.layer(layer)) {\n    // Use op here.\n}",
+    );
     out
 }
-
-/// `(canonical_name, binding_name, binding_type, optional_unit)`
-type OptionSpec = (
-    &'static str,
-    &'static str,
-    &'static str,
-    Option<&'static str>,
-);
 
 fn render_python(layer: &Layer, registry: Option<String>) -> Option<LayerExample> {
     let (supported_options, minimal): (&[OptionSpec], String) = match layer.slug.as_str() {
@@ -1230,6 +1335,7 @@ fn render_python(layer: &Layer, registry: Option<String>) -> Option<LayerExample
         registry,
         note: None,
         configs,
+        extra_configs: Vec::new(),
     })
 }
 
@@ -1325,8 +1431,52 @@ fn render_nodejs(layer: &Layer, registry: Option<String>) -> Option<LayerExample
         }
         out.push_str("const op = new Operator(\"memory\").layer(layer.build());");
         Some(out)
+    } else if layer.slug == "logging" {
+        Some(
+            concat!(
+                "import { Operator, layers } from \"opendal\";\n\n",
+                "const layer = new layers.LoggingLayer({\n",
+                "  // Write formatted events to stderr (`true` or `'stderr'`) or append to a `file://` URL.\n",
+                "  // output: true,\n",
+                "  // Minimum severity to emit: `debug`, `warn`, or `error`.\n",
+                "  // level: \"debug\",\n",
+                "  // Callback invoked on the Node.js event loop for each redacted operation event.\n",
+                "  // onLog(event) { console.log(event); },\n",
+                "});\n",
+                "const op = new Operator(\"memory\").layer(layer.build());",
+            )
+            .to_string(),
+        )
     } else {
         None
+    };
+
+    let extra_configs = if layer.slug == "logging" {
+        vec![
+            BindingExtraConfig {
+                name: "output".to_string(),
+                type_name: "boolean | 'stderr' | `file://${string}`".to_string(),
+                required: false,
+                default: None,
+                comments: "Write formatted events to stderr (`true` or `'stderr'`) or append to a `file://` URL.".to_string(),
+            },
+            BindingExtraConfig {
+                name: "level".to_string(),
+                type_name: "'debug' | 'warn' | 'error'".to_string(),
+                required: false,
+                default: Some("'debug'".to_string()),
+                comments: "Minimum severity to emit: `debug`, `warn`, or `error`.".to_string(),
+            },
+            BindingExtraConfig {
+                name: "onLog".to_string(),
+                type_name: "(event: LogEvent) => void".to_string(),
+                required: false,
+                default: None,
+                comments: "Callback invoked on the Node.js event loop for each structured, redacted operation event.".to_string(),
+            },
+        ]
+    } else {
+        Vec::new()
     };
 
     let note = if layer.slug == "logging" {
@@ -1346,6 +1496,7 @@ fn render_nodejs(layer: &Layer, registry: Option<String>) -> Option<LayerExample
         registry,
         note,
         configs,
+        extra_configs,
     })
 }
 
@@ -1409,6 +1560,7 @@ fn render_ruby(layer: &Layer, registry: Option<String>) -> Option<LayerExample> 
         registry,
         note: None,
         configs,
+        extra_configs: Vec::new(),
     })
 }
 
@@ -1422,14 +1574,14 @@ fn render_go(layer: &Layer, registry: Option<String>) -> Option<LayerExample> {
                 ("max_delay", "RetryMaxDelay", "time.Duration"),
                 ("max_times", "RetryMaxTimes", "int"),
             ],
-            "op, err := opendal.NewOperator(\n    \"memory\", opendal.OperatorOptions{},\n    opendal.WithRetry(opendal.RetryMaxTimes(3)),\n)\nif err != nil {\n    log.Fatal(err)\n}\ndefer op.Close()".to_string(),
+            "import (\n\t\"log\"\n\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\nop, err := opendal.NewOperator(\n\t\"memory\", opendal.OperatorOptions{},\n\topendal.WithRetry(opendal.RetryMaxTimes(3)),\n)\nif err != nil {\n\tlog.Fatal(err)\n}\ndefer op.Close()".to_string(),
         ),
         "timeout" => (
             &[
                 ("timeout", "timeout", "time.Duration"),
                 ("io_timeout", "ioTimeout", "time.Duration"),
             ],
-            "op, err := opendal.NewOperator(\n    \"memory\", opendal.OperatorOptions{},\n    opendal.WithTimeout(10*time.Second, 30*time.Second),\n)\nif err != nil {\n    log.Fatal(err)\n}\ndefer op.Close()".to_string(),
+            "import (\n\t\"log\"\n\t\"time\"\n\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\nop, err := opendal.NewOperator(\n\t\"memory\", opendal.OperatorOptions{},\n\topendal.WithTimeout(10*time.Second, 30*time.Second),\n)\nif err != nil {\n\tlog.Fatal(err)\n}\ndefer op.Close()".to_string(),
         ),
         _ => return None,
     };
@@ -1461,20 +1613,20 @@ fn render_go(layer: &Layer, registry: Option<String>) -> Option<LayerExample> {
 
     let full = if layer.slug == "retry" {
         let mut out = String::from(
-            "op, err := opendal.NewOperator(\n    \"memory\", opendal.OperatorOptions{},\n    opendal.WithRetry(\n",
+            "import (\n\t\"log\"\n\t\"time\"\n\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\nop, err := opendal.NewOperator(\n\t\"memory\", opendal.OperatorOptions{},\n\topendal.WithRetry(\n",
         );
         for &(canonical, go_name, _) in supported_options {
             if let Some(f) = layer.configs.iter().find(|c| c.name == canonical) {
-                out.push_str(&comment_block(&f.comments, "        ", "// "));
+                out.push_str(&comment_block(&f.comments, "\t\t", "// "));
                 if go_name.ends_with("()") {
-                    out.push_str(&format!("        // opendal.{go_name},\n"));
+                    out.push_str(&format!("\t\t// opendal.{go_name},\n"));
                 } else {
                     let val = format_typed_value("go", f, sample_value(f));
-                    out.push_str(&format!("        // opendal.{go_name}({val}),\n"));
+                    out.push_str(&format!("\t\t// opendal.{go_name}({val}),\n"));
                 }
             }
         }
-        out.push_str("    ),\n)");
+        out.push_str("\t),\n)\nif err != nil {\n\tlog.Fatal(err)\n}\ndefer op.Close()");
         Some(out)
     } else {
         None
@@ -1488,6 +1640,7 @@ fn render_go(layer: &Layer, registry: Option<String>) -> Option<LayerExample> {
         registry,
         note: None,
         configs,
+        extra_configs: Vec::new(),
     })
 }
 
@@ -1548,24 +1701,27 @@ fn render_c(layer: &Layer, has_registry: bool, registry: Option<String>) -> Opti
         }
     }
 
-    let mut minimal =
-        String::from("opendal_operator_options *opts = opendal_operator_options_new();\n");
+    let mut minimal = String::from(
+        "#include \"opendal.h\"\n\nopendal_operator_options *opts = opendal_operator_options_new();\n",
+    );
     for (k, v) in settings {
         minimal.push_str(&format!(
-            "opendal_operator_options_set(opts, \"{k}\", \"{v}\");\n"
+            "opendal_operator_options_set(opts, {}, {});\n",
+            string_literal(&k),
+            string_literal(&v),
         ));
     }
-    minimal.push_str(
-        "\nopendal_operator *op = NULL;\n\
-opendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\n\
-opendal_operator_options_free(opts);\n\
-if (err) {\n\
-    opendal_error_free(err);\n\
-    return 1;\n\
-}\n\
-// Use op here.\n\
-opendal_operator_free(op);",
-    );
+    minimal.push_str(concat!(
+        "\nopendal_operator *op = NULL;\n",
+        "opendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\n",
+        "opendal_operator_options_free(opts);\n",
+        "if (err) {\n",
+        "    opendal_error_free(err);\n",
+        "    return 1;\n",
+        "}\n",
+        "// Use op here.\n",
+        "opendal_operator_free(op);",
+    ));
 
     let full = if layer.configs.iter().any(|c| c.registry_key.is_some()) {
         registry.clone()
@@ -1581,6 +1737,7 @@ opendal_operator_free(op);",
         registry: None, // C's primary API already uses the registry options.
         note: None,
         configs,
+        extra_configs: Vec::new(),
     })
 }
 
@@ -1594,14 +1751,14 @@ fn render_cpp(layer: &Layer, registry: Option<String>) -> Option<LayerExample> {
                 ("max_delay", "max_delay", "std::chrono::nanoseconds"),
                 ("max_times", "max_times", "uint64_t"),
             ],
-            "std::vector<std::unique_ptr<opendal::OperatorOption>> options;\noptions.push_back(opendal::WithRetry());\nopendal::Operator op(\"memory\", {}, std::move(options));".to_string(),
+            "#include <memory>\n#include <vector>\n#include \"opendal.hpp\"\n\nstd::vector<std::unique_ptr<opendal::OperatorOption>> options;\noptions.push_back(opendal::WithRetry());\nopendal::Operator op(\"memory\", {}, std::move(options));".to_string(),
         ),
         "timeout" => (
             &[
                 ("timeout", "timeout", "std::chrono::nanoseconds"),
                 ("io_timeout", "io_timeout", "std::chrono::nanoseconds"),
             ],
-            "std::vector<std::unique_ptr<opendal::OperatorOption>> options;\noptions.push_back(opendal::WithTimeout(std::chrono::seconds(10), std::chrono::seconds(30)));\nopendal::Operator op(\"memory\", {}, std::move(options));".to_string(),
+            "#include <chrono>\n#include <memory>\n#include <vector>\n#include \"opendal.hpp\"\n\nstd::vector<std::unique_ptr<opendal::OperatorOption>> options;\noptions.push_back(opendal::WithTimeout(std::chrono::seconds(10), std::chrono::seconds(30)));\nopendal::Operator op(\"memory\", {}, std::move(options));".to_string(),
         ),
         _ => return None,
     };
@@ -1632,7 +1789,9 @@ fn render_cpp(layer: &Layer, registry: Option<String>) -> Option<LayerExample> {
     }
 
     let full = if layer.slug == "retry" {
-        let mut out = String::from("opendal::RetryConfig retry;\n");
+        let mut out = String::from(
+            "#include <chrono>\n#include <memory>\n#include <vector>\n#include \"opendal.hpp\"\n\nopendal::RetryConfig retry;\n",
+        );
         for &(canonical, cpp_name, _) in supported_options {
             if let Some(f) = layer.configs.iter().find(|c| c.name == canonical) {
                 out.push_str(&comment_block(&f.comments, "", "// "));
@@ -1654,6 +1813,7 @@ fn render_cpp(layer: &Layer, registry: Option<String>) -> Option<LayerExample> {
         registry,
         note: None,
         configs,
+        extra_configs: Vec::new(),
     })
 }
 
@@ -1687,7 +1847,7 @@ fn render_dotnet(layer: &Layer, registry: Option<String>) -> Option<LayerExample
         ),
         "timeout" => (
             &[("timeout", "TimeSpan"), ("io_timeout", "TimeSpan")],
-            "using OpenDAL;\nusing OpenDAL.Layer;\n\nusing var baseOp = new Operator(\"memory\");\nusing var op = baseOp.WithLayer(new TimeoutLayer {\n    Timeout = System.TimeSpan.FromSeconds(10),\n    IoTimeout = System.TimeSpan.FromSeconds(30),\n});".to_string(),
+            "using System;\nusing OpenDAL;\nusing OpenDAL.Layer;\n\nusing var baseOp = new Operator(\"memory\");\nusing var op = baseOp.WithLayer(new TimeoutLayer {\n    Timeout = TimeSpan.FromSeconds(10),\n    IoTimeout = TimeSpan.FromSeconds(30),\n});".to_string(),
         ),
         _ => return None,
     };
@@ -1719,10 +1879,15 @@ fn render_dotnet(layer: &Layer, registry: Option<String>) -> Option<LayerExample
     }
 
     let full = if matches!(layer.slug.as_str(), "retry" | "timeout") {
-        let mut out = format!(
+        let uses_timespan = supported_options.iter().any(|(_, ty)| *ty == "TimeSpan");
+        let mut out = String::new();
+        if uses_timespan {
+            out.push_str("using System;\n");
+        }
+        out.push_str(&format!(
             "using OpenDAL;\nusing OpenDAL.Layer;\n\nusing var baseOp = new Operator(\"memory\");\nusing var op = baseOp.WithLayer(new {}\n{{\n",
             layer.name
-        );
+        ));
         for &(canonical, _) in supported_options {
             if let Some(f) = layer.configs.iter().find(|c| c.name == canonical) {
                 out.push_str(&comment_block(&f.comments, "    ", "// "));
@@ -1745,6 +1910,7 @@ fn render_dotnet(layer: &Layer, registry: Option<String>) -> Option<LayerExample
         registry,
         note: None,
         configs,
+        extra_configs: Vec::new(),
     })
 }
 
@@ -1838,5 +2004,347 @@ mod tests {
         assert_eq!(format_duration("go", "1s"), "1*time.Second");
         assert_eq!(format_duration("cpp", "30s"), "std::chrono::seconds(30)");
         assert_eq!(format_duration("dotnet", "10s"), "TimeSpan.FromSeconds(10)");
+    }
+
+    fn parse_rust_body(label: &str, snippet: &str) {
+        let wrapped = format!(
+            "async fn _check(op: opendal::Operator) -> opendal::Result<()> {{\n{snippet}\nOk(())\n}}"
+        );
+        syn::parse_str::<syn::ItemFn>(&wrapped)
+            .unwrap_or_else(|err| panic!("invalid Rust syntax in {label}: {err}\n{snippet}"));
+    }
+
+    /// Uncomment copy-and-trim option lines (e.g. `// .with_foo(...)`, `// layer.insert(...)`,
+    /// `// ("layer.foo.bar".to_string(), ...),`) while keeping doc comments commented.
+    fn uncomment_rust_options(snippet: &str) -> String {
+        snippet
+            .lines()
+            .map(|line| {
+                let trimmed = line.trim_start();
+                if let Some(rest) = trimmed.strip_prefix("// ")
+                    && (rest.starts_with('.')
+                        || rest.starts_with("layer.")
+                        || rest.starts_with("(\""))
+                {
+                    let indent = &line[..line.len() - trimmed.len()];
+                    return format!("{indent}{rest}");
+                }
+                line.to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn all_generated_rust_snippets_parse_with_syn_and_match_ast() {
+        let ws = workspace_dir();
+        let parsed = layer_parser::parse(&ws).expect("layers parse");
+        let output = build_output(&ws, &parsed).expect("build layers output");
+
+        for (raw, doc) in parsed.iter().zip(output.layers.iter()) {
+            let rust = doc
+                .examples
+                .iter()
+                .find(|e| e.binding == "rust")
+                .expect("rust example");
+
+            parse_rust_body(&format!("{} minimal", doc.slug), &rust.minimal);
+
+            if !raw.ctor.has_new {
+                let bad_call = format!("{}::new(", raw.name);
+                assert!(
+                    !rust.minimal.contains(&bad_call),
+                    "{} minimal calls `{bad_call}` but struct has no `pub fn new`",
+                    doc.slug
+                );
+                if let Some(full) = &rust.full {
+                    assert!(
+                        !full.contains(&bad_call),
+                        "{} full calls `{bad_call}` but struct has no `pub fn new`",
+                        doc.slug
+                    );
+                }
+            }
+
+            if let Some(full) = &rust.full {
+                parse_rust_body(&format!("{} full", doc.slug), full);
+                let active = uncomment_rust_options(full);
+                parse_rust_body(&format!("{} full (uncommented)", doc.slug), &active);
+
+                // Ensure `&mut self` mutators are never chained with a leading dot.
+                for field in raw.configs.iter().filter(|f| f.mut_ref_self) {
+                    let chained = format!("// .{}(", field.rust_method);
+                    assert!(
+                        !full.contains(&chained),
+                        "{} full chains `&mut self` method `{}`:\n{full}",
+                        doc.slug,
+                        field.rust_method
+                    );
+                }
+            }
+
+            if let Some(registry) = &rust.registry {
+                parse_rust_body(&format!("{} registry", doc.slug), registry);
+                let active = uncomment_rust_options(registry);
+                parse_rust_body(&format!("{} registry (uncommented)", doc.slug), &active);
+
+                // Every tuple in `Operator::via_iter` must pass `(String, String)`.
+                for line in active.lines() {
+                    let t = line.trim();
+                    if t.starts_with("(\"") {
+                        assert!(
+                            t.contains(".to_string(), ") && t.ends_with(".to_string()),"),
+                            "{} registry tuple must use `.to_string()` on both elements: {t}",
+                            doc.slug
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn generated_binding_snippets_preserve_invariants() {
+        let ws = workspace_dir();
+        let parsed = layer_parser::parse(&ws).expect("layers parse");
+        let output = build_output(&ws, &parsed).expect("build layers output");
+
+        // `capability-override` must never emit the generic `"..."` placeholder.
+        let cap = output
+            .layers
+            .iter()
+            .find(|l| l.slug == "capability-override")
+            .expect("capability-override");
+        for example in &cap.examples {
+            for (kind, text) in [
+                ("minimal", Some(example.minimal.as_str())),
+                ("full", example.full.as_deref()),
+                ("registry", example.registry.as_deref()),
+            ] {
+                if let Some(code) = text {
+                    assert!(
+                        !code.contains("\"...\""),
+                        "capability-override {} {kind} contains placeholder `\"...\"`:\n{code}",
+                        example.binding
+                    );
+                }
+            }
+        }
+
+        // Verify cross-language snippet completeness invariants.
+        for layer in &output.layers {
+            for ex in &layer.examples {
+                for (kind, code) in [
+                    ("minimal", Some(ex.minimal.as_str())),
+                    ("full", ex.full.as_deref()),
+                    ("registry", ex.registry.as_deref()),
+                ] {
+                    let Some(code) = code else { continue };
+                    match ex.binding.as_str() {
+                        "java" if kind == "full" => {
+                            assert!(
+                                code.contains("AsyncOperator base ="),
+                                "{} java full must declare `base`:\n{code}",
+                                layer.slug
+                            );
+                        }
+                        "go" => {
+                            assert!(
+                                code.contains("import "),
+                                "{} go {kind} must include imports:\n{code}",
+                                layer.slug
+                            );
+                            if code.contains("time.") {
+                                assert!(
+                                    code.contains("\"time\""),
+                                    "{} go {kind} uses `time.` without importing `time`:\n{code}",
+                                    layer.slug
+                                );
+                            }
+                        }
+                        "c" => {
+                            assert!(
+                                code.contains("#include \"opendal.h\""),
+                                "{} c {kind} must include opendal.h:\n{code}",
+                                layer.slug
+                            );
+                        }
+                        "cpp" => {
+                            assert!(
+                                code.contains("#include \"opendal.hpp\""),
+                                "{} cpp {kind} must include opendal.hpp:\n{code}",
+                                layer.slug
+                            );
+                        }
+                        "dotnet" if code.contains("TimeSpan.") => {
+                            assert!(
+                                code.contains("using System;") || code.contains("System.TimeSpan."),
+                                "{} dotnet {kind} uses `TimeSpan` without `using System;`:\n{code}",
+                                layer.slug
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        // Node.js LoggingLayer exposes binding-specific options and version note.
+        let logging = output
+            .layers
+            .iter()
+            .find(|l| l.slug == "logging")
+            .expect("logging");
+        let node_logging = logging
+            .examples
+            .iter()
+            .find(|e| e.binding == "nodejs")
+            .expect("nodejs logging");
+        let extra_names: Vec<&str> = node_logging
+            .extra_configs
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect();
+        assert_eq!(extra_names, vec!["output", "level", "onLog"]);
+        assert!(
+            node_logging
+                .note
+                .as_deref()
+                .is_some_and(|n| n.contains("0.50.0"))
+        );
+    }
+
+    fn pascal_to_kebab(s: &str) -> String {
+        let mut out = String::new();
+        for (i, ch) in s.chars().enumerate() {
+            if ch.is_ascii_uppercase() {
+                if i > 0 {
+                    out.push('-');
+                }
+                out.push(ch.to_ascii_lowercase());
+            } else {
+                out.push(ch);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn binding_layer_lists_match_binding_sources() {
+        let ws = workspace_dir();
+        let parsed = layer_parser::parse(&ws).expect("layers parse");
+        let output = build_output(&ws, &parsed).expect("build layers output");
+
+        let rendered_slugs = |binding: &str| -> Vec<String> {
+            let mut slugs: Vec<String> = output
+                .layers
+                .iter()
+                .filter(|l| l.examples.iter().any(|e| e.binding == binding))
+                .map(|l| l.slug.clone())
+                .collect();
+            slugs.sort();
+            slugs
+        };
+
+        // Java: `bindings/java/src/main/java/org/apache/opendal/layer/*Layer.java`
+        let mut java_expected: Vec<String> =
+            fs::read_dir(ws.join("bindings/java/src/main/java/org/apache/opendal/layer"))
+                .expect("java layer dir")
+                .filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let name = e.file_name().into_string().ok()?;
+                    let stem = name.strip_suffix("Layer.java")?;
+                    Some(pascal_to_kebab(stem))
+                })
+                .collect();
+        java_expected.sort();
+        assert_eq!(rendered_slugs("java"), java_expected, "java layer drift");
+
+        // Python: `class *Layer(Layer):` in `bindings/python/python/opendal/layers.pyi`
+        let py_src = fs::read_to_string(ws.join("bindings/python/python/opendal/layers.pyi"))
+            .expect("python layers.pyi");
+        let mut py_expected: Vec<String> = py_src
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("class "))
+            .filter_map(|l| l.strip_suffix("Layer(Layer):"))
+            .map(pascal_to_kebab)
+            .collect();
+        py_expected.sort();
+        assert_eq!(rendered_slugs("python"), py_expected, "python layer drift");
+
+        // Node.js: `pub struct *Layer` in `bindings/nodejs/src/layer.rs`
+        let node_src =
+            fs::read_to_string(ws.join("bindings/nodejs/src/layer.rs")).expect("nodejs layer.rs");
+        let mut node_expected: Vec<String> = node_src
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("pub struct "))
+            .filter_map(|l| l.split([' ', '{', '<']).next())
+            .filter_map(|name| name.strip_suffix("Layer"))
+            .filter(|stem| !stem.is_empty())
+            .map(pascal_to_kebab)
+            .collect();
+        node_expected.sort();
+        assert_eq!(
+            rendered_slugs("nodejs"),
+            node_expected,
+            "nodejs layer drift"
+        );
+
+        // Ruby: `middleware_module.define_class("...", ...)` in `bindings/ruby/src/middlewares.rs`
+        let ruby_src = fs::read_to_string(ws.join("bindings/ruby/src/middlewares.rs"))
+            .expect("ruby middlewares.rs");
+        let mut ruby_expected: Vec<String> = ruby_src
+            .lines()
+            .filter_map(|l| l.split("define_class(\"").nth(1))
+            .filter_map(|rest| rest.split('"').next())
+            .map(pascal_to_kebab)
+            .collect();
+        ruby_expected.sort();
+        assert_eq!(rendered_slugs("ruby"), ruby_expected, "ruby layer drift");
+
+        // Go: `func With*(...) OperatorOption` in `bindings/go/layer.go`
+        let go_src = fs::read_to_string(ws.join("bindings/go/layer.go")).expect("go layer.go");
+        let mut go_expected: Vec<String> = go_src
+            .lines()
+            .filter(|l| l.ends_with("OperatorOption {"))
+            .filter_map(|l| l.strip_prefix("func With"))
+            .filter_map(|rest| rest.split('(').next())
+            .map(pascal_to_kebab)
+            .collect();
+        go_expected.sort();
+        assert_eq!(rendered_slugs("go"), go_expected, "go layer drift");
+
+        // C++: `With*(` returning `OperatorOption` in `bindings/cpp/include/layer.hpp`
+        let cpp_src =
+            fs::read_to_string(ws.join("bindings/cpp/include/layer.hpp")).expect("cpp layer.hpp");
+        let mut cpp_expected: Vec<String> = cpp_src
+            .lines()
+            .filter_map(|l| {
+                l.trim()
+                    .strip_prefix("std::unique_ptr<OperatorOption> With")
+            })
+            .filter_map(|rest| rest.split('(').next())
+            .map(pascal_to_kebab)
+            .collect();
+        cpp_expected.sort();
+        assert_eq!(rendered_slugs("cpp"), cpp_expected, "cpp layer drift");
+
+        // .NET: `bindings/dotnet/OpenDAL/Layer/*Layer.cs`
+        let mut dotnet_expected: Vec<String> =
+            fs::read_dir(ws.join("bindings/dotnet/OpenDAL/Layer"))
+                .expect("dotnet layer dir")
+                .filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let name = e.file_name().into_string().ok()?;
+                    let stem = name.strip_suffix("Layer.cs")?;
+                    Some(pascal_to_kebab(stem))
+                })
+                .collect();
+        dotnet_expected.sort();
+        assert_eq!(
+            rendered_slugs("dotnet"),
+            dotnet_expected,
+            "dotnet layer drift"
+        );
     }
 }

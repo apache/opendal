@@ -30,10 +30,21 @@ function fence(language, code) {
 
 function examplesMarkdown(examples) {
   return examples
-    .map(
-      ({ binding, language, minimal }) =>
-        `### ${languages[binding].label}\n\n${fence(language, minimal)}`,
-    )
+    .map(({ binding, language, minimal, note, extra_configs: extraConfigs }) => {
+      const parts = [`### ${languages[binding].label}`, fence(language, minimal)];
+      if (note) parts.push(note);
+      if (extraConfigs?.length) {
+        const rows = extraConfigs.map((c) => [
+          `\`${c.name}\``,
+          c.type,
+          c.required ? "Yes" : "No",
+          c.default != null ? `Default: \`${c.default}\`` : "—",
+          c.comments,
+        ]);
+        parts.push(table(["Option", "Type", "Required", "Default", "Description"], rows));
+      }
+      return parts.join("\n\n");
+    })
     .join("\n\n");
 }
 
@@ -46,7 +57,7 @@ function table(headers, rows) {
     .join("\n");
 }
 
-function configuration({ groups, configs }) {
+function configuration({ groups, configs }, { registryName } = {}) {
   if (!configs.length) return "This service takes no configuration options.";
   return groups
     .map((group) => {
@@ -56,8 +67,14 @@ function configuration({ groups, configs }) {
           const values = [];
           if (c.default != null) values.push(`Default: \`${c.default}\``);
           if (c.example != null) values.push(`Example: \`${c.example}\``);
+          if (c.values?.length) {
+            values.push(`Values: ${c.values.map((v) => `\`${v}\``).join(", ")}`);
+          }
+          if (registryName && c.registry_key) {
+            values.push(`Key: \`layer.${registryName}.${c.registry_key}\``);
+          }
           const note = c.deprecated
-            ? `**Deprecated since ${c.deprecated.since}.** ${c.deprecated.note}. `
+            ? `**Deprecated${c.deprecated.since ? ` since ${c.deprecated.since}` : ""}.** ${c.deprecated.note}. `
             : "";
           return [
             `\`${c.name}\``,
@@ -271,8 +288,17 @@ function writeLayers(data, base, page, write) {
     layerIndex.push(`\n## ${label}\n`);
     for (const slug of slugs) {
       const layer = data.layers.find((l) => l.slug === slug);
-      const { name, description, note, feature, examples, groups, configs } =
-        layersDocs.layerPage(layer, data.bindings);
+      const {
+        name,
+        description,
+        note,
+        feature,
+        registry_name: registryName,
+        deprecated,
+        examples,
+        groups,
+        configs,
+      } = layersDocs.layerPage(layer, data.bindings);
       const bindings = examples.map((example) => example.binding);
       const route = `layers/${slug}`;
       const url = `${base}${route}/`;
@@ -282,6 +308,12 @@ function writeLayers(data, base, page, write) {
         `Category: ${label} · Cargo feature: ${cargo} · [HTML](${url})`,
         description,
       ];
+      if (deprecated) {
+        const since = deprecated.since ? ` since ${deprecated.since}` : "";
+        sections.push(
+          `> **Deprecated${since}:** ${deprecated.note || "This layer is deprecated."}`,
+        );
+      }
       if (note) sections.push(note);
       sections.push(
         "## Usage",
@@ -289,7 +321,10 @@ function writeLayers(data, base, page, write) {
         examplesMarkdown(examples),
       );
       if (configs.length > 0) {
-        sections.push("## Configuration reference", configuration({ groups, configs }));
+        sections.push(
+          "## Configuration reference",
+          configuration({ groups, configs }, { registryName }),
+        );
       }
       const markdownUrl = page(route, sections.join("\n\n"));
       layers.push({ slug, name, category: id, feature, description, bindings, url, markdownUrl });

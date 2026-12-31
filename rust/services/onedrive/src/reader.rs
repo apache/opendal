@@ -40,7 +40,7 @@ enum RedirectSlot {
 
 fn reusable_redirect(resp: &Response<HttpBody>) -> Option<HttpRedirect> {
     let redirect = resp.extensions().get::<HttpRedirect>()?;
-    let original = redirect.uri().original_uri();
+    let original = redirect.original_uri();
     if original.len() > REDIRECT_MAX_URI_BYTES {
         return None;
     }
@@ -381,7 +381,7 @@ mod tests {
             if let Some(redirect) = incoming_redirect {
                 state.direct_count += 1;
                 state.seen_direct_auth.push(has_auth);
-                let target = redirect.uri().original_uri().to_string();
+                let target = redirect.original_uri().to_string();
                 let rejected = state
                     .rejected_targets
                     .iter()

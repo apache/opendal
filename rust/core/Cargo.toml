@@ -76,7 +76,6 @@ jiff = { version = "1.0.1", default-features = false, features = [
 percent-encoding = "2"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-url = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 jiff = { version = "1.0.1", default-features = false, features = [

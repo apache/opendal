@@ -110,7 +110,7 @@ impl Builder for VercelArtifactsBuilder {
             .config
             .endpoint
             .unwrap_or_else(|| "https://api.vercel.com".to_string());
-        validate_http_endpoint(&endpoint)?;
+        parse_http_endpoint(&endpoint, Some(http::uri::Scheme::HTTP))?;
 
         let mut query = QueryPairsWriter::new("");
         if let Some(team_id) = self.config.team_id.as_deref() {

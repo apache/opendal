@@ -6998,7 +6998,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tokio",
- "url",
 ]
 
 [[package]]
@@ -7747,6 +7746,7 @@ dependencies = [
  "asyncband 0.9.0",
  "etcd-client",
  "futures-util",
+ "http 1.6.0",
  "libtest-mimic",
  "opendal-core",
  "serde",
@@ -8320,7 +8320,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "url",
  "uuid",
 ]
 

@@ -117,7 +117,7 @@ impl Builder for KoofrBuilder {
         let root = normalize_root(&self.config.root.clone().unwrap_or_default());
         debug!("backend use root {}", root);
 
-        validate_http_endpoint(&self.config.endpoint)?;
+        parse_http_endpoint(&self.config.endpoint, Some(http::uri::Scheme::HTTP))?;
 
         debug!("backend use endpoint {}", self.config.endpoint);
 

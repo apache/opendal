@@ -1,5 +1,29 @@
 # Unreleased
 
+## Use ASCII hosts and the unified HTTP endpoint parser
+
+`opendal-core` and `opendal-service-s3` no longer use `url` or perform IDNA
+conversion. Supply ASCII hosts in `OperatorUri` and HTTP endpoints. For example,
+use `xn--bcher-kva.example` for `bücher.example`. Raw Unicode and percent-encoded
+hosts now return `ConfigInvalid`. `OperatorUri` lowercases hosts for HTTP,
+HTTPS, WS, WSS, FTP and file URLs.
+Other schemes preserve case in opaque names such as `Orders.db` in
+`sqlite://Orders.db/kv`.
+An explicit port must be a decimal number from 0 to 65535. For Windows drives,
+use `file:///C:/data` so the drive belongs to the path.
+
+For service authors, replace `raw::validate_http_endpoint`,
+`raw::parse_http_endpoint_url` and one-argument `raw::parse_http_endpoint` calls
+with `raw::parse_http_endpoint(input, default_scheme)`. Pass `None` to require
+an explicit HTTP(S) scheme or `Some(http::uri::Scheme::HTTPS)` to default bare
+hosts to HTTPS. The resulting `http::Uri` retains explicit ports and has no
+trailing slash on non-root paths. Use `raw::format_http_endpoint(&uri)` for
+a base string without a trailing slash, including at the root.
+
+`HttpUri` moved to `raw::RedactedHttpUri`. Custom HTTP transports can now call
+`HttpRedirect::original_uri()` and `HttpRedirect::redacted_uri()` directly.
+Remove the intermediate `.uri()` call and use the redacted value for diagnostics.
+
 ## Remove the `services-memory` feature in Rust 0.61
 
 Remove `services-memory` from the feature lists for `opendal` and `opendal-core`

@@ -15,17 +15,23 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use http::{Request, Response};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use http::{Request, Response, StatusCode};
+use opendal_core::raw::{Service, oio::List};
 use opendal_core::*;
 use opendal_service_github::Github;
 
-struct Contents;
+struct Contents {
+    fail_tree_once: AtomicBool,
+}
 
 impl HttpTransport for Contents {
     async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
         let body = match req.uri().path() {
             "/repos/apache/opendal/contents/root/src/" => {
                 r#"{
+                "type": "dir",
                 "git_url": "https://api.github.com/repos/apache/opendal/git/trees/src",
                 "entries": [
                     {"path":"root/src/lib.rs","type":"file","sha":"file","size":42},
@@ -35,8 +41,18 @@ impl HttpTransport for Contents {
                 ]
             }"#
             }
+            "/repos/apache/opendal/contents/root/src/lib.rs/" => {
+                r#"{"type":"file","path":"root/src/lib.rs","sha":"file","size":42,
+                    "git_url":"https://api.github.com/repos/apache/opendal/git/blobs/file"}"#
+            }
             "/repos/apache/opendal/git/trees/lib" => {
                 assert_eq!(req.uri().query(), Some("recursive=true"));
+                if self.fail_tree_once.swap(false, Ordering::Relaxed) {
+                    return Ok(Response::builder()
+                        .status(StatusCode::SERVICE_UNAVAILABLE)
+                        .body(HttpBody::empty())
+                        .unwrap());
+                }
                 r#"{"tree":[{"path":"mod.rs","type":"blob","sha":"child","size":7}]}"#
             }
             path => panic!("unexpected list request: {path}"),
@@ -45,15 +61,52 @@ impl HttpTransport for Contents {
     }
 }
 
-#[tokio::test]
-async fn list_file_and_partial_prefix_under_root() -> Result<()> {
-    let op = Operator::new(
+fn operator(fail_tree_once: bool) -> Result<Operator> {
+    let contents = Contents {
+        fail_tree_once: AtomicBool::new(fail_tree_once),
+    };
+    Ok(Operator::new(
         Github::default()
             .owner("apache")
             .repo("opendal")
             .root("root"),
     )?
-    .with_context(OperationContext::new().with_http_transport(HttpTransporter::new(Contents)));
+    .with_context(OperationContext::new().with_http_transport(HttpTransporter::new(contents))))
+}
+
+#[tokio::test]
+async fn retry_after_tree_error_returns_the_complete_page() -> Result<()> {
+    let (ctx, service) = operator(true)?.into_parts();
+    let mut options = options::ListOptions::default();
+    options.recursive = true;
+    let mut lister = service.list(&ctx, "src/li", options.into())?;
+    assert!(lister.next().await.unwrap_err().is_temporary());
+
+    let mut paths = Vec::new();
+    while let Some(entry) = lister.next().await? {
+        paths.push(entry.path().to_string());
+    }
+    assert_eq!(paths, ["src/lib.rs", "src/lib/", "src/lib/mod.rs"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn listing_beneath_a_file_returns_no_entries() -> Result<()> {
+    let op = operator(false)?;
+    for recursive in [false, true] {
+        assert!(
+            op.list_with("src/lib.rs/sub")
+                .recursive(recursive)
+                .await?
+                .is_empty()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_file_and_partial_prefix_under_root() -> Result<()> {
+    let op = operator(false)?;
 
     for recursive in [false, true] {
         let files = op.list_with("src/lib.rs").recursive(recursive).await?;

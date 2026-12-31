@@ -15,9 +15,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
-use super::core::GithubCore;
+use super::core::{GithubCore, ListResponse};
 use opendal_core::raw::oio::Entry;
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -44,6 +45,17 @@ impl GithubLister {
 
 impl oio::PageList for GithubLister {
     async fn next_page(&self, ctx: &mut oio::PageContext) -> Result<()> {
+        // A failed tree request must leave the page empty so a retry starts from scratch.
+        let mut entries = std::mem::take(&mut ctx.entries);
+        self.list_entries(&mut entries).await?;
+        ctx.entries = entries;
+        ctx.done = true;
+        Ok(())
+    }
+}
+
+impl GithubLister {
+    async fn list_entries(&self, page: &mut VecDeque<Entry>) -> Result<()> {
         // The Contents API lists directories, not arbitrary string prefixes.
         let is_prefix = !self.path.ends_with('/');
         let dir = if is_prefix {
@@ -51,43 +63,40 @@ impl oio::PageList for GithubLister {
         } else {
             &self.path
         };
-        let resp = self.core.list(&self.ctx, dir).await?;
-        ctx.done = true;
-        let Some(resp) = resp else {
+        let Some(ListResponse::Directory { git_url, entries }) =
+            self.core.list(&self.ctx, dir).await?
+        else {
             return Ok(());
         };
 
-        if self.recursive && !is_prefix && resp.entries.iter().any(|e| e.type_field == "dir") {
-            return self.append_tree(ctx, dir, &resp.git_url).await;
+        if self.recursive && !is_prefix && entries.iter().any(|e| e.type_field == "dir") {
+            return self.append_tree(page, dir, &git_url).await;
         }
 
-        for entry in resp.entries {
+        for entry in entries {
             let path = build_relative_path(&self.core.root, &entry.path);
             if is_prefix && !path.starts_with(&self.path) {
                 continue;
             }
             if entry.type_field == "dir" {
                 let path = format!("{path}/");
-                ctx.entries
-                    .push_back(Entry::new(&path, MetadataBuilder::dir().build()));
+                page.push_back(Entry::new(&path, MetadataBuilder::dir().build()));
                 if self.recursive {
                     let url = entry.git_url.as_deref().ok_or_else(|| {
                         Error::new(ErrorKind::Unexpected, "github directory has no git_url")
                     })?;
-                    self.append_tree(ctx, &path, url).await?;
+                    self.append_tree(page, &path, url).await?;
                 }
             } else if !path.ends_with(".gitkeep") {
                 let mut m = MetadataBuilder::file(entry.size);
                 m.etag(entry.sha);
-                ctx.entries.push_back(Entry::new(&path, m.build()));
+                page.push_back(Entry::new(&path, m.build()));
             }
         }
         Ok(())
     }
-}
 
-impl GithubLister {
-    async fn append_tree(&self, ctx: &mut oio::PageContext, dir: &str, url: &str) -> Result<()> {
+    async fn append_tree(&self, page: &mut VecDeque<Entry>, dir: &str, url: &str) -> Result<()> {
         let tree = self.core.list_with_recursive(&self.ctx, url).await?;
         for t in tree {
             let path = if dir == "/" {
@@ -112,7 +121,7 @@ impl GithubLister {
                 m.etag(t.sha);
                 Entry::new(&path, m.build())
             };
-            ctx.entries.push_back(entry);
+            page.push_back(entry);
         }
         Ok(())
     }

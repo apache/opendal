@@ -87,7 +87,7 @@ Access tokens and refresh tokens retain their existing grants.
 
 The `opendal` facade's default features enable RSA signing for service-account
 keys on native targets. Without the facade defaults, native builds can enable
-`opendal/reqsign-rustcrypto` (or `opendal-core/reqsign-rustcrypto` for split-crate
+`opendal/reqsign-rustcrypto` (or `opendal-reqsign/rustcrypto` for split-crate
 builds). You can also install a process-wide Reqsign crypto provider that
 supports RSA. WebAssembly builds require such a provider for service-account
 key signing.
@@ -105,6 +105,11 @@ The authorized identity must have access to the shared drive. Write and create_d
 require the Contributor role or higher. Delete, rename, and copy onto an
 existing path move items or send them to the trash, which requires the Content
 manager role or higher.
+
+When `root` names a folder, `delete_with("/").recursive(true)` moves its
+children to the trash and preserves the folder. Clearing My Drive or a shared
+drive at its top level and non-recursive deletion of `"/"` return
+`ErrorKind::Unsupported`.
 
 ## Example
 

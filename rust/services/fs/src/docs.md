@@ -24,6 +24,22 @@ match.
 
 ## Write
 
+Filesystem writes accept a reader and an exact byte range. The writer streams
+each range to consecutive file offsets. Use `atomic_write_dir` to keep the
+destination unchanged if the source fails. Without staging, opening the
+destination creates or truncates it, and an error can leave a partial file.
+Keep the source stable and avoid writing in place over the source file.
+
+Reader input with `append`, `direct_io` or a write checksum returns
+[`opendal_core::ErrorKind::Unsupported`] before opening the destination.
+
+By default, one `write_source` call covers the entire reader range.
+`TimeoutLayer` applies a separate deadline to each `write_source` and
+`close` call. For large transfers, set `chunk` to limit the bytes per range
+or increase the deadline with
+`with_operation_timeout(TimeoutOperation::Write, duration)`. Allow time for
+`close` to finish pending writes and sync the file.
+
 With `atomic_write_dir` configured, unconditional writes with `append(true)`
 bypass staging and open the target file directly in append mode. Writes with
 `if_not_exists(true)` check for an existing destination when committing the
@@ -135,8 +151,8 @@ Enable `direct_io` on Linux to bypass the kernel page cache for file reads and
 writes. The service handles the alignment of buffers, offsets, and lengths.
 Opening a file for direct I/O returns [`opendal_core::ErrorKind::Unsupported`]
 if the backing filesystem or file does not support it. `copy` still uses
-reflink or buffered copying rather than `O_DIRECT`. Append is unsupported when
-`direct_io` is enabled.
+reflink or buffered copying rather than `O_DIRECT`. Append and streaming reader
+writes are unsupported when `direct_io` is enabled.
 
 On Linux, finish all direct I/O before calling `fork()`. The service uses
 heap-allocated buffers, and running `O_DIRECT` operations concurrently with

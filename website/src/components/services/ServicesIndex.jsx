@@ -17,47 +17,54 @@
  * under the License.
  */
 
-import React, { useMemo, useState } from "react";
+import React from "react";
 import Layout from "@theme/Layout";
+import CatalogArticle from "../ui/CatalogArticle";
 import Link from "@docusaurus/Link";
-import { CommunityBadge, useEcosystem } from "../ecosystem/shared";
+import { useBaseUrlUtils } from "@docusaurus/useBaseUrl";
+import { CommunityBadge } from "../ui/Community";
+import { CatalogSearch, EmptyResults, FilterGroup, useCatalogFilters } from "../ui/CatalogFilters";
 import styles from "./styles.module.css";
+import catalog from "./catalog.module.css";
+
+const sources = { all: "All", builtin: "Built-in", community: "Community" };
 
 export default function ServicesIndex({ data }) {
-  const { services, capabilityFieldCount } = data;
-  const ecosystem = useEcosystem();
-  const [query, setQuery] = useState("");
+  const { services, categories, capabilityFieldCount, capabilityServiceCount } = data;
+  const { withBaseUrl } = useBaseUrlUtils();
+  const { query, source, category, update, reset } = useCatalogFilters({
+    source: Object.keys(sources),
+    category: Object.keys(categories),
+  });
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = q
-      ? services.filter((s) => s.scheme.includes(q) || s.name.includes(q))
-      : services;
-    return [...list].sort((a, b) => a.scheme.localeCompare(b.scheme));
-  }, [services, query]);
-
-  // Community services ship as standalone crates listed under /ecosystem.
-  const communityServices = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return ecosystem.entries.filter(
-      (e) =>
-        e.kind === "service" &&
-        (!q || e.name.includes(q) || e.title.toLowerCase().includes(q))
-    );
-  }, [ecosystem, query]);
+  const keyword = query.trim().toLowerCase();
+  const matches = services.filter((service) =>
+    (source === "all" || service.source === source) &&
+    [service.scheme, service.title, categories[service.category]]
+      .some((term) => term.toLowerCase().includes(keyword))
+  );
+  const groups = Object.entries(categories)
+    .filter(([id]) => services.some((s) => s.category === id))
+    .map(([id, label]) => ({
+      id,
+      label,
+      items: matches.filter((s) => s.category === id),
+    }));
+  const visible = groups.filter(
+    (group) => group.items.length > 0 && (category === "all" || group.id === category)
+  );
 
   return (
     <Layout
       title="Services"
-      description="Browse every storage service OpenDAL supports, with a copy-paste configuration reference for each binding."
+      description="Find storage backends for Apache OpenDAL, with configuration details and setup examples."
     >
-      <div className={styles.page}>
+      <CatalogArticle className={styles.page}>
         <header className={styles.header}>
           <h1 className={styles.title}>Services</h1>
           <p className={styles.subtitle}>
-            Every storage service OpenDAL supports. Open one for its full
-            configuration reference, capability details, and ready-to-copy setup
-            code in each binding.
+            Choose a storage backend to see how to connect it to OpenDAL.
+            Community services ship separately from Apache OpenDAL.
           </p>
         </header>
 
@@ -67,9 +74,9 @@ export default function ServicesIndex({ data }) {
               Service capability matrix
             </span>
             <span className={styles.matrixBannerDesc}>
-              Compare {capabilityFieldCount || "all"} fields for operations,
-              options, limits, and storage hints across {services.length}{" "}
-              services.
+              Compare {capabilityFieldCount} fields for operations,
+              options, limits, and storage hints across {capabilityServiceCount}{" "}
+              built-in services.
             </span>
           </div>
           <span className={styles.matrixBannerCta} aria-hidden="true">
@@ -77,62 +84,73 @@ export default function ServicesIndex({ data }) {
           </span>
         </Link>
 
-        <input
-          type="search"
-          className={styles.search}
-          placeholder={`Filter ${services.length} services…`}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          aria-label="Filter services"
+        <div className={catalog.toolbar}>
+          <CatalogSearch
+            label="Search services"
+            placeholder="Scheme, name, or category…"
+            value={query}
+            onChange={(q) => update({ q })}
+          />
+          {services.some((s) => s.source === "community") && (
+            <div role="group" aria-label="Source" className={catalog.sources}>
+              {Object.entries(sources).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={source === id}
+                  onClick={() => update({ source: id })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <FilterGroup
+          label="Category"
+          options={[
+            { id: "all", label: "All", count: matches.length },
+            ...groups.map(({ id, label, items }) => ({ id, label, count: items.length })),
+          ]}
+          value={category}
+          onChange={(category) => update({ category })}
         />
 
-        {filtered.length === 0 ? (
-          <p>No service matches “{query}”.</p>
-        ) : (
-          <ul className={styles.grid}>
-            {filtered.map((s) => (
-              <li key={s.scheme}>
-                <Link to={`/services/${s.scheme}`} className={styles.card}>
-                  <span className={styles.cardName}>{s.scheme}</span>
-                  <span className={styles.cardMeta}>
-                    {s.configCount} option{s.configCount === 1 ? "" : "s"}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+        {visible.length === 0 && (
+          <EmptyResults onReset={reset}>
+            No services match these filters.
+          </EmptyResults>
         )}
-
-        {communityServices.length > 0 && (
-          <section
-            className={styles.communitySection}
-            aria-labelledby="community-services"
-          >
-            <div className={styles.communityHead}>
-              <h2 id="community-services" className={styles.communityTitle}>
-                Community services
-              </h2>
-              <CommunityBadge />
-            </div>
-            <p className={styles.subtitle}>
-              Standalone crates maintained by the community outside the Apache
-              Software Foundation. Add them as separate dependencies; they are
-              not <code>services-*</code> features of the <code>opendal</code>{" "}
-              crate, and community releases are not ASF releases.
-            </p>
-            <ul className={styles.grid}>
-              {communityServices.map((e) => (
-                <li key={e.slug}>
-                  <Link to={`/ecosystem/${e.slug}`} className={styles.card}>
-                    <span className={styles.cardName}>{e.name}</span>
-                    <span className={styles.cardMeta}>{e.title}</span>
+        {visible.map(({ id, label, items }) => (
+          <section className={catalog.category} key={id} aria-labelledby={id}>
+            <h2 id={id} className="odl-eyebrow">
+              {label} <span>{items.length}</span>
+            </h2>
+            <ul className={catalog.grid}>
+              {items.map(({ scheme, title, icon, source }) => (
+                <li key={scheme}>
+                  <Link to={`/services/${scheme}/`} className={catalog.card}>
+                    <span className={catalog.cardName}>
+                      {icon && (
+                        <img
+                          src={withBaseUrl(`/img/services/${icon}`)}
+                          alt=""
+                          width="15"
+                          height="15"
+                          loading="lazy"
+                        />
+                      )}
+                      {scheme}
+                      {source === "community" && <CommunityBadge />}
+                    </span>
+                    <span className={catalog.cardMeta}>{title}</span>
                   </Link>
                 </li>
               ))}
             </ul>
           </section>
-        )}
-      </div>
+        ))}
+      </CatalogArticle>
     </Layout>
   );
 }

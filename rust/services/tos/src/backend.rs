@@ -164,7 +164,7 @@ impl Builder for TosBuilder {
         let endpoint = format!("{scheme}://{bucket}.{domain}");
         let root = normalize_root(&config.root.clone().unwrap_or_default());
 
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
 
@@ -594,11 +594,10 @@ mod tests {
         core: &TosCore,
         envs: HashMap<String, String>,
     ) -> reqsign_core::Result<http::request::Parts> {
-        let signer =
-            core.signer_with_context(opendal_core::raw::reqsign_context().with_env(StaticEnv {
-                home_dir: None,
-                envs,
-            }));
+        let signer = core.signer_with_context(opendal_reqsign::context().with_env(StaticEnv {
+            home_dir: None,
+            envs,
+        }));
 
         let req = core
             .tos_put_object_request("test", None, &OpWrite::default(), Buffer::new())

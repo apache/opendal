@@ -23,11 +23,11 @@ use std::sync::Arc;
 
 use fastmetrics::encoder::EncodeLabelSet;
 use fastmetrics::encoder::LabelSetEncoder;
-use fastmetrics::metrics::counter::Counter;
-use fastmetrics::metrics::family::Family;
-use fastmetrics::metrics::gauge::Gauge;
-use fastmetrics::metrics::histogram::Histogram;
-use fastmetrics::raw::LabelSetSchema;
+use fastmetrics::metrics::Counter;
+use fastmetrics::metrics::Family;
+use fastmetrics::metrics::Gauge;
+use fastmetrics::metrics::Histogram;
+use fastmetrics::registry::LabelSetSchema;
 use fastmetrics::registry::Register;
 use fastmetrics::registry::Registry;
 use fastmetrics::registry::with_global_registry_mut;
@@ -352,10 +352,10 @@ struct FastmetricsInterceptor {
     operation_entries_rate: Family<OperationLabels, Histogram>,
     operation_duration_seconds: Family<OperationLabels, Histogram>,
     operation_errors_total: Family<OperationLabels, Counter>,
-    operation_executing: Family<OperationLabels, Gauge>,
+    operation_executing: Family<OperationLabels, Gauge<isize>>,
     operation_ttfb_seconds: Family<OperationLabels, Histogram>,
 
-    http_executing: Family<OperationLabels, Gauge>,
+    http_executing: Family<OperationLabels, Gauge<isize>>,
     http_request_bytes: Family<OperationLabels, Histogram>,
     http_request_bytes_rate: Family<OperationLabels, Histogram>,
     http_request_duration_seconds: Family<OperationLabels, Histogram>,
@@ -438,7 +438,7 @@ impl observe::MetricsIntercept for FastmetricsInterceptor {
             }
             observe::MetricValue::OperationExecuting(v) => {
                 self.operation_executing
-                    .with_or_new(&labels, |gauge| gauge.inc_by(v as i64));
+                    .with_or_new(&labels, |gauge| gauge.inc_by(v));
             }
             observe::MetricValue::OperationTtfbSeconds(v) => {
                 self.operation_ttfb_seconds
@@ -447,7 +447,7 @@ impl observe::MetricsIntercept for FastmetricsInterceptor {
 
             observe::MetricValue::HttpExecuting(v) => {
                 self.http_executing
-                    .with_or_new(&labels, |gauge| gauge.inc_by(v as i64));
+                    .with_or_new(&labels, |gauge| gauge.inc_by(v));
             }
             observe::MetricValue::HttpRequestBytes(v) => {
                 self.http_request_bytes
@@ -510,40 +510,37 @@ impl OperationLabels {
 }
 
 impl LabelSetSchema for OperationLabels {
-    fn names() -> Option<&'static [&'static str]> {
-        static NAMES: &[&str] = &[
-            observe::LABEL_SCHEME,
-            observe::LABEL_NAMESPACE,
-            observe::LABEL_ROOT,
-            observe::LABEL_OPERATION,
-            observe::LABEL_ERROR,
-            observe::LABEL_STATUS_CODE,
-            observe::LABEL_SERVICE_OPERATION,
-            observe::LABEL_HTTP_METHOD,
-        ];
-        Some(NAMES)
+    fn for_each_name(f: &mut dyn FnMut(&str)) {
+        f(observe::LABEL_SCHEME);
+        f(observe::LABEL_NAMESPACE);
+        f(observe::LABEL_ROOT);
+        f(observe::LABEL_OPERATION);
+        f(observe::LABEL_ERROR);
+        f(observe::LABEL_STATUS_CODE);
+        f(observe::LABEL_SERVICE_OPERATION);
+        f(observe::LABEL_HTTP_METHOD);
     }
 }
 
 impl EncodeLabelSet for OperationLabels {
     fn encode(&self, encoder: &mut dyn LabelSetEncoder) -> fastmetrics::error::Result<()> {
-        encoder.encode(&(observe::LABEL_SCHEME, self.labels.scheme))?;
-        encoder.encode(&(observe::LABEL_NAMESPACE, self.labels.namespace.as_ref()))?;
+        encoder.encode(observe::LABEL_SCHEME, &self.labels.scheme)?;
+        encoder.encode(observe::LABEL_NAMESPACE, &self.labels.namespace)?;
         if !self.disable_label_root {
-            encoder.encode(&(observe::LABEL_ROOT, self.labels.root.as_ref()))?;
+            encoder.encode(observe::LABEL_ROOT, &self.labels.root)?;
         }
-        encoder.encode(&(observe::LABEL_OPERATION, self.labels.operation))?;
+        encoder.encode(observe::LABEL_OPERATION, &self.labels.operation)?;
         if let Some(error) = &self.labels.error {
-            encoder.encode(&(observe::LABEL_ERROR, error.into_static()))?;
+            encoder.encode(observe::LABEL_ERROR, &error.into_static())?;
         }
         if let Some(code) = &self.labels.status_code {
-            encoder.encode(&(observe::LABEL_STATUS_CODE, code.as_str()))?;
+            encoder.encode(observe::LABEL_STATUS_CODE, &code.as_str())?;
         }
         if let Some(service_operation) = self.labels.service_operation {
-            encoder.encode(&(observe::LABEL_SERVICE_OPERATION, service_operation))?;
+            encoder.encode(observe::LABEL_SERVICE_OPERATION, &service_operation)?;
         }
         if let Some(http_method) = self.labels.http_method {
-            encoder.encode(&(observe::LABEL_HTTP_METHOD, http_method))?;
+            encoder.encode(observe::LABEL_HTTP_METHOD, &http_method)?;
         }
         Ok(())
     }

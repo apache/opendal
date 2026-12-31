@@ -47,6 +47,8 @@ use serde::Serialize;
 use constants::X_OSS_FORBID_OVERWRITE;
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 
 pub mod constants {
     pub const X_OSS_SERVER_SIDE_ENCRYPTION: &str = "x-oss-server-side-encryption";
@@ -104,7 +106,9 @@ impl OssCore {
     pub(crate) fn signer(&self, ctx: &OperationContext) -> Signer<Credential> {
         self.signers.get_or_init(ctx.http_transport(), |transport| {
             Signer::new(
-                self.sign_ctx.clone().with_http_send(transport),
+                self.sign_ctx
+                    .clone()
+                    .with_http_send(WeakHttpSendAdapter(transport)),
                 self.credential_provider.clone(),
                 self.request_signer.clone(),
             )
@@ -690,7 +694,7 @@ impl OssCore {
                 })
                 .collect(),
         })
-        .map_err(new_xml_serialize_error)?;
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
 
         // Make sure content length has been set to avoid post with chunked encoding.
         let req = req.header(CONTENT_LENGTH, content.len());
@@ -761,7 +765,7 @@ impl OssCore {
             ));
         }
         let result: ObjectTagging = quick_xml::de::from_reader(resp.into_body().reader())
-            .map_err(new_xml_deserialize_error)?;
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))?;
         Ok(result
             .tag_set
             .tags
@@ -892,7 +896,7 @@ impl OssCore {
         let mut req = Request::post(&url);
 
         let content = quick_xml::se::to_string(&CompleteMultipartUploadRequest { part: parts })
-            .map_err(new_xml_serialize_error)?;
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
         // Make sure content length has been set to avoid post with chunked encoding.
         req = req.header(CONTENT_LENGTH, content.len());
         // Set content-type to `application/xml` to avoid mixed with form post.

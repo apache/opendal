@@ -8,7 +8,7 @@ description: Task-oriented recipes for OpenDAL in .NET — read, write, stream, 
 
 Recipes for the things you actually do with storage. Each works on every
 service. They assume an `op` built as in
-[Getting started](./02-getting-started.md).
+the [S3 example](./01-overview.md#write-and-read-an-s3-object).
 
 A few conventions used throughout:
 
@@ -121,8 +121,7 @@ OpenDAL. Support depends on the storage service.
 ## Stream a large upload
 
 `OpenWriteStream` returns an `OperatorOutputStream`. Write incrementally, then
-call `CompleteAsync` (or `Complete`) to flush, close the native writer, and
-surface any write error — an error raised during plain disposal is lost:
+call `CompleteAsync` (or `Complete`) to commit the upload:
 
 ```csharp
 using System.Text;
@@ -134,6 +133,71 @@ await using (var writer = op.OpenWriteStream("big.bin"))
     await writer.CompleteAsync();
 }
 ```
+
+Only these two methods commit. If you dispose or close the stream without calling
+one of them, OpenDAL discards the upload without an error, even if nothing went
+wrong. A call that fails or is canceled may still commit, so dispose the stream and
+check the object before you retry. Cancellation does not stop the native operation.
+Without `abortOnDispose: true`, described below, disposal does not wait for it, so it
+can still commit after your check. To handle exceptions, open the stream inside the
+`try` block, as in the example under [Native panics](./05-production.md#native-panics).
+
+NuGet 0.4.0 still commits on disposal and has no `abortOnDispose` argument. With that
+version, open the stream before the `try` block, and call `AbortAsync` (or `Abort`)
+when an upload fails or is canceled.
+
+After a discarded upload, the service may keep what it received, such as a
+multipart upload or a staged file. With `abortOnDispose: true`, disposal also asks
+the service to remove it:
+
+```csharp
+await using var source = File.OpenRead("big.bin");
+await using var writer = op.OpenWriteStream("big.bin", abortOnDispose: true);
+await source.CopyToAsync(writer);
+await writer.CompleteAsync();
+```
+
+Disposal ignores errors from this cleanup, so that they cannot replace the
+exception that ended the upload. To handle them, open the stream before the `try` block,
+and call `AbortAsync` (or `Abort`) in the `catch` block. The cleanup also waits for a
+native operation that is still running. Apply a
+[`TimeoutLayer`](./05-production.md#layers) after the other layers to limit the wait.
+
+Appends, and writes to services such as `sftp` or `fs` without `atomic_write_dir`,
+change the object in place. Nothing undoes this, so a discarded upload can leave a
+partial object.
+
+Wrappers such as `StreamWriter` and `GZipStream` write their last bytes when you
+dispose them, and then dispose the stream that they wrap. Pass `leaveOpen: true` to
+the wrapper around the write stream to keep it open, and dispose every wrapper before
+you complete the stream. If you complete it first, the committed object can lack the
+last bytes.
+
+```csharp
+using System.IO.Compression;
+
+await using var source = File.OpenRead("big.bin");
+await using var writer = op.OpenWriteStream("big.bin.gz");
+await using (var gzip = new GZipStream(writer, CompressionMode.Compress, leaveOpen: true))
+{
+    await source.CopyToAsync(gzip);
+}
+
+await writer.CompleteAsync();
+```
+
+Handle errors outside the inner scope. If a write to the service fails or is canceled,
+disposing the wrapper can throw an `InvalidOperationException`, which replaces the
+original exception and keeps it as its `InnerException`. A handler for
+`OpenDALException` does not catch it. To handle the storage error, add
+`catch (InvalidOperationException e) when (e.InnerException is OpenDALException)`.
+
+If you call `AbortAsync` (or `Abort`) yourself, do that outside the scope, too.
+Otherwise, the wrapper can write to an aborted stream, and the resulting exception
+replaces even an error from the source.
+
+NuGet 0.4.0 does not set `InnerException`. With that version, catch the original
+exception inside the scope, and rethrow it.
 
 `OpenWriteStream` also accepts a `bufferSize` argument that controls how much is
 buffered before flushing to the backend.

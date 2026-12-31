@@ -58,3 +58,7 @@ runs:
         if [ "${TEST_HARNESS:-rust}" = nodejs ]; then
           echo "OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME=true" >> "$GITHUB_ENV"
         fi
+        if [ "${TEST_HARNESS:-rust}" = cpp ]; then
+          # The pinned MinIO release omits the CRC64NVME receipt that Any requires https://github.com/apache/opendal/issues/9316
+          echo "OPENDAL_TEST_SKIP=WriteWithChecksum" >> "$GITHUB_ENV"
+        fi

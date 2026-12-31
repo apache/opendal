@@ -17,23 +17,17 @@
  * under the License.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import Layout from "@theme/Layout";
+import CatalogArticle from "../ui/CatalogArticle";
 import Heading from "@theme/Heading";
 import Link from "@docusaurus/Link";
 import CodeBlock from "@theme/CodeBlock";
-import { useLocation } from "@docusaurus/router";
-import Breadcrumb from "../ui/Breadcrumb";
-import Tabs from "../ui/Tabs";
+import languages from "@site/data/bindings";
+import CatalogBreadcrumb from "../ui/CatalogBreadcrumb";
+import BindingExamples from "../ui/BindingExamples";
 import { resolveCapabilityCell } from "./CapabilitiesPage";
 import styles from "./styles.module.css";
-
-const LANGUAGE_ALIASES = {
-  "c++": "cpp",
-  cplusplus: "cpp",
-  cpp: "cpp",
-  cxx: "cpp",
-};
 
 function cx(...classNames) {
   return classNames.filter(Boolean).join(" ");
@@ -317,62 +311,6 @@ function CapabilityTable({ rows }) {
   );
 }
 
-// The deep-link routes (`/services/<scheme>/<binding>`) share this component
-// with the bare service page; the trailing segment, when it names one of the
-// available bindings, selects the initial tab.
-function bindingFromPath(pathname, scheme, available) {
-  const segments = pathname.split("/").filter(Boolean);
-  const idx = segments.lastIndexOf(scheme);
-  const tail = idx >= 0 ? segments[idx + 1] : undefined;
-  return tail && available.includes(tail) ? tail : undefined;
-}
-
-function normalizeLanguage(value) {
-  const normalized = value.trim().toLowerCase();
-  return LANGUAGE_ALIASES[normalized] || normalized;
-}
-
-function safeDecodeURIComponent(value) {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return undefined;
-  }
-}
-
-// Keep raw `+` characters intact so links like `?language=c++` select C++.
-// URLSearchParams decodes `+` as a space because it follows form encoding.
-function languageFromSearch(search) {
-  const query = search.startsWith("?") ? search.slice(1) : search;
-  for (const part of query.split("&")) {
-    const separator = part.indexOf("=");
-    const rawKey = separator === -1 ? part : part.slice(0, separator);
-    const rawValue = separator === -1 ? "" : part.slice(separator + 1);
-    const key = safeDecodeURIComponent(rawKey);
-    if (key !== "language") {
-      continue;
-    }
-
-    return safeDecodeURIComponent(rawValue);
-  }
-
-  return undefined;
-}
-
-function bindingFromSearch(search, examples) {
-  const language = languageFromSearch(search);
-  if (!language) {
-    return undefined;
-  }
-
-  const normalized = normalizeLanguage(language);
-  return examples.find(
-    (example) =>
-      normalizeLanguage(example.binding) === normalized ||
-      normalizeLanguage(example.language) === normalized
-  )?.binding;
-}
-
 export default function ServicePage({ data }) {
   const {
     bindings,
@@ -381,24 +319,9 @@ export default function ServicePage({ data }) {
     capabilityGroups = [],
     capabilityFields = [],
   } = data;
-  const location = useLocation();
-
   const labelOf = Object.fromEntries(bindings.map((b) => [b.id, b.label]));
   const available = service.examples.map((e) => e.binding);
-  const initial =
-    bindingFromSearch(location.search, service.examples) ||
-    bindingFromPath(location.pathname, service.scheme, available) ||
-    available[0];
-
-  const [active, setActive] = useState(initial);
   const [showUnsupported, setShowUnsupported] = useState(false);
-
-  useEffect(() => {
-    setActive(initial);
-    // Re-sync when navigating between deep-link pages or URL-selected tabs.
-  }, [location.pathname, location.search]);
-
-  const example = service.examples.find((e) => e.binding === active);
 
   const visibleCapabilityGroups = capability
     ? capabilityGroups
@@ -420,68 +343,46 @@ export default function ServicePage({ data }) {
 
   return (
     <Layout title={title} description={description}>
-      <div className={styles.page}>
-        <Breadcrumb
-          aria-label="Breadcrumb"
-          rootLabel="Services"
-          rootHref="/services"
-          items={[{ label: service.scheme }]}
-        />
+      <CatalogArticle className={styles.page}>
+        <CatalogBreadcrumb section="Services" rootHref="/services/" slug={service.scheme} />
 
         <header className={styles.header}>
           <h1 className={styles.title}>{service.scheme}</h1>
           <p className={styles.subtitle}>
-            {service.configs.length} configuration option
-            {service.configs.length === 1 ? "" : "s"} · available in{" "}
+            {service.title} · {service.configs.length} configuration option
+            {service.configs.length === 1 ? "" : "s"} · Examples in{" "}
             {available.map((id) => labelOf[id] || id).join(", ")}
           </p>
         </header>
 
-        {["s3", "r2", "oci", "supabase"].includes(service.scheme) && (
-          <p className={styles.hint}>
-            These examples target Rust 0.61 (upcoming) and corresponding binding
-            builds. In Rust 0.60, enable <code>services-{service.scheme}</code>.
-            {service.scheme === "s3" && (
-              <>
-                {" "}For S3-compatible stores, set <code>endpoint</code> and{" "}
-                <code>region</code> explicitly. Older builds can ignore{" "}
-                <code>provider</code> and send requests to AWS.
-              </>
-            )}
-          </p>
+        {service.versionNote && (
+          <p className={styles.hint}>{renderComment(service.versionNote)}</p>
         )}
 
-        {example && (
+        {available.length > 0 && (
           <section className={styles.section}>
-            <Tabs
-              items={service.examples}
-              activeId={active}
-              onChange={(e) => setActive(e.binding)}
-              getId={(e) => e.binding}
-              getLabel={(e) => labelOf[e.binding] || e.binding}
-              aria-label="Choose a binding"
-              controlsId="service-example-panel"
-              id="service-example-tabs"
-            />
-
-            <div
-              role="tabpanel"
-              id="service-example-panel"
-              aria-labelledby={`service-example-tabs-tab-${active}`}
+            <BindingExamples
+              slug={service.scheme}
+              examples={service.examples}
+              labels={labelOf}
+              id="service-example"
             >
-              <CodeBlock language={example.language} title="Quick start">
-                {example.minimal}
-              </CodeBlock>
-            </div>
-
-            <details className={styles.details}>
-              <summary className={styles.detailsSummary}>
-                All configuration options (copy &amp; trim)
-              </summary>
-              <CodeBlock language={example.language} title="Full reference">
-                {example.full}
-              </CodeBlock>
-            </details>
+              {(example) => (
+                <>
+                  <Link to={languages[example.binding].guide} className={styles.sectionActionLink}>
+                    {labelOf[example.binding]} guide
+                  </Link>
+                  <details className={styles.details}>
+                    <summary className={styles.detailsSummary}>
+                      All configuration options (copy &amp; trim)
+                    </summary>
+                    <CodeBlock language={example.language} title="Full reference">
+                      {example.full}
+                    </CodeBlock>
+                  </details>
+                </>
+              )}
+            </BindingExamples>
 
             <p className={styles.hint}>
               Every option is passed as a string key; OpenDAL parses it into the
@@ -491,6 +392,17 @@ export default function ServicePage({ data }) {
               building the binding with the
               matching <code>services-*</code> feature enabled.
             </p>
+          </section>
+        )}
+
+        {service.scheme === "s3" && (
+          <section className={styles.section}>
+            <Heading as="h2" id="amazon-s3-guides">Amazon S3 guides</Heading>
+            <ul>
+              <li><Link to="/docs/s3/choosing-a-client/">Choose between OpenDAL and the AWS SDK for S3</Link></li>
+              <li><Link to="/docs/s3/range-reads/">Read byte ranges from S3</Link></li>
+              <li><Link to="/docs/s3/streaming-uploads/">Stream large uploads to S3</Link></li>
+            </ul>
           </section>
         )}
 
@@ -582,7 +494,7 @@ export default function ServicePage({ data }) {
             )}
           </section>
         )}
-      </div>
+      </CatalogArticle>
     </Layout>
   );
 }

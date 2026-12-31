@@ -39,6 +39,20 @@ Delete files first, then directories deepest first, waiting for each level to
 finish. Skip the root and pass paths without version IDs to avoid permanently
 deleting specific versions.
 
+## Conditional deletes
+
+`opendal::DeleteOptions` now includes `if_match`, `if_none_match`,
+`if_version_match`, `if_version_not_match`, and `if_not_changed` after
+`recursive`, in that order. Both `Operator::Remove` and
+`Deleter::Remove` accept these conditions. Set `if_not_changed` to the metadata
+returned by `Stat` for the same path.
+
+Two-member C++17 positional initializers keep their meaning and leave all five
+conditions unset. Add the five names to two-name structured bindings in the
+order above, or use named member access. Rebuild all C++ objects against
+matching headers and libraries because the `DeleteOptions` layout now includes
+`std::optional<Metadata>` for `if_not_changed`.
+
 ## Remove the unused read gap
 
 Remove `gap` from `ReadOptions` and `ReaderOptions`, including positional
@@ -74,12 +88,44 @@ See the migration guides for [IPFS and IPMFS](https://github.com/apache/opendal/
 [TiKV](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal),
 and [monoiofs](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
 
+## Filtering listings with a glob pattern
+
+Set `ListOptions::glob` to filter entries returned by `Operator::List` and
+`Operator::GetLister`. Check `Capability::list_with_glob` first. For example,
+`*.txt` matches names in the listed directory and `**/*.txt` also matches
+names in subdirectories.
+
+`glob` is the sixth member of `ListOptions`, after `deleted`. Five-member
+C++17 positional initializers keep their meaning and leave `glob` set to
+`std::nullopt`. Add a sixth name to five-name structured bindings or access
+members by name. The layout changed, so rebuild all C++ objects with matching
+OpenDAL headers and libraries.
+
 ## Replacing metadata during copy
 
 Set `CopyOptions::replace_metadata` to clear copied metadata, including on
 a same-path copy. Check `Capability::copy_with_replace_metadata` first.
 The new boolean is the last member of `CopyOptions`. Add a seventh name to
 structured bindings that decompose this type, or use named member access.
+
+## Write checksum verification
+
+Set `opendal::WriteOptions::checksum` for `Operator::Write` or
+`Operator::GetWriter`. When `op.Info().write_with_checksum` is true,
+`opendal::WriteChecksum::Any()` requests native verification on a non-append
+write. The service may verify individual parts or blocks.
+
+For full-file verification before commit, use
+`opendal::WriteChecksum::Algorithm("crc32c")` or supply raw digest bytes with
+`opendal::WriteChecksum::Expected(algorithm, digest)`. You can also pass an
+`opendal::Checksum` from metadata to `Expected`. Services can reject a specific
+algorithm or verification mode with `Unsupported`.
+
+`checksum` is the twelfth member, immediately after `chunk`. It defaults to
+`std::nullopt`, so eleven-member C++17 positional initializers remain
+warning-free under `-Wmissing-field-initializers`. Add a twelfth name to
+structured bindings or use named member access. The layout changed, so rebuild
+all C++ objects with matching headers and libraries.
 
 ## Full-file checksums on `opendal::Metadata`
 
@@ -99,8 +145,8 @@ if (const auto& checksum = metadata.Checksum()) {
 `checksum` follows `user_metadata`. Existing C++17 positional initializers
 keep their meaning. Add a final name to 14-name structured bindings or use
 named accessors. Rebuild all C++ objects with matching headers and libraries.
-The layout change also affects `ComposeOptions`, `ComposeSourceOptions` and
-`ComposeSource`, which contain `Metadata` by value.
+The layout change also affects `DeleteOptions`, `ComposeOptions`,
+`ComposeSourceOptions` and `ComposeSource`, which contain `Metadata` by value.
 
 ## `opendal::Metadata` gains `content_language` and `user_metadata`
 

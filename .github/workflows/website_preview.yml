@@ -37,7 +37,7 @@ concurrency:
 jobs:
   deploy:
     name: Stage preview
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.repository == 'apache/opendal'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

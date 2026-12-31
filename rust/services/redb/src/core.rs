@@ -53,7 +53,7 @@ impl RedbCore {
         table.range_owned(prefix..).map_err(parse_storage_error)
     }
 
-    pub fn get(&self, path: &str) -> Result<Option<Buffer>> {
+    pub fn get(&self, path: &str) -> Result<redb::OwnedAccessGuard<&'static [u8]>> {
         let read_txn = self.db.begin_read().map_err(parse_transaction_error)?;
 
         let table_define: redb::TableDefinition<&str, &[u8]> =
@@ -63,12 +63,10 @@ impl RedbCore {
             .open_table(table_define)
             .map_err(parse_table_error)?;
 
-        let result = match table.get(path) {
-            Ok(Some(v)) => Ok(Some(v.value().to_vec())),
-            Ok(None) => Ok(None),
-            Err(e) => Err(parse_storage_error(e)),
-        }?;
-        Ok(result.map(Buffer::from))
+        table
+            .get_owned(path)
+            .map_err(parse_storage_error)?
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "kv not found in redb"))
     }
 
     pub fn set(&self, path: &str, value: Buffer) -> Result<()> {
@@ -89,6 +87,39 @@ impl RedbCore {
 
         write_txn.commit().map_err(parse_commit_error)?;
         Ok(())
+    }
+
+    pub fn rename(&self, from: &str, to: &str, if_not_exists: bool) -> Result<()> {
+        let write_txn = self.db.begin_write().map_err(parse_transaction_error)?;
+        let table_define: redb::TableDefinition<&str, &[u8]> =
+            redb::TableDefinition::new(&self.table);
+
+        {
+            let mut table = write_txn
+                .open_table(table_define)
+                .map_err(parse_table_error)?;
+
+            let source = table
+                .get(from)
+                .map_err(parse_storage_error)?
+                .ok_or_else(|| Error::new(ErrorKind::NotFound, "kv not found in redb"))?;
+            if if_not_exists && table.get(to).map_err(parse_storage_error)?.is_some() {
+                return Err(Error::new(
+                    ErrorKind::ConditionNotMatch,
+                    "destination key already exists in redb",
+                ));
+            }
+
+            // Release the read guard before mutating the table.
+            let value = source.value().to_vec();
+            drop(source);
+            table.remove(from).map_err(parse_storage_error)?;
+            table
+                .insert(to, value.as_slice())
+                .map_err(parse_storage_error)?;
+        }
+
+        write_txn.commit().map_err(parse_commit_error)
     }
 
     pub fn delete(&self, path: &str) -> Result<()> {

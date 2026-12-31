@@ -236,6 +236,29 @@ impl RedisCore {
         Ok(())
     }
 
+    pub async fn rename(&self, from: &str, to: &str, if_not_exists: bool) -> Result<()> {
+        let mut conn = self.conn().await?;
+        let map_error = |err: RedisError| {
+            if err.detail() == Some("no such key") {
+                return Error::new(ErrorKind::NotFound, "rename source not found").set_source(err);
+            }
+            format_redis_error(err)
+        };
+
+        if if_not_exists {
+            let renamed: bool = conn.rename_nx(from, to).await.map_err(map_error)?;
+            if !renamed {
+                return Err(Error::new(
+                    ErrorKind::ConditionNotMatch,
+                    "rename destination already exists",
+                ));
+            }
+        } else {
+            let _: () = conn.rename(from, to).await.map_err(map_error)?;
+        }
+        Ok(())
+    }
+
     pub async fn delete(&self, key: &str) -> Result<()> {
         let mut conn = self.conn().await?;
         let _: () = conn.del(key).await.map_err(format_redis_error)?;

@@ -16,8 +16,14 @@ Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
 `copy` needs the `copy-data` SFTP extension, which OpenSSH supports from 9.0.
-Without it, `copy` returns `ErrorKind::Unsupported`. `rename` replaces an
-existing destination only when the server supports `posix-rename@openssh.com`.
+Without it, `copy` returns `ErrorKind::Unsupported`.
+
+`rename` replaces an existing destination only when the server supports
+`posix-rename@openssh.com`. With `if_not_exists(true)`, OpenDAL uses the
+standard SFTP v3 rename request even on OpenSSH. If the server reports a
+generic failure and OpenDAL confirms the destination file exists, the
+operation returns `ErrorKind::ConditionNotMatch`.
+
 If the server reports a generic failure when opening the copy destination or
 renaming a file, OpenDAL returns `ErrorKind::IsADirectory` when it can confirm
 that the destination is a directory.
@@ -31,14 +37,22 @@ accepted values, defaults, and environment interaction.
 The service connects with a built-in SSH client. It does not run the `ssh`
 executable and works on Linux, macOS, and Windows.
 
-`acquire_timeout` applies only while waiting for a pool slot. Once a slot is
-available, `connect_timeout` applies separately to each connection setup stage
-and to each pooled connection health check. The stages are waiting for a
-handshake slot, SSH connection and authentication, SFTP subsystem
-initialization, and root directory initialization. A pool runs at most 4 SSH
-handshakes at a time, because OpenSSH drops unauthenticated connections past
-`MaxStartups`, which defaults to 10. Both limits default to `10s` and accept
-subsecond values such as `500ms`. Set either limit to `0s` to disable it.
+The pool holds up to 64 connections and runs up to four SSH handshakes at a
+time to stay below OpenSSH's default MaxStartups threshold of ten. SSH
+keepalives probe idle connections every 30 seconds and tolerate three missed
+replies. Checkout checks local session state without a round trip to the server.
+
+Use `TimeoutLayer` to bound operations, including pool waits and connection
+setup. Configure both control and I/O timeouts because reads, writes, and
+listings can connect on the first I/O call. Add `RetryLayer` outside it to
+retry temporary errors.
+
+The first call to `next` reads and closes one directory before returning an
+entry. This releases the connection while a recursive or glob walk visits
+children. First-entry latency includes all batches and the close. Memory use
+scales with the entries buffered for the current directory and any parent
+directories still on the traversal stack. Cancelling this load discards the
+partial result. A retry opens the directory again.
 
 ### Authentication
 

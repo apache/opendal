@@ -19,7 +19,7 @@ mod input;
 pub use input::WriteInput;
 pub(crate) use input::WriteInputInner;
 
-mod resume;
+pub(crate) mod resume;
 pub use resume::WriteResumeToken;
 
 mod writer;

@@ -111,7 +111,7 @@ impl Builder for YandexDiskBuilder {
                     .with_list(true),
                 root,
                 signer: Signer::new(
-                    reqsign_context(),
+                    opendal_reqsign::context(),
                     StaticCredentialProvider::new(self.config.access_token),
                     RequestSigner,
                 ),

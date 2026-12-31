@@ -52,6 +52,7 @@ jobs:
 
   semver-checks:
     name: Core SemVer check
+    if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

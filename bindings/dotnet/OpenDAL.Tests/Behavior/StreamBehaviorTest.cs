@@ -43,6 +43,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
         {
             output.Write(content, 0, content.Length);
             output.Flush();
+            output.Complete();
         }
 
         using var input = Op.OpenReadStream(path);
@@ -65,6 +66,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
         {
             await output.WriteAsync(content, 0, content.Length, CT);
             await output.FlushAsync(CT);
+            await output.CompleteAsync(CT);
         }
 
         using var input = Op.OpenReadStream(path);
@@ -90,6 +92,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
         {
             await output.WriteAsync(content.AsMemory(), CT);
             await output.FlushAsync(CT);
+            await output.CompleteAsync(CT);
         }
 
         using var input = Op.OpenReadStream(path);
@@ -146,20 +149,23 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
         Assert.Equal(content, await Op.ReadAsync(path, cancellationToken: CT));
     }
 
-    [Fact]
-    public async Task StreamBehavior_DisposeAsync_ClosesBestEffort()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StreamBehavior_DisposeAsync_DoesNotCommit(bool abortOnDispose)
     {
-        Require(c => c.Read && c.Write);
+        Require(c => c.Write && c.Stat);
 
         var path = NewPath("stream-dispose-async");
-        var content = RandomBytes(4096);
 
-        await using (var output = Op.OpenWriteStream(path))
+        // The content stays in the managed buffer, because a service that writes in
+        // place could expose flushed bytes.
+        await using (var output = Op.OpenWriteStream(path, abortOnDispose: abortOnDispose))
         {
-            await output.WriteAsync(content.AsMemory(), CT);
+            await output.WriteAsync(RandomBytes(4096).AsMemory(), CT);
         }
 
-        Assert.Equal(content, await Op.ReadAsync(path, cancellationToken: CT));
+        Assert.False(await Op.ExistsAsync(path, CT));
     }
 
     [Fact]
@@ -280,15 +286,18 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
         Assert.Equal(content.AsSpan(content.Length - 100).ToArray(), output.ToArray());
     }
 
-    [Fact]
-    public void StreamBehavior_Complete_FailurePoisonsStreamAndDoesNotRetryOnDispose()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StreamBehavior_Complete_FailurePoisonsStreamAndDoesNotRetryOnDispose(bool abortOnDispose)
     {
         Require(c => c.Read && c.Write && c.Delete && c.Stat && c.WriteWithIfNotExists);
 
         var path = NewPath("stream-complete-fail");
         Op.Write(path, RandomBytes(16));
 
-        var output = Op.OpenWriteStream(path, new WriteOptions { IfNotExists = true });
+        var output = Op.OpenWriteStream(
+            path, new WriteOptions { IfNotExists = true }, abortOnDispose: abortOnDispose);
         try
         {
             output.Write(RandomBytes(32));
@@ -311,15 +320,19 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
         Assert.False(Op.Exists(path));
     }
 
-    [Fact]
-    public async Task StreamBehavior_CompleteAsync_FailurePoisonsStreamAndDoesNotRetryOnDisposeAsync()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StreamBehavior_CompleteAsync_FailurePoisonsStreamAndDoesNotRetryOnDisposeAsync(
+        bool abortOnDispose)
     {
         Require(c => c.Read && c.Write && c.Delete && c.Stat && c.WriteWithIfNotExists);
 
         var path = NewPath("stream-complete-async-fail");
         await Op.WriteAsync(path, RandomBytes(16), cancellationToken: CT);
 
-        var output = Op.OpenWriteStream(path, new WriteOptions { IfNotExists = true });
+        var output = Op.OpenWriteStream(
+            path, new WriteOptions { IfNotExists = true }, abortOnDispose: abortOnDispose);
         try
         {
             await output.WriteAsync(RandomBytes(32), CT);

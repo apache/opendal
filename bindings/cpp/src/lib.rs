@@ -530,7 +530,7 @@ impl Operator {
     fn write_options(&self, path: &str, bs: &[u8], opts: ffi::FfiWriteOptions) -> Result<()> {
         Ok(self
             .0
-            .write_options(path, bs.to_vec(), opts.into())
+            .write_options(path, bs.to_vec(), opts.try_into()?)
             .map(|_| ())?)
     }
 
@@ -700,7 +700,9 @@ impl Operator {
     }
 
     fn writer_options(&self, path: &str, opts: ffi::FfiWriteOptions) -> Result<*mut Writer> {
-        let writer = Box::into_raw(Box::new(Writer(self.0.writer_options(path, opts.into())?)));
+        let writer = Box::into_raw(Box::new(Writer(
+            self.0.writer_options(path, opts.try_into()?)?,
+        )));
         Ok(writer)
     }
 

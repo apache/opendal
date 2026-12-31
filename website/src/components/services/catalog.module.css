@@ -1,0 +1,135 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--odl-space-3);
+  margin-bottom: var(--odl-space-4);
+}
+
+.sources {
+  display: inline-flex;
+  padding: var(--odl-space-1);
+  gap: var(--odl-space-1);
+  border: 1px solid var(--odl-border);
+  border-radius: var(--odl-radius-sm);
+  background: var(--odl-bg-subtle);
+}
+
+.sources button {
+  padding: var(--odl-space-2) var(--odl-space-3);
+  border: 0;
+  border-radius: var(--odl-radius-xs);
+  background: transparent;
+  color: var(--odl-fg-muted);
+  font: 500 var(--odl-text-xs) var(--odl-font-mono);
+  cursor: pointer;
+}
+
+.sources button:hover {
+  color: var(--odl-accent);
+}
+
+.sources button[aria-pressed="true"] {
+  color: var(--odl-fg-strong);
+  background: var(--odl-surface);
+  box-shadow: 0 0 0 1px var(--odl-border-strong);
+}
+
+.filters {
+  display: grid;
+  gap: var(--odl-space-3);
+  margin-top: var(--odl-space-3);
+}
+
+.category {
+  margin-top: var(--odl-space-6);
+}
+
+.category h2 {
+  margin-bottom: var(--odl-space-3);
+  color: var(--odl-fg-strong);
+}
+
+.category h2 span {
+  color: var(--odl-fg-muted);
+}
+
+.grid {
+  --ifm-list-item-margin: 0;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid var(--odl-border);
+  border-radius: var(--odl-radius-md);
+  overflow: hidden;
+  background: var(--odl-surface);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--odl-space-1);
+  height: 100%;
+  padding: var(--odl-space-3) var(--odl-space-4);
+  background: var(--odl-surface);
+  box-shadow: 0 0 0 1px var(--odl-border);
+  color: var(--odl-fg-strong);
+}
+
+.card:focus-visible {
+  outline-offset: -2px;
+}
+
+.card:hover {
+  text-decoration: none;
+  background: var(--odl-surface-2);
+  color: var(--odl-accent);
+}
+
+.cardName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--odl-space-2);
+  font: 600 var(--odl-text-sm) var(--odl-font-mono);
+}
+
+.cardName img {
+  object-fit: contain;
+}
+
+.cardMeta {
+  font-size: var(--odl-text-xs);
+  color: var(--odl-fg-muted);
+}
+
+@media (max-width: 800px) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .card {
+    padding: var(--odl-space-3);
+  }
+}

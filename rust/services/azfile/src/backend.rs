@@ -42,7 +42,6 @@ use super::deleter::AzfileDeleter;
 use super::lister::AzfileLister;
 use super::reader::*;
 use super::writer::AzfileWriter;
-use super::writer::AzfileWriters;
 use opendal_core::raw::*;
 use opendal_core::*;
 use opendal_service_azure_common::{
@@ -210,7 +209,7 @@ impl AzfileBuilder {
     ///
     /// The last call wins. The custom provider replaces shared keys, SAS tokens,
     /// client secrets, and default credential discovery.
-    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and
     /// [`crate::reqsign_azure_storage`].
     pub fn credential_provider(
         mut self,
@@ -289,7 +288,7 @@ impl AzfileBuilder {
             .filter(|name| !name.is_empty())
             .or_else(|| azure_account_name_from_endpoint(&endpoint));
 
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
@@ -407,7 +406,7 @@ pub struct AzfileBackend {
 
 impl Service for AzfileBackend {
     type Reader = oio::StreamReader<AzfileReader>;
-    type Writer = AzfileWriters;
+    type Writer = oio::OneShotWriter<AzfileWriter>;
     type Lister = oio::PageLister<AzfileLister>;
     type Deleter = oio::OneShotDeleter<AzfileDeleter>;
     type Copier = ();
@@ -499,18 +498,8 @@ impl Service for AzfileBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let w = AzfileWriter::new(
-            self.core.clone(),
-            ctx.clone(),
-            args.clone(),
-            path.to_string(),
-        );
-        let w = if args.append() {
-            AzfileWriters::Two(oio::AppendWriter::new(w))
-        } else {
-            AzfileWriters::One(oio::OneShotWriter::new(w))
-        };
-        Ok(w)
+        let w = AzfileWriter::new(self.core.clone(), ctx.clone(), args, path.to_string());
+        Ok(oio::OneShotWriter::new(w))
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
@@ -649,7 +638,7 @@ mod tests {
             .build_backend()
             .unwrap();
             let signer = backend.core.signer_with_context(
-                opendal_core::raw::reqsign_context().with_env(reqsign_core::StaticEnv::default()),
+                opendal_reqsign::context().with_env(reqsign_core::StaticEnv::default()),
             );
             let (mut parts, _) = http::Request::get(format!("{endpoint}/share/file.txt"))
                 .body(())
@@ -677,7 +666,7 @@ mod tests {
             .unwrap();
 
         let signer = backend.core.signer_with_context(
-            opendal_core::raw::reqsign_context().with_env(reqsign_core::StaticEnv::default()),
+            opendal_reqsign::context().with_env(reqsign_core::StaticEnv::default()),
         );
         let (mut parts, _) = http::Request::get("http://127.0.0.1:10002/share/file.txt")
             .body(())
@@ -746,7 +735,7 @@ mod tests {
                 .build_backend()
                 .unwrap();
             let signer = backend.core.signer_with_context(
-                opendal_core::raw::reqsign_context().with_env(reqsign_core::StaticEnv::default()),
+                opendal_reqsign::context().with_env(reqsign_core::StaticEnv::default()),
             );
             let (mut parts, _) = http::Request::get("http://127.0.0.1:10002/share/file.txt")
                 .body(())
@@ -783,7 +772,7 @@ mod tests {
             let backend = builder.build_backend().unwrap();
 
             let http = MockTokenHttpSend::default();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv::default())
                 .with_http_send(http.clone());
             let signer = backend.core.signer_with_context(ctx);
@@ -879,7 +868,7 @@ mod tests {
             .unwrap();
 
         let az_cli = MockAzCli::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_command_execute(az_cli.clone());
         let signer = backend.core.signer_with_context(ctx);
@@ -912,7 +901,7 @@ mod tests {
 
         let http = MockTokenHttpSend::default();
         let az_cli = MockAzCli::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_http_send(http.clone())
             .with_command_execute(az_cli.clone());

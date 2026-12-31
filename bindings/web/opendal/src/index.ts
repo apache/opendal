@@ -65,10 +65,13 @@ export class OperatorRegistry {
       return pkg;
     };
     const cached = () => {
-      pending ??= resolve().catch((error) => {
-        pending = undefined;
-        throw error;
-      });
+      // Store the promise before the loader can start another load of an alias.
+      pending ??= Promise.resolve()
+        .then(resolve)
+        .catch((error) => {
+          pending = undefined;
+          throw error;
+        });
       return pending;
     };
     this.#install(expected, cached, override);
@@ -97,7 +100,11 @@ export class OperatorRegistry {
       });
       return new Operator(adapter, instance);
     } catch (error) {
-      await instance[Symbol.asyncDispose]();
+      try {
+        await instance[Symbol.asyncDispose]();
+      } catch {
+        // Keep the adapter creation error when disposal also fails.
+      }
       throw error;
     }
   }

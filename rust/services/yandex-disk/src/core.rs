@@ -28,6 +28,7 @@ use serde::Deserialize;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::new_request_sign_error;
 
 #[derive(Clone)]
 pub struct YandexDiskCore {

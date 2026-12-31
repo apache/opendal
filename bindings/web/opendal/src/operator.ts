@@ -29,9 +29,15 @@ import {
 type Options = { signal?: AbortSignal };
 
 const U64_MAX = (1n << 64n) - 1n;
+const TYPED_ARRAY_PROTOTYPE = Object.getPrototypeOf(Uint8Array.prototype);
 
 export function checkRange(range: BytesRange) {
-  const values = range.kind === "suffix" ? [range.length] : [range.offset, range.size ?? 0n];
+  if (range.kind !== "forward" && range.kind !== "suffix") {
+    throw new OpenDALError("RangeNotSatisfied", "read", "Expected a forward or suffix range");
+  }
+  const values = range.kind === "suffix"
+    ? [range.length]
+    : [range.offset, range.size === undefined ? 0n : range.size];
   if (values.some((n) => typeof n !== "bigint" || n < 0n || n > U64_MAX)) {
     throw new OpenDALError("RangeNotSatisfied", "read", "Expected unsigned 64-bit range");
   }
@@ -45,6 +51,12 @@ function checkedStream(stream: ReadableStream<Uint8Array>, size: bigint, exact: 
   let remaining = size;
   let pendingRead = Promise.resolve();
   let cancelled = false;
+  const cancelSource = (reason: unknown) => {
+    cancelled = true;
+    const completion = source.cancel(reason);
+    source.releaseLock();
+    return completion;
+  };
   return new ReadableStream<Uint8Array>(
     {
       start(controller) {
@@ -54,13 +66,18 @@ function checkedStream(stream: ReadableStream<Uint8Array>, size: bigint, exact: 
           .then(
             () => {
               if (cancelled) return;
+              source.releaseLock();
               if (exact && remaining !== 0n) {
                 controller.error(new OpenDALError("Unexpected", "read", "reader got too little data"));
               } else {
                 controller.close();
               }
             },
-            (error) => controller.error(error),
+            (error) => {
+              if (cancelled) return;
+              source.releaseLock();
+              controller.error(error);
+            },
           );
       },
       pull(controller) {
@@ -69,26 +86,22 @@ function checkedStream(stream: ReadableStream<Uint8Array>, size: bigint, exact: 
           remaining -= BigInt(value.byteLength);
           if (remaining < 0n) {
             const error = new OpenDALError("Unexpected", "read", "reader got too much data");
-            cancelled = true;
             controller.error(error);
-            await source.cancel(error);
+            await cancelSource(error);
             return;
           }
           controller.enqueue(value);
         });
         return pendingRead;
       },
-      cancel(reason) {
-        cancelled = true;
-        return source.cancel(reason);
-      },
+      cancel: cancelSource,
     },
     { highWaterMark: 0 },
   );
 }
 
 export class Operator implements AsyncDisposable {
-  #disposed = false;
+  #disposal: Promise<void> | "disposed" | undefined;
   readonly #adapter: ServiceAdapter;
   readonly #instance: ServiceInstance;
 
@@ -98,7 +111,7 @@ export class Operator implements AsyncDisposable {
   }
 
   get #service() {
-    if (this.#disposed) throw new OpenDALError("Unexpected", "operator", "Operator disposed");
+    if (this.#disposal) throw new OpenDALError("Unexpected", "operator", "Operator disposed");
     return this.#adapter;
   }
 
@@ -143,6 +156,11 @@ export class Operator implements AsyncDisposable {
     }
     if (range.kind === "suffix") reader.checkRange(range);
     const result = await reader.open(range, signal);
+    if (signal?.aborted) {
+      // Report cancellation promptly even if cleanup fails or takes time.
+      void result.stream.cancel(signal.reason).catch(() => {});
+      signal.throwIfAborted();
+    }
     if (size === undefined) return result;
 
     // Only this response's file metadata describes the full object. The
@@ -164,16 +182,25 @@ export class Operator implements AsyncDisposable {
   ): Promise<Metadata> {
     const signal = options?.signal;
     signal?.throwIfAborted();
+    // Read the native tag so Uint8Arrays from other realms are accepted.
+    if (Reflect.get(TYPED_ARRAY_PROTOTYPE, Symbol.toStringTag, bytes) !== "Uint8Array") {
+      throw new OpenDALError("ConfigInvalid", "write", "Expected a Uint8Array");
+    }
     const budget = options?.maxSingleWriteBytes;
     if (typeof budget !== "bigint" || BigInt(bytes.byteLength) > budget) {
       throw new OpenDALError("ConfigInvalid", "write", "Invalid or exceeded single-write budget");
     }
     const writer = await this.#service.write(path, undefined, signal);
     try {
+      signal?.throwIfAborted();
       await writer.write(bytes, signal);
       return await writer.close(signal);
     } catch (error) {
-      await writer.abort();
+      try {
+        await writer.abort();
+      } catch {
+        // Keep the original write failure when abort also fails.
+      }
       throw error;
     }
   }
@@ -181,17 +208,25 @@ export class Operator implements AsyncDisposable {
   async delete(path: string, { signal }: Options = {}): Promise<void> {
     signal?.throwIfAborted();
     const deleter = await this.#service.delete();
+    signal?.throwIfAborted();
     await deleter.delete(path, undefined, signal);
     await deleter.close(signal);
   }
 
   async [Symbol.asyncDispose]() {
-    if (this.#disposed) return;
-    this.#disposed = true;
-    try {
-      await this.#adapter[Symbol.asyncDispose]();
-    } finally {
-      await this.#instance[Symbol.asyncDispose]();
-    }
+    if (this.#disposal === "disposed") return;
+    // Record the in-flight cleanup before calling the adapter's hooks.
+    this.#disposal ??= Promise.resolve()
+      .then(async () => {
+        try {
+          await this.#adapter[Symbol.asyncDispose]();
+        } finally {
+          await this.#instance[Symbol.asyncDispose]();
+        }
+      })
+      .finally(() => {
+        this.#disposal = "disposed";
+      });
+    return this.#disposal;
   }
 }

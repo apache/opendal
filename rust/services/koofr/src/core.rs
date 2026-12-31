@@ -31,8 +31,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 use opendal_core::raw::*;
-use opendal_core::reqsign_core::{Context, SignRequest};
 use opendal_core::*;
+use opendal_reqsign::new_request_sign_error;
+use opendal_reqsign::reqsign_core::{Context, SignRequest};
 
 pub struct KoofrCore {
     pub info: ServiceInfo,

@@ -22,12 +22,9 @@ import Link from "@docusaurus/Link";
 import { useBaseUrlUtils } from "@docusaurus/useBaseUrl";
 import CodeTabs from "./CodeTabs";
 import ExplorerSection from "./ExplorerSection";
-import {
-  CommunityBadge,
-  LanguageIcon,
-  RichText,
-  useEcosystem,
-} from "../ecosystem/shared";
+import { usePluginData } from "@docusaurus/useGlobalData";
+import bindings from "@site/data/bindings";
+import { CommunityBadge, LanguageIcon, RichText } from "../ui/Community";
 import styles from "./styles.module.css";
 import {
   REPO_URL,
@@ -41,7 +38,6 @@ import {
   featuredCaseStudy,
   USERS_LIST_URL,
   serviceGroups,
-  bindings,
   ecosystemHighlights,
 } from "./data";
 
@@ -273,31 +269,22 @@ export function Services() {
 }
 
 export function Bindings() {
-  const { withBaseUrl } = useBaseUrlUtils();
   return (
     <section className={`${styles.section} ${styles.sectionSubtle}`}>
       <div className="odl-container">
         <div className={styles.sectionHead}>
-          <span className="odl-eyebrow">Bindings</span>
+          <span className="odl-eyebrow">Languages</span>
           <h2 className={styles.sectionTitle}>Ship it in your language.</h2>
           <p className={styles.sectionLede}>
-            Each binding shares OpenDAL's service model and follows its own
-            ecosystem's conventions. Options and layers vary by binding; each
-            guide lists what it supports.
+            Choose a language to install OpenDAL and run your first read and
+            write example.
           </p>
         </div>
         <div className={`${styles.bindingGrid} ${styles.reveal}`}>
-          {bindings.map((b) => (
-            <Link className={styles.bindingCard} to={b.doc} key={b.name}>
-              <img
-                className={styles.bindingIcon}
-                src={withBaseUrl(b.icon)}
-                alt=""
-                width="30"
-                height="30"
-                loading="lazy"
-              />
-              <span className={styles.bindingName}>{b.name}</span>
+          {Object.entries(bindings).map(([id, { label, guide }]) => (
+            <Link className={styles.bindingCard} to={guide} key={id}>
+              <LanguageIcon language={id} size={30} />
+              <span className={styles.bindingName}>{label}</span>
             </Link>
           ))}
         </div>
@@ -307,7 +294,7 @@ export function Bindings() {
 }
 
 export function Ecosystem() {
-  const { entries, languages } = useEcosystem();
+  const { entries } = usePluginData("opendal-ecosystem-docs");
   const highlights = ecosystemHighlights.map((slug) => {
     const entry = entries.find((e) => e.slug === slug);
     if (!entry) {
@@ -336,7 +323,7 @@ export function Ecosystem() {
               <Link className={styles.ecosystemCard} to={`/ecosystem/${e.slug}`}>
                 <span className={styles.ecosystemMeta}>
                   <LanguageIcon language={e.language} size={18} />
-                  {languages[e.language].label}
+                  {bindings[e.language].label}
                   <CommunityBadge />
                 </span>
                 <span className={styles.ecosystemName}>{e.name}</span>
@@ -363,7 +350,7 @@ export function Ecosystem() {
 
 export function FinalCta() {
   return (
-    <section className={`${styles.section} ${styles.sectionSubtle}`}>
+    <section className={styles.section}>
       <div className="odl-container">
         <div className={styles.finalCta}>
           <div className={`${styles.finalCtaInner} ${styles.finalCenter}`}>

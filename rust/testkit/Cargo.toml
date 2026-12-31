@@ -41,4 +41,7 @@ opendal-layer-timeout = { path = "../layers/timeout", version = "0.60.0", defaul
 rand = { workspace = true }
 sha2 = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { workspace = true, features = ["js"] }

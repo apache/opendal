@@ -163,7 +163,7 @@ impl<I: Send + 'static, O: Send + 'static> ConcurrentTasks<I, O> {
 
     /// Return true if the tasks are running concurrently.
     #[inline]
-    fn is_concurrent(&self) -> bool {
+    pub(crate) fn is_concurrent(&self) -> bool {
         self.concurrent > 1
     }
 

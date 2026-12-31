@@ -77,7 +77,6 @@ percent-encoding = "2"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 url = { workspace = true }
-uuid = { workspace = true, features = ["v4", "serde"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 jiff = { version = "1.0.1", default-features = false, features = [
@@ -85,7 +84,6 @@ jiff = { version = "1.0.1", default-features = false, features = [
   "serde",
   "js",
 ] }
-uuid = { workspace = true, features = ["v4", "js", "serde"] }
 
 [dev-dependencies]
 divan = "0.1"

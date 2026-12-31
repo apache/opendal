@@ -3363,7 +3363,6 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
- "uuid",
 ]
 
 [[package]]
@@ -3841,6 +3840,7 @@ dependencies = [
  "moka",
  "opendal-core",
  "serde",
+ "uuid",
 ]
 
 [[package]]

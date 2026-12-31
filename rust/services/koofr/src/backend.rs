@@ -117,9 +117,10 @@ impl Builder for KoofrBuilder {
         let root = normalize_root(&self.config.root.clone().unwrap_or_default());
         debug!("backend use root {}", root);
 
-        parse_http_endpoint(&self.config.endpoint, Some(http::uri::Scheme::HTTP))?;
+        let uri = parse_http_endpoint(&self.config.endpoint, Some(http::uri::Scheme::HTTP))?;
+        let endpoint = format_http_endpoint(&uri);
 
-        debug!("backend use endpoint {}", self.config.endpoint);
+        debug!("backend use endpoint {}", endpoint);
 
         if self.config.email.is_empty() {
             return Err(Error::new(ErrorKind::ConfigInvalid, "email is empty")
@@ -151,7 +152,7 @@ impl Builder for KoofrBuilder {
                     .with_copy(true)
                     .with_list(true),
                 root,
-                endpoint: self.config.endpoint.clone(),
+                endpoint,
                 email: self.config.email.clone(),
                 password,
                 credential: Mutex::new(Credential::default()),

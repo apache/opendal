@@ -188,8 +188,9 @@ impl HfBuilder {
     /// `HF_ENDPOINT` unless disable_config_load is set, then the public Hub.
     /// A trailing slash is trimmed because every URL is built by appending
     /// `/api/...` to this, and HF answers the resulting `//api/...` with a 404.
-    fn hf_endpoint(&self) -> String {
-        self.config
+    fn hf_endpoint(&self) -> Result<String> {
+        let endpoint = self
+            .config
             .endpoint
             .clone()
             .or_else(|| {
@@ -199,9 +200,9 @@ impl HfBuilder {
                     std::env::var("HF_ENDPOINT").ok()
                 }
             })
-            .unwrap_or_else(|| "https://huggingface.co".to_string())
-            .trim_end_matches('/')
-            .to_string()
+            .unwrap_or_else(|| "https://huggingface.co".to_string());
+        let uri = parse_http_endpoint(&endpoint, Some(http::uri::Scheme::HTTP))?;
+        Ok(format_http_endpoint(&uri))
     }
 
     /// Resolve the download mode: an explicit config value wins; otherwise, unless
@@ -276,7 +277,7 @@ impl Builder for HfBuilder {
         }
 
         let token = self.hf_token();
-        let endpoint = self.hf_endpoint();
+        let endpoint = self.hf_endpoint()?;
         let download_mode = self.hf_download_mode();
 
         let repo_type = self.config.repo_type.ok_or_else(|| {
@@ -302,7 +303,6 @@ impl Builder for HfBuilder {
         let root = normalize_root(&self.config.root.unwrap_or_default());
         debug!("backend use root: {}", root);
         debug!("backend use token: {}", token.is_some());
-        parse_http_endpoint(&endpoint, Some(http::uri::Scheme::HTTP))?;
         debug!("backend use endpoint: {}", endpoint);
         debug!("backend use download_mode: {:?}", download_mode);
 
@@ -653,7 +653,8 @@ mod tests {
         assert_eq!(
             HfBuilder::default()
                 .endpoint("https://hub.example.com/")
-                .hf_endpoint(),
+                .hf_endpoint()
+                .unwrap(),
             "https://hub.example.com"
         );
     }
@@ -662,7 +663,7 @@ mod tests {
     fn hf_endpoint_returns_default() {
         let _guard = ENV_LOCK.lock().unwrap();
         unsafe { std::env::remove_var("HF_ENDPOINT") };
-        let result = HfBuilder::default().hf_endpoint();
+        let result = HfBuilder::default().hf_endpoint().unwrap();
         assert_eq!(result, "https://huggingface.co");
     }
 
@@ -672,7 +673,8 @@ mod tests {
         unsafe { std::env::set_var("HF_ENDPOINT", "https://env.example.com") };
         let result = HfBuilder::default()
             .endpoint("https://config.example.com")
-            .hf_endpoint();
+            .hf_endpoint()
+            .unwrap();
         unsafe { std::env::remove_var("HF_ENDPOINT") };
         assert_eq!(result, "https://config.example.com");
     }
@@ -681,7 +683,7 @@ mod tests {
     fn hf_endpoint_reads_hf_endpoint_env_var() {
         let _guard = ENV_LOCK.lock().unwrap();
         unsafe { std::env::set_var("HF_ENDPOINT", "https://env.example.com") };
-        let result = HfBuilder::default().hf_endpoint();
+        let result = HfBuilder::default().hf_endpoint().unwrap();
         unsafe { std::env::remove_var("HF_ENDPOINT") };
         assert_eq!(result, "https://env.example.com");
     }
@@ -726,7 +728,7 @@ mod tests {
         unsafe { std::env::set_var("HF_ENDPOINT", "https://env.example.com") };
         unsafe { std::env::set_var("HF_HUB_DISABLE_XET", "1") };
         let builder = HfBuilder::default().disable_config_load();
-        let endpoint = builder.hf_endpoint();
+        let endpoint = builder.hf_endpoint().unwrap();
         let mode = builder.hf_download_mode();
         unsafe { std::env::remove_var("HF_ENDPOINT") };
         unsafe { std::env::remove_var("HF_HUB_DISABLE_XET") };

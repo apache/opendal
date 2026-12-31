@@ -60,8 +60,7 @@ impl DbfsBuilder {
     /// - Azure: `https://adb-1234567890123456.78.azuredatabricks.net`
     /// - Aws: `https://dbc-123a5678-90bc.cloud.databricks.com`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint =
-            (!endpoint.is_empty()).then(|| endpoint.trim_end_matches('/').to_string());
+        self.config.endpoint = (!endpoint.is_empty()).then(|| endpoint.to_string());
         self
     }
 
@@ -84,13 +83,13 @@ impl Builder for DbfsBuilder {
         let root = normalize_root(&self.config.root.unwrap_or_default());
         debug!("backend use root {root}");
 
-        let endpoint = match &self.config.endpoint {
-            Some(endpoint) => Ok(endpoint.clone()),
-            None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
+        let endpoint = self.config.endpoint.as_deref().ok_or_else(|| {
+            Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_operation("Builder::build")
-                .with_context("service", DBFS_SCHEME)),
-        }?;
-        parse_http_endpoint(&endpoint, Some(http::uri::Scheme::HTTP))?;
+                .with_context("service", DBFS_SCHEME)
+        })?;
+        let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
+        let endpoint = format_http_endpoint(&uri);
         debug!("backend use endpoint: {}", endpoint);
 
         let token = match self.config.token {

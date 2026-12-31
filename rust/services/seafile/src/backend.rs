@@ -159,8 +159,8 @@ impl Builder for SeafileBuilder {
                 .with_operation("Builder::build")
                 .with_context("service", SEAFILE_SCHEME)
         })?;
-        parse_http_endpoint(&endpoint, Some(http::uri::Scheme::HTTP))?;
-        let endpoint = endpoint.trim_end_matches('/').to_string();
+        let uri = parse_http_endpoint(&endpoint, Some(http::uri::Scheme::HTTP))?;
+        let endpoint = format_http_endpoint(&uri);
 
         let credential_provider = match self.credential_provider {
             Some(provider) => SeafileCredentialProvider::Custom(provider),

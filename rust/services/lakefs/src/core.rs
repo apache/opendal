@@ -420,7 +420,7 @@ mod tests {
         let capture = Capture::default();
         let op = Operator::new(
             crate::Lakefs::default()
-                .endpoint("http://localhost")
+                .endpoint("https://lakefs.example/")
                 .repository("repo")
                 .branch("main")
                 .username("user")
@@ -454,6 +454,10 @@ mod tests {
             .unwrap_err();
 
         let requests = capture.0.lock().unwrap();
+        assert_eq!(
+            requests[0].uri().to_string(),
+            "https://lakefs.example/api/v1/repositories/repo/refs/main/objects/stat?path=sub/a"
+        );
         let operations: Vec<_> = requests
             .iter()
             .map(|req| {

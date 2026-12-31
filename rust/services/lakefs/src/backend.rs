@@ -43,7 +43,7 @@ pub struct LakefsBuilder {
 impl LakefsBuilder {
     /// Set the endpoint of this backend.
     ///
-    /// endpoint must be full uri.
+    /// Bare hosts use HTTP.
     ///
     /// This is required.
     /// - `http://127.0.0.1:8000` (lakefs daemon in local)
@@ -113,13 +113,13 @@ impl Builder for LakefsBuilder {
     fn build(self) -> Result<impl Service> {
         debug!("backend build started: {:?}", self);
 
-        let endpoint = match self.config.endpoint {
-            Some(endpoint) => Ok(endpoint.clone()),
-            None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
+        let endpoint = self.config.endpoint.as_deref().ok_or_else(|| {
+            Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_operation("Builder::build")
-                .with_context("service", LAKEFS_SCHEME)),
-        }?;
-        parse_http_endpoint(&endpoint, Some(http::uri::Scheme::HTTP))?;
+                .with_context("service", LAKEFS_SCHEME)
+        })?;
+        let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
+        let endpoint = format_http_endpoint(&uri);
         debug!("backend use endpoint: {:?}", endpoint);
 
         let repository = match &self.config.repository {

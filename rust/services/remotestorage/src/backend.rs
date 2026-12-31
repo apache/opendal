@@ -109,9 +109,8 @@ impl Builder for RemoteStorageBuilder {
             return Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_context("service", REMOTESTORAGE_SCHEME));
         };
-        parse_http_endpoint(endpoint, None)?;
-
-        let endpoint = endpoint.trim_end_matches('/').to_string();
+        let uri = parse_http_endpoint(endpoint, None)?;
+        let endpoint = format_http_endpoint(&uri);
 
         let root = normalize_root(&self.config.root.unwrap_or_default());
         debug!("backend use root {root}");
@@ -127,14 +126,14 @@ impl Builder for RemoteStorageBuilder {
             None => None,
             Some(origin) => {
                 let uri = parse_http_endpoint(origin, None)?;
-                if !matches!(uri.path(), "" | "/") {
+                if uri.path() != "/" {
                     return Err(Error::new(
                         ErrorKind::ConfigInvalid,
                         "origin must be a scheme and host such as https://app.example.com",
                     )
                     .with_context("service", REMOTESTORAGE_SCHEME));
                 }
-                Some(origin.trim_end_matches('/').to_string())
+                Some(format_http_endpoint(&uri))
             }
         };
 

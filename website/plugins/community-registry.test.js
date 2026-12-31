@@ -125,44 +125,44 @@ test("applyRegistryOverlay updates version, compatibility, and Cargo.toml block 
   assert.equal(entry.package.version, "0.60.0");
 });
 
-test("applyRegistryOverlay promotes newly published crates and degrades cleanly when cache is missing", (t) => {
+test("applyRegistryOverlay degrades cleanly when cache is missing or package is non-crates.io", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opendal-reg-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   assert.equal(loadRegistryOverlay(path.join(dir, "missing.json")), null);
 
-  const unpublished = {
-    scheme: "aistore",
-    verifiedVersion: "unreleased",
+  const entry = {
+    scheme: "etcd",
+    verifiedVersion: "0.60.0",
     compatibleOpendal: "opendal-core 0.60",
     package: {
       ecosystem: "crates.io",
-      coordinate: "opendal-service-aistore",
-      published: false,
+      coordinate: "opendal-service-etcd",
+      version: "0.60.0",
+      published: true,
     },
     links: {
-      repo: "https://github.com/opendal-contrib/opendal-service-aistore",
+      repo: "https://github.com/opendal-contrib/opendal-service-etcd",
+      registry: "https://crates.io/crates/opendal-service-etcd",
     },
-    installation: [{ language: "shell", code: "cargo add opendal-service-aistore" }],
+    installation: [{ language: "toml", code: 'opendal-service-etcd = "0.60"' }],
   };
 
-  const unchanged = applyRegistryOverlay(unpublished, null);
-  assert.equal(unchanged.package.published, false);
+  assert.strictEqual(applyRegistryOverlay(entry, null), entry);
+  assert.strictEqual(applyRegistryOverlay(entry, { packages: {} }), entry);
 
-  const promoted = applyRegistryOverlay(unpublished, {
-    packages: {
-      "opendal-service-aistore": {
-        published: true,
-        version: "0.1.0",
-        compatibleOpendal: "opendal-core 0.61",
-        opendalDep: { crate: "opendal-core", req: "^0.61.0" },
-      },
+  const pypiEntry = {
+    ...entry,
+    package: {
+      ecosystem: "pypi",
+      coordinate: "opendalfs",
+      version: "0.4.0",
+      published: true,
     },
-  });
-  assert.equal(promoted.package.published, true);
-  assert.equal(promoted.package.version, "0.1.0");
-  assert.equal(promoted.compatibleOpendal, "opendal-core 0.61");
-  assert.equal(
-    promoted.links.registry,
-    "https://crates.io/crates/opendal-service-aistore"
+  };
+  assert.strictEqual(
+    applyRegistryOverlay(pypiEntry, {
+      packages: { opendalfs: { published: true, version: "9.9.9" } },
+    }),
+    pypiEntry
   );
 });

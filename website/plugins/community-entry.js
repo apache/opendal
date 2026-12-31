@@ -78,6 +78,11 @@ function validateCommunityEntry(entry) {
   expectText(entry.summary, "summary");
   expectText(entry.maintainer, "maintainer");
   expectText(entry.verifiedVersion, "verifiedVersion");
+  if (isText(entry.verifiedVersion) && entry.verifiedVersion.trim().toLowerCase() === "unreleased") {
+    errors.push(
+      "`verifiedVersion` must be a published release version (unpublished projects are not listed)"
+    );
+  }
   expectText(entry.compatibleOpendal, "compatibleOpendal");
   if (!Object.hasOwn(LANGUAGES, entry.language)) {
     errors.push(`\`language\` must be one of ${Object.keys(LANGUAGES).join(", ")}`);
@@ -92,20 +97,11 @@ function validateCommunityEntry(entry) {
     errors.push(`\`package.ecosystem\` must be one of ${Object.keys(REGISTRIES).join(", ")}`);
   }
   expectText(pkg.coordinate, "package.coordinate");
-  if (typeof pkg.published !== "boolean") {
-    errors.push("`package.published` must be true or false");
-  } else if (pkg.published) {
-    expectText(pkg.version, "package.version");
-    expectHttps(links.registry, "links.registry");
-  } else {
-    // An unpublished project must not show a version a reader could install.
-    if (pkg.version !== undefined) {
-      errors.push("`package.version` must be omitted while `package.published` is false");
-    }
-    if (entry.verifiedVersion !== "unreleased") {
-      errors.push("`verifiedVersion` must be `unreleased` while `package.published` is false");
-    }
+  if (pkg.published !== true) {
+    errors.push("`package.published` must be true (only published packages can be listed)");
   }
+  expectText(pkg.version, "package.version");
+  expectHttps(links.registry, "links.registry");
   if (pkg.note !== undefined) expectText(pkg.note, "package.note");
 
   expectHttps(links.repo, "links.repo");
@@ -183,14 +179,7 @@ function applyRegistryOverlay(entry, overlay) {
 
   const nextPackage = {
     ...pkg,
-    published: true,
     version: live.version,
-  };
-  const nextLinks = {
-    ...entry.links,
-    ...(entry.links?.registry
-      ? {}
-      : { registry: `https://crates.io/crates/${pkg.coordinate}` }),
   };
   const nextCompatible = isText(live.compatibleOpendal)
     ? live.compatibleOpendal
@@ -212,7 +201,6 @@ function applyRegistryOverlay(entry, overlay) {
     ...entry,
     compatibleOpendal: nextCompatible,
     package: nextPackage,
-    links: nextLinks,
     installation: nextInstallation,
   };
 }

@@ -128,11 +128,7 @@ export default function CommunityPage({
             </div>
             <div>
               <dt>Verified</dt>
-              <dd>
-                {entry.verifiedVersion === "unreleased"
-                  ? "main branch (no release yet)"
-                  : entry.verifiedVersion}
-              </dd>
+              <dd>{entry.verifiedVersion}</dd>
             </div>
             <div>
               <dt>Works with</dt>
@@ -147,8 +143,9 @@ export default function CommunityPage({
 
           <p className={styles.notice}>
             Maintained by {entry.maintainer} outside the Apache Software
-            Foundation. Community releases are not ASF releases.{" "}
-            {children}
+            Foundation. Community releases are not ASF releases, and the Apache
+            OpenDAL PMC does not maintain, endorse, support, or handle security
+            issues for this project. {children}
           </p>
         </header>
 

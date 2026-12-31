@@ -71,20 +71,11 @@
   overflow-wrap: anywhere;
 }
 
-.packageVersion,
-.packageUnreleased {
+.packageVersion {
   font-family: var(--odl-font-mono);
   font-size: var(--odl-text-xs);
   white-space: nowrap;
-}
-
-.packageVersion {
   color: var(--odl-fg);
-}
-
-.packageUnreleased {
-  color: var(--odl-fg-muted);
-  font-style: italic;
 }
 
 /* ===== Page frame ======================================================= */
@@ -110,6 +101,75 @@
   color: var(--odl-fg-muted);
   margin: 0;
   max-width: 46rem;
+}
+
+.headerRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--odl-space-3);
+}
+
+.headerAction {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 0.45rem 0.85rem;
+  border: 1px solid var(--odl-border-strong);
+  border-radius: var(--odl-radius-sm);
+  background: var(--odl-surface);
+  font-size: var(--odl-text-sm);
+  font-weight: 600;
+  color: var(--odl-fg-strong);
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    border-color var(--odl-dur-fast) var(--odl-ease),
+    background-color var(--odl-dur-fast) var(--odl-ease),
+    color var(--odl-dur-fast) var(--odl-ease);
+}
+
+.headerAction:hover {
+  text-decoration: none;
+  border-color: var(--odl-accent);
+  background: var(--odl-surface-2);
+  color: var(--odl-accent);
+}
+
+.callout {
+  margin-top: var(--odl-space-7);
+  padding: var(--odl-space-5);
+  border: 1px dashed var(--odl-border-strong);
+  border-radius: var(--odl-radius-lg);
+  font-size: var(--odl-text-sm);
+  line-height: var(--odl-leading-normal);
+  color: var(--odl-fg-muted);
+}
+
+.callout p {
+  margin: 0 0 var(--odl-space-2);
+}
+
+.calloutTitle {
+  margin: 0 0 var(--odl-space-2);
+  font-size: var(--odl-text-md);
+  color: var(--odl-fg-strong);
+}
+
+.calloutList {
+  margin: 0 0 var(--odl-space-3);
+  padding-left: 1.2rem;
+}
+
+.calloutNote {
+  margin: 0 0 var(--odl-space-4);
+  font-size: var(--odl-text-xs);
+  color: var(--odl-fg-subtle);
+}
+
+.calloutAction {
+  font-weight: 600;
 }
 
 .cardMeta {

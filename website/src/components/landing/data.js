@@ -384,8 +384,7 @@ export const serviceGroups = Object.entries(categories).map(([id, category]) => 
     .map((name) => ({ name, icon: `/img/services/${builtins[name].icon}` })),
 }));
 
-// Community projects featured on the landing page, by slug in
-// data/ecosystem/. Feature published projects only; /ecosystem lists the rest.
+// Community projects featured on the landing page, by slug in data/ecosystem/.
 export const ecosystemHighlights = [
   "opendal-java-nio",
   "opendalfs",

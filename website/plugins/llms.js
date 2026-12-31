@@ -52,16 +52,14 @@ function communitySections(groups, language, base) {
       const lines = matches.map(
         ({ slug, name, scheme, summary, compatibleOpendal, package: pkg, links }) => {
           const route = scheme ? `services/${scheme}` : `ecosystem/${slug}`;
-          const release = pkg.published
-            ? `${REGISTRIES[pkg.ecosystem]} \`${pkg.coordinate}\` ${pkg.version}`
-            : `\`${pkg.coordinate}\`, not yet published; build from source`;
+          const release = `${REGISTRIES[pkg.ecosystem]} \`${pkg.coordinate}\` ${pkg.version}`;
           return `- [${name ?? scheme}](${base}${route}/): Community-maintained. ${summary} Package: ${release}. Compatible: ${compatibleOpendal}. Repository: ${links.repo}`;
         }
       );
       return [
         `## Community ${heading}`,
         "",
-        "Maintained by the community outside the Apache Software Foundation. Community releases are not Apache OpenDAL releases; check each repository for supported versions.",
+        "Maintained by the community outside the Apache Software Foundation. Community releases are not Apache OpenDAL releases, and the Apache OpenDAL PMC does not maintain, endorse, support, or handle security issues for them.",
         "",
         ...lines,
         "",

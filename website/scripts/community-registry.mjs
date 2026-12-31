@@ -119,9 +119,9 @@ async function fetchJson(url) {
 async function queryCrate(coordinate) {
   const base = `https://crates.io/api/v1/crates/${encodeURIComponent(coordinate)}`;
   const crateData = await fetchJson(base);
-  if (!crateData) return { published: false };
+  if (!crateData) return null;
   const version = pickLatestVersion(crateData);
-  if (!version) return { published: false };
+  if (!version) return null;
   const depsData = await fetchJson(
     `${base}/${encodeURIComponent(version)}/dependencies`
   );
@@ -145,7 +145,14 @@ export async function run(websiteDir = WEBSITE_DIR, outputFile = OUTPUT_FILE) {
   for (const coordinate of coordinates) {
     try {
       const info = await queryCrate(coordinate);
-      packages[coordinate] = info;
+      if (info) {
+        packages[coordinate] = info;
+      } else {
+        failed += 1;
+        console.warn(
+          `[community-registry] skipping ${coordinate}: no published release found on crates.io`
+        );
+      }
     } catch (error) {
       failed += 1;
       console.warn(`[community-registry] skipping ${coordinate}: ${error.message}`);

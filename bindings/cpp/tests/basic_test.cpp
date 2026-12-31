@@ -222,6 +222,52 @@ TEST(OpenDALOptionsTest, ReadOptions) {
   EXPECT_EQ(op.Read("read_options", options), "89");
 }
 
+TEST(OpenDALOptionsTest, ReadLimit) {
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  op.Write("file", "abcdef");
+  opendal::ReadOptions options;
+  options.limit = 2;
+  EXPECT_EQ(op.Read("file", options), "ab");
+  options.range = opendal::ReadRange::Suffix(4);
+  EXPECT_EQ(op.Read("file", options), "cd");
+  options.range = opendal::ReadRange::Range(5, 9);
+  EXPECT_EQ(op.Read("file", options), "f");
+  options.range = opendal::ReadRange::Offset(6);
+  EXPECT_THAT([&] { op.Read("file", options); },
+              ThrowsMessage<std::exception>(StartsWith("RangeNotSatisfied")));
+
+  options.limit = 0;
+  EXPECT_TRUE(op.Read("missing", options).empty());
+  const auto invalid =
+      ThrowsMessage<std::exception>(StartsWith("ConfigInvalid"));
+  options.chunk = 1;
+  EXPECT_THAT([&] { op.Read("file", options); }, invalid);
+  options.chunk = 0;
+  options.concurrent = 2;
+  EXPECT_THAT([&] { op.Read("file", options); }, invalid);
+}
+
+TEST(OpenDALOptionsTest, ReadRejectsUnsupportedVersionConditions) {
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  ASSERT_FALSE(op.Info().read_with_if_version_match);
+  ASSERT_FALSE(op.Info().read_with_if_version_not_match);
+  op.Write("file", "data");
+  const auto unsupported =
+      ThrowsMessage<std::exception>(StartsWith("Unsupported"));
+  opendal::ReadOptions options;
+  options.if_version_match = "v1";
+  EXPECT_THAT([&] { op.Read("file", options); }, unsupported);
+  options.if_version_match.reset();
+  options.if_version_not_match = "v1";
+  EXPECT_THAT([&] { op.Read("file", options); }, unsupported);
+}
+
 TEST(OpenDALOptionsTest, ReaderOptions) {
   opendal::Operator op("memory");
   op.Write("reader_options", "0123456789");

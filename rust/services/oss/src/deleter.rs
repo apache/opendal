@@ -81,8 +81,8 @@ impl oio::BatchDelete for OssDeleter {
 
         let bs = resp.into_body();
 
-        let result: DeleteObjectsResult =
-            quick_xml::de::from_reader(bs.reader()).map_err(new_xml_deserialize_error)?;
+        let result: DeleteObjectsResult = quick_xml::de::from_reader(bs.reader())
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))?;
 
         if result.deleted.is_empty() {
             return Err(Error::new(

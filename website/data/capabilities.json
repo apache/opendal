@@ -1189,6 +1189,7 @@
         "write_with_if_not_exists": true,
         "write_with_if_version_match": true,
         "write_with_if_version_not_match": true,
+        "write_with_resume_token": true,
         "write_with_user_metadata": true
       },
       "limits": {
@@ -1491,6 +1492,8 @@
       "name": "memory",
       "scheme": "memory",
       "native": {
+        "copy": true,
+        "copy_with_if_not_exists": true,
         "create_dir": true,
         "delete": true,
         "delete_with_recursive": true,
@@ -1500,6 +1503,8 @@
         "list_with_start_after": true,
         "read": true,
         "read_with_suffix": true,
+        "rename": true,
+        "rename_with_if_not_exists": true,
         "stat": true,
         "write": true,
         "write_can_empty": true,
@@ -1562,6 +1567,8 @@
         "list": true,
         "list_with_recursive": true,
         "read": true,
+        "rename": true,
+        "rename_with_if_not_exists": true,
         "shared": true,
         "stat": true,
         "write": true,
@@ -1685,7 +1692,6 @@
       "name": "onedrive",
       "scheme": "onedrive",
       "native": {
-        "copy": true,
         "create_dir": true,
         "delete": true,
         "dir_stat": true,
@@ -1820,6 +1826,7 @@
       "scheme": "postgresql",
       "native": {
         "copy": true,
+        "copy_with_if_not_exists": true,
         "delete": true,
         "file_and_dir_coexist": true,
         "read": true,
@@ -1915,6 +1922,8 @@
         "list": true,
         "list_with_recursive": true,
         "read": true,
+        "rename": true,
+        "rename_with_if_not_exists": true,
         "stat": true,
         "write": true,
         "write_can_empty": true
@@ -1930,6 +1939,8 @@
         "list": "When `cluster_endpoints` is not set",
         "list_with_recursive": "When `cluster_endpoints` is not set",
         "read": true,
+        "rename": "When `cluster_endpoints` is not set",
+        "rename_with_if_not_exists": "When `cluster_endpoints` is not set",
         "shared": true,
         "stat": true,
         "write": true,
@@ -2070,6 +2081,7 @@
         "list": true,
         "read": true,
         "rename": true,
+        "rename_with_if_not_exists": true,
         "shared": true,
         "stat": true,
         "write": true,

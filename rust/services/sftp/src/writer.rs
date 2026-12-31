@@ -17,7 +17,7 @@
 
 use std::collections::VecDeque;
 
-use russh_sftp::client::RawSftpSession;
+use super::core::SftpClient;
 use russh_sftp::client::rawsession::PendingWrite;
 use russh_sftp::protocol::SftpHandle;
 
@@ -65,14 +65,7 @@ impl oio::Write for SftpWriter {
 
         // A failed write keeps the offset, so a retry sends the same bytes to
         // the same offsets.
-        self.offset = write_at(
-            &client.sftp,
-            file.handle(),
-            client.write_len,
-            self.offset,
-            bs,
-        )
-        .await?;
+        self.offset = write_at(client, file.handle(), self.offset, bs).await?;
         Ok(())
     }
 
@@ -108,29 +101,34 @@ impl oio::Write for SftpWriter {
 /// Writes `bs` to the file at `offset` and returns the offset after it once
 /// the server has acknowledged every request.
 async fn write_at(
-    sftp: &RawSftpSession,
+    client: &SftpClient,
     handle: &SftpHandle,
-    write_len: u32,
     mut offset: u64,
     bs: Buffer,
 ) -> Result<u64> {
+    let parse_error = |err| {
+        client.retire_on_transport_error(&err);
+        parse_sftp_error(err)
+    };
     let mut pending: VecDeque<PendingWrite> = VecDeque::with_capacity(MAX_PENDING_WRITES);
     for bytes in bs {
-        for data in bytes.chunks(write_len as usize) {
+        for data in bytes.chunks(client.write_len as usize) {
             if pending.len() == MAX_PENDING_WRITES
                 && let Some(ack) = pending.pop_front()
             {
-                ack.await.map_err(parse_sftp_error)?;
+                ack.await.map_err(parse_error)?;
             }
             pending.push_back(
-                sftp.write_nowait(handle, offset, data)
-                    .map_err(parse_sftp_error)?,
+                client
+                    .sftp
+                    .write_nowait(handle, offset, data)
+                    .map_err(parse_error)?,
             );
             offset += data.len() as u64;
         }
     }
     for ack in pending {
-        ack.await.map_err(parse_sftp_error)?;
+        ack.await.map_err(parse_error)?;
     }
     Ok(offset)
 }
@@ -146,7 +144,7 @@ mod tests {
     use crate::test_server::{Faults, TestServer};
 
     async fn writer(server: &TestServer) -> SftpWriter {
-        let conn = Arc::new(server.core(None).connect().await.unwrap());
+        let conn = Arc::new(server.core().connect().await.unwrap());
         let file = OpenHandle::open(conn, "file".into(), OpenFlags::WRITE)
             .await
             .unwrap();

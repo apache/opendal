@@ -49,6 +49,8 @@ use uuid::Uuid;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 
 pub mod constants {
     pub const AZBLOB_COPY_MIN_BLOCK_SIZE: usize = 1;
@@ -121,7 +123,9 @@ impl AzblobCore {
     fn signer(&self, ctx: &OperationContext) -> Signer<Credential> {
         self.signers.get_or_init(ctx.http_transport(), |transport| {
             Signer::new(
-                self.sign_ctx.clone().with_http_send(transport),
+                self.sign_ctx
+                    .clone()
+                    .with_http_send(WeakHttpSendAdapter(transport)),
                 self.credential_provider.clone(),
                 self.request_signer.clone(),
             )
@@ -184,7 +188,9 @@ impl AzblobCore {
                     let operation = UserDelegationSasGranter::new(account, grant.clone())
                         .with_trusted_endpoint(&self.endpoint);
                     let granter = Granter::new(
-                        self.sign_ctx.clone().with_http_send(transport),
+                        self.sign_ctx
+                            .clone()
+                            .with_http_send(WeakHttpSendAdapter(transport)),
                         self.credential_provider.clone(),
                         operation.clone(),
                     );
@@ -807,7 +813,8 @@ impl AzblobCore {
         } else {
             blocks.latest = ids;
         }
-        let content = quick_xml::se::to_string(&blocks).map_err(new_xml_serialize_error)?;
+        let content = quick_xml::se::to_string(&blocks)
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
 
         req = req.header(CONTENT_LENGTH, content.len());
 
@@ -858,7 +865,7 @@ impl AzblobCore {
                 .collect(),
             ..Default::default()
         })
-        .map_err(new_xml_serialize_error)?;
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
 
         req = req.header(CONTENT_LENGTH, content.len());
 
@@ -1181,7 +1188,7 @@ mod tests {
             encryption_key_sha256: None,
             encryption_algorithm: None,
             skip_signature: true,
-            sign_ctx: opendal_core::raw::reqsign_context(),
+            sign_ctx: opendal_reqsign::context(),
             credential_provider: Arc::new(StaticCredentialProvider::new_shared_key("acc", "a2V5")),
             request_signer: Arc::new(RequestSigner::new()),
             user_delegation_account: None,

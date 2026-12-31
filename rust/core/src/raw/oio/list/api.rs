@@ -26,6 +26,9 @@ use crate::*;
 pub type Lister = Box<dyn ListDyn>;
 
 /// List is returned by [`Service`] to stream entries for a `list` operation.
+/// Service implementations use native paging when available and return the
+/// metadata supplied by the listing. Do not issue per-entry `stat` requests
+/// for enrichment.
 pub trait List: Unpin + Send + Sync {
     /// Return a checkpoint until EOF, or Unsupported for non-resumable listers.
     fn resume_token(&self) -> Result<Option<String>> {

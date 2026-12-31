@@ -188,7 +188,7 @@ impl Builder for CosBuilder {
         debug!("backend use endpoint {}", endpoint);
 
         let os_env = OsEnv;
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(os_env);
 
@@ -453,7 +453,7 @@ impl Service for CosBackend {
 
         let output: ListObjectVersionsOutput =
             quick_xml::de::from_reader(resp.into_body().reader())
-                .map_err(new_xml_deserialize_error)
+                .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))
                 .map_err(Error::set_temporary)?;
         let abs_path = build_absolute_path(&self.core.root, path);
 

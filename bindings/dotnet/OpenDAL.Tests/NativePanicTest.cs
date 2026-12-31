@@ -20,6 +20,7 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 using OpenDAL.Interop.Result;
+using OpenDAL.Layer;
 using OpenDAL.Options;
 
 namespace OpenDAL.Tests;
@@ -233,14 +234,14 @@ public sealed class NativePanicTest
 
             // The native writer panics in its first call, which is the write if
             // there is something to write, and forwards every later call.
-            await Assert.ThrowsAsync<OpenDALPanicException>(() => Complete(stream));
+            var panic = await Assert.ThrowsAsync<OpenDALPanicException>(() => Complete(stream));
 
             Assert.False(stream.CanWrite);
             Assert.Throws<InvalidOperationException>(() => stream.WriteByte(1));
             await Assert.ThrowsAsync<InvalidOperationException>(() => stream.WriteAsync(new byte[1], CT).AsTask());
             Assert.Throws<InvalidOperationException>(stream.Flush);
             await Assert.ThrowsAsync<InvalidOperationException>(() => stream.FlushAsync(CT));
-            Assert.Throws<InvalidOperationException>(stream.Complete);
+            Assert.Same(panic, Assert.Throws<InvalidOperationException>(stream.Complete).InnerException);
             await Assert.ThrowsAsync<InvalidOperationException>(() => stream.CompleteAsync(CT));
         }
 
@@ -279,9 +280,9 @@ public sealed class NativePanicTest
             await stream.AbortAsync();
         }
 
-        // Disposing an open stream closes it and discards the panic.
-        op.OpenWriteStream("panic-dispose").Dispose();
-        await op.OpenWriteStream("panic-dispose").DisposeAsync();
+        // The abort on disposal panics, and disposal discards the panic.
+        op.OpenWriteStream("panic-dispose", abortOnDispose: true).Dispose();
+        await op.OpenWriteStream("panic-dispose", abortOnDispose: true).DisposeAsync();
 
         Assert.False(inner.Exists("panic-sync"));
         Assert.False(inner.Exists("panic-async"));
@@ -302,10 +303,50 @@ public sealed class NativePanicTest
 
         await using (var stream = op.OpenWriteStream("panic"))
         {
-            await Assert.ThrowsAsync<OpenDALPanicException>(stream.AbortAsync);
+            var panic = await Assert.ThrowsAsync<OpenDALPanicException>(stream.AbortAsync);
             Assert.False(stream.CanWrite);
             await stream.AbortAsync();
+            Assert.Same(panic, Assert.Throws<InvalidOperationException>(stream.Flush).InnerException);
         }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task PanickedAbort_IsNotRepeatedByDisposal(bool abortExplicitly, bool useAsync)
+    {
+        using var unlimited = CreatePanickingOperator(out var inner);
+        using var _ = inner;
+        using var limited = inner.WithLayer(new ConcurrentLimitLayer(1));
+        using var op = limited.ApplyLayerResult(ApplyPanicLayer(limited));
+
+        // The first abort panics before it reaches the inner writer. A second one
+        // would reach it and wait for the permit that this stream holds.
+        using var blocker = limited.OpenWriteStream("blocker");
+        blocker.WriteByte(1);
+        blocker.Flush();
+
+        var stream = op.OpenWriteStream("panic", abortOnDispose: true);
+        if (abortExplicitly)
+        {
+            Assert.Throws<OpenDALPanicException>(stream.Abort);
+        }
+
+        await Task.Run(
+            async () =>
+            {
+                if (useAsync)
+                {
+                    await stream.DisposeAsync();
+                }
+                else
+                {
+                    stream.Dispose();
+                }
+            },
+            CT).WaitAsync(Limit, CT);
     }
 
     [Theory(Timeout = 30_000)]
@@ -329,8 +370,11 @@ public sealed class NativePanicTest
         }
     }
 
-    [Fact(Timeout = 30_000)]
-    public async Task PanickedCopy_LeavesNoPartialObjectAfterAbort()
+    [Theory(Timeout = 30_000)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task PanickedCopy_LeavesNoPartialObject(bool abortOnDispose, bool abortExplicitly)
     {
         using var op = CreatePanickingOperator(out var inner);
         using var _ = inner;
@@ -340,19 +384,19 @@ public sealed class NativePanicTest
 
         Assert.False(inner.Exists("copy"));
 
-        // The upgrade guide recommends this cleanup. Disposing the open write
-        // stream without it would commit the header.
+        // The header is written before the source panics. Only CompleteAsync, which
+        // the copy never reaches, commits it.
         async Task Copy()
         {
             await using var reader = op.OpenReadStream("panic");
-            await using var writer = op.OpenWriteStream("copy");
+            await using var writer = op.OpenWriteStream("copy", abortOnDispose: abortOnDispose);
             try
             {
                 await writer.WriteAsync("header"u8.ToArray(), CT);
                 await reader.CopyToAsync(writer, CT);
                 await writer.CompleteAsync(CT);
             }
-            catch
+            catch when (abortExplicitly)
             {
                 await writer.AbortAsync();
                 throw;

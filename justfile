@@ -23,9 +23,16 @@ generate language:
 fmt mode='':
     ./dev/scripts/workspace.py cargo fmt -- {{ if mode == '--check' { '--check' } else if mode == '' { '' } else { error('expected --check') } }}
 
-# Check shared behavior tests and documented setup skips.
-lint-behavior:
-    python3 .github/scripts/test_behavior/lint.py
+# Check repository policies, or select behavior or services.
+lint policy='':
+    #!/usr/bin/env bash
+    set -eu
+    case {{quote(policy)}} in
+        '') just lint behavior; just lint services ;;
+        behavior) python3 .github/scripts/test_behavior/lint.py ;;
+        services) cargo run --quiet --locked --manifest-path dev/Cargo.toml -- lint-services ;;
+        *) echo 'expected behavior or services' >&2; exit 1 ;;
+    esac
 
 # Check licenses or regenerate package dependency lists.
 dependencies action='check':

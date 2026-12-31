@@ -315,6 +315,73 @@ TEST(OpenDALOptionsTest, ListOptions) {
               ::testing::UnorderedElementsAre("list_options/nested/result"));
 }
 
+TEST(OpenDALOptionsTest, ListGlobMatchesFilesAndDirectories) {
+  using ::testing::UnorderedElementsAre;
+
+  opendal::Operator op("memory");
+  op.CreateDir("glob/");
+  op.CreateDir("glob/nested/");
+  op.Write("glob/a.txt", "a");
+  op.Write("glob/b.log", "b");
+  op.Write("glob/nested/c.txt", "c");
+
+  const auto check = [&](const char *pattern, const auto &expected) {
+    SCOPED_TRACE(pattern);
+    opendal::ListOptions options;
+    options.glob = pattern;
+
+    std::vector<std::string> paths;
+    for (const auto &entry : op.List("glob/", options)) {
+      paths.push_back(entry.path);
+    }
+    EXPECT_THAT(paths, expected);
+
+    paths.clear();
+    for (const auto &entry : op.GetLister("glob/", options)) {
+      paths.push_back(entry.path);
+    }
+    EXPECT_THAT(paths, expected);
+  };
+
+  check("*.txt", UnorderedElementsAre("glob/a.txt"));
+  check("**/*.txt", UnorderedElementsAre("glob/a.txt", "glob/nested/c.txt"));
+  check("*/", UnorderedElementsAre("glob/nested/"));
+}
+
+TEST(OpenDALOptionsTest, ListRejectsInvalidGlob) {
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  for (const char *pattern : {"", "[unclosed"}) {
+    SCOPED_TRACE(pattern);
+    opendal::ListOptions options;
+    options.glob = pattern;
+    EXPECT_THAT([&] { op.List("/", options); },
+                ThrowsMessage<std::exception>(StartsWith("ConfigInvalid")));
+    EXPECT_THAT([&] { op.GetLister("/", options); },
+                ThrowsMessage<std::exception>(StartsWith("ConfigInvalid")));
+  }
+}
+
+TEST(OpenDALOptionsTest, ListRejectsUnsupportedGlob) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  auto op = NewOperatorWithCapabilityOverrides(
+      "memory", {}, opendal::DefaultBehaviorLayerOptions(),
+      "list_with_glob=false");
+  EXPECT_FALSE(op.Info().list_with_glob);
+  opendal::ListOptions options;
+  options.glob = "*.txt";
+  const auto unsupported_glob = ThrowsMessage<std::exception>(
+      AllOf(StartsWith("Unsupported"), HasSubstr("with the arguments glob")));
+  EXPECT_THAT([&] { op.List("/", options); }, unsupported_glob);
+  EXPECT_THAT([&] { op.GetLister("/", options); }, unsupported_glob);
+}
+
 TEST(OpenDALOptionsTest, ListOptionsUnsupportedByService) {
   using ::testing::HasSubstr;
   using ::testing::ThrowsMessage;

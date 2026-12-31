@@ -25,6 +25,9 @@ use crate::*;
 ///
 /// When flushing buffered deletes, [`BatchDeleter`] calls [`Self::delete_once`]
 /// for one entry and [`Self::delete_batch`] for multiple entries.
+/// Require native support for mixed existing and missing targets or per-item
+/// results. Treat absent targets as success unless a condition fails. Propagate
+/// missing container or revision errors. Never probe and replay a failed batch.
 pub trait BatchDelete: Send + Sync + Unpin + 'static {
     /// delete_once delete one path at once.
     ///

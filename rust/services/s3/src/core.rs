@@ -55,6 +55,9 @@ use serde::Serialize;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_crypto_provider_missing_error;
+use opendal_reqsign::new_request_sign_error;
 
 pub mod constants {
     pub const X_AMZ_COPY_SOURCE: &str = "x-amz-copy-source";
@@ -312,8 +315,12 @@ impl S3Core {
 
     pub(crate) fn signers(&self, ctx: &OperationContext) -> S3Signers {
         self.signers.get_or_init(ctx.http_transport(), |transport| {
-            self.signer_spec
-                .build(self.signer_spec.sign_ctx.clone().with_http_send(transport))
+            self.signer_spec.build(
+                self.signer_spec
+                    .sign_ctx
+                    .clone()
+                    .with_http_send(WeakHttpSendAdapter(transport)),
+            )
         })
     }
 
@@ -1573,7 +1580,7 @@ impl S3Core {
         req = self.insert_sse_headers(req, false);
 
         let content = quick_xml::se::to_string(&CompleteMultipartUploadRequest { part: parts })
-            .map_err(new_xml_serialize_error)?;
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
         // Make sure content length has been set to avoid post with chunked encoding.
         req = req.header(CONTENT_LENGTH, content.len());
         // Set content-type to `application/xml` to avoid mixed with form post.
@@ -1633,7 +1640,7 @@ impl S3Core {
         req = self.insert_sse_headers(req, false);
 
         let content = quick_xml::se::to_string(&CompleteMultipartUploadRequest { part: parts })
-            .map_err(new_xml_serialize_error)?;
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
         // Make sure content length has been set to avoid post with chunked encoding.
         req = req.header(CONTENT_LENGTH, content.len());
         // Set content-type to `application/xml` to avoid mixed with form post.
@@ -1716,7 +1723,7 @@ impl S3Core {
                 })
                 .collect(),
         })
-        .map_err(new_xml_serialize_error)?;
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
 
         // Make sure content length has been set to avoid post with chunked encoding.
         req = req.header(CONTENT_LENGTH, content.len());

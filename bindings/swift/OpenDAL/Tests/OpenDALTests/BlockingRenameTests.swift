@@ -22,16 +22,15 @@ import XCTest
 @testable import OpenDAL
 
 final class BlockingRenameTests: XCTestCase {
-    func testRenameValidatesBeforeCheckingServiceSupport() throws {
+    func testMemoryRenameWithIfNotExists() throws {
         let op = try Operator(scheme: "memory")
         var contents = Data([1, 2, 3])
         try op.blockingWrite(&contents, to: "source")
 
-        XCTAssertThrowsError(
-            try op.blockingRename("source", to: "destination")
-        ) { error in
-            XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNSUPPORTED.rawValue)
-        }
+        try op.blockingRename("source", to: "destination")
+        XCTAssertEqual(try op.blockingRead("destination"), contents)
+
+        try op.blockingWrite(&contents, to: "source")
         XCTAssertThrowsError(
             try op.blockingRename(
                 "source",
@@ -39,7 +38,7 @@ final class BlockingRenameTests: XCTestCase {
                 ifNotExists: true
             )
         ) { error in
-            XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNSUPPORTED.rawValue)
+            XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_CONDITION_NOT_MATCH.rawValue)
         }
         XCTAssertEqual(try op.blockingRead("source"), contents)
     }

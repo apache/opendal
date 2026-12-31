@@ -18,8 +18,10 @@
 use std::sync::Arc;
 
 use http::Request;
-use opendal_core::raw::{HttpTransportCache, new_request_sign_error, reqsign_context};
+use opendal_core::raw::HttpTransportCache;
 use opendal_core::{Buffer, OperationContext, Result};
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 use reqsign_core::{Context, ProvideCredentialDyn, Signer};
 use reqsign_google::{Credential, RequestSigner};
 
@@ -37,7 +39,7 @@ impl GdriveAuth {
         credential_provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>>,
         scope: String,
     ) -> Self {
-        let context = reqsign_context();
+        let context = opendal_reqsign::context();
         #[cfg(not(target_arch = "wasm32"))]
         let context = context
             .with_env(reqsign_core::OsEnv)
@@ -60,7 +62,9 @@ impl GdriveAuth {
         let signer = self.signers.get_or_init(ctx.http_transport(), |transport| {
             // RequestSigner also caches exchanged tokens. Keep both caches transport-local.
             Signer::new(
-                self.context.clone().with_http_send(transport),
+                self.context
+                    .clone()
+                    .with_http_send(WeakHttpSendAdapter(transport)),
                 self.credential_provider.clone(),
                 RequestSigner::new("drive").with_scope(&self.scope),
             )

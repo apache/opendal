@@ -247,7 +247,9 @@ impl FsCore {
         let size =
             tokio::task::spawn_blocking(move || copy_regular_file(&from_for_copy, &to_for_copy))
                 .await
-                .map_err(new_task_join_error)?
+                .map_err(|e| {
+                    Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e)
+                })?
                 .map_err(new_std_io_error)?;
 
         // Copying truncates an existing destination in place, so stale user
@@ -290,7 +292,9 @@ impl FsCore {
         if if_not_exists {
             return tokio::task::spawn_blocking(move || rename_noreplace(&from, &to))
                 .await
-                .map_err(new_task_join_error)?;
+                .map_err(|e| {
+                    Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e)
+                })?;
         }
 
         // Reject cross-filesystem renames (`EXDEV`) rather than falling back to

@@ -60,8 +60,6 @@ testUnsupportedMemoryOperations = do
   Right op <- newOperator "memory"
   writeOpRaw op "source" "content" ?= Right ()
   writerOpRaw op "source" appendWriterOption >>= expectUnsupported
-  copyOpRaw op "source" "copy" >>= expectUnsupported
-  renameOpRaw op "source" "renamed" >>= expectUnsupported
   where
     expectUnsupported (Left err) = errorCode err @?= Unsupported
     expectUnsupported (Right _) = assertFailure "Expected Unsupported"

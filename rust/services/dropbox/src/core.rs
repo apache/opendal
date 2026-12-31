@@ -39,6 +39,7 @@ use url::form_urlencoded;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::new_request_sign_error;
 
 pub struct DropboxCore {
     pub info: ServiceInfo,

@@ -465,6 +465,10 @@ class Deleter {
   /**
    * @brief Submit a path for deletion with extra options.
    *
+   * Remove throws on option or capability validation errors. If a condition
+   * fails, Remove or Close throws a std::exception whose what() starts with
+   * `ConditionNotMatch`.
+   *
    * A successful call accepts the entry. Call Close to wait for all accepted
    * deletions to complete. When concurrent is greater than 1, an error
    * (including one from an earlier background task) leaves the current entry
@@ -478,10 +482,10 @@ class Deleter {
   /**
    * @brief Wait for all accepted deletions to complete.
    *
-   * If Close fails on a valid Deleter due to an underlying close error, the
-   * handle remains valid so the caller can retry Close; a retry may fail again
-   * if the underlying error persists. Calling Close on a moved-from Deleter
-   * throws std::logic_error.
+   * If Close fails on a valid Deleter, the handle remains valid for retries.
+   * An unmet condition can fail again on retry. Discard the deleter to
+   * abandon that entry and any other buffered work. Calling Close on a
+   * moved-from Deleter throws std::logic_error.
    */
   void Close();
 

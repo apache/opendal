@@ -15,14 +15,50 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { runInNewContext } from "node:vm";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { memory, OperatorRegistry } from "@opendal/web";
+import { memory, OpenDALError, Operator, OperatorRegistry } from "@opendal/web";
 import { conformance, memoryRegistry, suffixConformance } from "./conformance.mjs";
 
 const invalid = { kind: "ConfigInvalid" };
 
 test("Memory conformance", () => conformance(memoryRegistry()));
+
+test("Web writes reject non-Uint8Array buffers without replacing existing data", async (t) => {
+  const op = await memoryRegistry().load("memory");
+  try {
+    const original = Uint8Array.of(7, 8);
+    const options = { maxSingleWriteBytes: 2n };
+    for (const [name, input] of [
+      ["DataView", new DataView(Uint8Array.of(1, 2).buffer)],
+      ["Uint16Array", Uint16Array.of(0x0102)],
+    ]) {
+      await t.test(name, async () => {
+        await op.write("file", original, options);
+        await assert.rejects(op.write("file", input, options), { kind: "ConfigInvalid" });
+        const { stream } = await op.readStream("file");
+        assert.deepEqual(new Uint8Array(await new Response(stream).arrayBuffer()), original);
+      });
+    }
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
+test("Web writes accept Uint8Arrays from another realm and Node Buffers", async () => {
+  const op = await memoryRegistry().load("memory");
+  try {
+    for (const input of [runInNewContext("Uint8Array.of(1, 2)"), Buffer.from([1, 2])]) {
+      await op.write("file", input, { maxSingleWriteBytes: 2n });
+      const { stream } = await op.readStream("file");
+      const actual = new Uint8Array(await new Response(stream).arrayBuffer());
+      assert.deepEqual(actual, Uint8Array.of(1, 2));
+    }
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
 
 test("Memory reports that files can coexist with their descendants", async () => {
   const registry = memoryRegistry();
@@ -43,6 +79,23 @@ test("Memory reports that files can coexist with their descendants", async () =>
 
 test("suffix validation and response lengths", suffixConformance);
 
+test("Web reads reject malformed range options", async (t) => {
+  const op = await memoryRegistry().load("memory");
+  try {
+    await op.write("file", Uint8Array.of(1, 2, 3), { maxSingleWriteBytes: 3n });
+    for (const [name, range] of [
+      ["unknown range kind", { kind: "forwards", offset: 0n, size: 7n }],
+      ["null forward size", { kind: "forward", offset: 0n, size: null }],
+    ]) {
+      await t.test(name, () =>
+        assert.rejects(op.readStream("file", { range }), { kind: "RangeNotSatisfied" }),
+      );
+    }
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
 test("registration validates ABI and all aliases before installing any", async () => {
   const registry = memoryRegistry();
   assert.throws(() => registry.register({ ...memory, schemes: ["free", "MEMORY"] }), invalid);
@@ -55,6 +108,54 @@ test("registration validates ABI and all aliases before installing any", async (
   await assert.rejects(registry.load("free"), invalid);
   await assert.rejects(registry.load("memory://?layers=retry"), invalid);
   await conformance(registry);
+});
+
+test("Memory rejects readStream when the signal aborts during open", async () => {
+  const op = await memoryRegistry().load("memory");
+  try {
+    await op.write("file", Uint8Array.of(1), { maxSingleWriteBytes: 1n });
+    for (const range of [undefined, { kind: "forward", offset: 0n, size: 1n }]) {
+      const controller = new AbortController();
+      const reason = new Error("caller cancelled");
+      const pending = op.readStream("file", { range, signal: controller.signal });
+      queueMicrotask(() => controller.abort(reason));
+      await assert.rejects(pending, (error) => error === reason);
+    }
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
+test("an interrupted read open cancels the returned body with the abort reason", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const controller = new AbortController();
+  const reason = new Error("caller cancelled");
+  let cancelled;
+  const body = new ReadableStream({
+    cancel(error) {
+      cancelled = error;
+      throw new Error("cleanup failed");
+    },
+  });
+  adapter.read = async () => ({
+    checkRange() {},
+    async open() {
+      controller.abort(reason);
+      return { stream: body };
+    },
+  });
+
+  const op = new Operator(adapter, instance);
+  try {
+    await assert.rejects(
+      op.readStream("file", { signal: controller.signal }),
+      (error) => error === reason,
+    );
+    assert.equal(cancelled, reason);
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
 });
 
 test("Memory reads honor cancellation when another listener stops the abort event", async () => {
@@ -76,6 +177,57 @@ test("Memory reads honor cancellation when another listener stops the abort even
       await assert.rejects(reader.read(), (error) => error === reason);
       await assert.rejects(reader.closed, (error) => error === reason);
     }
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
+test("checked reads release the adapter's stream reader when they finish", async (t) => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  let source;
+  adapter.read = async () => ({
+    checkRange() {},
+    async open() {
+      return { stream: source };
+    },
+  });
+  const op = new Operator(adapter, instance);
+  const bytes = Uint8Array.of(1, 2, 3);
+  const read = (size) => op.readStream("file", { range: { kind: "forward", offset: 0n, size } });
+  try {
+    for (const [name, size, expected] of [
+      ["exact EOF", 3n, [bytes]],
+      ["truncated body", 4n, { kind: "Unexpected", message: "reader got too little data" }],
+      ["oversized body", 2n, { kind: "Unexpected", message: "reader got too much data" }],
+      ["consumer cancellation", 3n, undefined],
+    ]) {
+      await t.test(name, async () => {
+        source = new Blob([bytes]).stream();
+        const { stream } = await read(size);
+        if (expected === undefined) {
+          await stream.cancel();
+        } else if (Array.isArray(expected)) {
+          assert.deepEqual(await Array.fromAsync(stream), expected);
+        } else {
+          await assert.rejects(Array.fromAsync(stream), expected);
+        }
+        assert.equal(source.locked, false);
+      });
+    }
+    await t.test("source error", async () => {
+      let controller;
+      source = new ReadableStream({
+        start(value) {
+          controller = value;
+        },
+      });
+      const { stream } = await read(3n);
+      const cause = new Error("source failed");
+      controller.error(cause);
+      await assert.rejects(Array.fromAsync(stream), (error) => error === cause);
+      assert.equal(source.locked, false);
+    });
   } finally {
     await op[Symbol.asyncDispose]();
   }
@@ -146,6 +298,39 @@ test("aliases share lazy imports, retry failures and forward raw inputs to indep
   await b[Symbol.asyncDispose]();
 });
 
+test("lazy aliases share the import when a loader starts another load", async () => {
+  const registry = new OperatorRegistry();
+  const schemes = ["cache", "cache-alias"];
+  let imports = 0;
+  let aliasLoad;
+  registry.registerLoader(schemes, async () => {
+    imports++;
+    if (imports === 1) aliasLoad = registry.load("cache-alias");
+    return {
+      ...memory,
+      schemes,
+      async instantiate(host) {
+        const instance = await memory.instantiate(host);
+        return {
+          ...instance,
+          createAdapter(_uri, options, transport) {
+            return instance.createAdapter("memory", options, transport);
+          },
+        };
+      },
+    };
+  });
+
+  const first = await registry.load("cache");
+  const alias = await aliasLoad;
+  try {
+    assert.equal(imports, 1);
+  } finally {
+    await first[Symbol.asyncDispose]();
+    await alias[Symbol.asyncDispose]();
+  }
+});
+
 test("bounded reads settle reader.closed after delivering the final chunk", async () => {
   const op = await memoryRegistry().load("memory");
   try {
@@ -169,4 +354,167 @@ test("bounded reads settle reader.closed after delivering the final chunk", asyn
   } finally {
     await op[Symbol.asyncDispose]();
   }
+});
+
+test("an abort during writer creation stops the write and cleans up the writer", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const controller = new AbortController();
+  const reason = new Error("cancelled while opening the writer");
+  let writes = 0;
+  let aborts = 0;
+  adapter.write = async () => {
+    controller.abort(reason);
+    return {
+      async write() {
+        writes++;
+      },
+      async close() {
+        return { mode: "file", contentLength: 1n, isDeleted: false };
+      },
+      async abort() {
+        aborts++;
+      },
+    };
+  };
+  const op = new Operator(adapter, instance);
+  try {
+    await assert.rejects(
+      op.write("file", Uint8Array.of(1), { maxSingleWriteBytes: 1n, signal: controller.signal }),
+      (error) => error === reason,
+    );
+    assert.equal(writes, 0);
+    assert.equal(aborts, 1);
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
+test("an abort during deleter creation stops the delete", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const controller = new AbortController();
+  const reason = new Error("cancelled while opening the deleter");
+  let deletes = 0;
+  adapter.delete = async () => {
+    controller.abort(reason);
+    return {
+      async delete() {
+        deletes++;
+      },
+      async close() {},
+    };
+  };
+  const op = new Operator(adapter, instance);
+  try {
+    await assert.rejects(
+      op.delete("file", { signal: controller.signal }),
+      (error) => error === reason,
+    );
+    assert.equal(deletes, 0);
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
+test("a failed write keeps its original error when abort also fails", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const original = new OpenDALError("PermissionDenied", "write", "commit denied");
+  let aborts = 0;
+  adapter.write = async () => ({
+    async write() {},
+    async close() {
+      throw original;
+    },
+    async abort() {
+      aborts++;
+      throw new Error("abort failed");
+    },
+  });
+  const op = new Operator(adapter, instance);
+  try {
+    await assert.rejects(
+      op.write("file", Uint8Array.of(1), { maxSingleWriteBytes: 1n }),
+      (error) => error === original,
+    );
+    assert.equal(aborts, 1);
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
+test("a failed adapter open keeps its original error when disposal also fails", async () => {
+  const registry = new OperatorRegistry();
+  const original = new OpenDALError("ConfigInvalid", "load", "invalid options");
+  let disposals = 0;
+  registry.register({
+    ...memory,
+    async instantiate() {
+      return {
+        async createAdapter() {
+          throw original;
+        },
+        async [Symbol.asyncDispose]() {
+          disposals++;
+          throw new Error("disposal failed");
+        },
+      };
+    },
+  });
+
+  await assert.rejects(registry.load("memory"), (error) => error === original);
+  assert.equal(disposals, 1);
+});
+
+test("concurrent operator disposals wait for the same cleanup", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const release = Promise.withResolvers();
+  let adapterDisposals = 0;
+  let instanceDisposals = 0;
+  adapter[Symbol.asyncDispose] = async () => {
+    adapterDisposals++;
+    await release.promise;
+  };
+  instance[Symbol.asyncDispose] = async () => {
+    instanceDisposals++;
+  };
+
+  const op = new Operator(adapter, instance);
+  const first = op[Symbol.asyncDispose]();
+  const second = op[Symbol.asyncDispose]();
+  try {
+    assert.throws(() => op.info(), { kind: "Unexpected" });
+    const checkpoint = new Promise((resolve) => setImmediate(resolve, "pending"));
+    assert.equal(await Promise.race([second.then(() => "finished"), checkpoint]), "pending");
+    assert.equal(instanceDisposals, 0);
+  } finally {
+    release.resolve();
+    await Promise.all([first, second]);
+  }
+  assert.equal(adapterDisposals, 1);
+  assert.equal(instanceDisposals, 1);
+});
+
+test("concurrent operator disposals observe the same failure", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const failure = new Error("adapter cleanup failed");
+  let instanceDisposals = 0;
+  adapter[Symbol.asyncDispose] = async () => {
+    throw failure;
+  };
+  instance[Symbol.asyncDispose] = async () => {
+    instanceDisposals++;
+  };
+
+  const op = new Operator(adapter, instance);
+  const results = await Promise.allSettled([op[Symbol.asyncDispose](), op[Symbol.asyncDispose]()]);
+  for (const result of results) {
+    assert.equal(result.status, "rejected");
+    assert.equal(result.reason, failure);
+  }
+  assert.equal(instanceDisposals, 1);
+  await op[Symbol.asyncDispose]();
 });

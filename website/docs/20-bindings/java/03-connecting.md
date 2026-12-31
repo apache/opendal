@@ -61,7 +61,7 @@ S3 can use an EC2 instance role or the environment variables
 `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Include `AWS_SESSION_TOKEN`
 for temporary credentials. To use an S3-compatible service, supply its
 `endpoint`, `region`, `access_key_id`, and `secret_access_key` as in the
-[R2 example](./02-getting-started.md#cloudflare-r2-and-s3-compatible-storage).
+[R2 example](./01-overview.md#cloudflare-r2-and-s3-compatible-storage).
 
 For Google Cloud Storage, use Application Default Credentials or specify
 the path to a credentials file. Keep secrets out of source code.

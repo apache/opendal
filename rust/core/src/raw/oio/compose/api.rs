@@ -25,6 +25,8 @@ use crate::*;
 pub type Composer = Box<dyn ComposeDyn>;
 
 /// Compose accepts ordered source objects and commits one destination object.
+/// Return failures without local retry loops. After a terminal failure or
+/// internal abort, reject further sources and do not commit the destination.
 pub trait Compose: Unpin + Send + Sync {
     /// Accept a complete source object.
     ///

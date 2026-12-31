@@ -195,7 +195,7 @@ impl AzdlsBuilder {
     ///
     /// The last call wins. The custom provider replaces shared keys, SAS tokens,
     /// client secrets, and default credential discovery.
-    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and
     /// [`crate::reqsign_azure_storage`].
     pub fn credential_provider(
         mut self,
@@ -298,7 +298,7 @@ impl AzdlsBuilder {
             .as_deref()
             .filter(|key| !key.is_empty());
 
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
@@ -480,6 +480,12 @@ impl Service for AzdlsBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
+        if args.source().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "Azdls does not support reader input",
+            ));
+        }
         if args.append() {
             if args.if_match().is_some() || args.if_none_match().is_some_and(|v| v != "*") {
                 return Err(Error::new(
@@ -857,8 +863,7 @@ mod tests {
             for builder in [separate_key, connection_string] {
                 let backend = builder.build_backend().unwrap();
                 let signer = backend.core.signer_with_context(
-                    opendal_core::raw::reqsign_context()
-                        .with_env(reqsign_core::StaticEnv::default()),
+                    opendal_reqsign::context().with_env(reqsign_core::StaticEnv::default()),
                 );
                 let (mut parts, _) =
                     http::Request::get("https://account.dfs.core.windows.net/test/a")
@@ -891,7 +896,7 @@ mod tests {
             .account_key("*invalid*")
             .build_backend()?;
         let signer = backend.core.signer_with_context(
-            opendal_core::raw::reqsign_context().with_env(reqsign_core::StaticEnv::default()),
+            opendal_reqsign::context().with_env(reqsign_core::StaticEnv::default()),
         );
         let (mut parts, ()) = http::Request::get("https://account.dfs.core.windows.net/test/a")
             .body(())
@@ -955,7 +960,7 @@ mod tests {
                     .client_secret("dummy-client-secret")
                     .build_backend()?;
                 let signer = backend.core.signer_with_context(
-                    opendal_core::raw::reqsign_context()
+                    opendal_reqsign::context()
                         .with_env(reqsign_core::StaticEnv::default())
                         .with_http_send(MockTokenHttpSend::default()),
                 );
@@ -990,7 +995,7 @@ mod tests {
             .unwrap();
 
         let az_cli = MockAzCli::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_command_execute(az_cli.clone());
         let signer = backend.core.signer_with_context(ctx);
@@ -1029,7 +1034,7 @@ mod tests {
 
             let http = MockTokenHttpSend::default();
             let az_cli = MockAzCli::default();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv::default())
                 .with_http_send(http.clone())
                 .with_command_execute(az_cli.clone());
@@ -1054,5 +1059,25 @@ mod tests {
                 format!("{expected}/tenant-123/oauth2/v2.0/token")
             );
         }
+    }
+
+    #[tokio::test]
+    async fn streaming_reader_write_is_rejected_before_io() -> Result<()> {
+        let transport = test_util::ScriptedTransport::new(vec![]);
+        let op = test_util::test_operator(transport.clone());
+
+        let source = Operator::new(opendal_core::services::Memory::default())?;
+        source.write("input", "abc").await?;
+        let reader = source.reader("input").await?;
+
+        for range in [0..3, 0..0] {
+            let err = op
+                .write("target", (reader.clone(), range))
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        }
+        assert!(transport.requests().is_empty());
+        Ok(())
     }
 }

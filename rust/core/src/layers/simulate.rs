@@ -768,17 +768,9 @@ impl ServicerFlatLister {
                             && de.is_discovered()
                             && is_directory_permission_denied(&e) =>
                     {
-                        log::warn!(
-                            "ServicerFlatLister skipping directory due to permission denied: {}",
-                            de.path()
-                        );
                         continue;
                     }
                     Err(e) if e.kind() == ErrorKind::NotFound => {
-                        log::warn!(
-                            "ServicerFlatLister skipping directory due to not found during listing: {}",
-                            de.path()
-                        );
                         continue;
                     }
                     Err(e) => {
@@ -803,10 +795,6 @@ impl ServicerFlatLister {
                 let first = match first {
                     Ok(v) => v,
                     Err(e) if e.kind() == ErrorKind::NotFound => {
-                        log::warn!(
-                            "ServicerFlatLister skipping directory due to not found during listing: {}",
-                            de.path()
-                        );
                         continue;
                     }
                     Err(e)
@@ -814,10 +802,6 @@ impl ServicerFlatLister {
                             && de.is_discovered()
                             && is_directory_permission_denied(&e) =>
                     {
-                        log::warn!(
-                            "ServicerFlatLister skipping directory due to permission denied during listing: {}",
-                            de.path()
-                        );
                         continue;
                     }
                     Err(e) => {
@@ -868,10 +852,6 @@ impl ServicerFlatLister {
 
             match active.lister.next().await {
                 Err(e) if e.kind() == ErrorKind::NotFound => {
-                    log::warn!(
-                        "ServicerFlatLister skipping directory due to not found during recursive listing: {}",
-                        active.entry.path()
-                    );
                     let _ = self.active_lister.pop();
                     continue;
                 }
@@ -880,10 +860,6 @@ impl ServicerFlatLister {
                         && active.discovered
                         && is_directory_permission_denied(&e) =>
                 {
-                    log::warn!(
-                        "ServicerFlatLister skipping directory due to permission denied during recursive listing: {}",
-                        active.entry.path()
-                    );
                     let _ = self.active_lister.pop();
                     continue;
                 }
@@ -3051,26 +3027,23 @@ mod tests {
             assert_eq!(paths, ["ok/file"]);
             assert_eq!(calls.load(Ordering::SeqCst), expected_polls);
 
-            #[cfg(feature = "reqsign")]
-            {
-                let sign_denied = |message: &str| {
-                    let source = reqsign_core::Error::permission_denied(message);
-                    new_request_sign_error(anyhow::Error::new(source).context("credential refresh"))
+            let sign_denied = |message: &str| {
+                with_request_signing_failure(Error::new(ErrorKind::PermissionDenied, message))
+                    .with_operation("credential refresh")
+            };
+            for glob in [None, Some("**/file")] {
+                let (op, calls, _) = operator(sign_denied, true);
+                let list = op.list_with("/");
+                let result = match glob {
+                    Some(pattern) => list.glob(pattern).await,
+                    None => list.recursive(true).await,
                 };
-                for glob in [None, Some("**/file")] {
-                    let (op, calls, _) = operator(sign_denied, true);
-                    let list = op.list_with("/");
-                    let result = match glob {
-                        Some(pattern) => list.glob(pattern).await,
-                        None => list.recursive(true).await,
-                    };
-                    let error =
-                        result.expect_err("listing must propagate signer permission denial");
-                    assert_eq!(error.kind(), ErrorKind::PermissionDenied);
-                    assert!(error.is_permanent(), "{error}");
-                    assert!(error.to_string().contains("credential refresh"), "{error}");
-                    assert_eq!(calls.load(Ordering::SeqCst), expected_polls);
-                }
+                let error = result.expect_err("listing must propagate signer permission denial");
+                assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+                assert!(error.is_request_signing_failure());
+                assert!(error.is_permanent(), "{error}");
+                assert!(error.to_string().contains("credential refresh"), "{error}");
+                assert_eq!(calls.load(Ordering::SeqCst), expected_polls);
             }
         }
 

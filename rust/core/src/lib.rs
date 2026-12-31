@@ -50,14 +50,6 @@ pub mod layers;
 pub mod raw;
 pub mod services;
 
-/// Re-export of the [`reqsign_core`] crate that services sign requests with.
-///
-/// Service builders that accept custom credentials use the `ProvideCredential`
-/// trait in their `credential_provider` methods. Implement providers against
-/// this re-export so their types match those used by the services.
-#[cfg(feature = "reqsign")]
-pub use reqsign_core;
-
 #[cfg(test)]
 mod tests {
     use super::*;

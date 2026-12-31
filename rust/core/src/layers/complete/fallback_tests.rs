@@ -2032,25 +2032,23 @@ async fn simulated_listing_and_deletion_distinguish_permission_denials() -> Resu
         assert_eq!(paths, ["ok/file"]);
         assert_eq!(calls.load(Ordering::SeqCst), expected_polls);
 
-        #[cfg(feature = "reqsign")]
-        {
-            let sign_denied = |message: &str| {
-                let source = reqsign_core::Error::permission_denied(message);
-                new_request_sign_error(anyhow::Error::new(source).context("credential refresh"))
+        let sign_denied = |message: &str| {
+            with_request_signing_failure(Error::new(ErrorKind::PermissionDenied, message))
+                .with_operation("credential refresh")
+        };
+        for glob in [None, Some("**/file")] {
+            let (op, calls, _) = operator(sign_denied, true);
+            let list = op.list_with("/");
+            let result = match glob {
+                Some(pattern) => list.glob(pattern).await,
+                None => list.recursive(true).await,
             };
-            for glob in [None, Some("**/file")] {
-                let (op, calls, _) = operator(sign_denied, true);
-                let list = op.list_with("/");
-                let result = match glob {
-                    Some(pattern) => list.glob(pattern).await,
-                    None => list.recursive(true).await,
-                };
-                let error = result.expect_err("listing must propagate signer permission denial");
-                assert_eq!(error.kind(), ErrorKind::PermissionDenied);
-                assert!(error.is_permanent(), "{error}");
-                assert!(error.to_string().contains("credential refresh"), "{error}");
-                assert_eq!(calls.load(Ordering::SeqCst), expected_polls);
-            }
+            let error = result.expect_err("listing must propagate signer permission denial");
+            assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+            assert!(error.is_request_signing_failure());
+            assert!(error.is_permanent(), "{error}");
+            assert!(error.to_string().contains("credential refresh"), "{error}");
+            assert_eq!(calls.load(Ordering::SeqCst), expected_polls);
         }
     }
 

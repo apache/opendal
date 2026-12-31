@@ -56,21 +56,6 @@ impl WeakHttpTransporter {
     }
 }
 
-#[cfg(feature = "reqsign")]
-impl reqsign_core::HttpSend for WeakHttpTransporter {
-    async fn http_send(
-        &self,
-        req: http::Request<bytes::Bytes>,
-    ) -> reqsign_core::Result<http::Response<bytes::Bytes>> {
-        let transport = self.upgrade().ok_or_else(|| {
-            reqsign_core::Error::unexpected(
-                "HTTP transport has been dropped before credential request completed",
-            )
-        })?;
-        transport.http_send(req).await
-    }
-}
-
 struct CacheEntry<V> {
     weak: Weak<dyn HttpTransportDyn>,
     value: V,
@@ -360,60 +345,6 @@ mod tests {
         }
         assert_eq!(cache.len(), 1);
         assert_eq!(loop_drops.load(Ordering::SeqCst), 99);
-    }
-
-    #[cfg(all(feature = "reqsign", not(target_arch = "wasm32")))]
-    #[tokio::test]
-    async fn test_weak_transport_http_send_and_dropped_error() {
-        use std::sync::Mutex;
-
-        use bytes::Bytes;
-        use http::header::ACCEPT_ENCODING;
-        use reqsign_core::HttpSend;
-
-        #[derive(Clone, Default)]
-        struct RecordingTransport {
-            accept_encoding: Arc<Mutex<Vec<Option<String>>>>,
-        }
-
-        impl HttpTransport for RecordingTransport {
-            async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
-                let value = req
-                    .headers()
-                    .get(ACCEPT_ENCODING)
-                    .map(|v| v.to_str().unwrap().to_string());
-                self.accept_encoding.lock().unwrap().push(value);
-
-                let body = Buffer::from("ok");
-                let size = body.len() as u64;
-                let stream = futures::stream::iter(vec![Ok(body)]);
-                Ok(Response::new(HttpBody::new(stream, Some(size))))
-            }
-        }
-
-        let recording = RecordingTransport::default();
-        let transport = HttpTransporter::new(recording.clone());
-        let weak = WeakHttpTransporter::downgrade(&transport);
-
-        let req = Request::get("http://127.0.0.1/token")
-            .body(Bytes::new())
-            .unwrap();
-        let resp = weak.http_send(req).await.unwrap();
-        assert_eq!(resp.body().as_ref(), b"ok");
-        assert_eq!(
-            *recording.accept_encoding.lock().unwrap(),
-            vec![Some("identity".to_string())]
-        );
-
-        drop(transport);
-        assert!(weak.upgrade().is_none());
-
-        let req = Request::get("http://127.0.0.1/token")
-            .body(Bytes::new())
-            .unwrap();
-        let err = weak.http_send(req).await.unwrap_err();
-        assert_eq!(err.kind(), reqsign_core::ErrorKind::Unexpected);
-        assert!(!err.is_retryable());
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -43,8 +43,7 @@ const RENAMES = [
 ]
 
 describe('RenameOptions keeps its surface', () => {
-  // Memory cannot rename, so these tests rename on `fs`. It supports
-  // `ifNotExists` on Linux only.
+  // `fs` supports `ifNotExists` on Linux only.
   const op = new Operator('fs', { root: mkdtempSync(path.join(tmpdir(), 'opendal-rename-options-')) })
   let n = 0
   const fresh = () => `rename-options-surface-${++n}`

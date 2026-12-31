@@ -17,16 +17,16 @@ service builder, then pass it to `opendal::Operator::new`.
 
 ## Use with `opendal-core`
 
-With Reqsign 0.21, enable `reqsign-rustcrypto` on `opendal-core` to sign
-Upyun requests with RustCrypto.
+Enable `rustcrypto` on `opendal-reqsign` to sign Upyun requests with RustCrypto.
 
 ```shell
-cargo add opendal-core --features reqsign-rustcrypto
+cargo add opendal-core
+cargo add opendal-reqsign --features rustcrypto
 cargo add opendal-service-upyun
 ```
 
 To use a custom crypto provider, call
-`opendal_core::reqsign_core::crypto::install_default(provider)` before
+`opendal_reqsign::reqsign_core::crypto::install_default(provider)` before
 constructing the `Operator`. The provider must support MD5 and HMAC-SHA1.
 
 Pass a configured service builder to `Operator::new`:

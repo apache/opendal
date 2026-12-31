@@ -56,6 +56,30 @@ async fn shared_database_supports_write_read_and_list() {
 }
 
 #[tokio::test]
+async fn range_read_does_not_retain_the_entire_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(redb::Database::create(dir.path().join("opendal.redb")).unwrap());
+    let op = Operator::new(Redb::default().database(db).table("opendal")).unwrap();
+    let data: Vec<u8> = (0..65536).map(|i| (i % 251) as u8).collect();
+    op.write("large", data.clone()).await.unwrap();
+
+    let bytes = op
+        .read_with("large")
+        .range(512..768)
+        .await
+        .unwrap()
+        .to_bytes();
+    assert_eq!(&bytes[..], &data[512..768]);
+    // A uniquely owned Bytes exposes the remaining backing capacity without copying.
+    let block = bytes.try_into_mut().unwrap();
+    assert!(
+        block.capacity() < data.len() / 2,
+        "capacity: {}",
+        block.capacity()
+    );
+}
+
+#[tokio::test]
 async fn rows_written_through_redb_are_listed_and_readable() {
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(redb::Database::create(dir.path().join("opendal.redb")).unwrap());

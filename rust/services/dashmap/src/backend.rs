@@ -90,6 +90,7 @@ impl DashmapBackend {
             .with_write(true)
             .with_create_dir(true)
             .with_write_can_empty(true)
+            .with_write_with_if_not_exists(true)
             .with_delete(true)
             .with_stat(true)
             .with_list(true)
@@ -227,6 +228,86 @@ impl Service for DashmapBackend {
 mod tests {
     use super::*;
     use opendal_core::raw::oio::Write as _;
+    use tokio::sync::Barrier;
+    use tokio::task::JoinSet;
+
+    #[tokio::test]
+    async fn test_write_with_if_not_exists() -> Result<()> {
+        let op = Operator::new(DashmapBuilder::default().root("/sub/"))?;
+        op.create_dir("key/").await?;
+        op.write_with("key", "first").if_not_exists(true).await?;
+
+        let err = op
+            .write_with("key", "second")
+            .if_not_exists(true)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+        assert_eq!(op.read("key").await?.to_vec(), b"first");
+        assert!(op.stat("key/").await?.is_dir());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_empty_write_with_if_not_exists() -> Result<()> {
+        let op = Operator::new(DashmapBuilder::default())?;
+        op.write_with("file", "").if_not_exists(true).await?;
+
+        let err = op
+            .write_with("file", "replacement")
+            .if_not_exists(true)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+        let meta = op.stat("file").await?;
+        assert!(meta.is_file());
+        assert_eq!(meta.content_length(), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_writer_checks_if_not_exists_at_close() -> Result<()> {
+        let op = Operator::new(DashmapBuilder::default())?;
+        let mut writer = op.writer_with("file").if_not_exists(true).await?;
+        writer.write("part one").await?;
+        writer.write("part two").await?;
+        op.write_with("file", "other").if_not_exists(true).await?;
+
+        let err = writer.close().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+        assert_eq!(op.read("file").await?.to_vec(), b"other");
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_concurrent_write_with_if_not_exists() -> Result<()> {
+        const WRITERS: usize = 16;
+        let op = Operator::new(DashmapBuilder::default())?;
+        let barrier = Arc::new(Barrier::new(WRITERS));
+        let mut tasks = JoinSet::new();
+        for id in 0..WRITERS {
+            let op = op.clone();
+            let barrier = barrier.clone();
+            tasks.spawn(async move {
+                let value = format!("writer-{id}");
+                let write = op.write_with("file", value.clone()).if_not_exists(true);
+                barrier.wait().await;
+                (value, write.await)
+            });
+        }
+
+        let mut winners = Vec::new();
+        while let Some(task) = tasks.join_next().await {
+            let (value, result) = task.unwrap();
+            match result {
+                Ok(_) => winners.push(value),
+                Err(err) => assert_eq!(err.kind(), ErrorKind::ConditionNotMatch),
+            }
+        }
+        assert_eq!(winners.len(), 1);
+        assert_eq!(op.read("file").await?.to_vec(), winners[0].as_bytes());
+        Ok(())
+    }
 
     #[tokio::test]
     async fn test_create_dir_root_and_list() -> Result<()> {

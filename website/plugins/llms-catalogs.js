@@ -30,9 +30,13 @@ function fence(language, code) {
 
 function examplesMarkdown(examples) {
   return examples
-    .map(({ binding, language, minimal, note, extra_configs: extraConfigs }) => {
+    .map(({ binding, language, minimal, note, configs, extra_configs: extraConfigs }) => {
       const parts = [`### ${languages[binding].label}`, fence(language, minimal)];
       if (note) parts.push(note);
+      for (const option of Object.values(configs ?? {})) {
+        if (option.required) parts.push(`\`${option.name}\` is required.`);
+        if (option.comments) parts.push(`\`${option.name}\` — ${option.comments}`);
+      }
       if (extraConfigs?.length) {
         const rows = extraConfigs.map((c) => [
           `\`${c.name}\``,
@@ -342,7 +346,7 @@ function writeLayers(data, base, page, write) {
       );
       if (configs.length > 0) {
         sections.push(
-          "## Configuration reference",
+          "## Rust configuration reference",
           configuration({ groups, configs }, { registryName }),
         );
       }

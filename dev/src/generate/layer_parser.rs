@@ -1431,7 +1431,7 @@ mod tests {
     fn parses_examples_with_equals_and_param_examples_and_ctor_shapes() {
         let layers = parse(&workspace_dir()).expect("workspace layers must parse");
 
-        // `@example` values containing `=` must not be mis-parsed as parameter examples.
+        // The parser must not treat `@example` values containing `=` as parameter examples.
         let cap = layers
             .iter()
             .find(|l| l.slug == "capability-override")

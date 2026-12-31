@@ -236,7 +236,7 @@ mod tests {
             } else {
                 DashmapBuilder::default().root(root)
             };
-            let op = Operator::new(builder)?.layer(layers::SimulateLayer::default());
+            let op = Operator::new(builder)?;
 
             op.create_dir("/").await?;
 

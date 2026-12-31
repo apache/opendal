@@ -205,9 +205,8 @@ pub struct ListOptions {
     /// - A trailing slash restricts matches to directories.
     ///
     /// Requires [`Capability::list_with_glob`](crate::Capability::list_with_glob). Services with native glob
-    /// support handle patterns directly; otherwise [`crate::layers::SimulateLayer`]
-    /// (installed automatically by the default `auto-simulate` feature) evaluates
-    /// patterns client-side. Combining a multi-directory pattern with
+    /// support handle patterns directly; otherwise OpenDAL evaluates patterns
+    /// client-side when [`Fallbacks::glob_list`](crate::Fallbacks::glob_list) is enabled. Combining a multi-directory pattern with
     /// `start_after`, `versions`, or `deleted` during client-side simulation
     /// also requires [`Capability::list_with_recursive`](crate::Capability::list_with_recursive).
     /// Empty or malformed patterns fail with [`crate::ErrorKind::ConfigInvalid`].

@@ -22,8 +22,6 @@ use futures::Stream;
 use futures::StreamExt;
 use futures::TryStreamExt;
 
-#[cfg(feature = "auto-simulate")]
-use crate::layers::SimulateLayer;
 use crate::layers::{CompleteLayer, ErrorContextLayer};
 use crate::operator_futures::*;
 use crate::raw::*;
@@ -198,11 +196,16 @@ pub struct Operator {
     base_srv: Servicer,
     base_ctx: OperationContext,
 
-    // Layers are the replayable program shared by the service, HTTP, and executor planes.
-    layers: Arc<Vec<Arc<dyn Layer>>>,
+    // Built-in core layer configuration. `None` for `Operator::from_parts`
+    // and `Some(fallbacks)` for standard constructors.
+    fallbacks: Option<Fallbacks>,
+
+    // User-supplied layers are the replayable program shared by the service,
+    // HTTP, and executor planes.
+    user_layers: Arc<Vec<Arc<dyn Layer>>>,
 
     // Composed dispatch state. `srv` and `ctx` must always come from the same
-    // fold over `layers` and the base providers.
+    // fold over built-in layers, fallbacks, `user_layers`, and the base providers.
     srv: Servicer,
     ctx: OperationContext,
 }
@@ -212,7 +215,8 @@ impl std::fmt::Debug for Operator {
         f.debug_struct("Operator")
             .field("service", &self.srv)
             .field("context", &self.ctx)
-            .field("layers", &self.layers)
+            .field("fallbacks", &self.fallbacks)
+            .field("layers", &self.user_layers)
             .finish_non_exhaustive()
     }
 }
@@ -232,12 +236,15 @@ impl Operator {
     /// [`Operator::new`] instead so OpenDAL can install its default layers.
     ///
     /// Pairs with [`Operator::into_parts`]. The operator starts with no layers,
-    /// so `ctx` and `service` are also the composed dispatch state.
+    /// so `ctx` and `service` are also the composed dispatch state. Because
+    /// `from_parts` does not install core layers, [`Operator::with_fallbacks`]
+    /// leaves the caller-assembled service stack unchanged.
     pub fn from_parts(ctx: OperationContext, srv: Servicer) -> Self {
         Self {
             base_srv: srv.clone(),
             base_ctx: ctx.clone(),
-            layers: Arc::new(Vec::new()),
+            fallbacks: None,
+            user_layers: Arc::new(Vec::new()),
             srv,
             ctx,
         }
@@ -255,46 +262,52 @@ impl Operator {
     pub(crate) fn assemble(
         base_srv: Servicer,
         base_ctx: OperationContext,
+        fallbacks: Fallbacks,
         user_layers: Vec<Arc<dyn Layer>>,
     ) -> Self {
-        let mut layers: Vec<Arc<dyn Layer>> = Vec::with_capacity(
-            2 + usize::from(cfg!(feature = "auto-simulate")) + user_layers.len(),
-        );
-        layers.push(Arc::new(ErrorContextLayer));
-        // Simulated directory traversal needs the service's raw entries before
-        // metadata completion resolves symlinks.
-        #[cfg(feature = "auto-simulate")]
-        layers.push(Arc::new(SimulateLayer::default()));
-        layers.push(Arc::new(CompleteLayer));
-        layers.extend(user_layers);
-
-        let (srv, ctx) = Self::apply_layers(&base_srv, &base_ctx, &layers);
+        let fallbacks = Some(fallbacks);
+        let user_layers = Arc::new(user_layers);
+        let (srv, ctx) = Self::apply_stack(&base_srv, &base_ctx, fallbacks, &user_layers);
         Self {
             base_srv,
             base_ctx,
-            layers: Arc::new(layers),
+            fallbacks,
+            user_layers,
             srv,
             ctx,
         }
     }
 
-    /// Replay layers over the base providers to compute composed dispatch state.
-    ///
-    /// `srv` and `ctx` must always come from this single fold, so operation
-    /// dispatch cannot mix a service stack with resources from another layer
-    /// program.
-    fn apply_layers(
+    fn apply_stack(
         base_srv: &Servicer,
         base_ctx: &OperationContext,
-        layers: &[Arc<dyn Layer>],
+        fallbacks: Option<Fallbacks>,
+        user_layers: &[Arc<dyn Layer>],
     ) -> (Servicer, OperationContext) {
-        let srv = layers
+        let mut srv = base_srv.clone();
+        if let Some(fallbacks) = fallbacks {
+            srv = ErrorContextLayer.apply_service(srv);
+            srv = CompleteLayer::new(fallbacks).apply_service(srv);
+        }
+        let srv = user_layers
             .iter()
-            .fold(base_srv.clone(), |srv, layer| layer.apply_service(srv));
-        let ctx = layers.iter().fold(base_ctx.clone(), |inner, layer| {
+            .fold(srv, |srv, layer| layer.apply_service(srv));
+        let ctx = user_layers.iter().fold(base_ctx.clone(), |inner, layer| {
             layer.apply_context(srv.clone(), inner)
         });
         (srv, ctx)
+    }
+
+    fn rebuild(mut self) -> Self {
+        let (srv, ctx) = Self::apply_stack(
+            &self.base_srv,
+            &self.base_ctx,
+            self.fallbacks,
+            &self.user_layers,
+        );
+        self.srv = srv;
+        self.ctx = ctx;
+        self
     }
 
     /// Get the storage service before user layers are applied.
@@ -351,21 +364,32 @@ impl Operator {
         OperatorInfo::new(self.srv.info(), self.srv.capability(), self.srv.hints())
     }
 
+    /// Replace the operator's fallback policy and rebuild composed state.
+    ///
+    /// Calling this method before or after [`Operator::layer`] or
+    /// [`Operator::with_context`] produces the same stack ordering.
+    ///
+    /// On an operator built with [`Operator::from_parts`], core layers are not
+    /// installed, so this method leaves the caller-assembled service stack
+    /// unchanged.
+    #[must_use]
+    pub fn with_fallbacks(mut self, fallbacks: Fallbacks) -> Self {
+        if let Some(current) = &mut self.fallbacks {
+            *current = fallbacks;
+            return self.rebuild();
+        }
+        self
+    }
+
     /// Replace the base operation context and rebuild composed state.
     ///
     /// Existing layers are preserved and replayed from the same base service
     /// with the new base context. This is the public API for replacing runtime
     /// resources such as HTTP transport or executor on an operator.
     #[must_use]
-    pub fn with_context(self, ctx: OperationContext) -> Self {
-        let (srv, composed) = Self::apply_layers(&self.base_srv, &ctx, &self.layers);
-        Self {
-            base_srv: self.base_srv,
-            base_ctx: ctx,
-            layers: self.layers,
-            srv,
-            ctx: composed,
-        }
+    pub fn with_context(mut self, ctx: OperationContext) -> Self {
+        self.base_ctx = ctx;
+        self.rebuild()
     }
 
     /// Apply a layer to this operator and rebuild composed state.
@@ -374,18 +398,11 @@ impl Operator {
     /// layers from the base service and base context, so the composed service and
     /// composed context are produced by the same ordered layer list.
     #[must_use]
-    pub fn layer<L: Layer>(self, layer: L) -> Self {
-        let mut layers = Arc::unwrap_or_clone(self.layers);
-        layers.push(Arc::new(layer) as Arc<dyn Layer>);
-        let layers = Arc::new(layers);
-        let (srv, ctx) = Self::apply_layers(&self.base_srv, &self.base_ctx, &layers);
-        Self {
-            base_srv: self.base_srv,
-            base_ctx: self.base_ctx,
-            layers,
-            srv,
-            ctx,
-        }
+    pub fn layer<L: Layer>(mut self, layer: L) -> Self {
+        let mut user_layers = Arc::unwrap_or_clone(self.user_layers);
+        user_layers.push(Arc::new(layer) as Arc<dyn Layer>);
+        self.user_layers = Arc::new(user_layers);
+        self.rebuild()
     }
 }
 

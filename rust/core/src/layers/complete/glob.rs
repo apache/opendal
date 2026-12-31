@@ -18,32 +18,19 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use super::{SimulateLayer, SimulateService, is_directory_permission_denied};
+use super::CompleteService;
+use super::flat_list::is_directory_permission_denied;
 use crate::raw::oio::{self, List};
 use crate::raw::*;
 use crate::*;
 
-pub(super) enum GlobLister {
-    Guided(GuidedLister),
-    Filtered(FilteredLister),
-}
-
-impl List for GlobLister {
-    async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        match self {
-            Self::Guided(lister) => lister.next().await,
-            Self::Filtered(lister) => lister.next().await,
-        }
-    }
-}
-
 pub(super) fn simulate_list(
     srv: &Servicer,
-    config: &SimulateLayer,
+    fallbacks: Fallbacks,
     ctx: &OperationContext,
     path: &str,
     mut args: OpList,
-) -> Result<GlobLister> {
+) -> Result<oio::Lister> {
     let glob = args
         .glob()
         .expect("glob simulation requires a glob pattern");
@@ -60,19 +47,21 @@ pub(super) fn simulate_list(
         // A recursive service listing can return versions of directory markers
         // that a delimiter listing would fold into a common prefix.
         let recursive = pattern.spans_directories();
-        if recursive && !cap.list_with_recursive() && !config.list_recursive {
+        if recursive && !cap.list_with_recursive() && !fallbacks.recursive_list() {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "recursive listing is required to simulate glob with start_after, versions, or deleted",
-            ));
+            )
+            .with_operation(Operation::List)
+            .with_context("service", srv.info().scheme())
+            .with_context("path", path));
         }
         let start_after = args.start_after().map(str::to_owned);
         let implied =
             (recursive && !args.versions() && !args.deleted()).then(ImpliedDirectories::default);
         args.set_recursive(recursive);
-        let inner = SimulateService::simulate_list_without_glob(srv, config, ctx, path, args)?
-            .into_oio_lister();
-        return Ok(GlobLister::Filtered(FilteredLister {
+        let inner = CompleteService::list_without_glob(srv, fallbacks, ctx, path, args)?;
+        return Ok(Box::new(FilteredLister {
             inner,
             pattern,
             base: base.to_owned(),
@@ -108,7 +97,7 @@ pub(super) fn simulate_list(
             path.to_owned()
         };
         args.set_recursive(true);
-        return Ok(GlobLister::Filtered(FilteredLister {
+        return Ok(Box::new(FilteredLister {
             inner: srv.list(ctx, &root, args)?,
             pattern,
             base: base.to_owned(),
@@ -130,7 +119,7 @@ pub(super) fn simulate_list(
             recursive: false,
         });
     }
-    Ok(GlobLister::Guided(GuidedLister {
+    Ok(Box::new(GuidedLister {
         walk: Walk {
             ctx: ctx.clone(),
             inner: srv.clone(),
@@ -189,7 +178,7 @@ impl Directory {
     }
 }
 
-pub(super) struct GuidedLister {
+struct GuidedLister {
     walk: Walk,
     directories: Vec<Directory>,
 }
@@ -255,7 +244,7 @@ impl List for GuidedLister {
     }
 }
 
-pub(super) struct FilteredLister {
+struct FilteredLister {
     inner: oio::Lister,
     pattern: Arc<GlobPattern>,
     base: String,

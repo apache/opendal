@@ -896,13 +896,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_version_stat_and_presign_respect_operator_options() -> Result<()> {
-        use opendal_core::layers::SimulateLayer;
+        use opendal_core::Fallbacks;
         use std::time::Duration;
 
-        let op = stat_operator(StatusCode::FORBIDDEN, "")?.layer(SimulateLayer::default());
-        let without_stat_simulation =
-            Operator::from_parts(op.base_context().clone(), op.base_service().clone())
-                .layer(SimulateLayer::default().with_stat_dir(false));
+        let op = stat_operator(StatusCode::FORBIDDEN, "")?;
+        let without_stat_simulation = op
+            .clone()
+            .with_fallbacks(Fallbacks::default().with_dir_stat(false));
         assert!(op.info().hints().dir_stat());
         assert!(!without_stat_simulation.info().hints().dir_stat());
         for stack in [&op, &without_stat_simulation] {

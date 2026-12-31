@@ -1337,9 +1337,7 @@ mod tests {
                 emit_metadata,
             }) as Servicer;
             let ctx = OperationContext::default().with_executor(crate::test_executor());
-            Operator::from_parts(ctx, srv)
-                .layer(crate::layers::SimulateLayer::default())
-                .layer(crate::layers::CompleteLayer)
+            Operator::assemble(srv, ctx, Fallbacks::default(), vec![])
         };
 
         // Growth (8 -> 12) with chunk(2) and concurrent(2): Suffix(4) returns b"89AB".

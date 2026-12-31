@@ -260,7 +260,7 @@ mod tests {
     use crate::core::GlobWalk;
     use bytes::Bytes;
     use futures::TryStreamExt;
-    use opendal_core::layers::SimulateLayer;
+    use opendal_core::Fallbacks;
     use opendal_core::raw::oio::List as _;
     use opendal_core::raw::oio::Read as _;
     use opendal_core::raw::oio::ReadStream as _;
@@ -558,8 +558,7 @@ mod tests {
                 .repository(&repository)
                 .resolve_lfs(false),
         )
-        .unwrap()
-        .layer(SimulateLayer::default());
+        .unwrap();
 
         // Listing a file as a directory returns an empty list, matching fs/compfs/memory.
         for path in ["plain.txt/", "plain.txt/child/"] {
@@ -595,7 +594,7 @@ mod tests {
             );
         }
 
-        // Direct Service::stat (without SimulateLayer) must also reject a file addressed as a dir.
+        // Direct Service::stat (without CompleteLayer) must also reject a file addressed as a dir.
         let service = GitBuilder::default()
             .repository(&repository)
             .resolve_lfs(false)
@@ -617,18 +616,36 @@ mod tests {
 
     type Listed = (String, EntryMode, u64, Option<String>, Option<Timestamp>);
 
-    /// Return the native operator and an operator whose glob runs in `SimulateLayer`.
+    /// Return the native operator and an operator whose glob runs through OpenDAL's fallback.
     fn glob_operators(dir: &Path, root: &str, resolve_lfs: bool) -> (Operator, Operator) {
+        #[derive(Debug, Default)]
+        struct PrebuiltGit(Option<GitBackend>);
+
+        impl Builder for PrebuiltGit {
+            type Config = ();
+
+            fn build(self) -> Result<impl Service> {
+                Ok(self.0.expect("prebuilt git backend"))
+            }
+        }
+
         let repository = file_url(dir);
-        let native = GitBuilder::default()
+        let capability = GitBuilder::default()
             .repository(&repository)
             .root(root)
             .resolve_lfs(resolve_lfs)
             .build()
-            .unwrap();
-        let capability = native.capability().with_list_with_glob(false);
-        let native = Operator::from_parts(OperationContext::default(), Arc::new(native))
-            .layer(SimulateLayer::default().with_list_glob(false));
+            .unwrap()
+            .capability()
+            .with_list_with_glob(false);
+        let native = Operator::new(
+            GitBuilder::default()
+                .repository(&repository)
+                .root(root)
+                .resolve_lfs(resolve_lfs),
+        )
+        .unwrap()
+        .with_fallbacks(Fallbacks::default().with_glob_list(false));
 
         let root = normalize_root(root);
         let simulated = GitBackend {
@@ -643,8 +660,7 @@ mod tests {
             info: ServiceInfo::new(GIT_SCHEME, &root, ""),
             capability,
         };
-        let simulated = Operator::from_parts(OperationContext::default(), Arc::new(simulated))
-            .layer(SimulateLayer::default());
+        let simulated = Operator::new(PrebuiltGit(Some(simulated))).unwrap();
         (native, simulated)
     }
 
@@ -1054,7 +1070,7 @@ mod tests {
                 .resolve_lfs(false),
         )
         .unwrap()
-        .layer(SimulateLayer::default().with_read_with_suffix(false));
+        .with_fallbacks(Fallbacks::default().with_suffix_read(false));
         assert!(native_no_sim.info().capability().read_with_suffix());
         assert_eq!(
             native_no_sim

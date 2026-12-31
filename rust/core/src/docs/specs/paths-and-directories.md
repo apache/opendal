@@ -33,7 +33,7 @@ Storage backends differ in how they represent directories:
   can exist at the same time. On hierarchical backends where it is `false`
   (such as `fs`, `hdfs`, `azdls`, and `webdav`), they cannot coexist.
 - **Directory stat support:** When `Hints::dir_stat()` is `true` (natively or
-  through `SimulateLayer::with_stat_dir`), an unconditional, unversioned
+  through `Fallbacks::dir_stat`), an unconditional, unversioned
   `stat("d/")` resolves both explicit and implicit directories to
   `EntryMode::DIR` and returns `ErrorKind::NotFound` for absent directories.
 
@@ -115,8 +115,11 @@ when the target does not exist, unless an explicit condition fails first.
 ### `delete_with(path).recursive(true)`
 
 Recursive deletion requires `Capability::delete_with_recursive` (natively or
-through `SimulateLayer`) and is scoped to path-segment boundaries. It never
-deletes sibling prefixes such as `d0/`, `dd/`, or `d-foo`.
+through `Fallbacks::recursive_delete`) and is scoped to path-segment
+boundaries. It never deletes sibling prefixes such as `d0/`, `dd/`, or
+`d-foo`. Simulated recursive deletion rejects version selectors and conditional
+preconditions (`version`, `if_match`, `if_none_match`, `if_version_match`,
+`if_version_not_match`) with `ErrorKind::Unsupported`.
 
 - **`delete_with("d/").recursive(true)`:** Deletes directory `d/` and all
   descendants under `d/` (`k.starts_with("d/")`). When

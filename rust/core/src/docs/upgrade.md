@@ -44,6 +44,35 @@ application's `fastmetrics` dependency from 0.7 to 0.8. Keep the same
 `use fastmetrics::registry::Registry;` import. A `Registry` from 0.7 no longer
 matches the method signature.
 
+## Replace `auto-simulate` and `SimulateLayer` with `Fallbacks` in Rust 0.61
+
+The `auto-simulate` Cargo feature in `opendal` and `opendal-core` and the
+public `layers::SimulateLayer` type have been removed. Client-side fallbacks
+are now configured per operator through [`Fallbacks`][crate::Fallbacks] and
+[`Operator::with_fallbacks`][crate::Operator::with_fallbacks], as well as the
+`fallbacks` and `fallbacks.<name>` registry/URI options.
+
+All five client-side fallbacks (`dir_stat`, `suffix_read`, `recursive_list`,
+`glob_list`, and `recursive_delete`) remain enabled by default across Rust and
+language bindings. Core path and prefix-listing contracts (`stat("/")`
+synthesis, rejecting `stat("file/")` with `NotFound`, and non-recursive
+`list("prefix")`) now live in `CompleteLayer` and hold even with
+`Fallbacks::none()`.
+
+- Remove `"auto-simulate"` from `Cargo.toml` feature lists.
+- If you previously disabled default features to turn off simulation, call
+  `op.with_fallbacks(Fallbacks::none())` or pass `fallbacks=none` in URI/map
+  configuration.
+- Replace `.layer(SimulateLayer::default().with_...)` with
+  `.with_fallbacks(Fallbacks::default().with_...)` (renaming `with_stat_dir` to
+  `with_dir_stat`, `with_read_with_suffix` to `with_suffix_read`,
+  `with_list_recursive` to `with_recursive_list`, `with_list_glob` to
+  `with_glob_list`, and `with_delete_recursive` to `with_recursive_delete`).
+- Simulated recursive deletion now returns `ErrorKind::Unsupported` when
+  combined with `version`, `if_match`, `if_none_match`, `if_version_match`, or
+  `if_version_not_match` instead of forwarding that precondition to each listed
+  child.
+
 ## Share asyncband 0.9 semaphores with `ConcurrentLimitLayer` in Rust 0.61
 
 If you pass an `Arc<Semaphore>` to `ConcurrentLimitLayer::with_semaphore` or
@@ -1017,8 +1046,7 @@ If you rely on automatic simulation, add `"auto-simulate"` to your dependency's
 
 To opt out of automatic simulation today, set `default-features = false` and
 ensure that no dependency enables `auto-simulate`. To apply simulation to
-individual operators, see the runnable
-[`SimulateLayer` example][crate::layers::SimulateLayer#examples].
+individual operators, see the `SimulateLayer` examples.
 
 ## Directory operations
 
@@ -1060,7 +1088,7 @@ deletion still uses one native `DELETE` request.
 `Capability::list_with_glob()`.
 
 For services without native `list_with_glob`, client-side glob simulation is
-provided by [`SimulateLayer`][crate::layers::SimulateLayer] (controlled by
+provided by `SimulateLayer` (controlled by
 `SimulateLayer::with_list_glob` and installed automatically when the default
 `auto-simulate` feature is enabled).
 
@@ -1378,7 +1406,7 @@ available bytes. Keep using `oio::Read::read` for an exact bounded range.
 
 ### `raw::oio::FlatLister` removed
 
-`raw::oio::FlatLister` has been removed. Recursive listing simulation for services without native recursive listing is provided by [`SimulateLayer`][crate::layers::SimulateLayer] (enabled automatically with the default `auto-simulate` feature). Use `SimulateLayer` instead of constructing `oio::FlatLister` directly.
+`raw::oio::FlatLister` has been removed. Recursive listing simulation for services without native recursive listing is provided by `SimulateLayer` (enabled automatically with the default `auto-simulate` feature). Use `SimulateLayer` instead of constructing `oio::FlatLister` directly.
 
 ### `raw::OpDeleter` removed
 

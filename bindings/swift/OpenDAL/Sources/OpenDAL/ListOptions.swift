@@ -69,9 +69,8 @@ public struct ListOptions: Sendable, Equatable {
     /// - A trailing slash restricts matches to directories.
     ///
     /// Requires `Capability.listWithGlob`. Services with native glob
-    /// support handle patterns directly; otherwise `SimulateLayer`
-    /// (installed automatically by the default `auto-simulate` feature) evaluates
-    /// patterns client-side. Combining a multi-directory pattern with
+    /// support handle patterns directly; otherwise OpenDAL evaluates patterns
+    /// client-side when `fallbacks.glob_list` is enabled. Combining a multi-directory pattern with
     /// `startAfter`, `versions`, or `deleted` during client-side simulation
     /// also requires `Capability.listWithRecursive`.
     /// Empty or malformed patterns fail with `OPENDAL_CONFIG_INVALID`.

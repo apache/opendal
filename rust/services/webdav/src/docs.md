@@ -57,12 +57,11 @@ The tested nginx and ownCloud configurations reject infinity depth with HTTP
 403 and 412, respectively. Jianguoyun has been reported to return only one
 level. [Server compatibility reports](https://github.com/apache/opendal/issues/4256)
 
-Set `disable_depth_infinity = true` for these endpoints. The default
-`auto-simulate` feature installs `SimulateLayer`, which walks the directory
-tree with `Depth: 1` requests for recursive listing. If you build without
-`auto-simulate`, add `SimulateLayer::default()` to the operator to enable the
-walk. With native recursion disabled and no simulation, recursive listing
-returns `ErrorKind::Unsupported`.
+Set `disable_depth_infinity = true` for these endpoints. OpenDAL's default
+`Fallbacks::recursive_list` fallback walks the directory tree with `Depth: 1`
+requests for recursive listing. With native recursion disabled and
+`Fallbacks::with_recursive_list(false)` (or `Fallbacks::none()`), recursive
+listing returns `ErrorKind::Unsupported`.
 
 ```rust,no_run
 use opendal_core::{Operator, Result};

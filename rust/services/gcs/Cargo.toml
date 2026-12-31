@@ -58,9 +58,6 @@ anyhow = "1"
 asyncband = { workspace = true, features = ["latch", "mutex"] }
 futures = { workspace = true }
 libtest-mimic = "0.8"
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "auto-simulate",
-] }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
 opendal-http-transport-reqwest = { path = "../../http-transports/reqwest", version = "0.60.0" }
 opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [

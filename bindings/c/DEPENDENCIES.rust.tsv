@@ -23,11 +23,12 @@ async-lock@3.5.0		X										X
 async-trait@0.1.92		X										X					
 asyncband@0.7.4		X															
 asyncband@0.8.1		X															
+asyncband@0.9.0		X															
 atoi@2.0.0												X					
 atomic-waker@1.1.2		X										X					
 autocfg@1.5.1		X										X					
-aws-lc-rs@1.19.0		X								X							
-aws-lc-sys@0.47.0		X				X				X		X	X				
+aws-lc-rs@1.20.0		X								X							
+aws-lc-sys@0.48.0		X				X				X		X	X				
 backon@1.6.0		X															
 base16ct@1.0.0		X										X					
 base64@0.21.7		X										X					
@@ -158,7 +159,6 @@ foyer-storage@0.22.6		X
 foyer-tokio@0.22.6		X															
 fs2@0.4.3		X										X					
 fs4@0.13.1		X										X					
-fs_extra@1.3.0												X					
 funty@2.0.0												X					
 futures@0.3.34		X										X					
 futures-channel@0.3.34		X										X					
@@ -169,7 +169,6 @@ futures-io@0.3.34		X										X
 futures-macro@0.3.34		X										X					
 futures-sink@0.3.34		X										X					
 futures-task@0.3.34		X										X					
-futures-timer@3.0.4		X										X					
 futures-util@0.3.34		X										X					
 fxhash@0.2.1		X										X					
 g2gen@1.2.2		X										X					
@@ -188,12 +187,12 @@ glob@0.3.4		X										X
 gloo-timers@0.4.1		X										X					
 group@0.14.0		X										X					
 h2@0.4.21												X					
-hadoop-native@0.1.0		X															
+hadoop-native@0.2.0		X															
 hashbrown@0.14.5		X										X					
 hashbrown@0.16.1		X										X					
 hashbrown@0.17.2		X										X					
 hashlink@0.11.1		X										X					
-hdfs-native@0.15.1		X															
+hdfs-native@0.16.0		X															
 heapify@0.2.0		X										X					
 heck@0.5.0		X										X					
 hermit-abi@0.5.3		X										X					
@@ -319,6 +318,7 @@ opendal-layer-concurrent-limit@0.60.0		X
 opendal-layer-logging@0.60.0		X															
 opendal-layer-retry@0.60.0		X															
 opendal-layer-timeout@0.60.0		X															
+opendal-reqsign@0.60.0		X															
 opendal-service-aliyun-drive@0.60.0		X															
 opendal-service-azblob@0.60.0		X															
 opendal-service-azdls@0.60.0		X															
@@ -409,7 +409,6 @@ prost@0.14.6		X
 prost-derive@0.14.6		X															
 prost-types@0.14.6		X															
 pulldown-cmark@0.9.6												X					
-quick-xml@0.42.0												X					
 quick-xml@0.43.0												X					
 quote@1.0.47		X										X					
 r-efi@5.3.0		X									X	X					
@@ -430,29 +429,29 @@ reflink-copy@0.1.33		X										X
 regex@1.13.2		X										X					
 regex-automata@0.4.19		X										X					
 regex-syntax@0.8.12		X										X					
-reqsign@0.21.0		X															
 reqsign-aliyun-drive@1.0.0		X															
 reqsign-aliyun-oss@4.0.0		X															
-reqsign-aws-core@4.0.0		X															
-reqsign-aws-v4@4.0.0		X															
-reqsign-azure-storage@4.0.0		X															
+reqsign-aws-core@4.1.0		X															
+reqsign-aws-v4@4.1.0		X															
+reqsign-azure-storage@4.1.0		X															
 reqsign-b2@1.0.0		X															
 reqsign-baidu-netdisk@1.0.0		X															
 reqsign-command-execute-tokio@4.0.0		X															
-reqsign-core@4.0.0		X															
-reqsign-crypto-rustcrypto@1.0.0		X															
+reqsign-core@4.1.0		X															
+reqsign-crypto-aws-lc-rs@1.0.0		X															
+reqsign-crypto-rustcrypto@2.0.0		X															
 reqsign-dropbox@1.0.0		X															
 reqsign-file-read-tokio@4.0.0		X															
 reqsign-github@1.0.0		X															
 reqsign-google@4.0.0		X															
 reqsign-huaweicloud-obs@4.0.0		X															
-reqsign-koofr@1.0.0		X															
+reqsign-koofr@1.1.0		X															
 reqsign-oauth2@1.0.0		X															
 reqsign-onedrive@1.0.0		X															
-reqsign-openstack-keystone@4.0.0		X															
+reqsign-openstack-keystone@4.1.0		X															
 reqsign-seafile@1.0.0		X															
 reqsign-tencent-cos@4.0.0		X															
-reqsign-upyun@1.0.0		X															
+reqsign-upyun@1.0.1		X															
 reqsign-vercel@1.0.0		X															
 reqsign-volcengine-tos@4.0.0		X															
 reqsign-yandex-disk@1.0.0		X															
@@ -461,7 +460,7 @@ reqwest-middleware@0.5.2		X										X
 resolv-conf@0.7.6		X										X					
 rfc6979@0.6.0		X										X					
 ring@0.17.14		X								X							
-roxmltree@0.21.2		X										X					
+roxmltree@0.21.3		X										X					
 rsa@0.10.0		X										X					
 russh@0.66.2		X															
 russh-cryptovec@0.66.2		X															
@@ -489,7 +488,6 @@ sec1@0.8.1		X										X
 security-framework@3.7.0		X										X					
 security-framework-sys@2.17.0		X										X					
 semver@1.0.28		X										X					
-send_wrapper@0.6.0		X										X					
 serde@1.0.229		X										X					
 serde_bytes@0.11.19		X										X					
 serde_core@1.0.229		X										X					
@@ -497,7 +495,6 @@ serde_derive@1.0.229		X										X
 serde_json@1.0.154		X										X					
 serde_repr@0.1.21		X										X					
 serde_spanned@1.1.3		X										X					
-serde_urlencoded@0.7.1		X										X					
 serde_with@3.25.0		X										X					
 serde_with_macros@3.25.0		X										X					
 sha-1@0.10.1		X										X					
@@ -608,6 +605,7 @@ unicode-properties@0.1.5		X										X			X
 unicode-width@0.1.14		X										X					
 universal-hash@0.6.1		X										X					
 unsigned-varint@0.8.0												X					
+untrusted@0.7.1										X							
 untrusted@0.9.0										X							
 url@2.5.9		X										X					
 urlencoding@2.1.3												X					

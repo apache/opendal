@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#![cfg(not(all(feature = "default-crypto", feature = "service")))]
+#![cfg(not(feature = "default-crypto"))]
 
 use opendal_core::ErrorKind;
 use opendal_reqsign::context;
@@ -30,7 +30,8 @@ fn missing_crypto_provider_is_config_invalid_with_remedies() {
     assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
     assert!(!err.is_temporary());
     let message = err.to_string();
-    assert!(message.contains("`reqsign-rustcrypto`"), "{message}");
+    assert!(message.contains("`reqsign-default-crypto`"), "{message}");
+    assert!(message.contains("`default-crypto`"), "{message}");
     assert!(
         message.contains("`opendal_reqsign::reqsign_core::crypto::install_default`"),
         "{message}"

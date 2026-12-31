@@ -15,17 +15,38 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#![cfg(all(feature = "default-crypto", feature = "service"))]
+#![cfg(feature = "default-crypto")]
 
 use std::sync::Arc;
 
 use opendal_reqsign::context;
-use reqsign::RustCryptoProvider;
+use reqsign_core::Result;
 use reqsign_core::crypto::{self, CryptoProvider};
+
+#[derive(Debug)]
+struct CustomProvider;
+
+impl CryptoProvider for CustomProvider {
+    fn sha1(&self, _input: &[u8]) -> Result<[u8; 20]> {
+        Ok([0; 20])
+    }
+
+    fn sha256(&self, _input: &[u8]) -> Result<[u8; 32]> {
+        Ok([0; 32])
+    }
+
+    fn hmac_sha1(&self, _key: &[u8], _input: &[u8]) -> Result<[u8; 20]> {
+        Ok([0; 20])
+    }
+
+    fn hmac_sha256(&self, _key: &[u8], _input: &[u8]) -> Result<[u8; 32]> {
+        Ok([0; 32])
+    }
+}
 
 #[test]
 fn process_wide_provider_takes_precedence() {
-    crypto::install_default(RustCryptoProvider::new()).unwrap();
+    crypto::install_default(CustomProvider).unwrap();
     let installed: &Arc<dyn CryptoProvider> = crypto::get_default().unwrap();
 
     let ctx = context();

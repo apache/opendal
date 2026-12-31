@@ -460,24 +460,24 @@ dependencies = [
 
 [[package]]
 name = "aws-lc-rs"
-version = "1.19.0"
+version = "1.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53"
+checksum = "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
 dependencies = [
  "aws-lc-sys",
+ "untrusted 0.7.1",
  "zeroize",
 ]
 
 [[package]]
 name = "aws-lc-sys"
-version = "0.47.0"
+version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8bfbe32ac36b3c428696ce315464181bc4029d689fd58e3f2a4e58c252242f52"
+checksum = "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
 dependencies = [
  "cc",
  "cmake",
  "dunce",
- "fs_extra",
  "pkg-config",
 ]
 
@@ -3258,12 +3258,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fs_extra"
-version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
-
-[[package]]
 name = "funty"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3377,10 +3371,6 @@ name = "futures-timer"
 version = "3.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af43fadb8a98512d547e37b4e92e0ced13e205c061b87b4623eff01d918d6968"
-dependencies = [
- "gloo-timers",
- "send_wrapper",
-]
 
 [[package]]
 name = "futures-util"
@@ -7503,8 +7493,8 @@ dependencies = [
  "futures",
  "http 1.6.0",
  "opendal-core",
- "reqsign",
  "reqsign-core",
+ "reqsign-crypto-aws-lc-rs",
  "reqsign-crypto-rustcrypto",
  "tokio",
 ]
@@ -7542,7 +7532,7 @@ dependencies = [
  "opendal-reqsign",
  "opendal-service-azure-common",
  "pretty_assertions",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-azure-storage",
  "reqsign-command-execute-tokio",
  "reqsign-core",
@@ -7567,7 +7557,7 @@ dependencies = [
  "opendal-core",
  "opendal-reqsign",
  "opendal-service-azure-common",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-azure-storage",
  "reqsign-command-execute-tokio",
  "reqsign-core",
@@ -7588,7 +7578,7 @@ dependencies = [
  "opendal-core",
  "opendal-reqsign",
  "opendal-service-azure-common",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-azure-storage",
  "reqsign-command-execute-tokio",
  "reqsign-core",
@@ -7707,7 +7697,7 @@ dependencies = [
  "opendal-executor-tokio",
  "opendal-http-transport-reqwest",
  "opendal-reqsign",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-core",
  "reqsign-file-read-tokio",
  "reqsign-tencent-cos",
@@ -7867,7 +7857,7 @@ dependencies = [
  "opendal-http-transport-reqwest",
  "opendal-reqsign",
  "percent-encoding",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-command-execute-tokio",
  "reqsign-core",
  "reqsign-file-read-tokio",
@@ -8178,7 +8168,7 @@ dependencies = [
  "log",
  "opendal-core",
  "opendal-reqsign",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-core",
  "reqsign-file-read-tokio",
  "reqsign-huaweicloud-obs",
@@ -8235,7 +8225,7 @@ dependencies = [
  "opendal-reqsign",
  "percent-encoding",
  "pretty_assertions",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-aliyun-oss",
  "reqsign-core",
  "reqsign-file-read-tokio",
@@ -8354,7 +8344,7 @@ dependencies = [
  "opendal-layer-retry",
  "opendal-reqsign",
  "pretty_assertions",
- "quick-xml 0.43.0",
+ "quick-xml",
  "rand 0.10.5",
  "reqsign-aws-v4",
  "reqsign-command-execute-tokio",
@@ -8450,7 +8440,7 @@ dependencies = [
  "opendal-core",
  "opendal-reqsign",
  "percent-encoding",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-core",
  "reqsign-openstack-keystone",
  "serde",
@@ -8475,7 +8465,7 @@ dependencies = [
  "opendal-executor-tokio",
  "opendal-http-transport-reqwest",
  "opendal-reqsign",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-core",
  "reqsign-file-read-tokio",
  "reqsign-volcengine-tos",
@@ -8495,7 +8485,8 @@ dependencies = [
  "log",
  "opendal-core",
  "opendal-reqsign",
- "quick-xml 0.43.0",
+ "quick-xml",
+ "reqsign-crypto-rustcrypto",
  "reqsign-upyun",
  "serde",
  "serde_json",
@@ -8547,7 +8538,7 @@ dependencies = [
  "http 1.6.0",
  "log",
  "opendal-core",
- "quick-xml 0.43.0",
+ "quick-xml",
  "serde",
  "tokio",
 ]
@@ -9548,16 +9539,6 @@ dependencies = [
 
 [[package]]
 name = "quick-xml"
-version = "0.42.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
-dependencies = [
- "memchr",
- "serde",
-]
-
-[[package]]
-name = "quick-xml"
 version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
@@ -9912,18 +9893,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
-name = "reqsign"
-version = "0.21.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "973cb8c06065ae231a314dc288cc0db85eed2bc7ae65b51c85b7548a709a279e"
-dependencies = [
- "reqsign-azure-storage",
- "reqsign-core",
- "reqsign-crypto-rustcrypto",
- "reqsign-google",
-]
-
-[[package]]
 name = "reqsign-aliyun-drive"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9957,46 +9926,44 @@ dependencies = [
 
 [[package]]
 name = "reqsign-aws-core"
-version = "4.0.0"
+version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "088172cee5d82bf47ea5b484c80fdb0826a27d434034d43369680235f06b72b6"
+checksum = "e457ed475620cc92d6bcbeea9a5c28adae6e3eed2d5cffe2bcee663877299d84"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
  "form_urlencoded",
- "futures",
- "futures-timer",
+ "futures-util",
  "http 1.6.0",
  "log",
  "percent-encoding",
- "quick-xml 0.42.0",
+ "quick-xml",
  "reqsign-core",
- "rust-ini",
  "serde",
  "serde_json",
- "serde_urlencoded",
 ]
 
 [[package]]
 name = "reqsign-aws-v4"
-version = "4.0.0"
+version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35fec0b4efcf7863132c3834e751b83efc1c3c8cf4e5e8ed3afeea28c2315241"
+checksum = "b5a94215f0a821719c4e3b16f38a2d0d38b00801c9beca7e8155d8d6b557d3f7"
 dependencies = [
  "bytes",
  "http 1.6.0",
  "log",
- "quick-xml 0.42.0",
+ "quick-xml",
  "reqsign-aws-core",
  "reqsign-core",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "reqsign-azure-storage"
-version = "4.0.0"
+version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "517ebd7e7b1b2ecaa7fc082e8c6154aa61baafd1b1648964011a3c2557c7aa1a"
+checksum = "9eb7b0a83fda90a945818c15015f0f6e038ca64254dc351c73af12842441802f"
 dependencies = [
  "anyhow",
  "asyncband 0.8.1",
@@ -10061,9 +10028,9 @@ dependencies = [
 
 [[package]]
 name = "reqsign-core"
-version = "4.0.0"
+version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d935aaf17bab409aed00d26fc22db7cd6cd9573dc3beb4929a0aaf068176d4d"
+checksum = "967c81f125f8e89395c05f7138dcbe400910f67cca01edc81bfc8c8a2840ab99"
 dependencies = [
  "anyhow",
  "asyncband 0.8.1",
@@ -10074,22 +10041,29 @@ dependencies = [
  "jiff",
  "log",
  "percent-encoding",
- "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "reqsign-crypto-aws-lc-rs"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32bac991d703bdaaf178163c6fe52603c14318ae92127cd416e71d903a1c3e17"
+dependencies = [
+ "aws-lc-rs",
+ "pem-rfc7468",
+ "reqsign-core",
+ "zeroize",
 ]
 
 [[package]]
 name = "reqsign-crypto-rustcrypto"
-version = "1.0.0"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df76c72cddf65ed5f5f329a14f045c4a034efaee35618dc609a90aa518b3c196"
+checksum = "10b74319c9c9b23ebe489fc883f033238d7a353fa3e0d0fd8a06707e9c0992f0"
 dependencies = [
- "aes-gcm",
- "getrandom 0.4.4",
  "hmac 0.13.0",
  "md-5",
- "p256",
  "reqsign-core",
- "rsa",
  "sha1 0.11.0",
  "sha2 0.11.3",
 ]
@@ -10166,9 +10140,9 @@ dependencies = [
 
 [[package]]
 name = "reqsign-koofr"
-version = "1.0.0"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d35c0c2e394257dfaee75101cf128372f83355133ebe50f11306a7e941bc3a"
+checksum = "7bed7d710af63ae473d83d3f90775b6e6a3330937db5bcf67e5fe57b010726ab"
 dependencies = [
  "http 1.6.0",
  "log",
@@ -10206,9 +10180,9 @@ dependencies = [
 
 [[package]]
 name = "reqsign-openstack-keystone"
-version = "4.0.0"
+version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ffc8092c287b5e44c1fed568996dce1a571309258b69f5747f36bd9d30b020d9"
+checksum = "8df495d6f8fcf4791153d483b9fdc3aba98cf432d1f316921397c40dbb8d8cc0"
 dependencies = [
  "http 1.6.0",
  "log",
@@ -10251,9 +10225,9 @@ dependencies = [
 
 [[package]]
 name = "reqsign-upyun"
-version = "1.0.0"
+version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e27b6cd0082e4ef662ad177d3eba5c5d45e4d59c8f5eca60521dcebbe28c515"
+checksum = "e2090a149d722d21d511eea5a414243758681e8cfd2e0bb0786d06a18c00bbf3"
 dependencies = [
  "hex",
  "http 1.6.0",
@@ -10415,7 +10389,7 @@ dependencies = [
  "cfg-if",
  "getrandom 0.2.17",
  "libc",
- "untrusted",
+ "untrusted 0.9.0",
  "windows-sys 0.52.0",
 ]
 
@@ -10855,7 +10829,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b6275d1ee7a1cd780b64aca7726599a1dbc893b1e64144529e55c3c2f745765"
 dependencies = [
  "ring",
- "untrusted",
+ "untrusted 0.9.0",
 ]
 
 [[package]]
@@ -10867,7 +10841,7 @@ dependencies = [
  "aws-lc-rs",
  "ring",
  "rustls-pki-types",
- "untrusted",
+ "untrusted 0.9.0",
 ]
 
 [[package]]
@@ -10947,7 +10921,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da046153aa2352493d6cb7da4b6e5c0c057d8a1d0a9aa8560baffdd945acd414"
 dependencies = [
  "ring",
- "untrusted",
+ "untrusted 0.9.0",
 ]
 
 [[package]]
@@ -12897,6 +12871,12 @@ name = "unsigned-varint"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eb066959b24b5196ae73cb057f45598450d2c5f71460e98c49b738086eff9c06"
+
+[[package]]
+name = "untrusted"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a156c684c91ea7d62626509bce3cb4e1d9ed5c4d978f7b4352658f96a4c26b4a"
 
 [[package]]
 name = "untrusted"

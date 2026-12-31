@@ -45,3 +45,17 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 futures = { workspace = true, features = ["executor"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+anyhow = "1"
+dotenvy = "0.15"
+libtest-mimic = "0.8"
+opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
+opendal-http-transport-reqwest = { path = "../../http-transports/reqwest", version = "0.60.0" }
+opendal-layer-retry = { path = "../../layers/retry", version = "0.60.0" }
+tokio = { workspace = true, features = ["macros", "rt"] }
+uuid = { workspace = true, features = ["v4"] }
+
+[[test]]
+harness = false
+name = "live"

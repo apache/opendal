@@ -6826,7 +6826,6 @@ version = "0.60.0"
 dependencies = [
  "anyhow",
  "bytes",
- "crc-fast",
  "ctor",
  "divan",
  "futures",
@@ -7621,17 +7620,25 @@ dependencies = [
 name = "opendal-service-baidu-netdisk"
 version = "0.60.0"
 dependencies = [
+ "anyhow",
  "bytes",
+ "dotenvy",
  "form_urlencoded",
  "futures",
  "hex",
  "http 1.6.0",
+ "libtest-mimic",
  "md-5",
  "opendal-core",
+ "opendal-executor-tokio",
+ "opendal-http-transport-reqwest",
+ "opendal-layer-retry",
  "opendal-reqsign",
  "reqsign-baidu-netdisk",
  "serde",
  "serde_json",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -7762,12 +7769,16 @@ dependencies = [
 name = "opendal-service-etcd"
 version = "0.60.0"
 dependencies = [
+ "anyhow",
  "asyncband 0.9.0",
  "etcd-client",
+ "futures",
+ "libtest-mimic",
  "opendal-core",
  "serde",
  "tokio",
  "tonic",
+ "uuid",
 ]
 
 [[package]]
@@ -7831,6 +7842,7 @@ dependencies = [
 name = "opendal-service-gcs"
 version = "0.60.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "asyncband 0.9.0",
  "base64 0.23.1",
@@ -7838,9 +7850,11 @@ dependencies = [
  "crc-fast",
  "futures",
  "http 1.6.0",
+ "libtest-mimic",
  "log",
  "opendal-core",
  "opendal-executor-tokio",
+ "opendal-http-transport-reqwest",
  "opendal-reqsign",
  "percent-encoding",
  "quick-xml",
@@ -8198,12 +8212,16 @@ dependencies = [
 name = "opendal-service-oss"
 version = "0.60.0"
 dependencies = [
+ "anyhow",
  "bytes",
  "crc-fast",
  "futures",
  "http 1.6.0",
+ "libtest-mimic",
  "log",
  "opendal-core",
+ "opendal-executor-tokio",
+ "opendal-http-transport-reqwest",
  "opendal-reqsign",
  "percent-encoding",
  "pretty_assertions",
@@ -8214,6 +8232,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -8268,10 +8287,14 @@ dependencies = [
  "asyncband 0.9.0",
  "bytes",
  "http 1.6.0",
+ "libtest-mimic",
  "opendal-core",
+ "opendal-executor-tokio",
  "redis",
+ "rustls 0.23.46",
  "serde",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -8280,10 +8303,13 @@ version = "0.60.0"
 dependencies = [
  "futures",
  "http 1.6.0",
+ "libtest-mimic",
  "log",
  "opendal-core",
  "opendal-executor-tokio",
+ "opendal-http-transport-reqwest",
  "opendal-layer-retry",
+ "opendal-testkit",
  "percent-encoding",
  "serde",
  "serde_json",
@@ -8304,16 +8330,22 @@ dependencies = [
 name = "opendal-service-s3"
 version = "0.60.0"
 dependencies = [
+ "anyhow",
  "base64 0.23.1",
  "bytes",
  "crc-fast",
  "futures",
  "http 1.6.0",
+ "libtest-mimic",
  "log",
  "opendal-core",
+ "opendal-executor-tokio",
+ "opendal-http-transport-reqwest",
+ "opendal-layer-retry",
  "opendal-reqsign",
  "pretty_assertions",
  "quick-xml",
+ "rand 0.10.5",
  "reqsign-aws-v4",
  "reqsign-command-execute-tokio",
  "reqsign-core",
@@ -8322,6 +8354,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -8422,11 +8455,15 @@ dependencies = [
 name = "opendal-service-tos"
 version = "0.60.0"
 dependencies = [
+ "anyhow",
  "bytes",
  "crc-fast",
  "futures",
  "http 1.6.0",
+ "libtest-mimic",
  "opendal-core",
+ "opendal-executor-tokio",
+ "opendal-http-transport-reqwest",
  "opendal-reqsign",
  "quick-xml",
  "reqsign-core",
@@ -8435,6 +8472,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

@@ -87,7 +87,7 @@ an explicit pytest skip. Do not return silently or poll for convergence.
 Binding-only tests construct their own operators and run without `OPENDAL_TEST`.
 Keep checks that require a specific live service in `tests/live/`. CI collects
 both with `pytest -v tests`. Run `just lint` at the repository root and
-remove obsolete entries from `dev/src/lint/allowlists/`.
+remove obsolete entries from `dev/lint/allowlists/`.
 
 For unavoidable [setup skips](../../rust/opendal/tests/behavior/README.md#setup-specific-skips),
 use the documented `if [ "${TEST_HARNESS:-rust}" = python ]; then` block in

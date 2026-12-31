@@ -47,6 +47,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           need-deny: true
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Select source commit and release baseline
         env:
           GH_TOKEN: ${{ github.token }}
@@ -67,7 +68,7 @@ jobs:
             cargo update --workspace --manifest-path "${lock%Cargo.lock}Cargo.toml"
           done < <(git ls-files '*Cargo.lock')
           python3 dev/scripts/dependencies.py generate
-          inventory=$(cargo run --quiet --manifest-path dev/Cargo.toml -- release-packages)
+          inventory=$(uv run --locked --project dev odev release-packages)
           version=$(jq -er '.[] | select(.path == "rust") | .version' <<< "$inventory")
           go_package=$(jq -r 'any(.[]; .path == "bindings/go")' <<< "$inventory")
           echo "GO_SOURCE_PACKAGE=$go_package" >> "$GITHUB_ENV"

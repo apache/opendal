@@ -859,13 +859,7 @@ def sync_versions(candidate):
             try:
                 command("git", "checkout", "-b", branch, cwd=directory)
                 command(
-                    "cargo",
-                    "run",
-                    "--quiet",
-                    "--manifest-path",
-                    "dev/Cargo.toml",
-                    "--",
-                    "update-version",
+                    "uv", "run", "--locked", "--project", "dev", "odev", "update-version",
                     "--baseline",
                     f"v{candidate.version}",
                     "--sync",

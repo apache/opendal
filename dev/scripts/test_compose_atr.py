@@ -119,13 +119,20 @@ class ComposeTests(unittest.TestCase):
                         'make_package("core", "0.60.0")\nmake_package("bindings/c", "1.0.0")\n'
                         'make_package("bindings/test", "0.1.0")'
                         if candidate == first else
-                        'make_package("rust", "0.60.0")\nmake_package("bindings/c", "1.0.1")'
+                        '[[packages]]\npath="rust"\nversion="0.60.0"\n'
+                        '[[packages]]\npath="bindings/c"\nversion="1.0.1"\n'
                     )
-                    status.return_value = {"content": base64.b64encode(inventory.encode())}
+                    response = {"content": base64.b64encode(inventory.encode())}
+                    status.side_effect = [None, response, None] if candidate == first else [response, None]
                     compose.compose(candidate, bundle)
                     status.assert_any_call(
-                        f"repos/{lifecycle.REPO}/contents/dev/src/release/package.rs?ref={candidate.sha}"
+                        f"repos/{lifecycle.REPO}/contents/dev/release.toml?ref={candidate.sha}",
+                        optional=True,
                     )
+                    if candidate == first:
+                        status.assert_any_call(
+                            f"repos/{lifecycle.REPO}/contents/dev/src/release/package.rs?ref={candidate.sha}"
+                        )
                     self.assertEqual(registered[-1], candidate.sha)
                     self.assertEqual(
                         set(revisions[number]), {p.name for p in bundle.iterdir()}

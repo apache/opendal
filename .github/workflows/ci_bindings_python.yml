@@ -23,7 +23,7 @@ on:
       - main
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "dev/src/generate/**"
+      - "dev/src/odev/generate/**"
       - "bindings/python/**"
       - ".github/actions/setup/**"
       - ".github/workflows/ci_bindings_python.yml"

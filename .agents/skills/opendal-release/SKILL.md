@@ -9,7 +9,7 @@ description: Execute and verify Apache OpenDAL release-manager work, including w
 
 Use this skill for Apache OpenDAL release-manager work. Treat releases as a state machine with externally visible legal and distribution effects, not as ordinary CI chores.
 
-The primary repository runbook is `website/community/release/release.md`. The split source artifact source of truth is `dev/src/release/package.rs`. Read the relevant source in the current checkout when first needed. Reuse that context across release stages; refresh the affected sections when the checkout or source changes, or when an unresolved question requires it.
+The primary repository runbook is `website/community/release/release.md`. The split source artifact source of truth is `dev/release.toml`. Read the relevant source in the current checkout when first needed. Reuse that context across release stages; refresh the affected sections when the checkout or source changes, or when an unresolved question requires it.
 
 ## Ground Rules
 
@@ -30,14 +30,14 @@ OpenDAL releases have multiple version scopes:
 
 - `opendal_version`: the final core OpenDAL release version, for example `0.56.0`.
 - `release_version`: the RC directory and RC tag version, for example `0.56.0-rc.4`.
-- Package versions: the versions of individual Rust and binding packages listed in `dev/src/release/package.rs`.
+- Package versions: the versions of individual Rust and binding packages listed in `dev/release.toml`.
 
 Rules:
 
 - Use `release_version` for RC tags, vote titles, staged website URLs, and ASF SVN `dist/dev/opendal/${release_version}/` directories.
 - Use `opendal_version` for the final release tag and ASF SVN `dist/release/opendal/${opendal_version}/`.
 - Use package-specific versions for generated source archive names, package repository checks, and language binding readiness.
-- When verifying artifacts, build an explicit package-to-version map from `dev/src/release/package.rs`; do not infer binding versions from `opendal_version`.
+- When verifying artifacts, build an explicit package-to-version map from `dev/release.toml`; do not infer binding versions from `opendal_version`.
 - Weekly versions use the optional PR **Breaking changes** section and
   `breaking-changes` label. Require affected package names and migration text only
   for breaking PRs; do not ask compatible PRs to declare their impact. Follow

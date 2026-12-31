@@ -19,7 +19,7 @@
 
 import json
 import os
-import re
+import tomllib
 import tempfile
 import unittest
 from pathlib import Path
@@ -39,11 +39,9 @@ class SourceSigningTests(unittest.TestCase):
         self.candidate = "a" * 40
         self.rc = "0.59.2-rc.1"
         self.files = {}
-        packages = re.findall(
-            r'make_package\(\s*"([^"\n]+)"',
-            (signing.ROOT / "dev/src/release/package.rs").read_text(),
-        )
-        for package in packages:
+        packages = tomllib.loads((signing.ROOT / "dev/release.toml").read_text())["packages"]
+        for entry in packages:
+            package = entry["path"]
             name = f"apache-opendal-{package.replace('/', '-')}-0.59.2-src.tar.gz"
             data = package.encode()
             digest = signing.sha512(data)

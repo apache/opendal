@@ -29,6 +29,10 @@ on:
       - "rust/core/src/types/metadata.rs"
       - "rust/core/src/types/options.rs"
       - "rust/core/src/services/**"
+      - "rust/core/src/layers/**"
+      - "rust/layers/**"
+      - "rust/opendal/Cargo.toml"
+      - "bindings/*/Cargo.toml"
       - "rust/services/*/src/backend.rs"
       - "rust/services/*/src/config.rs"
       - "rust/services/s3/src/compatible_services.md"
@@ -57,25 +61,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check_clippy:
+  check_lint:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
-      - name: Setup Rust toolchain
-        uses: ./.github/actions/setup
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      # Useful for debugging
-      - name: Print Clippy version
-        working-directory: dev
-        run: cargo clippy --version
-
-      - name: Cargo clippy
-        working-directory: dev
-        run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: Ruff check and format
+        run: |
+          uv run --locked --directory dev ruff check
+          uv run --locked --directory dev ruff format --check
 
   test_signing:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -98,9 +94,10 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Cargo Test
-        working-directory: dev
-        run: cargo test
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Test odev
+        run: uv run --locked --directory dev pytest
 
   reproduce_scope:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -143,7 +140,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: ./.github/actions/setup
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Rebuild source packages in independent checkouts
         run: python3 dev/scripts/verify_source_reproducibility.py --output "$RUNNER_TEMP/reproduction"
       - uses: actions/upload-artifact@v7

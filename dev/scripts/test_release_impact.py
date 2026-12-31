@@ -401,6 +401,7 @@ class ImpactTests(unittest.TestCase):
             }
 
             def write_report(args, expected_breaking=breaking_args, **kwargs):
+                self.assertEqual(args[:7], ["uv", "run", "--locked", "--project", "dev", "odev", "update-version"])
                 report_index = args.index("--report") + 1
                 self.assertEqual(args[report_index + 1 :], expected_breaking)
                 versions = [
@@ -422,16 +423,13 @@ class ImpactTests(unittest.TestCase):
                 patch.object(
                     impact, "PLAN_PATH", str(Path(directory) / impact.PLAN_PATH)
                 ),
+                patch.object(release, "command", return_value=sha),
                 patch.object(
-                    release,
-                    "command",
-                    side_effect=[
-                        sha,
-                        "\n".join(
-                            f'make_package("integrations/{name}", "0.1.0")'
-                            for name in ("dav-server", "object_store", "parquet", "unftp-sbe")
-                        ),
-                    ],
+                    impact.inventory, "versions_at",
+                    return_value={
+                        f"integrations/{name}": "0.1.0"
+                        for name in ("dav-server", "object_store", "parquet", "unftp-sbe")
+                    },
                 ),
                 patch.object(impact, "source_commits", return_value=(sha, [sha])),
                 patch.object(release, "pages", return_value=[pull]),
@@ -598,7 +596,7 @@ class ImpactTests(unittest.TestCase):
             "Migration:\nUse the community repository.",
             True,
         )
-        with patch.object(release, "command", return_value='make_package("core", "0.60.0")'):
+        with patch.object(impact.inventory, "versions_at", return_value={"core": "0.60.0"}):
             with self.assertRaisesRegex(ValueError, "invalid affected packages"):
                 impact.check_pull(removed, base_ref="origin/main")
             with self.assertRaisesRegex(
@@ -613,9 +611,9 @@ class ImpactTests(unittest.TestCase):
                 ["bindings/dotnet"],
             )
         with patch.object(
-            release,
-            "command",
-            return_value='make_package("rust", "0.61.0")\nmake_package("integrations/dav-server", "0.8.0")',
+            impact.inventory,
+            "versions_at",
+            return_value={"rust": "0.61.0", "integrations/dav-server": "0.8.0"},
         ):
             self.assertEqual(
                 impact.check_pull(removed, base_ref="origin/main")["packages"],
@@ -710,7 +708,7 @@ class ImpactTests(unittest.TestCase):
             git("config", "user.email", "test@example.com")
             git("config", "commit.gpgsign", "false")
             write(
-                impact.INVENTORY_PATH,
+                impact.inventory.LEGACY_PATH,
                 'make_package("core", "0.60.0")\nmake_package("integrations/dav-server", "0.8.0")\n',
             )
             write(
@@ -748,7 +746,8 @@ class ImpactTests(unittest.TestCase):
             self.assertEqual(closed["need_java"], "true")
 
             write("core/core/src/lib.rs", "pub fn added() {}\n")
-            write(impact.INVENTORY_PATH, 'make_package("core", "0.60.0")\n')
+            git("rm", impact.inventory.LEGACY_PATH)
+            write(impact.INVENTORY_PATH, '[[packages]]\npath = "core"\nversion = "0.60.0"\n')
             git("add", "core", "dev")
             git("commit", "-qm", "Change opendal-core")
 
@@ -766,7 +765,7 @@ class ImpactTests(unittest.TestCase):
             self.assertEqual(plan("HEAD^", "v0.60.0", core_pull)["should_run"], "true")
 
             git("mv", "core", "rust")
-            write(impact.INVENTORY_PATH, 'make_package("rust", "0.60.0")\n')
+            write(impact.INVENTORY_PATH, '[[packages]]\npath = "rust"\nversion = "0.60.0"\n')
             write(
                 "rust/Cargo.toml",
                 '[workspace]\nmembers = ["opendal", "core", "layers/*", "services/*"]\n',

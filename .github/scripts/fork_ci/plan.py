@@ -227,10 +227,12 @@ def needs_reproduction(files: list[str]) -> bool:
     return matches_paths(
         files,
         [
-            "dev/Cargo.toml",
-            "dev/Cargo.lock",
-            "dev/src/main.rs",
-            "dev/src/release/**",
+            "dev/release.toml",
+            "dev/pyproject.toml",
+            "dev/uv.lock",
+            "dev/src/odev/__init__.py",
+            "dev/src/odev/cli.py",
+            "dev/src/odev/release/**",
             "dev/scripts/verify_source_reproducibility.py",
             "dev/scripts/sign_source_release.py",
             "dev/scripts/compose_atr.py",

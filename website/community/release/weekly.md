@@ -40,7 +40,7 @@ commit at dispatch time, even if the branch advances while the run is queued.
 Weekly preparation reads the merged PRs between the last published source commit
 and the commit selected at dispatch. It validates their optional breaking change declarations,
 then calls `update-version --patch` and adds `--breaking <package>` for each
-affected package in `dev/src/release/package.rs`. Unmarked PRs require no release
+affected package in `dev/release.toml`. Unmarked PRs require no release
 metadata and retain the normal patch policy.
 
 Each package receives at least a patch increment from the latest published final
@@ -78,7 +78,7 @@ Migration:
 - Replace `old_api()` with `new_api()`.
 ```
 
-Use comma-separated package names from `dev/src/release/package.rs`. A PR can
+Use comma-separated package names from `dev/release.toml`. A PR can
 name packages in either its base or its proposed inventory. When removing a
 package, include its migration instructions in that PR. Later PRs cannot name
 it once it is absent from both inventories.
@@ -104,7 +104,7 @@ PRs need not list packages or declare `none`.
 
 ### Rust source package breaking window and SemVer checks
 
-While `rust` in `dev/src/release/package.rs` on `main` stays within the Cargo
+While `rust` in `dev/release.toml` on `main` stays within the Cargo
 compatibility line of the latest published final GitHub Release (for example,
 `0.60.0` against baseline `v0.60.0`), `main` is on the patch release track for
 Rust source package:
@@ -119,7 +119,7 @@ Rust source package:
   reported SemVer violations and reports tool or build errors separately.
 
 To open the next `rust` breaking window, maintainers merge a PR on `main` that
-bumps `rust` in `dev/src/release/package.rs` to the next incompatible version (for
+bumps `rust` in `dev/release.toml` to the next incompatible version (for
 example, `0.60.0` to `0.61.0`). The open window allows `rust` breaking declarations.
 **Core SemVer check** runs for PRs without a `rust` declaration and asks the author
 to declare a breaking change when it detects one. The window closes when a final

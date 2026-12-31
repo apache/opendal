@@ -122,8 +122,8 @@ async function checkGuides(t, publication) {
   const node = JSON.parse(read("bindings/nodejs/package.json"));
   assert.ok(node.files.includes("LLMS.md"));
   // go.mod records the Go toolchain and dependencies, not this module's version.
-  const inventory = read("dev/src/release/package.rs");
-  const go = inventory.match(/make_package\(\s*"bindings\/go",\s*"([^"]+)"/)[1];
+  const inventory = parse(read("dev/release.toml"));
+  const go = inventory.packages.find((pkg) => pkg.path === "bindings/go").version;
   const versions = {
     rust: parse(read("rust/Cargo.toml")).workspace.package.version,
     python: parse(read("bindings/python/Cargo.toml")).package.version,

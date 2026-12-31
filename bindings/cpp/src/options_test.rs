@@ -293,6 +293,9 @@ fn absent_read_options() -> ffi::FfiReadOptions {
         override_content_type: bridge_string(None),
         override_cache_control: bridge_string(None),
         override_content_disposition: bridge_string(None),
+        limit: bridge_u64(None),
+        if_version_match: bridge_string(None),
+        if_version_not_match: bridge_string(None),
     }
 }
 
@@ -311,6 +314,9 @@ fn test_read_options_carry_every_field() {
         override_content_type: bridge_string(Some("override_content_type")),
         override_cache_control: bridge_string(Some("override_cache_control")),
         override_content_disposition: bridge_string(Some("override_content_disposition")),
+        limit: bridge_u64(Some(5)),
+        if_version_match: bridge_string(Some("v1")),
+        if_version_not_match: bridge_string(Some("v2")),
     };
 
     // The options that C++ does not expose keep their core defaults, as on
@@ -328,6 +334,9 @@ fn test_read_options_carry_every_field() {
     expected.override_content_type = Some("override_content_type".to_string());
     expected.override_cache_control = Some("override_cache_control".to_string());
     expected.override_content_disposition = Some("override_content_disposition".to_string());
+    expected.limit = Some(5);
+    expected.if_version_match = Some("v1".to_string());
+    expected.if_version_not_match = Some("v2".to_string());
     assert_eq!(ReadOptions::try_from(opts).unwrap(), expected);
 }
 
@@ -362,12 +371,14 @@ fn test_read_options_keep_explicit_zeros() {
     let opts = ffi::FfiReadOptions {
         content_length_hint: bridge_u64(Some(0)),
         chunk: bridge_usize(Some(0)),
+        limit: bridge_u64(Some(0)),
         ..absent_read_options()
     };
 
     let options = ReadOptions::try_from(opts).unwrap();
     assert_eq!(options.content_length_hint, Some(0));
     assert_eq!(options.chunk, Some(0));
+    assert_eq!(options.limit, Some(0));
 }
 
 #[test]
@@ -377,6 +388,26 @@ fn test_read_options_keep_absent_values_absent() {
         ReadOptions::try_from(absent_read_options()).unwrap(),
         ReadOptions::default()
     );
+}
+
+#[tokio::test]
+async fn test_zero_limit_still_checks_read_version_capabilities() {
+    let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+    for mut opts in [
+        ffi::FfiReadOptions {
+            if_version_match: bridge_string(Some("v1")),
+            ..absent_read_options()
+        },
+        ffi::FfiReadOptions {
+            if_version_not_match: bridge_string(Some("v1")),
+            ..absent_read_options()
+        },
+    ] {
+        opts.limit = bridge_u64(Some(0));
+        let options = ReadOptions::try_from(opts).unwrap();
+        let err = op.read_options("missing", options).await.unwrap_err();
+        assert_eq!(err.kind(), opendal::ErrorKind::Unsupported);
+    }
 }
 
 #[test]

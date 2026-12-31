@@ -184,6 +184,9 @@ ffi::options::FfiReadOptions ToFfiOptions(const ReadOptions &options) {
       ToFfiOptionalString(options.override_content_type),
       ToFfiOptionalString(options.override_cache_control),
       ToFfiOptionalString(options.override_content_disposition),
+      ToFfiOptionalU64(options.limit),
+      ToFfiOptionalString(options.if_version_match),
+      ToFfiOptionalString(options.if_version_not_match),
   };
 }
 

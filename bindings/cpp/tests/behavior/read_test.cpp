@@ -17,11 +17,47 @@
  * under the License.
  */
 
-#include "../framework/test_framework.hpp"
-#include <thread>
+#include <gmock/gmock.h>
+
 #include <atomic>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "../framework/test_framework.hpp"
 
 namespace opendal::test {
+
+namespace {
+
+class ScopedReadTestCleanup {
+ public:
+  explicit ScopedReadTestCleanup(const opendal::Operator& op) : op_(op) {}
+
+  ~ScopedReadTestCleanup() noexcept {
+    for (auto it = paths_.rbegin(); it != paths_.rend(); ++it) {
+      try {
+        CleanupPathVersions(op_, *it);
+      } catch (const std::exception& err) {
+        std::cerr << "Read test cleanup failed for '" << *it
+                  << "': " << err.what() << '\n';
+      } catch (...) {
+        std::cerr << "Read test cleanup failed for '" << *it
+                  << "': unknown exception\n";
+      }
+    }
+  }
+
+  void TrackPath(std::string path) { paths_.push_back(std::move(path)); }
+
+ private:
+  const opendal::Operator& op_;
+  std::vector<std::string> paths_;
+};
+
+}  // namespace
 
 class ReadBehaviorTest : public OpenDALTest {
 protected:
@@ -69,6 +105,73 @@ OPENDAL_TEST_F(ReadBehaviorTest, ReadSmallFile) {
     // Read it back
     auto result = op_.Read(path);
     EXPECT_EQ(result, content);
+}
+
+OPENDAL_TEST_F(ReadBehaviorTest, ReadWithLimit) {
+  if (!capability_.read || !supports_write()) {
+    GTEST_SKIP() << "Requires read and write";
+  }
+
+  ScopedReadTestCleanup cleanup(op_);
+  const auto path = random_path();
+  cleanup.TrackPath(path);
+  op_.Write(path, "abcdef");
+  ReadOptions options;
+  options.range = ReadRange::Range(1, 5);
+  options.limit = 2;
+  EXPECT_EQ(op_.Read(path, options), "bc");
+  options.range = ReadRange::Offset(5);
+  EXPECT_EQ(op_.Read(path, options), "f");
+  options.limit = 0;
+  EXPECT_TRUE(op_.Read(random_path(), options).empty());
+}
+
+OPENDAL_TEST_F(ReadBehaviorTest, ReadWithIfVersionMatch) {
+  if (!capability_.read || !capability_.read_with_if_version_match ||
+      !capability_.stat || !supports_write()) {
+    GTEST_SKIP() << "Requires read with if_version_match, stat and write";
+  }
+
+  ScopedReadTestCleanup cleanup(op_);
+  const auto path = random_path();
+  cleanup.TrackPath(path);
+  op_.Write(path, "first");
+  ReadOptions options;
+  options.if_version_match = op_.Stat(path).version;
+  ASSERT_TRUE(options.if_version_match.has_value());
+  EXPECT_EQ(op_.Read(path, options), "first");
+
+  op_.Write(path, "second");
+  EXPECT_THAT([&] { op_.Read(path, options); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
+  EXPECT_THAT([&] { op_.Read(random_path(), options); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("NotFound")));
+}
+
+OPENDAL_TEST_F(ReadBehaviorTest, ReadWithIfVersionNotMatch) {
+  if (!capability_.read || !capability_.read_with_if_version_not_match ||
+      !capability_.stat || !supports_write()) {
+    GTEST_SKIP() << "Requires read with if_version_not_match, stat and write";
+  }
+
+  ScopedReadTestCleanup cleanup(op_);
+  const auto path = random_path();
+  cleanup.TrackPath(path);
+  op_.Write(path, "first");
+  ReadOptions options;
+  options.if_version_not_match = op_.Stat(path).version;
+  ASSERT_TRUE(options.if_version_not_match.has_value());
+  EXPECT_THAT([&] { op_.Read(path, options); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
+
+  op_.Write(path, "second");
+  EXPECT_EQ(op_.Read(path, options), "second");
+  EXPECT_THAT([&] { op_.Read(random_path(), options); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("NotFound")));
 }
 
 // Test reading large file

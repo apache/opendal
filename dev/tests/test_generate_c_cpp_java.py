@@ -403,7 +403,7 @@ def test_cpp_option_widths_hidden_fields_and_overrides(options, cpp_names):
     core.fields.append(OptionField("future", OptionKind.BOOL, []))
     core.unmirrored.append(UnmirroredField("another", []))
     model = cpp.options_model(core, spec, cpp_names)
-    assert {"future", "another", "checksum", "limit"} <= set(model["unexposed"])
+    assert set(model["unexposed"]) == {"future", "another", "checksum"}
     members = {f["name"]: f for f in model["members"]}
     assert members["content_length_hint"]["bridge_type"] == "OptionalU64"
     assert members["chunk"]["bridge_type"] == "OptionalUsize"
@@ -414,6 +414,82 @@ def test_cpp_option_widths_hidden_fields_and_overrides(options, cpp_names):
         cpp.options_model(core, replace(spec, cpp_member_docs={}), cpp_names)
     with pytest.raises(ValueError, match="bridge cannot carry"):
         cpp.option_member("WriteOptions", "expires", OptionKind.OPTION_DURATION, [], cpp_names)
+
+
+def test_cpp_read_options_layout_and_docs(options, cpp_names):
+    spec = next(s for s in cpp.OPTIONS if s.name == "ReadOptions")
+    model = cpp.options_model(options[spec.name], spec, cpp_names)
+    members = model["members"]
+    assert [m["name"] for m in members] == [
+        "range",
+        "version",
+        "if_match",
+        "if_none_match",
+        "if_modified_since",
+        "if_unmodified_since",
+        "content_length_hint",
+        "concurrent",
+        "chunk",
+        "override_content_type",
+        "override_cache_control",
+        "override_content_disposition",
+        "limit",
+        "if_version_match",
+        "if_version_not_match",
+    ]
+    assert model["unexposed"] == ["checksum"]
+    assert [m["hpp_member"] for m in members[-3:]] == [
+        "std::optional<std::uint64_t> limit{};",
+        "std::optional<std::string> if_version_match{};",
+        "std::optional<std::string> if_version_not_match{};",
+    ]
+    assert members[-3]["bridge_type"] == "OptionalU64"
+    assert (
+        "A read with a zero limit or an empty range validates the read options and capabilities"
+        in " ".join(model["hpp_doc_lines"])
+    )
+    docs = {m["name"]: " ".join(m["hpp_doc_lines"]) for m in members}
+    assert "past the end of the file fails the read unless `limit` is set" in docs["range"]
+    assert (
+        "Setting a limit with a positive `chunk` or with `concurrent` greater than one returns `ConfigInvalid`."
+        in docs["limit"]
+    )
+    for name in ("if_version_match", "if_version_not_match"):
+        assert f"`opendal::Capability::read_with_{name}`" in docs[name]
+    for doc in docs.values():
+        assert "presign" not in doc and "copy_from_options" not in doc
+
+
+@pytest.mark.parametrize("name", ["limit", "if_version_match", "if_version_not_match"])
+def test_cpp_read_options_reject_missing_fields(options, cpp_names, name):
+    spec = next(s for s in cpp.OPTIONS if s.name == "ReadOptions")
+    core = options[spec.name]
+    core.fields = [f for f in core.fields if f.name != name]
+    with pytest.raises(ValueError, match=f"ReadOptions::{name} is missing from core"):
+        cpp.options_model(core, spec, cpp_names)
+
+
+def test_cpp_read_limit_rejects_width_change(options, cpp_names):
+    spec = next(s for s in cpp.OPTIONS if s.name == "ReadOptions")
+    core = options[spec.name]
+    next(f for f in core.fields if f.name == "limit").kind = OptionKind.OPTION_USIZE
+    with pytest.raises(
+        ValueError, match="ReadOptions::limit has kind Option<usize>, but OPTIONS lists Option<u64>"
+    ):
+        cpp.options_model(core, spec, cpp_names)
+
+
+@pytest.mark.parametrize(
+    "phrase", ["presigned read requests", "presigning a read", "Writer::copy_from_options"]
+)
+def test_cpp_read_options_reject_stale_rewrites(options, cpp_names, phrase):
+    spec = next(s for s in cpp.OPTIONS if s.name == "ReadOptions")
+    core = options[spec.name]
+    for field in core.fields:
+        field.doc = [line.replace(phrase, "changed") for line in field.doc]
+    with pytest.raises(ValueError, match="docs no longer contain") as exc:
+        cpp.options_model(core, spec, cpp_names)
+    assert phrase in str(exc.value)
 
 
 def test_missing_write_checksum(options, cpp_names):

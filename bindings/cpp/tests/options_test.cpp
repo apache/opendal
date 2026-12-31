@@ -493,13 +493,15 @@ TEST(OptionsTest, DeleteOptionsErrorsStartWithErrorKind) {
   EXPECT_EQ(op.Read("delete_errors"), "hello");
 }
 
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wmissing-field-initializers"
+#endif
 TEST(OptionsTest, ReadOptionsPositionalInitializerReachesBridge) {
   const std::chrono::system_clock::time_point modified{
       std::chrono::seconds{1700000000} + std::chrono::microseconds{250}};
   const std::chrono::system_clock::time_point unmodified{
       std::chrono::microseconds{-1}};
-  // Every member in the order `data_structure.hpp` declared them before
-  // `ReadOptions` was generated.
   const opendal::ReadOptions options{
       /*range=*/opendal::ReadRange::Range(3, 10),
       /*version=*/"version",
@@ -547,6 +549,40 @@ TEST(OptionsTest, ReadOptionsPositionalInitializerReachesBridge) {
   EXPECT_TRUE(ffi.override_content_disposition.has_value);
   EXPECT_EQ(std::string(ffi.override_content_disposition.value),
             "override_content_disposition");
+  EXPECT_FALSE(ffi.limit.has_value);
+  EXPECT_FALSE(ffi.if_version_match.has_value);
+  EXPECT_FALSE(ffi.if_version_not_match.has_value);
+}
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+TEST(OptionsTest, ReadOptionsPositionalFieldsFollowOverrides) {
+  const opendal::ReadOptions options{
+      /*range=*/opendal::ReadRange::Full(),
+      /*version=*/{},
+      /*if_match=*/{},
+      /*if_none_match=*/{},
+      /*if_modified_since=*/{},
+      /*if_unmodified_since=*/{},
+      /*content_length_hint=*/{},
+      /*concurrent=*/0,
+      /*chunk=*/{},
+      /*override_content_type=*/{},
+      /*override_cache_control=*/{},
+      /*override_content_disposition=*/"inline",
+      /*limit=*/std::uint64_t{1} << 40,
+      /*if_version_match=*/"v1",
+      /*if_version_not_match=*/"v2",
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+  ASSERT_TRUE(ffi.limit.has_value);
+  EXPECT_EQ(ffi.limit.value, std::uint64_t{1} << 40);
+  ASSERT_TRUE(ffi.if_version_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_version_match.value), "v1");
+  ASSERT_TRUE(ffi.if_version_not_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_version_not_match.value), "v2");
 }
 
 TEST(OptionsTest, ReadOptionsStructuredBindingsKeepMemberOrder) {
@@ -554,7 +590,8 @@ TEST(OptionsTest, ReadOptionsStructuredBindingsKeepMemberOrder) {
   auto &[range, version, if_match, if_none_match, if_modified_since,
          if_unmodified_since, content_length_hint, concurrent, chunk,
          override_content_type, override_cache_control,
-         override_content_disposition] = options;
+         override_content_disposition, limit, if_version_match,
+         if_version_not_match] = options;
 
   static_assert(
       std::is_same_v<
@@ -564,12 +601,14 @@ TEST(OptionsTest, ReadOptionsStructuredBindingsKeepMemberOrder) {
                      decltype(content_length_hint), decltype(concurrent),
                      decltype(chunk), decltype(override_content_type),
                      decltype(override_cache_control),
-                     decltype(override_content_disposition)>,
+                     decltype(override_content_disposition), decltype(limit),
+                     decltype(if_version_match), decltype(if_version_not_match)>,
           std::tuple<opendal::ReadRange, OptionalString, OptionalString,
                      OptionalString, OptionalTimestamp, OptionalTimestamp,
                      std::optional<std::uint64_t>, std::size_t,
                      std::optional<std::size_t>, OptionalString, OptionalString,
-                     OptionalString>>);
+                     OptionalString, std::optional<std::uint64_t>,
+                     OptionalString, OptionalString>>);
 
   EXPECT_EQ(&range, &options.range);
   EXPECT_EQ(&version, &options.version);
@@ -584,6 +623,9 @@ TEST(OptionsTest, ReadOptionsStructuredBindingsKeepMemberOrder) {
   EXPECT_EQ(&override_cache_control, &options.override_cache_control);
   EXPECT_EQ(&override_content_disposition,
             &options.override_content_disposition);
+  EXPECT_EQ(&limit, &options.limit);
+  EXPECT_EQ(&if_version_match, &options.if_version_match);
+  EXPECT_EQ(&if_version_not_match, &options.if_version_not_match);
 }
 
 TEST(OptionsTest, DefaultReadOptionsReachBridgeAbsent) {
@@ -605,6 +647,9 @@ TEST(OptionsTest, DefaultReadOptionsReachBridgeAbsent) {
   EXPECT_FALSE(ffi.override_content_type.has_value);
   EXPECT_FALSE(ffi.override_cache_control.has_value);
   EXPECT_FALSE(ffi.override_content_disposition.has_value);
+  EXPECT_FALSE(ffi.limit.has_value);
+  EXPECT_FALSE(ffi.if_version_match.has_value);
+  EXPECT_FALSE(ffi.if_version_not_match.has_value);
 }
 
 TEST(OptionsTest, ReadRangeKeepsPublicLayout) {

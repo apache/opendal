@@ -205,6 +205,9 @@ OPTIONS = [
             ("override_content_type", OptionKind.OPTION_STRING),
             ("override_cache_control", OptionKind.OPTION_STRING),
             ("override_content_disposition", OptionKind.OPTION_STRING),
+            ("limit", OptionKind.OPTION_U64),
+            ("if_version_match", OptionKind.OPTION_STRING),
+            ("if_version_not_match", OptionKind.OPTION_STRING),
         ],
         cpp_member_docs={
             "range": [
@@ -215,16 +218,23 @@ OPTIONS = [
                 "- `ReadRange::Range(0, 1024)` reads bytes `[0, 1024)`.",
                 "- `ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes.",
                 "",
-                "A `ReadRange::Range` whose `end` is not after `start` reads nothing. Otherwise, a",
-                "`ReadRange::Range` whose `end` is past the end of the file fails the read.",
+                "A `ReadRange::Range` whose `end` is not after `start` reads nothing. Otherwise,",
+                "an `end` past the end of the file fails the read unless `limit` is set.",
             ]
         },
         cpp_rewrites=[
-            (
-                "A read with a zero limit or an empty range validates",
-                "A read with an empty range, such as `ReadRange::Range(0, 0)`, validates",
-            ),
             (", including for presigned read requests.", "."),
+            (
+                "with a positive `chunk`, with `concurrent` greater than one, or when presigning a read",
+                "with a positive `chunk` or with `concurrent` greater than one",
+            ),
+            (
+                (
+                    "[`crate::Writer::copy_from_options`] copies at most the same number of "
+                    "bytes from the start of the selected range."
+                ),
+                "",
+            ),
         ],
     ),
     OptionsSpec(
@@ -504,6 +514,9 @@ APPENDED_OPTIONALS = {
     ("DeleteOptions", "if_version_match"),
     ("DeleteOptions", "if_version_not_match"),
     ("DeleteOptions", "if_not_changed"),
+    ("ReadOptions", "limit"),
+    ("ReadOptions", "if_version_match"),
+    ("ReadOptions", "if_version_not_match"),
 }
 
 

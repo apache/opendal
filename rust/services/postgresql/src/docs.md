@@ -8,19 +8,12 @@ Depending on its configuration and the backing system, this service can expose:
 - [x] write
 - [x] delete
 - [ ] list
-- [x] copy
-- [x] rename
+- [ ] copy
+- [ ] rename
 - [ ] ~~presign~~
 
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
-
-Copy and rename operate on files and replace an existing destination by default.
-Rename removes the source and writes the destination in a single transaction.
-PostgreSQL supports `copy_with_if_not_exists` and `rename_with_if_not_exists`.
-With `copy_with(...).if_not_exists(true)` or `rename_with(...).if_not_exists(true)`,
-the operation atomically checks the destination and returns `ConditionNotMatch`
-if it already exists, leaving both files unchanged.
 
 ## Configuration
 

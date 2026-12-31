@@ -101,7 +101,8 @@ declare module './generated' {
   interface BlockingWriter {
     /**
      * Create a writable stream that commits the write on successful completion.
-     * Destroying an unfinished stream attempts to abort the writer. With
+     * Destroying an unfinished stream attempts to abort the writer, including
+     * when the supplied signal is already aborted at construction. With
      * `autoDestroy: false`, call `destroy()` on a failed stream to trigger the
      * abort attempt. Cleanup depends on the service. If the stream already has
      * an error, it reports that error.

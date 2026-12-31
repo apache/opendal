@@ -355,9 +355,9 @@ struct DeleteOptions {
 /// conditions are set. An existing file that fails a condition returns
 /// `ConditionNotMatch`, and a condition the service does not advertise through
 /// its capability returns `Unsupported`; OpenDAL never silently drops a
-/// condition. A read with an empty range, such as `ReadRange::Range(0, 0)`,
-/// validates the read options and capabilities, then returns an empty buffer
-/// without accessing storage or evaluating conditions against the file.
+/// condition. A read with a zero limit or an empty range validates the read
+/// options and capabilities, then returns an empty buffer without accessing
+/// storage or evaluating conditions against the file.
 ///
 /// See the conditional operation specification for the complete cross-operation
 /// contract.
@@ -374,8 +374,8 @@ struct ReadOptions {
   /// - `ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes.
   ///
   /// A `ReadRange::Range` whose `end` is not after `start` reads nothing.
-  /// Otherwise, a `ReadRange::Range` whose `end` is past the end of the file
-  /// fails the read.
+  /// Otherwise, an `end` past the end of the file fails the read unless `limit`
+  /// is set.
   ReadRange range;
   /// Read the given version of the file instead of the current one.
   ///
@@ -462,6 +462,35 @@ struct ReadOptions {
   /// Request a `content-disposition` response header override from services
   /// that support it.
   std::optional<std::string> override_content_disposition;
+  /// Return at most this many bytes from the start of the selected range,
+  /// accepting EOF after a valid starting byte.
+  ///
+  /// A non-zero limit on a forward selection starting at or beyond EOF returns
+  /// `RangeNotSatisfied`. A zero limit returns an empty buffer after option and
+  /// capability validation, without accessing storage. Without a limit, bounded
+  /// forward ranges require the full requested length.
+  ///
+  /// Setting a limit with a positive `chunk` or with `concurrent` greater than
+  /// one returns `ConfigInvalid`.
+  std::optional<std::uint64_t> limit{};
+  /// Read only when the file has this exact version.
+  ///
+  /// The condition succeeds when the file exists and its version equals this
+  /// value. A file with a different version returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_version_match`.
+  std::optional<std::string> if_version_match{};
+  /// Read only when the file does not have this version.
+  ///
+  /// The condition succeeds when the file exists with a different version. A
+  /// file whose version equals this value returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_version_not_match`.
+  std::optional<std::string> if_version_not_match{};
 };
 
 /**

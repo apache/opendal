@@ -1,5 +1,9 @@
 # Unreleased
 
+## Remove emulated `copy` and `rename` from `services-postgresql` in Rust 0.61
+
+`opendal-service-postgresql` no longer advertises `copy`, `rename`, or `rename_with_if_not_exists` and returns `ErrorKind::Unsupported` for both operations. PostgreSQL does not provide native storage copy or rename primitives; emulating them with SQL transactions, isolation-level overrides, and post-failure probes falls outside OpenDAL's service adapter boundary. Callers that need to copy or move objects on PostgreSQL should read and write explicitly or manage SQL transactions directly.
+
 ## Move heavy and standalone crates to `opendal-contrib` in Rust 0.61
 
 The following crates have been moved out of `apache/opendal` into community-supported repositories under [`opendal-contrib`](https://github.com/opendal-contrib) (keeping their existing crates.io names) and removed from the `opendal` facade crate's features and automatic scheme registration:

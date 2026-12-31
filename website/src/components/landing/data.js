@@ -373,8 +373,8 @@ const highlights = [
   "fs", "hdfs", "goosefs", "lakefs", "dbfs",
   "http", "ftp", "webdav", "sftp",
   "gdrive", "dropbox", "onedrive", "hf", "github", "koofr",
-  "sqlite", "mysql", "postgresql", "mongodb", "surrealdb", "d1",
-  "redis", "etcd", "rocksdb", "memcached", "foundationdb",
+  "sqlite", "mysql", "postgresql", "mongodb", "d1",
+  "redis", "etcd", "memcached",
 ];
 
 export const serviceGroups = Object.entries(categories).map(([id, category]) => ({

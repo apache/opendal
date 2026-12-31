@@ -127,11 +127,11 @@ export default function CommunityPage({
               </dd>
             </div>
             <div>
-              <dt>Verified</dt>
+              <dt>Examples verified with</dt>
               <dd>{entry.verifiedVersion}</dd>
             </div>
             <div>
-              <dt>Works with</dt>
+              <dt>OpenDAL requirement for {pkg.version}</dt>
               <dd>{entry.compatibleOpendal}</dd>
             </div>
             <div>

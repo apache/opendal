@@ -57,6 +57,7 @@ module.exports = {
       title: "Cargo.toml",
       code: `[dependencies]
 opendal-core = "0.60"
+opendal-service-http = "0.60"
 opendal-http-transport-cyper = "0.60"`,
     },
   ],

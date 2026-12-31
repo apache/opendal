@@ -50,10 +50,10 @@ function communitySections(groups, language, base) {
       const matches = projects.filter((entry) => entry.language === language);
       if (matches.length === 0) return null;
       const lines = matches.map(
-        ({ slug, name, scheme, summary, compatibleOpendal, package: pkg, links }) => {
+        ({ slug, name, scheme, summary, compatibleOpendal, verifiedVersion, package: pkg, links }) => {
           const route = scheme ? `services/${scheme}` : `ecosystem/${slug}`;
           const release = `${REGISTRIES[pkg.ecosystem]} \`${pkg.coordinate}\` ${pkg.version}`;
-          return `- [${name ?? scheme}](${base}${route}/): Community-maintained. ${summary} Package: ${release}. Compatible: ${compatibleOpendal}. Repository: ${links.repo}`;
+          return `- [${name ?? scheme}](${base}${route}/): Community-maintained. ${summary} Package: ${release} requires ${compatibleOpendal}. Examples verified with ${verifiedVersion}. Repository: ${links.repo}`;
         }
       );
       return [

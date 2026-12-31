@@ -180,6 +180,10 @@ async function checkGuides(t, publication) {
         assert.match(md, /^## Quickstart$/m);
         assert.ok(md.includes(source.links.repo));
         assert.deepEqual(entry.package, source.package);
+        assert.equal(entry.compatibleOpendal, source.compatibleOpendal);
+        assert.equal(entry.verifiedVersion, source.verifiedVersion);
+        assert.ok(md.includes(`OpenDAL requirement for ${source.package.version}: ${source.compatibleOpendal}`));
+        assert.ok(md.includes(`Installation and quickstart verified with: ${source.verifiedVersion}`));
       } else if (source.scheme) {
         assert.equal(entry.configs.length, source.configs.length);
         for (const c of source.configs) {

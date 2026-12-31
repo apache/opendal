@@ -155,7 +155,7 @@ jobs:
           feature=http-transport-reqwest-rustls-no-provider
           tree=$(cargo tree --frozen -p opendal \
             --no-default-features \
-            --features "services-s3,services-azblob,services-gcs,services-upyun,$feature" \
+            --features "services-s3,services-azblob,services-gcs,services-ghac,services-upyun,$feature" \
             --edges normal,build \
             --prefix none)
           if grep -E '^(ring|aws-lc-rs|aws-lc-sys)( |$)' <<< "$tree"; then
@@ -172,7 +172,7 @@ jobs:
         working-directory: rust
         run: |
           tree=$(cargo tree --frozen -p opendal \
-            --features "services-s3,services-azblob,services-gcs,services-upyun" \
+            --features "services-s3,services-azblob,services-gcs,services-ghac,services-upyun" \
             --target x86_64-unknown-linux-gnu \
             --edges normal,build \
             --prefix none)

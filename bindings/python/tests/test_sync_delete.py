@@ -62,3 +62,10 @@ def test_sync_recursive_delete(service_name, operator, async_operator):
                 operator.read(f"{parent}/{path}")
     assert operator.read(f"{parent}/xy") == b"keep"
     operator.delete(f"{parent}/", recursive=True)
+
+
+@pytest.mark.need_capability("delete")
+def test_sync_delete_nonexistent_is_idempotent(operator):
+    missing = f"missing_{uuid4()}"
+    assert operator.delete(missing) is None
+    assert operator.delete(f"{missing}/", recursive=True) is None

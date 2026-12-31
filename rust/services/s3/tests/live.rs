@@ -44,6 +44,7 @@ enum Setup {
     AwsVersioned,
     SiloVersioned,
     SiloAnonymous,
+    CephRgw,
     Minio,
     MinioAnonymous,
 }
@@ -57,6 +58,7 @@ fn main() -> Result<()> {
             "aws_s3_with_versioning" => Setup::AwsVersioned,
             "silo_s3_with_versioning" => Setup::SiloVersioned,
             "silo_s3_with_anonymous" => Setup::SiloAnonymous,
+            "ceph_rados_s3" => Setup::CephRgw,
             "minio_s3" => Setup::Minio,
             "minio_s3_with_anonymous" => Setup::MinioAnonymous,
             "aws_s3"
@@ -220,7 +222,8 @@ impl Fixture {
         Ok(Self {
             config,
             paths: Vec::new(),
-            default_algo: if express {
+            // The `ceph-rgw` provider uses CRC32C and rejects CRC64NVME.
+            default_algo: if matches!(setup, Setup::Express | Setup::CephRgw) {
                 ChecksumAlgo::Crc32c
             } else {
                 ChecksumAlgo::Crc64Nvme

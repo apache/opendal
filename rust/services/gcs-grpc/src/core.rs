@@ -30,8 +30,7 @@ use opendal_core::*;
 use opendal_reqsign::WeakHttpSendAdapter;
 use opendal_reqsign::new_request_sign_error;
 
-use crate::generated::google::storage::v2::Object;
-use crate::generated::google::storage::v2::storage_client::StorageClient;
+use crate::proto::{Object, StorageClient};
 
 const MAX_GRPC_DECODING_MESSAGE_SIZE: usize = i32::MAX as usize;
 
@@ -90,7 +89,7 @@ impl GcsGrpcCore {
         build_absolute_path(&self.root, path)
     }
 
-    pub fn client(&self) -> StorageClient<Channel> {
+    pub fn client(&self) -> StorageClient {
         let channel = self
             .channel
             .get_or_init(|| self.channel_endpoint.connect_lazy())

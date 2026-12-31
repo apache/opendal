@@ -112,6 +112,10 @@ impl CapabilityOverrideLayer {
     /// Returns [`ErrorKind::ConfigInvalid`] for unknown keys or invalid values,
     /// including `presign=true`. To enable presigning, set the relevant
     /// operation-specific capability instead.
+    ///
+    /// <!-- @option overrides -->
+    /// <!-- @required true -->
+    /// <!-- @example write_with_if_not_exists=false -->
     pub fn from_overrides(input: &str) -> Result<Self> {
         let mut capability_overrides = Vec::new();
         let mut hint_overrides = Vec::new();

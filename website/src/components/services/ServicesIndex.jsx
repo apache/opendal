@@ -21,6 +21,7 @@ import React from "react";
 import Layout from "@theme/Layout";
 import CatalogArticle from "../ui/CatalogArticle";
 import Link from "@docusaurus/Link";
+import useBrokenLinks from "@docusaurus/useBrokenLinks";
 import { useBaseUrlUtils } from "@docusaurus/useBaseUrl";
 import { CommunityBadge } from "../ui/Community";
 import { CatalogSearch, EmptyResults, FilterGroup, useCatalogFilters } from "../ui/CatalogFilters";
@@ -34,6 +35,7 @@ const LISTING_GUIDE_URL =
 const sources = { all: "All", builtin: "Built-in", community: "Community" };
 
 export default function ServicesIndex({ data }) {
+  useBrokenLinks().collectAnchor("add-a-service");
   const { services, categories, capabilityFieldCount, capabilityServiceCount } = data;
   const { withBaseUrl } = useBaseUrlUtils();
   const { query, source, category, update, reset } = useCatalogFilters({

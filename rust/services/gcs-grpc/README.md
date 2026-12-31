@@ -3,8 +3,8 @@
 This crate provides an OpenDAL service implementation for the Google Cloud
 Storage gRPC API.
 
-The implementation uses a generated `google.storage.v2.Storage` client and does
-not depend on the Google Cloud Storage Rust client library.
+The implementation uses a handwritten `google.storage.v2.Storage` client and
+does not depend on the Google Cloud Storage Rust client library.
 
 ```no_run
 use opendal_core::Operator;

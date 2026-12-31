@@ -19,6 +19,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const semver = require("semver");
 const LANGUAGES = require("../data/bindings");
 
 const DEFAULT_REGISTRY_FILE = path.resolve(
@@ -134,14 +135,17 @@ function validateCommunityEntry(entry) {
   return errors;
 }
 
-function toCargoShortReq(versionOrReq) {
-  if (!isText(versionOrReq)) return null;
-  const trimmed = versionOrReq.trim();
-  const zeroMinor = /^\^?(0\.\d+)(?:\.\d+)?$/.exec(trimmed);
-  if (zeroMinor) return zeroMinor[1];
-  const majorMinor = /^\^?([1-9]\d*\.\d+)(?:\.\d+)?$/.exec(trimmed);
-  if (majorMinor) return majorMinor[1];
-  return trimmed;
+// A version without its own dependency is not a usable registry update.
+function isRegistryRelease(info) {
+  const dep = info?.opendalDep;
+  if (info?.published !== true || !isText(info.version) || !semver.valid(info.version)) {
+    return false;
+  }
+  if (dep?.crate !== "opendal-core" && dep?.crate !== "opendal") return false;
+  // Cargo separates comparators with commas. Preserve the original bounds.
+  return isText(dep.req) && dep.req.split(",").every(
+    (part) => part.trim() && semver.validRange(part) !== null
+  );
 }
 
 function replaceTomlCrateVersion(code, crateName, nextReq) {
@@ -175,33 +179,42 @@ function applyRegistryOverlay(entry, overlay) {
   const pkg = entry?.package;
   if (!pkg || pkg.ecosystem !== "crates.io") return entry;
   const live = overlay?.packages?.[pkg.coordinate];
-  if (!live || !live.published || !isText(live.version)) return entry;
+  const allYanked = live?.allYanked === true;
+  const verifiedYanked = Array.isArray(live?.yankedVersions) &&
+    live.yankedVersions.includes(entry.verifiedVersion);
+  const complete = isRegistryRelease(live);
+  if (allYanked || verifiedYanked) {
+    const version = !allYanked && semver.valid(live.version) ? live.version : null;
+    const examplesUnavailable = allYanked
+      ? "All releases have been yanked from crates.io."
+      : `The verified release ${entry.verifiedVersion} was yanked from crates.io.`;
+    return {
+      ...entry,
+      package: { ...pkg, version, allYanked, examplesUnavailable },
+      compatibleOpendal: version && complete
+        ? `${live.opendalDep.crate} ${live.opendalDep.req}`
+        : null,
+      installation: [examplesUnavailable],
+      quickstart: ["No verified quickstart is available for an active release."],
+    };
+  }
+  if (!complete) return entry;
 
-  const nextPackage = {
-    ...pkg,
-    version: live.version,
-  };
-  const nextCompatible = isText(live.compatibleOpendal)
-    ? live.compatibleOpendal
-    : entry.compatibleOpendal;
-
-  const crateReq = toCargoShortReq(live.version);
-  const opendalCrate = live.opendalDep?.crate;
-  const opendalReq = toCargoShortReq(live.opendalDep?.req);
-  const nextInstallation = entry.installation.map((block) => {
-    if (typeof block !== "object" || block.language !== "toml") return block;
-    let code = replaceTomlCrateVersion(block.code, pkg.coordinate, crateReq);
-    if (opendalCrate && opendalReq) {
-      code = replaceTomlCrateVersion(code, opendalCrate, opendalReq);
-    }
-    return code === block.code ? block : { ...block, code };
+  // The index cannot verify the quickstart, its prose or its other crates.
+  // Keep them together and prevent Cargo from floating to a newer patch.
+  const installation = entry.installation.map((block) => {
+    if (block.language !== "toml") return block;
+    return {
+      ...block,
+      code: replaceTomlCrateVersion(block.code, pkg.coordinate, `=${entry.verifiedVersion}`),
+    };
   });
-
+  const { crate, req } = live.opendalDep;
   return {
     ...entry,
-    compatibleOpendal: nextCompatible,
-    package: nextPackage,
-    installation: nextInstallation,
+    package: { ...pkg, version: live.version },
+    compatibleOpendal: `${crate} ${req}`,
+    installation,
   };
 }
 
@@ -209,6 +222,7 @@ module.exports = {
   DEFAULT_REGISTRY_FILE,
   REGISTRIES,
   applyRegistryOverlay,
+  isRegistryRelease,
   loadRegistryOverlay,
   validateCommunityEntry,
 };

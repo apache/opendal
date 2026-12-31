@@ -51,34 +51,46 @@ export default function LayersIndex({ data }) {
   const visible = selected
     .map((group) => ({ ...group, items: group.items.filter(byLanguage) }))
     .filter((group) => group.items.length > 0);
+  const total = visible.reduce((sum, group) => sum + group.items.length, 0);
 
   return (
     <Layout
       title="Layers"
       description="Browse OpenDAL layers for retries, timeouts, caching and observability. Filter by language to find setup examples."
     >
-      <CatalogArticle className={styles.page}>
-        <header className={styles.header}>
-          <h1 className={styles.title}>Layers</h1>
-          <p className={styles.subtitle}>
+      <CatalogArticle>
+        <header className={catalog.header}>
+          <div className={catalog.eyebrow}>Middleware catalog</div>
+          <h1 className={catalog.title}>Layers</h1>
+          <p className={catalog.subtitle}>
             Wrap an operator to add retries, limit traffic, or trace requests
-            across storage services. Filter by language to find setup examples.
+            across storage services. Choose a language to see layers with
+            examples for that binding.
           </p>
         </header>
 
-        <CatalogSearch
-          label="Search layers"
-          placeholder="Layer name, Cargo feature, or description…"
-          value={query}
-          onChange={(q) => update({ q })}
-        />
-        <div className={catalog.filters}>
+        <div className={catalog.controls}>
+          <CatalogSearch
+            label="Filter layers"
+            placeholder={`Filter ${layers.length} layers by name or role…`}
+            value={query}
+            onChange={(query) => update({ query })}
+            count={total}
+            total={layers.length}
+            unit="layers"
+          />
           <FilterGroup
             label="Category"
             options={[
-              { id: "all", label: "All", count: matches.filter(byLanguage).length },
+              {
+                id: "all",
+                label: "All",
+                count: groups.reduce((n, g) => n + g.items.filter(byLanguage).length, 0),
+              },
               ...groups.map(({ id, label, items }) => ({
-                id, label, count: items.filter(byLanguage).length,
+                id,
+                label,
+                count: items.filter(byLanguage).length,
               })),
             ]}
             value={category}
@@ -89,7 +101,9 @@ export default function LayersIndex({ data }) {
             options={[
               { id: "all", label: "All", count: candidates.length },
               ...bindings.map(({ id, label }) => ({
-                id, label, count: candidates.filter((layer) => layer.bindings.includes(id)).length,
+                id,
+                label,
+                count: candidates.filter((layer) => layer.bindings.includes(id)).length,
               })),
             ]}
             value={language}
@@ -106,13 +120,16 @@ export default function LayersIndex({ data }) {
               {label} <span>{items.length}</span>
             </h2>
             <ul className={catalog.grid}>
-              {items.map(({ slug, description }) => (
+              {items.map(({ slug, description, deprecated }) => (
                 <li key={slug}>
                   <Link
                     to={language === "all" ? `/layers/${slug}` : `/layers/${slug}/${language}`}
                     className={catalog.card}
                   >
-                    <span className={catalog.cardName}>{slug}</span>
+                    <span className={catalog.cardName}>
+                      {slug}
+                      {deprecated && <span className={styles.badge}>deprecated</span>}
+                    </span>
                     <span className={catalog.cardMeta}>{description}</span>
                   </Link>
                 </li>

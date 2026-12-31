@@ -30,7 +30,7 @@ const llms = require("./llms");
 const { loadEcosystem } = require("./ecosystem-docs-plugin");
 const { loadCommunityServices } = require("./services-docs-plugin");
 const { services: builtins } = require("../data/services.json");
-const { layers } = require("../data/layers");
+const { layers } = require("../data/layers.json");
 const capabilities = require("../data/capabilities.json");
 
 for (const publication of [
@@ -173,13 +173,30 @@ async function checkGuides(t, publication) {
       assert.ok(md.startsWith(`# ${id} `), route);
       assert.ok(links(`${route}.md`, md).includes(`${publication}${route}/`), route);
       assert.ok(full.includes(md.trim()), route);
-      assert.match(md, /^```\w+$/m);
+      if (source.package?.examplesUnavailable) {
+        assert.doesNotMatch(md, /^```/m);
+        assert.ok(md.includes(source.package.examplesUnavailable));
+        assert.match(md, /Installation and quickstart unavailable/);
+      } else {
+        assert.match(md, /^```\w+$/m);
+      }
       if (source.package) {
         assert.match(md, /outside the Apache Software Foundation.*not ASF releases/);
         assert.match(md, /^## Installation$/m);
         assert.match(md, /^## Quickstart$/m);
         assert.ok(md.includes(source.links.repo));
         assert.deepEqual(entry.package, source.package);
+        assert.equal(entry.compatibleOpendal, source.compatibleOpendal);
+        assert.equal(entry.verifiedVersion, source.verifiedVersion);
+        if (source.package.allYanked) {
+          assert.match(md, /all releases yanked/);
+          assert.doesNotMatch(md, /OpenDAL requirement for/);
+        } else {
+          assert.ok(md.includes(`OpenDAL requirement for ${source.package.version}: ${source.compatibleOpendal ?? "Unknown"}`));
+        }
+        if (!source.package.examplesUnavailable) {
+          assert.ok(md.includes(`Installation and quickstart verified with: ${source.verifiedVersion}`));
+        }
       } else if (source.scheme) {
         assert.equal(entry.configs.length, source.configs.length);
         for (const c of source.configs) {
@@ -198,9 +215,27 @@ async function checkGuides(t, publication) {
           assert.ok(md.includes(`\`\`\`${language}\n${minimal.trimEnd()}\n\`\`\``), route);
         }
       } else {
-        const { slug, description, note, ...snippets } = source;
-        assert.deepEqual([...entry.bindings].sort(), Object.keys(snippets).sort());
-        for (const code of Object.values(snippets)) assert.ok(md.includes(code.trimEnd()), route);
+        assert.deepEqual(
+          entry.bindings,
+          source.examples.map((e) => e.binding),
+        );
+        if (source.deprecated?.note) {
+          assert.ok(md.includes(source.deprecated.note), `${route} deprecated note`);
+        }
+        for (const { language, minimal, note, extra_configs: extraConfigs } of source.examples) {
+          assert.ok(md.includes(`\`\`\`${language}\n${minimal.trimEnd()}\n\`\`\``), route);
+          if (note) {
+            assert.ok(md.includes(note), `${route} example note`);
+          }
+          for (const extra of extraConfigs ?? []) {
+            assert.ok(md.includes(`\`${extra.name}\``), `${route} extra config ${extra.name}`);
+          }
+        }
+        for (const c of source.configs) {
+          for (const val of c.values ?? []) {
+            assert.ok(md.includes(`\`${val}\``), `${route} ${c.name} value ${val}`);
+          }
+        }
       }
     }
   }

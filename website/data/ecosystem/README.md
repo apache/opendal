@@ -61,6 +61,8 @@ Only published packages are listed. Open a pull request that adds
 4. Open a pull request against `apache/opendal` (`main`). For `crates.io`
    packages, docs builds automatically refresh `package.version` and
    `compatibleOpendal` from the registry via `pnpm community-registry`.
+   Keep the installation and quickstart together with `verifiedVersion`.
+   Update them only after checking the example against that release.
 
 ## Module format
 

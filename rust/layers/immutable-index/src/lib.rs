@@ -66,11 +66,16 @@ impl ImmutableIndexLayer {
 
 impl ImmutableIndexLayer {
     /// Insert a key into index.
+    ///
+    /// <!-- @option keys -->
+    /// <!-- @example reports/summary.csv -->
     pub fn insert(&mut self, key: String) {
         self.vec.push(key);
     }
 
     /// Insert keys from iter.
+    ///
+    /// <!-- @skip -->
     pub fn extend_iter<I>(&mut self, iter: I)
     where
         I: IntoIterator<Item = String>,

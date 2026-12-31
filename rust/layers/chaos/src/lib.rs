@@ -89,6 +89,8 @@ impl ChaosLayer {
     /// # Panics
     ///
     /// Input error_ratio must in [0.0..=1.0]
+    ///
+    /// <!-- @example 0.1 -->
     pub fn new(error_ratio: f64) -> Self {
         assert!(
             (0.0..=1.0).contains(&error_ratio),

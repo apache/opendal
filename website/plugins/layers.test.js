@@ -59,19 +59,71 @@ test("language filters lead to exactly the published layer examples under the si
     index.layers.map(({ slug }) => slug).sort(),
     "Each layer appears in exactly one category"
   );
-  for (const { slug, description, note, ...snippets } of content.layers) {
-    const page = `/preview/layers/${slug}`;
+  for (const entry of content.layers) {
+    const page = `/preview/layers/${entry.slug}`;
     const layer = routes.get(page);
-    const summary = index.layers.find((entry) => entry.slug === slug);
-    assert.ok(snippets.rust);
-    assert.deepEqual([...summary.bindings].sort(), Object.keys(snippets).sort());
-    assert.deepEqual(summary.bindings, layer.examples.map((e) => e.binding));
+    const summary = index.layers.find((item) => item.slug === entry.slug);
+    const bindingIds = entry.examples.map((e) => e.binding);
+    assert.equal(bindingIds[0], "rust");
+    assert.deepEqual(summary.bindings, bindingIds);
+    assert.deepEqual(
+      summary.bindings,
+      layer.examples.map((e) => e.binding)
+    );
     for (const { id } of index.bindings) {
       const route = routes.get(`${page}/${id}`);
-      assert.equal(route, snippets[id] ? layer : undefined);
+      assert.equal(route, bindingIds.includes(id) ? layer : undefined);
     }
   }
 
   assert.ok(routes.has("/preview/layers/retry/python"));
   assert.ok(!routes.has("/preview/layers/tracing/python"));
+});
+
+test("layers.json provides per-language configuration projections for multi-binding layers", () => {
+  const { layers } = layersDocsPlugin({ baseUrl: "/" }).loadContent();
+  const retry = layers.find((layer) => layer.slug === "retry");
+  assert.ok(retry);
+  assert.equal(retry.registry_name, "retry");
+  assert.ok(retry.configs.some((c) => c.name === "min_delay" && c.type === "duration"));
+
+  const python = retry.examples.find((e) => e.binding === "python");
+  assert.equal(python.configs.min_delay.name, "min_delay");
+  assert.equal(python.configs.min_delay.unit, "seconds");
+
+  const nodejs = retry.examples.find((e) => e.binding === "nodejs");
+  assert.equal(nodejs.configs.min_delay.name, "minDelay");
+  assert.equal(nodejs.configs.min_delay.unit, "ms");
+
+  const dotnet = retry.examples.find((e) => e.binding === "dotnet");
+  assert.equal(dotnet.configs.min_delay.name, "MinDelay");
+  assert.equal(dotnet.configs.min_delay.type, "TimeSpan");
+
+  const timeout = layers.find((layer) => layer.slug === "timeout");
+  for (const binding of ["go", "cpp", "ruby"]) {
+    const { configs } = timeout.examples.find((e) => e.binding === binding);
+    for (const key of ["timeout", "io_timeout"]) {
+      assert.equal(configs[key].required, true);
+      assert.equal(configs[key].default, undefined);
+    }
+  }
+  for (const binding of ["go", "cpp"]) {
+    const { configs, full } = retry.examples.find((e) => e.binding === binding);
+    assert.match(configs.max_times.comments, /positive/);
+    assert.doesNotMatch(full, /Zero disables retries/);
+  }
+});
+
+test("hedge examples disable operations that are enabled by default", () => {
+  const { layers } = layersDocsPlugin({ baseUrl: "/" }).loadContent();
+  const hedge = layers.find((layer) => layer.slug === "hedge");
+  const java = hedge.examples.find((e) => e.binding === "java");
+  assert.ok(java.full.includes(".hedgeStat(false)"));
+  assert.ok(java.full.includes(".hedgeRead(false)"));
+  for (const option of ["hedge_stat", "hedge_read"]) {
+    assert.equal(hedge.configs.find((c) => c.name === option).default, "true");
+    for (const { registry } of hedge.examples) {
+      assert.ok(registry.split("\n").some((line) => line.includes(option) && line.includes('"false"')));
+    }
+  }
 });

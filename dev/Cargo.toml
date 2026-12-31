@@ -38,8 +38,6 @@ logforth = { version = "0.34.0", features = ["starter-log"] }
 markdown = { version = "1.0.0" }
 minijinja = { version = "3.1.0", features = ["serde"] }
 proc-macro2 = { version = "1.0.94", features = ["span-locations"] }
-prost = "0.14.3"
-prost-types = "0.14.3"
 regex = { version = "1.11.1" }
 semver = { version = "1.0.25" }
 serde = { version = "1.0.216", features = ["derive"] }
@@ -48,7 +46,6 @@ sha2 = { version = "0.11.0" }
 syn = { version = "3.0.10", features = ["visit", "full", "extra-traits"] }
 tar = { version = "0.4.43" }
 toml_edit = { version = "0.25.11", features = ["serde"] }
-tonic-prost-build = "=0.14.9"
 which = { version = "8.0.2" }
 
 [dev-dependencies]

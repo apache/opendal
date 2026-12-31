@@ -152,6 +152,8 @@ impl HedgeLayer {
     }
 
     /// Set the fallback delay between attempts for both operations.
+    ///
+    /// <!-- @default 5s -->
     pub fn with_delay(mut self, delay: Duration) -> Self {
         self.delay = delay;
         self
@@ -174,18 +176,28 @@ impl HedgeLayer {
     /// The default is one additional attempt. Zero disables hedging and its
     /// timers. Each additional attempt waits a full delay after the previous
     /// launch, even if the runtime was stalled.
+    ///
+    /// <!-- @default 1 -->
     pub fn with_max_hedges(mut self, max_hedges: usize) -> Self {
         self.max_hedges = max_hedges;
         self
     }
 
     /// Disable hedging for `stat`.
+    ///
+    /// <!-- @option hedge_stat -->
+    /// <!-- @default true -->
+    /// <!-- @example false -->
     pub fn without_stat_hedge(mut self) -> Self {
         self.hedge_stat = false;
         self
     }
 
     /// Disable hedging for both stream opens and bounded range reads.
+    ///
+    /// <!-- @option hedge_read -->
+    /// <!-- @default true -->
+    /// <!-- @example false -->
     pub fn without_read_hedge(mut self) -> Self {
         self.hedge_read = false;
         self

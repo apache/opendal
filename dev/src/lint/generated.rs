@@ -16,12 +16,12 @@
 // under the License.
 
 use anyhow::Result;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use super::{Check, Lint, TempDir, Violation};
-use crate::generate::{self, Output, gcs_grpc};
+use super::{Check, Lint, Violation};
+use crate::generate::{self, Output};
 
 pub(super) const BINDINGS: Lint = Lint {
     name: "generated_bindings_up_to_date",
@@ -29,14 +29,6 @@ pub(super) const BINDINGS: Lint = Lint {
     why: "Stale generated files expose inconsistent APIs and documentation.",
     how_to_fix: "Run the indicated just generate command for each affected target and commit the results.",
     check: Check::Single(bindings),
-};
-
-pub(super) const GCS_GRPC: Lint = Lint {
-    name: "generated_gcs_grpc_up_to_date",
-    summary: "Check the generated GCS gRPC client and protocol compatibility.",
-    why: "The checked-in client must match the retained upstream protocol.",
-    how_to_fix: "Install protoc (the Protocol Buffers compiler), resolve any descriptor incompatibility and run `just generate gcs-grpc`.",
-    check: Check::Single(grpc),
 };
 
 fn compare(root: &Path, path: &Path, expected: &str, language: &str) -> Result<Option<Violation>> {
@@ -79,82 +71,15 @@ fn bindings(root: &Path) -> Result<Vec<Violation>> {
     Ok(errors)
 }
 
-fn grpc(root: &Path) -> Result<Vec<Violation>> {
-    if which::which("protoc").is_err() {
-        return Ok(vec![Violation::new(
-            "protoc",
-            "install protoc (the Protocol Buffers compiler) to check the GCS gRPC client",
-        )]);
-    }
-    let tmp = TempDir::new()?;
-    gcs_grpc::generate(root, &tmp.0)?;
-    compare_grpc(root, &tmp.0)
-}
-
-fn rust_files(dir: &Path) -> Result<BTreeSet<PathBuf>> {
-    let mut names = BTreeSet::new();
-    if dir.try_exists()? {
-        for entry in fs::read_dir(dir)? {
-            let name = PathBuf::from(entry?.file_name());
-            if name != Path::new("mod.rs") && name.extension().is_some_and(|ext| ext == "rs") {
-                names.insert(name);
-            }
-        }
-    }
-    Ok(names)
-}
-
-fn compare_grpc(root: &Path, generated: &Path) -> Result<Vec<Violation>> {
-    let dir = root.join(gcs_grpc::GENERATED);
-    let expected = rust_files(generated)?;
-    let mut errors = Vec::new();
-    for name in &expected {
-        let text = fs::read_to_string(generated.join(name))?;
-        errors.extend(compare(root, &dir.join(name), &text, "gcs-grpc")?);
-    }
-    for name in rust_files(&dir)?.difference(&expected) {
-        errors.push(Violation::new(
-            format!("{}/{}", gcs_grpc::GENERATED, name.display()),
-            "unexpected generated file",
-        ));
-    }
-    Ok(errors)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lint::TempDir;
 
     #[test]
     fn reports_only_stale_outputs_without_writing() -> Result<()> {
         let tmp = TempDir::new()?;
         let root = &tmp.0;
-        let disk = root.join(gcs_grpc::GENERATED);
-        let generated = root.join("expected");
-        fs::create_dir_all(&disk)?;
-        fs::create_dir(&generated)?;
-        for name in ["current.rs", "changed.rs", "missing.rs"] {
-            fs::write(generated.join(name), "new")?;
-        }
-        for name in ["mod.rs", "changed.rs", "extra.rs", "notes.txt"] {
-            fs::write(disk.join(name), "old")?;
-        }
-        fs::write(disk.join("current.rs"), "new")?;
-        let errors = compare_grpc(root, &generated)?;
-        assert_eq!(errors.len(), 3);
-        for (name, kind) in [
-            ("missing.rs", "missing"),
-            ("changed.rs", "out of date"),
-            ("extra.rs", "unexpected"),
-        ] {
-            assert!(
-                errors
-                    .iter()
-                    .any(|v| v.location.ends_with(name) && v.headline.contains(kind))
-            );
-        }
-        assert_eq!(fs::read_to_string(disk.join("changed.rs"))?, "old");
-        assert!(!disk.join("missing.rs").exists());
         let path = root.join("bindings/python/src/test.rs");
         let mut output = Output::Check(BTreeMap::new());
         output.write(&path, "fn main(){}".to_string())?;
@@ -162,9 +87,19 @@ mod tests {
             unreachable!()
         };
         let error = compare(root, &path, &files[&path], "python")?.unwrap();
+        assert!(error.headline.contains("missing"));
         assert!(error.headline.contains("just generate python"));
         assert_eq!(files[&path], "fn main() {}\n");
         assert!(!path.exists());
+
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(&path, "fn old() {}\n")?;
+        let error = compare(root, &path, &files[&path], "python")?.unwrap();
+        assert!(error.headline.contains("out of date"));
+        assert_eq!(fs::read_to_string(&path)?, "fn old() {}\n");
+
+        fs::write(&path, &files[&path])?;
+        assert!(compare(root, &path, &files[&path], "python")?.is_none());
         Ok(())
     }
 }

@@ -18,6 +18,7 @@
 use std::collections::HashSet;
 use std::env;
 use std::panic::AssertUnwindSafe;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
@@ -53,23 +54,24 @@ fn live(
         if !selected {
             return Ok(Completion::ignored_with("requires OPENDAL_TEST=cos"));
         }
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?
-            .block_on(async {
-                let op = operator()?;
-                let mut fixture = Fixture::default();
-                let result = AssertUnwindSafe(case(&op, &mut fixture))
-                    .catch_unwind()
-                    .await;
-                let cleanup = fixture.cleanup(&op).await;
-                if let Err(err) = &cleanup {
-                    eprintln!("COS cleanup failed for {}: {err:#}", op.info().root());
-                }
-                result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
-                cleanup?;
-                Ok(Completion::Completed)
-            })
+        // The default reqwest client pools connections across trials. Their drivers
+        // must outlive the trial that opened them.
+        static RUNTIME: LazyLock<tokio::runtime::Runtime> =
+            LazyLock::new(|| tokio::runtime::Runtime::new().unwrap());
+        RUNTIME.block_on(async {
+            let op = operator()?;
+            let mut fixture = Fixture::default();
+            let result = AssertUnwindSafe(case(&op, &mut fixture))
+                .catch_unwind()
+                .await;
+            let cleanup = fixture.cleanup(&op).await;
+            if let Err(err) = &cleanup {
+                eprintln!("COS cleanup failed for {}: {err:#}", op.info().root());
+            }
+            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+            cleanup?;
+            Ok(Completion::Completed)
+        })
     })
     .with_ignored_flag(!selected)
 }

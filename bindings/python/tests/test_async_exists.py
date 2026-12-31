@@ -29,3 +29,16 @@ async def test_async_exists(service_name, operator, async_operator):
     await async_operator.write(target, content)
     assert await async_operator.exists(target)
     assert not await async_operator.exists(target + "1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("create_dir", "delete")
+async def test_async_exists_dir_marker(async_operator):
+    dir_path = f"dir_{uuid4()}/"
+    assert not await async_operator.exists(dir_path)
+    await async_operator.create_dir(dir_path)
+    try:
+        assert await async_operator.exists(dir_path)
+    finally:
+        await async_operator.delete(dir_path)
+    assert not await async_operator.exists(dir_path)

@@ -121,6 +121,9 @@ pub mod ffi {
         override_content_type: OptionalString,
         override_cache_control: OptionalString,
         override_content_disposition: OptionalString,
+        limit: OptionalU64,
+        if_version_match: OptionalString,
+        if_version_not_match: OptionalString,
     }
 
     struct FfiReaderOptions {
@@ -376,10 +379,10 @@ impl TryFrom<ffi::FfiReadOptions> for opendal::options::ReadOptions {
         options.override_content_type = optional_string(opts.override_content_type);
         options.override_cache_control = optional_string(opts.override_cache_control);
         options.override_content_disposition = optional_string(opts.override_content_disposition);
+        options.limit = optional_u64(opts.limit);
+        options.if_version_match = optional_string(opts.if_version_match);
+        options.if_version_not_match = optional_string(opts.if_version_not_match);
         // Not exposed in C++ yet:
-        // - `limit`
-        // - `if_version_match`
-        // - `if_version_not_match`
         // - `checksum`
         Ok(options)
     }

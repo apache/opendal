@@ -667,6 +667,9 @@ const OPTIONS: &[OptionsSpec] = {
                 ("override_content_type", OptionString),
                 ("override_cache_control", OptionString),
                 ("override_content_disposition", OptionString),
+                ("limit", OptionU64),
+                ("if_version_match", OptionString),
+                ("if_version_not_match", OptionString),
             ],
             cpp_doc: &[],
             // Document the C++ ReadRange constructors instead of Rust range syntax.
@@ -680,17 +683,21 @@ const OPTIONS: &[OptionsSpec] = {
                     "- `ReadRange::Range(0, 1024)` reads bytes `[0, 1024)`.",
                     "- `ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes.",
                     "",
-                    "A `ReadRange::Range` whose `end` is not after `start` reads nothing. Otherwise, a",
-                    "`ReadRange::Range` whose `end` is past the end of the file fails the read.",
+                    "A `ReadRange::Range` whose `end` is not after `start` reads nothing. Otherwise,",
+                    "an `end` past the end of the file fails the read unless `limit` is set.",
                 ],
             )],
-            // C++ does not expose `limit` yet, and has no presign API.
             cpp_rewrites: &[
-                (
-                    "A read with a zero limit or an empty range validates",
-                    "A read with an empty range, such as `ReadRange::Range(0, 0)`, validates",
-                ),
                 (", including for presigned read requests.", "."),
+                (
+                    "with a positive `chunk`, with `concurrent` greater than one, or when presigning a read",
+                    "with a positive `chunk` or with `concurrent` greater than one",
+                ),
+                (
+                    "[`crate::Writer::copy_from_options`] copies at most the same number of \
+                     bytes from the start of the selected range.",
+                    "",
+                ),
             ],
         },
         OptionsSpec {
@@ -964,6 +971,9 @@ const APPENDED_OPTIONALS: &[(&str, &str)] = &[
     ("DeleteOptions", "if_version_match"),
     ("DeleteOptions", "if_version_not_match"),
     ("DeleteOptions", "if_not_changed"),
+    ("ReadOptions", "limit"),
+    ("ReadOptions", "if_version_match"),
+    ("ReadOptions", "if_version_not_match"),
 ];
 
 /// Render model of one options struct.
@@ -1860,6 +1870,9 @@ mod tests {
                     "std::optional<std::uint64_t> content_length_hint;",
                     "std::size_t concurrent{0};",
                     "std::optional<std::size_t> chunk;",
+                    "std::optional<std::uint64_t> limit{};",
+                    "std::optional<std::string> if_version_match{};",
+                    "std::optional<std::string> if_version_not_match{};",
                 ][..],
             ),
             (
@@ -2051,7 +2064,7 @@ mod tests {
             ),
             (
                 "ReadOptions",
-                "A read with an empty range, such as `ReadRange::Range(0, 0)`, validates",
+                "A read with a zero limit or an empty range validates the read options and capabilities",
             ),
             (
                 "ReaderOptions",
@@ -2088,6 +2101,21 @@ mod tests {
                 "ReadOptions",
                 "range",
                 "`ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes",
+            ),
+            (
+                "ReadOptions",
+                "limit",
+                "Setting a limit with a positive `chunk` or with `concurrent` greater than one returns `ConfigInvalid`.",
+            ),
+            (
+                "ReadOptions",
+                "if_version_match",
+                "`opendal::Capability::read_with_if_version_match`",
+            ),
+            (
+                "ReadOptions",
+                "if_version_not_match",
+                "`opendal::Capability::read_with_if_version_not_match`",
             ),
             (
                 "ReaderOptions",
@@ -2895,13 +2923,36 @@ class Operator {
             ]
         );
         assert!(list.unexposed.is_empty());
-        let write = models.iter().find(|m| m.name == "WriteOptions").unwrap();
-        assert!(write.fallible);
-        assert_eq!(write.members.last().unwrap().name, "checksum");
+        let read = models.iter().find(|m| m.name == "ReadOptions").unwrap();
+        let read_fields: Vec<&str> = read.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            read_fields,
+            [
+                "range",
+                "version",
+                "if_match",
+                "if_none_match",
+                "if_modified_since",
+                "if_unmodified_since",
+                "content_length_hint",
+                "concurrent",
+                "chunk",
+                "override_content_type",
+                "override_cache_control",
+                "override_content_disposition",
+                "limit",
+                "if_version_match",
+                "if_version_not_match",
+            ]
+        );
+        assert_eq!(read.unexposed, ["checksum"]);
         for name in ["ReadOptions", "ReaderOptions", "StatOptions"] {
             let model = models.iter().find(|m| m.name == name).unwrap();
             assert!(model.unexposed.iter().any(|field| field == "checksum"));
         }
+        let write = models.iter().find(|m| m.name == "WriteOptions").unwrap();
+        assert!(write.fallible);
+        assert_eq!(write.members.last().unwrap().name, "checksum");
         assert_eq!(
             write.unexposed,
             [
@@ -3124,6 +3175,12 @@ class Operator {
                 "core `ReadOptions::chunk` has kind OptionU64, but OPTIONS lists OptionUsize",
             ),
             (
+                "ReadOptions",
+                "limit",
+                OptionUsize,
+                "core `ReadOptions::limit` has kind OptionUsize, but OPTIONS lists OptionU64",
+            ),
+            (
                 "ReaderOptions",
                 "content_length_hint",
                 OptionUsize,
@@ -3285,6 +3342,9 @@ class Operator {
             ("DeleteOptions", "recursive"),
             ("DeleteOptions", "if_not_changed"),
             ("ReadOptions", "range"),
+            ("ReadOptions", "limit"),
+            ("ReadOptions", "if_version_match"),
+            ("ReadOptions", "if_version_not_match"),
             ("ReaderOptions", "prefetch"),
             ("WriteOptions", "user_metadata"),
             ("CopyOptions", "source_version"),
@@ -3414,7 +3474,6 @@ class Operator {
         check(
             "ReadOptions",
             &[
-                (&[], "zero limit", "limit of zero"),
                 (
                     &[
                         "override_content_type",
@@ -3424,6 +3483,8 @@ class Operator {
                     "presigned read requests",
                     "presigned reads",
                 ),
+                (&["limit"], "presigning a read", "presigning"),
+                (&["limit"], "Writer::copy_from_options", "Writer::copy"),
             ],
         );
         check(

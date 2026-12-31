@@ -59,6 +59,18 @@ Remove `gap` from `ReadOptions` and `ReaderOptions`, including positional
 initializers and structured bindings. It had no effect on single-range reads.
 Rebuild all C++ objects with the new headers because both layouts changed.
 
+## ReadOptions layout
+
+`opendal::ReadOptions` appends `limit`, `if_version_match`, and
+`if_version_not_match` after `override_content_disposition`, in that order.
+All three default to `std::nullopt`. Twelve-member C++17 positional
+initializers keep their meaning and remain warning-free under
+`-Wmissing-field-initializers`.
+
+Add three names to structured bindings in the order above or use named member
+access. Rebuild all C++ objects with matching headers and libraries because
+the layout changed.
+
 ## Capabilities and storage hints
 
 `Operator::Info()` returns the supported operations and their constraints as

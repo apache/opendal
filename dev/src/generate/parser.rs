@@ -30,10 +30,11 @@ use syn::{
 
 pub type Services = HashMap<String, Service>;
 
-pub fn service_feature(service: &str) -> String {
+pub fn service_feature(service: &str) -> Option<String> {
     match service {
-        "r2" | "oci" | "supabase" => "services-s3".to_string(),
-        _ => format!("services-{}", service.replace('_', "-")),
+        "memory" => None,
+        "r2" | "oci" | "supabase" => Some("services-s3".to_string()),
+        _ => Some(format!("services-{}", service.replace('_', "-"))),
     }
 }
 
@@ -917,11 +918,15 @@ For example, Ceph RADOS S3 doesn't support write with if match.".to_string(),
 
     #[test]
     fn test_service_feature() {
-        assert_eq!(service_feature("s3"), "services-s3");
-        assert_eq!(service_feature("r2"), "services-s3");
-        assert_eq!(service_feature("oci"), "services-s3");
-        assert_eq!(service_feature("supabase"), "services-s3");
-        assert_eq!(service_feature("mini_moka"), "services-mini-moka");
+        assert_eq!(service_feature("memory"), None);
+        assert_eq!(service_feature("s3").as_deref(), Some("services-s3"));
+        assert_eq!(service_feature("r2").as_deref(), Some("services-s3"));
+        assert_eq!(service_feature("oci").as_deref(), Some("services-s3"));
+        assert_eq!(service_feature("supabase").as_deref(), Some("services-s3"));
+        assert_eq!(
+            service_feature("mini_moka").as_deref(),
+            Some("services-mini-moka")
+        );
     }
 
     #[test]

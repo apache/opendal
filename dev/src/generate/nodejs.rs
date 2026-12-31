@@ -76,7 +76,7 @@ struct TsLayerConfig {
 #[derive(Debug, Clone, Serialize)]
 struct ServiceFieldList {
     scheme: String,
-    feature: String,
+    feature: Option<String>,
     fields: Vec<String>,
 }
 
@@ -205,7 +205,7 @@ fn build_service_configs(
     Vec<ServiceFieldList>,
 )> {
     let filtered = sorted_services(services, |srv| {
-        enabled_features.contains(&service_feature(srv))
+        service_feature(srv).is_none_or(|feature| enabled_features.contains(&feature))
     });
     let ordered: BTreeMap<_, _> = filtered
         .into_iter()

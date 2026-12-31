@@ -284,7 +284,7 @@ Important consequences of the split:
 - Service and layer code no longer lives under `rust/opendal/src/services` or `rust/opendal/src/layers`.
 - Public API changes usually touch `rust/core/src/...` and the facade exports in `rust/opendal/src/lib.rs`.
 - Optional user-facing features are declared in `rust/opendal/Cargo.toml` as `services-*` and `layers-*`, and usually map to optional `opendal-service-*` / `opendal-layer-*` dependencies.
-- The memory service is in `rust/core/src/services/memory`; `services-memory` is a deprecated compatibility feature because memory is always enabled.
+- The memory service is in `rust/core/src/services/memory` and is always enabled, even without default features.
 
 Service and layer composition uses these boundaries:
 

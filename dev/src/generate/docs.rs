@@ -231,7 +231,9 @@ pub fn generate(
 
         let mut examples = Vec::new();
         for (binding, support) in BINDINGS.iter().zip(support.iter()) {
-            if support.as_ref().is_some_and(|set| !set.contains(&feature)) {
+            if let (Some(set), Some(feature)) = (support, &feature)
+                && !set.contains(feature)
+            {
                 continue;
             }
             let (minimal, full) = render_examples(binding.id, &scheme, &required, &grouped);
@@ -331,7 +333,7 @@ fn supported_features(workspace: &Path, binding: &Binding) -> Result<Option<Hash
                 .and_then(|features| features.get("services-go-common"))
                 .and_then(Item::as_array)
                 .context("bindings/c/Cargo.toml is missing the services-go-common feature array")?;
-            let mut features = HashSet::from(["services-memory".to_string()]);
+            let mut features = HashSet::new();
             for feature in common {
                 if let Some(feature) = feature
                     .as_str()

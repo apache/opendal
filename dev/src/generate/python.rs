@@ -97,7 +97,7 @@ pub fn generate(
         bail!("no `services-*` feature enabled by the `{PLATFORM_FEATURE_PREFIX}*` features");
     }
     let srvs = sorted_services(services, |srv| {
-        enabled_features.contains(&service_feature(srv))
+        service_feature(srv).is_none_or(|feature| enabled_features.contains(&feature))
     });
     let mut layers = vec!["capability_override"];
     layers.extend(

@@ -139,8 +139,8 @@ impl Language {
                 r"\b(?P<env>OPENDAL_\w+)",
             ],
             Python => &[
-                r"(?P<brace>[{}])",
-                r"(?m)^(?P<indent>[ \t]*)(?:async\s+)?def\s+(?P<function>\w+)\s*\([^)]*\)",
+                r"(?P<delimiter>[(){}\[\],:=])",
+                r"(?m)^(?P<indent>[ \t]*)(?:async\s+)?def\s+(?P<function>\w+)\s*\(",
                 r"\b(?P<service>scheme|service_name|\w+_SCHEME)\b",
                 r"\b(?P<skip>return)\b",
                 r"\b(?P<poll>sleep)\s*\(",
@@ -217,6 +217,13 @@ pub(super) struct Site {
     violation: Violation,
 }
 
+fn python_lookup(before: &str, value: &str) -> bool {
+    static PY_LOOKUP: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(?:getattr|getfixturevalue|getenv)\s*\((?:[^()]|\([^()]*\))*$").unwrap()
+    });
+    matches!(value, "service_name" | "scheme") && PY_LOOKUP.is_match(before)
+}
+
 fn scan_interpolations(
     language: Language,
     tokens: &Regex,
@@ -255,6 +262,13 @@ fn scan_interpolations(
                 if depth == 0 {
                     break;
                 }
+            } else if language == Python
+                && let Some(literal) = part.name("string")
+            {
+                let text = &literal.as_str()[1..literal.len() - 1];
+                if python_lookup(&value[start..start + span.start()], text) {
+                    report(Rule::Service, text, position);
+                }
             } else if let Some(site) = part.name("service") {
                 report(Rule::Service, site.as_str(), position);
             } else if let Some(site) = part.name("env")
@@ -285,10 +299,6 @@ fn sites(
         r#"^\s*(?:\.\s*(?:runIf|skipIf)\s*\((?:[^;{}`]|`(?:\\.|[^`\\])*`)*?\)\s*)?\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)"#
     ).unwrap()
     });
-    static PY_LOOKUP: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\b(?:getattr|getfixturevalue|getenv)\s*\((?:[^()]|\([^()]*\))*$").unwrap()
-    });
-
     let mut found = Vec::new();
     let mut function = if language == Java {
         "<class>"
@@ -303,6 +313,8 @@ fn sites(
     let lines: Vec<_> = source.lines().collect();
     let mut title = None;
     let mut scopes = Vec::new();
+    let mut parameter_depth = 0;
+    let mut parameter_name = false;
     for token in tokens.captures_iter(source) {
         let matched = token.get(0).unwrap();
         let offset = matched.start();
@@ -316,9 +328,27 @@ fn sites(
                 name.as_str().to_string()
             };
             if let Some(indent) = token.name("indent") {
+                parameter_depth = 1;
+                parameter_name = true;
                 scopes.retain(|(depth, _, _)| *depth < indent.len());
                 scopes.push((indent.len(), name.end(), function.clone()));
             }
+            continue;
+        }
+        // Fixture names are declarations. Inspect annotations and defaults as
+        // code, including nested calls whose arguments also contain commas.
+        if parameter_depth > 0 {
+            match matched.as_str() {
+                // The getenv and sleep tokens include their opening parenthesis.
+                text if text.ends_with(['(', '[', '{']) => parameter_depth += 1,
+                ")" | "]" | "}" => parameter_depth -= 1,
+                "," if parameter_depth == 1 => parameter_name = true,
+                ":" | "=" if parameter_depth == 1 => parameter_name = false,
+                _ if parameter_name && token.name("service").is_some() => continue,
+                _ => {}
+            }
+        }
+        if token.name("delimiter").is_some() {
             continue;
         }
         if let Some(name) = token.name("title") {
@@ -346,7 +376,7 @@ fn sites(
         }
         let before = &source[..offset];
         let after = &source[matched.end()..];
-        if language == Python {
+        if language == Python && parameter_depth == 0 {
             let line = lines[starts.partition_point(|&p| p <= offset)];
             let indent = line.len() - line.trim_start().len();
             let start = before.rfind('\n').map_or(0, |i| i + 1);
@@ -398,11 +428,7 @@ fn sites(
                 {
                     report(Rule::Service, raw, offset)
                 }
-                Python
-                    if matches!(value, "service_name" | "scheme") && PY_LOOKUP.is_match(before) =>
-                {
-                    report(Rule::Service, value, offset)
-                }
+                Python if python_lookup(before, value) => report(Rule::Service, value, offset),
                 _ => {}
             }
             continue;
@@ -785,6 +811,39 @@ public void Portable()
 const text = "${loadTestSchemeFromEnv()}" + `\${loadTestSchemeFromEnv()} ${'scheme'}`
 test.skipIf(process.env[`SKIP_${loadTestSchemeFromEnv()}`])("write", () => {})"#,
             &[(4, "write", "loadTestSchemeFromEnv", Env)],
+        );
+    }
+
+    #[test]
+    fn python_lookups_in_fields_and_parameter_defaults() {
+        let source = r#"def test_write(request):
+    if os.environ.get(f"SKIP_{request.getfixturevalue('service_name').upper()}"): pytest.skip("disabled")
+    assert f"{{request.getfixturevalue('service_name')}}" and f"{'scheme'}"
+    assert f"{getattr(operator, 'scheme')}"
+
+def test_default(operator, disabled=os.getenv("OPENDAL_TEST_DISABLE_WRITE")):
+    if disabled: pytest.skip("disabled")
+
+async def test_other(
+    service_name: str, scheme,  # service_name and scheme are fixtures
+    other=choose(request.getfixturevalue("scheme")),
+    enabled=choose(False, service_name.upper()),
+    delay=time.sleep(1),
+    message="getenv('scheme')",
+):
+    assert "service_name""#;
+        assert_sites(
+            Python,
+            source,
+            &[
+                (2, "test_write", "service_name", Service),
+                (4, "test_write", "scheme", Service),
+                (6, "test_default", "getenv", Env),
+                (6, "test_default", "OPENDAL_TEST_DISABLE_WRITE", Env),
+                (11, "test_other", "scheme", Service),
+                (12, "test_other", "service_name", Service),
+                (13, "test_other", "sleep", Poll),
+            ],
         );
     }
 

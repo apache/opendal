@@ -154,7 +154,7 @@ export class Operator implements AsyncDisposable {
         }),
       };
     }
-    if (range.kind === "suffix") reader.checkRange(range);
+    if (size !== undefined) reader.checkRange(range);
     const result = await reader.open(range, signal);
     if (signal?.aborted) {
       // Report cancellation promptly even if cleanup fails or takes time.

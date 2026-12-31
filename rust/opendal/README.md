@@ -90,19 +90,20 @@ and [Connecting to your storage](https://opendal.apache.org/docs/core/connecting
 
 ## Services
 
-OpenDAL talks to 50+ backends through one API. A selection by category:
+OpenDAL talks to built-in and community backends through one API. A selection of built-in services by category:
 
 | Type                       | Services                                                        |
 |----------------------------|-----------------------------------------------------------------|
-| Standard Protocols         | ftp, http, sftp, webdav                                         |
-| Object Storage             | s3, gcs, azblob, oss, cos, obs, b2, vercel-blob, …             |
-| File Storage               | fs, hdfs, azdls, azfile, webhdfs, …                           |
-| Consumer Cloud Storage     | gdrive, onedrive, dropbox, aliyun-drive, koofr, …             |
-| Key-Value & Database       | redis, etcd, rocksdb, sqlite, postgresql, mongodb, …    |
-| Cache                      | memcached, moka, mini-moka, ghac, vercel-artifacts            |
+| Standard Protocols         | ftp, http, sftp, webdav, remotestorage                          |
+| Object Storage             | s3, gcs, azblob, oss, cos, obs, tos, b2, swift, …              |
+| File Storage               | fs, hdfs, hdfs-native, azdls, azfile, webhdfs, goosefs, …      |
+| Consumer Cloud Storage     | gdrive, onedrive, dropbox, aliyun-drive, koofr, …              |
+| Key-Value & Database       | redis, mysql, postgresql, redb, dashmap, …                     |
+| Cache                      | memcached, moka, foyer, ghac                                   |
 
-See [Services](https://opendal.apache.org/services) for the full list and each
-service's configuration keys.
+[Services](https://opendal.apache.org/services) provides configuration references
+for built-in services and installation instructions, quickstarts, and links for
+community services.
 
 ## Layers
 

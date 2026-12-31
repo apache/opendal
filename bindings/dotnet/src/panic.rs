@@ -27,8 +27,8 @@
 //! repeated read panics again, because the core keeps the future that panicked.
 //!
 //! The helpers see only panics that reach the calling thread or the spawned
-//! task. A panic on a thread that a service owns, as in `compfs`, surfaces as
-//! whatever that service reports, usually an ordinary error.
+//! task. A panic on a thread that a service owns surfaces as whatever that
+//! service reports, usually an ordinary error.
 
 use std::any::Any;
 use std::future::Future;

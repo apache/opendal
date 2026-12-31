@@ -122,18 +122,18 @@ More bindings: [.NET][Dotnet Binding], [D][D Binding], [Dart][Dart Binding], [Ha
 
 ## Services and Layers
 
-OpenDAL connects to 50+ services through one `Operator`. A selection by category:
+OpenDAL connects to built-in and community services through one `Operator`. A selection of built-in services by category:
 
 | Category | Services |
 | --- | --- |
-| Object storage | s3, gcs, azblob, oss, cos, obs, tos, b2, swift, vercel-blob, … |
-| File storage | fs, hdfs, hdfs-native, webhdfs, azdls, azfile, lakefs, dbfs, … |
+| Object storage | s3, gcs, azblob, oss, cos, obs, tos, b2, swift, upyun, … |
+| File storage | fs, hdfs, hdfs-native, webhdfs, azdls, azfile, goosefs, opfs, … |
 | Cloud SaaS | gdrive, dropbox, onedrive, hf, github, aliyun-drive, koofr, pcloud, … |
-| Standard protocols | http, ftp, webdav, sftp, git, remotestorage |
-| Databases | sqlite, mysql, postgresql, mongodb, surrealdb, d1, … |
-| Key-value and embedded | redis, etcd, rocksdb, foundationdb, memcached, moka, foyer, … |
+| Standard protocols | http, ftp, webdav, sftp, remotestorage |
+| Databases | mysql, postgresql |
+| Key-value and embedded | redis, memcached, moka, redb, dashmap, foyer |
 
-See the [services documentation][Services Docs] for every service and its configuration keys.
+The [services documentation][Services Docs] provides configuration references for built-in services and installation instructions, quickstarts, and links for community services.
 
 Layers wrap an operator to add cross-cutting behavior: [RetryLayer], [TimeoutLayer], [ConcurrentLimitLayer], [ThrottleLayer], [LoggingLayer], [TracingLayer], [MetricsLayer], [PrometheusLayer], [OtelMetricsLayer], [MimeGuessLayer], [RouteLayer], [FoyerLayer], and [more][Layers Docs]. These links point to the Rust core; each binding guide lists the layers it exposes.
 

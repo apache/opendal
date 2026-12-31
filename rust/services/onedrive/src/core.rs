@@ -352,7 +352,10 @@ impl OneDriveCore {
         // We can't "select" the OneDrive API response fields when reading because "select" shadows not found error
         let url: String = format!("{}:/content", self.onedrive_item_url(path));
 
-        let mut request = Request::get(&url).header(header::RANGE, range.to_header());
+        let mut request = Request::get(&url);
+        if !range.is_full() {
+            request = request.header(header::RANGE, range.to_header());
+        }
         if let Some(etag) = args.if_none_match() {
             request = request.header(header::IF_NONE_MATCH, etag);
         }
@@ -381,8 +384,11 @@ impl OneDriveCore {
     ) -> Result<Response<HttpBody>> {
         let url: String = format!("{}:/content", self.onedrive_item_url(path));
 
-        let request = Request::get(&url)
-            .header(header::RANGE, range.to_header())
+        let mut request = Request::get(&url);
+        if !range.is_full() {
+            request = request.header(header::RANGE, range.to_header());
+        }
+        let request = request
             .extension(Operation::Read)
             .extension(ServiceOperation("DownloadContent"))
             .extension(redirect)
@@ -781,6 +787,7 @@ pub(crate) fn parse_error(ctx: ErrorContext, response: Response<Buffer>) -> Erro
         }
         StatusCode::CONFLICT => (ErrorKind::Unexpected, false),
         StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
+        StatusCode::RANGE_NOT_SATISFIABLE => (ErrorKind::RangeNotSatisfied, false),
         StatusCode::TOO_MANY_REQUESTS => (ErrorKind::RateLimited, true),
         StatusCode::INTERNAL_SERVER_ERROR
         | StatusCode::BAD_GATEWAY
@@ -930,6 +937,22 @@ mod tests {
         assert_eq!(entries[0].mode(), EntryMode::DIR);
         assert_eq!(entries[1].path(), "test.txt");
         assert_eq!(entries[1].mode(), EntryMode::FILE);
+    }
+
+    #[test]
+    fn range_not_satisfiable_is_permanent_range_not_satisfied() {
+        let response = Response::builder()
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .body(Buffer::new())
+            .unwrap();
+
+        let err = parse_error(
+            ErrorContext::new(ServiceOperation("DownloadContent")),
+            response,
+        );
+
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+        assert!(!err.is_temporary());
     }
 
     #[test]

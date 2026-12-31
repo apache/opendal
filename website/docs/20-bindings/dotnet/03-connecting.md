@@ -114,7 +114,6 @@ await op.CheckAsync();
 ## One operator per service and root
 
 An operator maps to one service, one root path, and one executor. To work with
-two buckets, two roots, or two runtimes, build two operators — they are
-lightweight handles. Use `Duplicate()` to create another handle to the same
-backend configuration. Always dispose operators with `using` or an explicit
-`Dispose()`.
+two buckets or two roots, build two operators — they are lightweight handles.
+Use `Duplicate()` to create another handle to the same backend configuration.
+Always dispose operators with `using` or an explicit `Dispose()`.

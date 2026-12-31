@@ -61,6 +61,28 @@ static DEFAULT_CLIENT_INIT: Mutex<()> = Mutex::new(());
 /// [`ErrorKind::ConfigInvalid`]. The same transport can initialize its client
 /// after provider installation. A `panic = "abort"` build aborts if reqwest
 /// panics because the provider is missing.
+///
+/// # Tokio runtimes
+///
+/// On native targets, all default transports in a process share two clients: one
+/// for buffered and one for streaming request bodies. Each client pools its
+/// connections, and a connection depends on the Tokio runtime that opened it. If
+/// that runtime shuts down or nothing drives it, a request that reuses the
+/// connection can fail or stall, even if the request runs on another runtime.
+///
+/// Run all requests that share the default clients on one long-lived runtime
+/// that keeps making progress. A current-thread runtime only makes progress
+/// while a thread is inside its `block_on`. Creating another operator or default
+/// transport does not isolate the connection pools.
+///
+/// If you need several runtimes, build separate clients for each one:
+///
+/// - Pass a new [`reqwest::Client`] to [`ReqwestTransport::new`]. Clones of a
+///   client share its pool. This transport does not support streaming request
+///   bodies.
+/// - Load a separate operator with at least one `context.http.*` option listed in
+///   [`register_http_context`]. It builds its own clients for buffered and
+///   streaming request bodies.
 #[derive(Clone, Default)]
 pub struct ReqwestTransport {
     client: Option<reqwest::Client>,

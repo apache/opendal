@@ -131,6 +131,17 @@ use crate::*;
 /// }
 /// ```
 ///
+/// ## Tokio Runtimes
+///
+/// On native targets, operators that use the default reqwest transport share its
+/// connection pools, even if you create them separately. You can create an
+/// `Operator` outside a Tokio runtime, but run the operations of all these
+/// operators on one long-lived runtime that keeps making progress. Otherwise,
+/// requests can fail or stall. To use several runtimes, build separate clients for
+/// each one as described in [`ReqwestTransport`].
+///
+/// [`ReqwestTransport`]: https://opendal.apache.org/docs/rust/opendal_http_transport_reqwest/struct.ReqwestTransport.html#tokio-runtimes
+///
 /// ## Operate
 ///
 /// After building an operator with the desired configuration and layers, users

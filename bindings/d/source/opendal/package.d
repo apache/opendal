@@ -70,6 +70,28 @@ version (unittest)
 		}
 	}
 
+	@("URI construction forwards native errors and explicit query overrides")
+	@safe unittest
+	{
+		import std.algorithm: canFind;
+		import std.exception: collectException;
+
+		auto invalid = collectException(Operator.fromUri("memory://["));
+		assert(invalid !is null && invalid.msg.canFind("OPENDAL_CONFIG_INVALID"));
+		auto truncated = collectException(Operator.fromUri("memory:///\0ignored"));
+		assert(truncated !is null && truncated.msg.canFind("NUL"));
+
+		enum uri = "memory:///?layers=unknown";
+		auto unsupported = collectException(Operator.fromUri(uri));
+		assert(unsupported !is null && unsupported.msg.canFind("OPENDAL_UNSUPPORTED"));
+
+		auto options = new OperatorOptions();
+		options.set("LAYERS", "");
+		auto op = Operator.fromUri(uri, options, true);
+		op.writeParallel("file", [1, 2, 3]);
+		assert(op.readParallel("file") == [1, 2, 3]);
+	}
+
 	@("Copies share the operator and keep parallel operations usable")
 	@safe unittest
 	{

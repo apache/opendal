@@ -31,12 +31,6 @@ GITHUB_DIR = SCRIPT_PATH.parent.parent
 
 LANGUAGE_BINDING = ["java", "python", "ruby", "nodejs", "go", "c", "cpp", "dotnet"]
 
-INTEGRATIONS = ["object_store"]
-
-SHARED_SERVICE_SCHEMES = {
-    "s3": {"s3", "minio"},
-}
-
 VALID_MODES = ("pr", "nightly-local", "nightly-live")
 
 # Setups that access external network services without 1Password secrets.
@@ -124,7 +118,6 @@ class Hint:
     core_smoke: bool = field(default=False, init=False)
     core_services: set[str] = field(default_factory=set, init=False)
     binding_smoke: set[str] = field(default_factory=set, init=False)
-    integration_smoke: set[str] = field(default_factory=set, init=False)
 
 
 def _expand_service_dependents(service: str) -> set[str]:
@@ -151,14 +144,13 @@ def calculate_hint(changed_files: list[str]) -> Hint:
     def mark_service_affected(service: str) -> None:
         for svc in _expand_service_dependents(service):
             if svc not in SERVICE_HELPER_CRATES:
-                hint.core_services.update(SHARED_SERVICE_SCHEMES.get(svc, {svc}))
+                hint.core_services.add(svc)
 
     for p in changed_files:
         # Behavior workflow / planner wiring changes.
         if p == ".github/workflows/test_behavior.yml":
             hint.core_smoke = True
             hint.binding_smoke.add("c")
-            hint.integration_smoke.add("object_store")
 
         if (
             p == ".github/workflows/test_behavior_core.yml"
@@ -172,15 +164,6 @@ def calculate_hint(changed_files: list[str]) -> Hint:
                 f".github/actions/test_behavior_binding_{language}/"
             ):
                 hint.binding_smoke.add(language)
-
-        for integration in INTEGRATIONS:
-            if (
-                p == f".github/workflows/test_behavior_integration_{integration}.yml"
-                or p.startswith(
-                    f".github/actions/test_behavior_integration_{integration}/"
-                )
-            ):
-                hint.integration_smoke.add(integration)
 
         # Shared core runtime, facade, layers, HTTP transports, and testkit.
         if (
@@ -202,11 +185,6 @@ def calculate_hint(changed_files: list[str]) -> Hint:
         if p.startswith("bindings/c/"):
             hint.binding_smoke.add("c")
             hint.binding_smoke.add("go")
-
-        # Integrations.
-        for integration in INTEGRATIONS:
-            if p.startswith(f"integrations/{integration}/"):
-                hint.integration_smoke.add(integration)
 
         # Service-specific paths (core only; no cross-binding fan-out on PR).
         for pattern in (
@@ -282,7 +260,9 @@ def _filter_binding_cases(
     # one setup per service.
     cases = [v for v in cases if (v["service"], v["setup"]) not in WINDOWS_SETUPS]
 
-    cases = unique_cases(cases)
+    # Keep both S3 implementations in nightly binding coverage.
+    minio = [v for v in cases if v["setup"] == "minio_s3"]
+    cases = unique_cases(cases) + minio
 
     # Disable aliyun_drive case for every language due to upstream rate limits.
     cases = [v for v in cases if v["service"] != "aliyun_drive"]
@@ -338,7 +318,6 @@ def _filter_binding_cases(
                 "memory",
                 "obs",
                 "oss",
-                "minio",
                 "s3",
                 "webdav",
                 "webhdfs",
@@ -365,24 +344,6 @@ def generate_language_binding_cases(
     ]
 
 
-def generate_integration_cases(
-    cases: list[dict[str, str]], hint: Hint, integration: str, mode: str = "pr"
-) -> list[dict[str, str]]:
-    cases = unique_cases(cases)
-
-    if integration == "object_store":
-        supported_services = ["fs", "s3"]
-        cases = [v for v in cases if v["service"] in supported_services]
-
-    if mode in ("nightly-local", "nightly-live"):
-        return cases
-
-    if integration not in hint.integration_smoke:
-        return []
-
-    return cases
-
-
 def validate_nightly_plan(jobs: dict[str, Any], mode: str) -> None:
     if mode == "nightly-local":
         if not jobs["components"]["core"]:
@@ -400,11 +361,6 @@ def validate_nightly_plan(jobs: dict[str, Any], mode: str) -> None:
                 raise RuntimeError(
                     f"nightly-local plan must include binding_{language}"
                 )
-        for integration in INTEGRATIONS:
-            if not jobs["components"][f"integration_{integration}"]:
-                raise RuntimeError(
-                    f"nightly-local plan must include integration_{integration}"
-                )
     elif mode == "nightly-live":
         if not jobs["components"]["core"]:
             raise RuntimeError("nightly-live plan must include core")
@@ -413,10 +369,6 @@ def validate_nightly_plan(jobs: dict[str, Any], mode: str) -> None:
         }
         if "github" not in core_services:
             raise RuntimeError("nightly-live plan must include github/read_only")
-        if not jobs["components"]["integration_object_store"]:
-            raise RuntimeError(
-                "nightly-live plan must include integration_object_store"
-            )
 
 
 def _pr_coverage_notes(hint: Hint, local_cases: list[dict[str, str]]) -> list[str]:
@@ -544,18 +496,6 @@ def plan(changed_files: list[str], mode: str | None = None) -> dict[str, Any]:
                         ],
                     }
                 )
-
-    for integration in INTEGRATIONS:
-        jobs[f"integration_{integration}"] = []
-        jobs["components"][f"integration_{integration}"] = False
-        integration_cases = generate_integration_cases(
-            cases, hint, integration, mode=resolved_mode
-        )
-        if len(integration_cases) > 0:
-            jobs["components"][f"integration_{integration}"] = True
-            jobs[f"integration_{integration}"].append(
-                {"os": "ubuntu-latest", "cases": integration_cases}
-            )
 
     if resolved_mode in ("nightly-local", "nightly-live"):
         validate_nightly_plan(jobs, resolved_mode)

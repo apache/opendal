@@ -119,7 +119,7 @@ impl oio::PageList for OssLister {
             meta.is_current(Some(true));
             meta.etag(&object.etag);
             meta.content_md5(object.etag.trim_matches('"'));
-            meta.last_modified(object.last_modified.parse::<Timestamp>()?);
+            meta.last_modified(parse_timestamp(&object.last_modified)?);
 
             let de = oio::Entry::with(path, meta.build());
             ctx.entries.push_back(de);
@@ -190,7 +190,7 @@ impl oio::PageList for OssObjectVersionsLister {
 
         let body = resp.into_body();
         let output: ListObjectVersionsOutput = de::from_reader(body.reader())
-            .map_err(new_xml_deserialize_error)
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))
             .map_err(Error::set_temporary)?;
 
         let next_key_marker = output.next_key_marker.as_deref().unwrap_or_default();
@@ -232,7 +232,7 @@ impl oio::PageList for OssObjectVersionsLister {
             };
             meta.version(&version_object.version_id);
             meta.is_current(Some(version_object.is_latest));
-            meta.last_modified(version_object.last_modified.parse::<Timestamp>()?);
+            meta.last_modified(parse_timestamp(&version_object.last_modified)?);
             if let Some(etag) = version_object.etag {
                 meta.etag(&etag);
                 meta.content_md5(etag.trim_matches('"'));
@@ -257,7 +257,7 @@ impl oio::PageList for OssObjectVersionsLister {
                 meta.version(&delete_marker.version_id);
                 meta.is_deleted(true);
                 meta.is_current(Some(delete_marker.is_latest));
-                meta.last_modified(delete_marker.last_modified.parse::<Timestamp>()?);
+                meta.last_modified(parse_timestamp(&delete_marker.last_modified)?);
 
                 let entry = oio::Entry::new(&path, meta.build());
                 ctx.entries.push_back(entry);
@@ -275,7 +275,6 @@ mod tests {
     use std::sync::Mutex;
 
     use bytes::Bytes;
-    use futures::stream;
     use http::Request;
     use http::Response;
     use http::StatusCode;
@@ -312,10 +311,9 @@ mod tests {
                 .pop_front()
                 .expect("unexpected extra pagination request");
             let buf = Buffer::from(Bytes::from_static(body.as_bytes()));
-            let size = buf.len() as u64;
             Ok(Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(stream::iter([Ok(buf)]), Some(size)))
+                .body(HttpBody::from_buffer(buf))
                 .expect("mock response must build"))
         }
     }

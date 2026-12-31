@@ -93,6 +93,8 @@ class Layer:
     `Operator.layer` or `AsyncOperator.layer`.
     """
 
+    def __reduce__(self, /) -> tuple[type, tuple[object, ...]]: ...
+
 @final
 class MimeGuessLayer(Layer):
     """

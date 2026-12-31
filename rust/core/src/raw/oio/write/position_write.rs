@@ -15,12 +15,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::ops::Range;
 use std::sync::Arc;
 
-use futures::Future;
-use futures::FutureExt;
-use futures::select;
-
+use crate::raw::oio::ReadStream;
 use crate::raw::*;
 use crate::*;
 
@@ -58,22 +56,88 @@ pub trait PositionWrite: Send + Sync + Unpin + 'static {
     fn abort(&self) -> impl Future<Output = Result<()>> + MaybeSend;
 }
 
-struct WriteInput<W: PositionWrite> {
+struct PositionTask<W: PositionWrite> {
     w: Arc<W>,
     executor: Executor,
-
     offset: u64,
-    bytes: Buffer,
+    input: WriteInputInner,
+}
+
+impl<W: PositionWrite> PositionTask<W> {
+    async fn with_timeout<T>(
+        &self,
+        offset: u64,
+        fut: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let Some(timeout) = self.executor.timeout() else {
+            return fut.await;
+        };
+        race_timeout(fut, timeout).await.unwrap_or_else(|| {
+            Err(Error::new(ErrorKind::Unexpected, "write position timeout")
+                .with_context("offset", offset)
+                .set_temporary())
+        })
+    }
+
+    async fn run(&self) -> Result<()> {
+        let (reader, range) = match &self.input {
+            WriteInputInner::Buffer(bs) => {
+                return self
+                    .with_timeout(self.offset, self.w.write_all_at(self.offset, bs.clone()))
+                    .await;
+            }
+            WriteInputInner::Source(reader, range) => (reader, range),
+        };
+
+        // Each attempt reopens the absolute range. Only the destination offset
+        // is relative to the start of the write.
+        let mut stream = self
+            .with_timeout(
+                self.offset,
+                reader.clone().open_upload_stream(range.clone()),
+            )
+            .await?;
+        let mut remaining = range.end - range.start;
+        let mut offset = self.offset;
+        loop {
+            let buf = self.with_timeout(offset, stream.read()).await?;
+            if buf.is_empty() {
+                if remaining != 0 {
+                    return Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "write source ended early",
+                    ));
+                }
+                return Ok(());
+            }
+            let len = buf.len() as u64;
+            remaining = remaining
+                .checked_sub(len)
+                .ok_or_else(|| Error::new(ErrorKind::Unexpected, "write source exceeded range"))?;
+            self.with_timeout(offset, self.w.write_all_at(offset, buf))
+                .await?;
+            offset += len;
+        }
+    }
+}
+
+enum PositionState {
+    Empty,
+    Buffered(Option<Buffer>),
+    Source,
+    // A sequential attempt may already have written a prefix. Only a replay
+    // of the range or an abort can safely follow.
+    IncompleteSource(Range<u64>),
+    Failed,
 }
 
 /// PositionWriter will implement [`oio::Write`] based on position write.
 pub struct PositionWriter<W: PositionWrite> {
     w: Arc<W>,
     executor: Executor,
-
     next_offset: u64,
-    cache: Option<Buffer>,
-    tasks: ConcurrentTasks<WriteInput<W>, ()>,
+    state: PositionState,
+    tasks: ConcurrentTasks<PositionTask<W>, ()>,
 }
 
 impl<W: PositionWrite> PositionWriter<W> {
@@ -85,95 +149,130 @@ impl<W: PositionWrite> PositionWriter<W> {
             w: Arc::new(inner),
             executor: executor.clone(),
             next_offset: 0,
-            cache: None,
-
-            tasks: ConcurrentTasks::new(executor, concurrent, 0, |input| {
+            state: PositionState::Empty,
+            tasks: ConcurrentTasks::new(executor, concurrent, 0, |task| {
                 Box::pin(async move {
-                    let fut = input.w.write_all_at(input.offset, input.bytes.clone());
-                    match input.executor.timeout() {
-                        None => {
-                            let result = fut.await;
-                            (input, result)
-                        }
-                        Some(timeout) => {
-                            let result = select! {
-                                result = fut.fuse() => {
-                                    result
-                                }
-                                _ = timeout.fuse() => {
-                                      Err(Error::new(
-                                            ErrorKind::Unexpected, "write position timeout")
-                                                .with_context("offset", input.offset.to_string())
-                                                .set_temporary())
-                                }
-                            };
-                            (input, result)
-                        }
-                    }
+                    let result = task.run().await;
+                    (task, result)
                 })
             }),
         }
     }
 
-    fn fill_cache(&mut self, bs: Buffer) {
-        assert!(self.cache.is_none());
-        self.cache = Some(bs);
+    async fn schedule(&mut self, input: WriteInputInner) -> Result<()> {
+        let len = match &input {
+            WriteInputInner::Buffer(bs) => bs.len() as u64,
+            WriteInputInner::Source(_, range) => range.end - range.start,
+        };
+        let end = self.next_offset.checked_add(len).ok_or_else(|| {
+            Error::new(ErrorKind::ConfigInvalid, "position write offset overflow")
+        })?;
+        // A full queue can report an earlier failure without accepting this input.
+        self.tasks
+            .execute(PositionTask {
+                w: self.w.clone(),
+                executor: self.executor.clone(),
+                offset: self.next_offset,
+                input,
+            })
+            .await?;
+        self.next_offset = end;
+        // Each submission can collect one completion. It carries no receipt.
+        let _ = self.tasks.pop_result();
+        Ok(())
     }
 }
 
 impl<W: PositionWrite> oio::Write for PositionWriter<W> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
-        if self.cache.is_none() {
-            self.fill_cache(bs);
-            return Ok(());
+        match &self.state {
+            PositionState::Empty | PositionState::Buffered(None) => {}
+            PositionState::Buffered(Some(bytes)) => {
+                self.schedule(WriteInputInner::Buffer(bytes.clone()))
+                    .await?;
+            }
+            PositionState::Source => {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "cannot mix reader and buffer writes",
+                ));
+            }
+            PositionState::IncompleteSource(_) => {
+                return Err(Error::new(ErrorKind::Unexpected, "incomplete write source"));
+            }
+            PositionState::Failed => {
+                return Err(Error::new(ErrorKind::Unexpected, "write source failed"));
+            }
         }
+        self.state = PositionState::Buffered(Some(bs));
+        Ok(())
+    }
 
-        let bytes = self.cache.clone().expect("pending write must exist");
-        let length = bytes.len() as u64;
-        let offset = self.next_offset;
-
-        self.tasks
-            .execute(WriteInput {
-                w: self.w.clone(),
-                executor: self.executor.clone(),
-                offset,
-                bytes,
-            })
-            .await?;
-        self.cache = None;
-        self.next_offset += length;
-        self.fill_cache(bs);
+    async fn write_source(&mut self, reader: Reader, range: Range<u64>) -> Result<()> {
+        match &self.state {
+            PositionState::Buffered(_) => {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "cannot mix reader and buffer writes",
+                ));
+            }
+            PositionState::IncompleteSource(pending) if pending != &range => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "must retry the same write source range",
+                ));
+            }
+            PositionState::Failed => {
+                return Err(Error::new(ErrorKind::Unexpected, "write source failed"));
+            }
+            _ => {}
+        }
+        if range.start > range.end {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "inverted write source range",
+            ));
+        }
+        if !range.is_empty() {
+            self.state = PositionState::IncompleteSource(range.clone());
+            if let Err(err) = self.schedule(WriteInputInner::Source(reader, range)).await {
+                if !err.is_temporary() {
+                    self.state = PositionState::Failed;
+                }
+                return Err(err);
+            }
+        }
+        self.state = PositionState::Source;
         Ok(())
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        if let Some(bytes) = self.cache.clone() {
-            let length = bytes.len() as u64;
-            let offset = self.next_offset;
-            self.tasks
-                .execute(WriteInput {
-                    w: self.w.clone(),
-                    executor: self.executor.clone(),
-                    offset,
-                    bytes,
-                })
-                .await?;
-            self.cache = None;
-            self.next_offset += length;
+        match &self.state {
+            PositionState::Buffered(Some(bytes)) => {
+                self.schedule(WriteInputInner::Buffer(bytes.clone()))
+                    .await?;
+                self.state = PositionState::Buffered(None);
+            }
+            PositionState::IncompleteSource(_) => {
+                return Err(Error::new(ErrorKind::Unexpected, "incomplete write source"));
+            }
+            PositionState::Failed => {
+                return Err(Error::new(ErrorKind::Unexpected, "write source failed"));
+            }
+            PositionState::Empty | PositionState::Buffered(None) | PositionState::Source => {}
         }
 
-        // Make sure all tasks are finished.
         while self.tasks.next().await.transpose()?.is_some() {}
-
-        let final_size = self.next_offset;
-        self.w.close(final_size).await
+        self.w.close(self.next_offset).await
     }
 
     async fn abort(&mut self) -> Result<()> {
         self.tasks.clear();
-        self.cache = None;
-        self.w.abort().await?;
-        Ok(())
+        self.state = match self.state {
+            PositionState::Empty | PositionState::Buffered(_) => PositionState::Empty,
+            _ => PositionState::Failed,
+        };
+        self.w.abort().await
     }
 }
 
@@ -189,6 +288,7 @@ mod tests {
 
     use super::*;
     use crate::raw::oio::Write;
+    use crate::types::test_utils::{ReadFault, new_mock_read_context};
 
     struct TestWrite {
         length: u64,
@@ -376,7 +476,7 @@ mod tests {
         async fn write_all_at(&self, offset: u64, buf: Buffer) -> Result<()> {
             self.attempts.fetch_add(1, Ordering::SeqCst);
             if offset == self.stall_offset && !self.stalled.swap(true, Ordering::SeqCst) {
-                futures::future::pending::<()>().await;
+                std::future::pending::<()>().await;
             }
 
             let mut data = self.data.lock().unwrap();
@@ -398,6 +498,153 @@ mod tests {
         async fn abort(&self) -> Result<()> {
             Ok(())
         }
+    }
+
+    #[tokio::test]
+    async fn position_source_replays_only_the_failed_range() -> Result<()> {
+        for concurrent in [1, 2] {
+            let fault = Arc::new(ReadFault::new());
+            let reader = Reader::new(new_mock_read_context(
+                b"_abcdefgh",
+                fault.clone(),
+                OpReader::new().with_chunk(2),
+            ));
+            let executor = Executor::with(TimeoutExecutor::new(Duration::from_millis(20)));
+            let inner = StallingWrite::new(2);
+            let mut writer = PositionWriter::new(executor, inner.clone(), concurrent);
+
+            // The first range stalls after writing its first two bytes. With two
+            // slots the failure surfaces when submitting the third range.
+            let rejected_start = if concurrent == 1 { 1 } else { 7 };
+            for range in [1..5, 5..7, 7..9] {
+                let result = timeout(
+                    Duration::from_secs(1),
+                    writer.write_source(reader.clone(), range.clone()),
+                )
+                .await
+                .expect("stalled chunk must time out");
+                if range.start == rejected_start {
+                    assert!(result.unwrap_err().is_temporary());
+                    assert_eq!(
+                        writer.write(Buffer::new()).await.unwrap_err().kind(),
+                        ErrorKind::Unexpected
+                    );
+                    writer.close().await.unwrap_err();
+                    writer.write_source(reader.clone(), 0..0).await.unwrap_err();
+                    writer.write_source(reader.clone(), range).await?;
+                } else {
+                    result?;
+                }
+            }
+            assert_eq!(writer.close().await?.content_length(), 8);
+            assert_eq!(inner.data.lock().unwrap().as_slice(), b"abcdefgh");
+            assert_eq!(inner.attempts.load(Ordering::SeqCst), 6);
+            let mut reads = fault.read_ranges();
+            reads.sort_by_key(|r| r.offset());
+            let expected = [1..3, 1..3, 3..5, 3..5, 5..7, 7..9].map(BytesRange::from);
+            assert_eq!(reads, expected);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn position_source_reopens_stalled_read_on_close_retry() -> Result<()> {
+        let fault = Arc::new(ReadFault::new().with_pending_read());
+        let reader = Reader::new(new_mock_read_context(
+            b"abc",
+            fault.clone(),
+            OpReader::new(),
+        ));
+        let executor = Executor::with(TimeoutExecutor::new(Duration::from_millis(20)));
+        let inner = StallingWrite::new(u64::MAX);
+        let mut writer = PositionWriter::new(executor, inner.clone(), 2);
+        writer.write_source(reader, 1..3).await?;
+        let err = timeout(Duration::from_secs(1), writer.close())
+            .await
+            .expect("stalled source must time out")
+            .unwrap_err();
+        assert!(err.is_temporary());
+        assert_eq!(writer.close().await?.content_length(), 2);
+        assert_eq!(inner.data.lock().unwrap().as_slice(), b"bc");
+        assert_eq!(fault.opened_ranges(), vec![BytesRange::from(1..3); 2]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn position_source_checks_length_and_terminal_errors() -> Result<()> {
+        struct ExtraRead {
+            inner: HttpBody,
+            error: Option<ErrorKind>,
+        }
+
+        impl oio::ReadStream for ExtraRead {
+            async fn read(&mut self) -> Result<Buffer> {
+                let buf = self.inner.read().await?;
+                if !buf.is_empty() {
+                    return Ok(buf);
+                }
+                match self.error {
+                    Some(kind) => Err(Error::new(kind, "source verification failed")),
+                    None => Ok(Buffer::from("extra")),
+                }
+            }
+        }
+
+        let source = Operator::new(services::Memory::default())?;
+        source.write("file", "abc").await?;
+        let reader = source.reader("file").await?;
+        for error in [
+            None,
+            Some(ErrorKind::ChecksumMismatch),
+            Some(ErrorKind::Conflict),
+        ] {
+            let inner = StallingWrite::new(u64::MAX);
+            let mut writer = PositionWriter::new(crate::test_executor(), inner.clone(), 1);
+            let mapped = map_upload_stream(reader.clone(), move |inner| ExtraRead { inner, error });
+            let err = writer.write_source(mapped, 0..3).await.unwrap_err();
+            assert_eq!(err.kind(), error.unwrap_or(ErrorKind::Unexpected));
+            assert!(err.is_permanent());
+            assert_eq!(inner.data.lock().unwrap().as_slice(), b"abc");
+            assert_eq!(
+                writer.write(Buffer::new()).await.unwrap_err().kind(),
+                ErrorKind::Unexpected
+            );
+            writer.close().await.unwrap_err();
+            assert_eq!(*inner.closed_size.lock().unwrap(), None);
+        }
+
+        let mut writer =
+            PositionWriter::new(crate::test_executor(), StallingWrite::new(u64::MAX), 1);
+        let err = writer.write_source(reader, 0..4).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_permanent());
+        writer.close().await.unwrap_err();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn empty_source_skips_reads_and_selects_input_mode() -> Result<()> {
+        let fault = Arc::new(ReadFault::new());
+        let reader = Reader::new(new_mock_read_context(b"", fault.clone(), OpReader::new()));
+        let inner = StallingWrite::new(u64::MAX);
+        let mut writer = PositionWriter::new(crate::test_executor(), inner.clone(), 1);
+        writer.write_source(reader.clone(), 7..7).await?;
+        assert_eq!(
+            writer.write(Buffer::from("x")).await.unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(writer.close().await?.content_length(), 0);
+        assert!(fault.opened_ranges().is_empty());
+        assert_eq!(inner.attempts.load(Ordering::SeqCst), 0);
+
+        let mut writer =
+            PositionWriter::new(crate::test_executor(), StallingWrite::new(u64::MAX), 1);
+        writer.write(Buffer::new()).await?;
+        assert_eq!(
+            writer.write_source(reader, 0..0).await.unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+        Ok(())
     }
 
     async fn assert_close_timeout_and_retry(concurrent: usize) {

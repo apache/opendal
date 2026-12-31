@@ -66,7 +66,7 @@ impl oio::StreamRead for B2Reader {
             (
                 backend
                     .core
-                    .download_file_by_name(&self.ctx, path, range, &self.args)
+                    .download_file_by_name(&self.ctx, path, range)
                     .await?,
                 ServiceOperation("DownloadFileByName"),
             )
@@ -153,7 +153,6 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use futures::stream;
     use http::Request;
     use opendal_core::options::ReadOptions;
 
@@ -240,10 +239,7 @@ mod tests {
             let len = body.len() as u64;
             response
                 .header("content-length", len)
-                .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from(body))]),
-                    Some(len),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .map_err(new_request_build_error)
         }
     }
@@ -423,23 +419,17 @@ mod tests {
             requests: requests.clone(),
         });
         let expire = Duration::from_secs(60);
-        let options = ReadOptions {
-            range: (1..3).into(),
-            override_content_type: Some("text/plain".into()),
-            ..Default::default()
-        };
-        let selected = ReadOptions {
-            version: Some("old+id".into()),
-            ..options.clone()
-        };
+        let mut options = ReadOptions::default();
+        options.range = (1..3).into();
+        options.override_content_type = Some("text/plain".into());
+        let mut selected = options.clone();
+        selected.version = Some("old+id".into());
         assert_eq!(
             op.read_options("file", selected).await.unwrap_err().kind(),
             ErrorKind::Unsupported
         );
-        let selected = ReadOptions {
-            version: Some("old+id".into()),
-            ..Default::default()
-        };
+        let mut selected = ReadOptions::default();
+        selected.version = Some("old+id".into());
         assert_eq!(
             op.presign_read_options("file", expire, selected)
                 .await

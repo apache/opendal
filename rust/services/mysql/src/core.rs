@@ -15,13 +15,20 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::fmt::Debug;
+
 use asyncband::once::OnceCell;
+use sqlx::Connection;
+use sqlx::MySql;
 use sqlx::MySqlPool;
+use sqlx::Transaction;
 use sqlx::mysql::MySqlConnectOptions;
+use sqlx::mysql::MySqlDatabaseError;
+use sqlx::pool::PoolConnection;
 
 use opendal_core::*;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct MysqlCore {
     pool: OnceCell<MySqlPool>,
     config: MySqlConnectOptions,
@@ -29,6 +36,37 @@ pub struct MysqlCore {
     table: String,
     key_field: String,
     value_field: String,
+}
+
+// sqlx prints the password in the `Debug` output of its connect options.
+impl Debug for MysqlCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MysqlCore")
+            .field("table", &self.table)
+            .field("key_field", &self.key_field)
+            .field("value_field", &self.value_field)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Closes the connection if a transaction is cancelled instead of returning it to the pool.
+///
+/// sqlx doesn't roll back a MySQL transaction cancelled while it starts, so the
+/// next user of the connection would write into it without ever committing. See
+/// <https://github.com/transact-rs/sqlx/issues/4467>. Cancelling while preparing
+/// a statement can also block the connection's return to the pool forever.
+/// Closing the connection avoids both and makes MySQL roll back.
+struct CloseOnCancel {
+    conn: PoolConnection<MySql>,
+    finished: bool,
+}
+
+impl Drop for CloseOnCancel {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.conn.close_on_drop();
+        }
+    }
 }
 
 impl MysqlCore {
@@ -45,6 +83,11 @@ impl MysqlCore {
             key_field: quote_identifier(key_field),
             value_field: quote_identifier(value_field),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) async fn set_pool(&self, pool: MySqlPool) {
+        self.pool.set(pool).await.unwrap();
     }
 
     async fn get_client(&self) -> Result<&MySqlPool> {
@@ -117,6 +160,118 @@ impl MysqlCore {
         Ok(())
     }
 
+    pub async fn rename(&self, from: &str, to: &str, if_not_exists: bool) -> Result<()> {
+        let conn = self
+            .get_client()
+            .await?
+            .acquire()
+            .await
+            .map_err(parse_mysql_error)?;
+        let mut guard = CloseOnCancel {
+            conn,
+            finished: false,
+        };
+        // Avoid taking gap locks on a missing destination in competing renames.
+        let tx = guard
+            .conn
+            .begin_with("SET TRANSACTION ISOLATION LEVEL READ COMMITTED; START TRANSACTION")
+            .await
+            .map_err(parse_mysql_error)?;
+        let result = self
+            .rename_in_transaction(tx, from, to, if_not_exists)
+            .await;
+        guard.finished = true;
+        result
+    }
+
+    async fn rename_in_transaction(
+        &self,
+        mut tx: Transaction<'_, MySql>,
+        from: &str,
+        to: &str,
+        if_not_exists: bool,
+    ) -> Result<()> {
+        let table = &self.table;
+        let key = &self.key_field;
+
+        // Lock in key order for opposite renames. Let the column collation decide
+        // whether both paths refer to the same row, which must never be deleted.
+        let rows: Vec<(bool, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {key} = ?, {key} = ? FROM {table}
+             WHERE {key} IN (?, ?) ORDER BY {key} FOR UPDATE",
+        )))
+        .bind(from)
+        .bind(to)
+        .bind(from)
+        .bind(to)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(parse_mysql_error)?;
+
+        let Some(&(_, same_row)) = rows.iter().find(|(source, _)| *source) else {
+            return Err(Error::new(ErrorKind::NotFound, "kv not found in mysql"));
+        };
+        let mut destination_exists = rows.iter().any(|(_, destination)| *destination);
+        loop {
+            if destination_exists && if_not_exists {
+                return Err(Error::new(
+                    ErrorKind::ConditionNotMatch,
+                    "destination key already exists in mysql",
+                ));
+            }
+            if destination_exists && !same_row {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "DELETE FROM {table} WHERE {key} = ?",
+                )))
+                .bind(to)
+                .execute(&mut *tx)
+                .await
+                .map_err(parse_mysql_error)?;
+            }
+
+            let result = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE {table} SET {key} = ? WHERE {key} = ?",
+            )))
+            .bind(to)
+            .bind(from)
+            .execute(&mut *tx)
+            .await;
+            match result {
+                Ok(result) if result.rows_affected() == 0 && !same_row => {
+                    return Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "mysql rename did not update the source key",
+                    ));
+                }
+                Ok(_) => break,
+                Err(err) if mysql_error_number(&err) == Some(1062) => {
+                    if !destination_exists {
+                        // READ COMMITTED sees a concurrent winner. InnoDB already
+                        // holds a shared lock on the duplicate, so upgrading it
+                        // here could deadlock competing conditional renames.
+                        destination_exists = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                            "SELECT EXISTS (SELECT 1 FROM {table} WHERE {key} = ?)",
+                        )))
+                        .bind(to)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .map_err(parse_mysql_error)?;
+                        if destination_exists {
+                            continue;
+                        }
+                    }
+                    return Err(Error::new(
+                        ErrorKind::Conflict,
+                        "mysql rename violates a unique constraint",
+                    )
+                    .set_source(err));
+                }
+                Err(err) => return Err(parse_mysql_error(err)),
+            }
+        }
+        tx.commit().await.map_err(parse_mysql_error)
+    }
+
     pub async fn delete(&self, path: &str) -> Result<()> {
         let pool = self.get_client().await?;
 
@@ -179,8 +334,18 @@ fn escape_like(s: &str) -> String {
     out
 }
 
+fn mysql_error_number(err: &sqlx::Error) -> Option<u16> {
+    err.as_database_error()?
+        .try_downcast_ref::<MySqlDatabaseError>()
+        .map(MySqlDatabaseError::number)
+}
+
 fn parse_mysql_error(err: sqlx::Error) -> Error {
-    Error::new(ErrorKind::Unexpected, "unhandled error from mysql").set_source(err)
+    // ER_LOCK_WAIT_TIMEOUT and ER_LOCK_DEADLOCK.
+    let temporary = matches!(mysql_error_number(&err), Some(1205 | 1213));
+    Error::new(ErrorKind::Unexpected, "unhandled error from mysql")
+        .with_temporary(temporary)
+        .set_source(err)
 }
 
 #[cfg(test)]

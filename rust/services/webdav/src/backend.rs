@@ -130,15 +130,6 @@ impl WebdavBuilder {
         self
     }
 
-    /// Deprecated: WebDAV user metadata capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "WebDAV user metadata capability is enabled by default. Use CapabilityOverrideLayer to override write_with_user_metadata for endpoints without PROPPATCH support."
-    )]
-    pub fn enable_user_metadata(self, _enable: bool) -> Self {
-        self
-    }
-
     /// Set the XML namespace prefix for user metadata properties.
     ///
     /// This prefix is used in PROPPATCH/PROPFIND XML requests.
@@ -162,15 +153,6 @@ impl WebdavBuilder {
         if !uri.is_empty() {
             self.config.user_metadata_uri = Some(uri.to_string());
         }
-        self
-    }
-
-    /// Deprecated: WebDAV conditional read capabilities are enabled by default.
-    #[deprecated(
-        since = "0.60.0",
-        note = "WebDAV conditional read capabilities are enabled by default. Use CapabilityOverrideLayer to override read_with_if_match, read_with_if_none_match, read_with_if_modified_since and read_with_if_unmodified_since for endpoints without ETag support."
-    )]
-    pub fn enable_conditional_read(self, _enable: bool) -> Self {
         self
     }
 }
@@ -326,13 +308,6 @@ impl Service for WebdavBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        if args.if_version_match().is_some() || args.if_version_not_match().is_some() {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "WebDAV does not support write version conditions",
-            ));
-        }
-
         Ok(oio::OneShotWriter::new(WebdavWriter::new(
             self.core.clone(),
             ctx.clone(),
@@ -456,7 +431,6 @@ mod tests {
     use std::sync::Mutex;
 
     use bytes::Bytes;
-    use futures::stream;
     use http::Request;
     use http::Response;
 
@@ -499,6 +473,17 @@ mod tests {
             });
 
             let (status, body) = match (method.as_str(), path.as_str()) {
+                ("PROPFIND", "/scope/") => (
+                    StatusCode::MULTI_STATUS,
+                    r#"<D:multistatus xmlns:D="DAV:">
+                        <D:response><D:href>/scope/</D:href><D:propstat>
+                            <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
+                            <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
+                        <D:response><D:href>/scope/child/</D:href><D:propstat>
+                            <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
+                            <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
+                    </D:multistatus>"#,
+                ),
                 ("PROPFIND", _) => (StatusCode::NOT_FOUND, ""),
                 ("MKCOL", _) | ("PUT", _) => (StatusCode::CREATED, ""),
                 ("DELETE", _) => (StatusCode::NO_CONTENT, ""),
@@ -506,13 +491,9 @@ mod tests {
             };
 
             let data = Bytes::from_static(body.as_bytes());
-            let size = data.len() as u64;
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from(data))]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(data)))
                 .unwrap())
         }
     }
@@ -537,6 +518,65 @@ mod tests {
         test_operator_with_endpoint("http://localhost:8080", disable_create_dir)
     }
 
+    #[tokio::test]
+    async fn recursive_root_delete_skips_the_collection_itself() -> Result<()> {
+        let transport = RecordingHttpTransport::default();
+        let service = WebdavBuilder::default()
+            .endpoint("http://localhost:8080")
+            .root("/scope/")
+            .build()?;
+        let ctx =
+            OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone()));
+        let op = Operator::from_parts(ctx, Arc::new(service));
+        op.delete_with("/").recursive(true).await?;
+        assert_eq!(
+            transport.methods_and_paths(),
+            [
+                ("PROPFIND".into(), "/scope/".into()),
+                ("DELETE".into(), "/scope/child/".into()),
+            ]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reader_input_validates_before_mkcol_and_never_falls_back_to_buffer() -> Result<()> {
+        let (op, transport) = test_operator(false)?;
+        let source = Operator::new(services::Memory::default())?;
+        source.write("source", "abc").await?;
+        let reader = source.reader("source").await?;
+        let path = "parent/file";
+        let inverted = std::ops::Range { start: 2, end: 1 };
+        assert_eq!(
+            op.write(path, (reader.clone(), inverted))
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::ConfigInvalid
+        );
+        assert_eq!(
+            op.write_with(path, (reader.clone(), 0..3))
+                .checksum(WriteChecksum::Fast)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
+        assert!(transport.requests().is_empty());
+        assert_eq!(
+            op.write(path, (reader, 0..3)).await.unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(
+            transport.methods_and_paths(),
+            [
+                ("PROPFIND".into(), "/parent/".into()),
+                ("MKCOL".into(), "/parent/".into())
+            ]
+        );
+        Ok(())
+    }
+
     #[test]
     fn endpoint_rejects_queries_and_fragments() -> Result<()> {
         WebdavBuilder::default()
@@ -559,10 +599,8 @@ mod tests {
         let service = WebdavBuilder::default()
             .endpoint("http://localhost:8080")
             .build()?;
-        let args = options::ListOptions {
-            recursive: true,
-            ..Default::default()
-        };
+        let mut args = options::ListOptions::default();
+        args.recursive = true;
 
         assert!(service.capability().list_with_recursive());
         assert!(service.capability().delete_with_recursive());
@@ -581,10 +619,8 @@ mod tests {
             .disable_depth_infinity(true)
             .build()?;
         let ctx = OperationContext::default();
-        let args = options::ListOptions {
-            recursive: true,
-            ..Default::default()
-        };
+        let mut args = options::ListOptions::default();
+        args.recursive = true;
 
         assert!(!service.capability().list_with_recursive());
         // `disable_depth_infinity` only controls recursive `PROPFIND`;
@@ -628,13 +664,9 @@ mod tests {
             let (method, status, body) = self.0.lock().unwrap().pop_front().unwrap();
             assert_eq!(req.method(), method);
             let data = Bytes::from_static(body.as_bytes());
-            let size = data.len() as u64;
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from(data))]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(data)))
                 .unwrap())
         }
     }

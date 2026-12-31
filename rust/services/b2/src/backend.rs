@@ -647,7 +647,6 @@ impl Service for B2Backend {
 mod tests {
     use std::sync::Mutex;
 
-    use futures::stream;
     use http::Response;
     use opendal_core::raw::oio::Copy as _;
 
@@ -674,10 +673,9 @@ mod tests {
             };
 
             let buf = Buffer::from(resp_body);
-            let len = buf.len() as u64;
             Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(stream::iter([Ok(buf)]), Some(len)))
+                .body(HttpBody::from_buffer(buf))
                 .map_err(new_request_build_error)
         }
     }
@@ -745,10 +743,7 @@ mod tests {
                 let buffer = Buffer::from(body);
                 Response::builder()
                     .status(status)
-                    .body(HttpBody::new(
-                        stream::iter([Ok(buffer)]),
-                        Some(body.len() as u64),
-                    ))
+                    .body(HttpBody::from_buffer(buffer))
                     .map_err(new_request_build_error)
             }
         }
@@ -896,13 +891,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_version_stat_and_presign_respect_operator_options() -> Result<()> {
-        use opendal_core::layers::SimulateLayer;
+        use opendal_core::Fallbacks;
         use std::time::Duration;
 
-        let op = stat_operator(StatusCode::FORBIDDEN, "")?.layer(SimulateLayer::default());
-        let without_stat_simulation =
-            Operator::from_parts(op.base_context().clone(), op.base_service().clone())
-                .layer(SimulateLayer::default().with_stat_dir(false));
+        let op = stat_operator(StatusCode::FORBIDDEN, "")?;
+        let without_stat_simulation = op
+            .clone()
+            .with_fallbacks(Fallbacks::default().with_dir_stat(false));
         assert!(op.info().hints().dir_stat());
         assert!(!without_stat_simulation.info().hints().dir_stat());
         for stack in [&op, &without_stat_simulation] {
@@ -914,14 +909,11 @@ mod tests {
         }
 
         let error = op
-            .presign_stat_options(
-                "file",
-                Duration::from_secs(60),
-                options::StatOptions {
-                    version: Some("old".to_string()),
-                    ..Default::default()
-                },
-            )
+            .presign_stat_options("file", Duration::from_secs(60), {
+                let mut options = options::StatOptions::default();
+                options.version = Some("old".to_string());
+                options
+            })
             .await
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Unsupported);

@@ -24,13 +24,16 @@ use std::fmt::{Debug, Formatter};
 use std::sync::Arc;
 
 use http::StatusCode;
-use opendal_core::raw::{
-    Instant, Layer, Operation, Servicer, Timestamp, parse_retry_after, signed_to_duration,
-};
+use opendal_core::raw::{Layer, Operation, Servicer, parse_retry_after, signed_to_duration};
 use opendal_core::{
     Buffer, Error, ErrorKind, Executor, HttpBody, HttpTransport, HttpTransporter, OperationContext,
-    OperatorRegistry, Result,
+    OperatorRegistry, Result, Timestamp,
 };
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::time::Instant;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use web_time::Instant;
 
 mod bucket;
 mod config;
@@ -215,15 +218,27 @@ struct AimdTransport {
 
 impl HttpTransport for AimdTransport {
     async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch(req)).await
+    }
+    async fn fetch_stream(&self, req: http::Request<HttpBody>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch_stream(req)).await
+    }
+}
+impl AimdTransport {
+    async fn observe<B, F: std::future::Future<Output = Result<http::Response<HttpBody>>>>(
+        &self,
+        req: http::Request<B>,
+        send: impl FnOnce(http::Request<B>) -> F,
+    ) -> Result<http::Response<HttpBody>> {
         let bucket = req
             .extensions()
             .get::<Operation>()
             .and_then(|op| self.buckets.for_operation(*op));
         let Some(bucket) = bucket else {
-            return self.inner.fetch(req).await;
+            return send(req).await;
         };
         bucket.acquire(self.executor.inner()).await?;
-        let result = self.inner.fetch(req).await;
+        let result = send(req).await;
         if let Ok(response) = &result {
             match response.status() {
                 StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => {

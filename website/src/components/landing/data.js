@@ -21,12 +21,15 @@
 // the section components stay presentational. Code samples are taken from the
 // real binding APIs so the page never drifts from the libraries it advertises.
 
+import bindings from "@site/data/bindings";
+import { categories, builtins } from "@site/data/service-catalog";
+
 export const REPO_URL = "https://github.com/apache/opendal";
 export const DOCS_URL = "/docs/";
 export const DISCORD_URL = "https://discord.gg/XQy8yGR2dg";
 
 export const heroStats = [
-  { value: "17", label: "languages" },
+  { value: String(Object.keys(bindings).length), label: "languages" },
   { value: "5k+", label: "stars" },
   { value: "10M+", label: "downloads" },
   { value: "50+", label: "services" },
@@ -42,7 +45,9 @@ export const codeSamples = [
     code: `use opendal::services::S3;
 use opendal::Operator;
 
-// Use your bucket and region. Configure AWS credentials first.
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
 let builder = S3::default().bucket("my-bucket").region("us-west-2");
 let op = Operator::new(builder)?;
 
@@ -59,7 +64,9 @@ import java.util.HashMap;
 import java.util.Map;
 
 // Include the native JAR for your platform.
-// Use your bucket and region. Configure AWS credentials first.
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
 Map<String, String> conf = new HashMap<>();
 conf.put("bucket", "my-bucket");
 conf.put("region", "us-west-2");
@@ -75,7 +82,9 @@ try (AsyncOperator op = AsyncOperator.of("s3", conf)) {
     install: "$ pip install [opendal](/docs/bindings/python)",
     code: `import opendal
 
-# Use your bucket and region. Configure AWS credentials first.
+# Use your bucket and region.
+# OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+# or uses the EC2 instance's IAM role.
 op = opendal.Operator("s3", bucket="my-bucket", region="us-west-2")
 
 op.write("hello.txt", b"Hello, World!")
@@ -88,7 +97,9 @@ data = op.read("hello.txt")`,
     install: "$ npm install [opendal](/docs/bindings/nodejs)",
     code: `import { Operator } from "opendal";
 
-// Use your bucket and region. Configure AWS credentials first.
+// Use your bucket and region. Run as an .mjs file.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
 const op = new Operator("s3", { bucket: "my-bucket", region: "us-west-2" });
 
 await op.write("hello.txt", "Hello, World!");
@@ -101,7 +112,9 @@ const data = await op.read("hello.txt");`,
     install: "$ gem install [opendal](/docs/bindings/ruby)",
     code: `require "opendal"
 
-# Use your bucket and region. Configure AWS credentials first.
+# Use your bucket and region.
+# OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+# or uses the EC2 instance's IAM role.
 op = OpenDal::Operator.new("s3", {
   "bucket" => "my-bucket", "region" => "us-west-2"
 })
@@ -122,7 +135,9 @@ data = op.read("hello.txt")`,
 )
 
 // Build with CGO_ENABLED=0 on a bundled platform.
-// Use your bucket and region. Configure AWS credentials first.
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
 opts := opendal.OperatorOptions{"bucket": "my-bucket", "region": "us-west-2"}
 op, err := opendal.NewOperator("s3", opts)
 if err != nil { log.Fatal(err) }
@@ -143,7 +158,9 @@ log.Print(string(data))`,
     code: `#include <opendal.h>
 
 // Build with opendal/services-s3. The caller frees any returned error.
-// Use your bucket and region. Configure AWS credentials first.
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
 opendal_error *example(void) {
     opendal_operator_options *opts = opendal_operator_options_new();
     opendal_operator_options_set(opts, "bucket", "my-bucket");
@@ -172,7 +189,9 @@ opendal_error *example(void) {
     code: `#include <opendal.hpp>
 
 // Build with opendal/services-s3.
-// Use your bucket and region. Configure AWS credentials first.
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
 opendal::Operator op("s3", {
     {"bucket", "my-bucket"}, {"region", "us-west-2"}
 });
@@ -349,92 +368,27 @@ export const USERS_LIST_URL =
   "https://github.com/apache/opendal/blob/main/rust/users.md";
 
 // Curated, icon-backed slice of the 50+ supported services, grouped by family.
-export const serviceGroups = [
-  {
-    category: "Object Storage",
-    services: [
-      { name: "s3", icon: "/img/services/s3.svg" },
-      { name: "gcs", icon: "/img/services/gcs.png" },
-      { name: "azblob", icon: "/img/services/azure.svg" },
-      { name: "oss", icon: "/img/services/oss.svg" },
-      { name: "cos", icon: "/img/services/cos.svg" },
-      { name: "obs", icon: "/img/services/obs.png" },
-      { name: "b2", icon: "/img/services/backblaze.png" },
-      { name: "tos", icon: "/img/services/volcengine.png" },
-    ],
-  },
-  {
-    category: "File Storage",
-    services: [
-      { name: "fs", icon: "/img/services/opendal.svg" },
-      { name: "hdfs", icon: "/img/services/hadoop.ico" },
-      { name: "goosefs", icon: "/img/services/goosefs.svg" },
-      { name: "lakefs", icon: "/img/services/lakefs.ico" },
-      { name: "dbfs", icon: "/img/services/databricks.png" },
-    ],
-  },
-  {
-    category: "Cloud SaaS",
-    services: [
-      { name: "gdrive", icon: "/img/services/gdrive.png" },
-      { name: "dropbox", icon: "/img/services/dropbox.ico" },
-      { name: "onedrive", icon: "/img/services/onedrive.svg" },
-      { name: "hf", icon: "/img/services/huggingface.ico" },
-      { name: "github", icon: "/img/services/github.svg" },
-      { name: "koofr", icon: "/img/services/koofr.ico" },
-    ],
-  },
-  {
-    category: "Protocols",
-    services: [
-      { name: "http", icon: "/img/services/http.png" },
-      { name: "ftp", icon: "/img/services/ftp.png" },
-      { name: "webdav", icon: "/img/services/webdav.png" },
-      { name: "sftp", icon: "/img/services/sftp.png" },
-    ],
-  },
-  {
-    category: "Databases",
-    services: [
-      { name: "sqlite", icon: "/img/services/sqlite.ico" },
-      { name: "mysql", icon: "/img/services/mysql.ico" },
-      { name: "postgresql", icon: "/img/services/postgresql.ico" },
-      { name: "mongodb", icon: "/img/services/mongodb.ico" },
-      { name: "surrealdb", icon: "/img/services/surrealdb.svg" },
-      { name: "d1", icon: "/img/services/cloudflare.ico" },
-    ],
-  },
-  {
-    category: "Key-Value",
-    services: [
-      { name: "redis", icon: "/img/services/redis.png" },
-      { name: "etcd", icon: "/img/services/etcd.png" },
-      { name: "rocksdb", icon: "/img/services/rocksdb.png" },
-      { name: "memcached", icon: "/img/services/memcached.png" },
-      { name: "foundationdb", icon: "/img/services/foundationdb.png" },
-    ],
-  },
+const highlights = [
+  "s3", "gcs", "azblob", "oss", "cos", "obs", "b2", "tos",
+  "fs", "hdfs", "goosefs", "lakefs", "dbfs",
+  "http", "ftp", "webdav", "sftp",
+  "gdrive", "dropbox", "onedrive", "hf", "github", "koofr",
+  "sqlite", "mysql", "postgresql", "mongodb", "surrealdb", "d1",
+  "redis", "etcd", "rocksdb", "memcached", "foundationdb",
 ];
 
-// Each binding links to its docs landing page. Rust is the core crate and lives
-// at /docs/core; every other binding lives under /docs/bindings/<dir>, where the
-// dir matches the doc slug (e.g. Node.js -> nodejs, C++ -> cpp, .NET -> dotnet).
-export const bindings = [
-  { name: "Rust", icon: "/img/bindings/rust.svg", doc: "/docs/core" },
-  { name: "Python", icon: "/img/bindings/python.svg", doc: "/docs/bindings/python" },
-  { name: "Java", icon: "/img/bindings/java.svg", doc: "/docs/bindings/java" },
-  { name: "Go", icon: "/img/bindings/go.svg", doc: "/docs/bindings/go" },
-  { name: "Node.js", icon: "/img/bindings/nodejs.svg", doc: "/docs/bindings/nodejs" },
-  { name: "C", icon: "/img/bindings/c.svg", doc: "/docs/bindings/c" },
-  { name: "C++", icon: "/img/bindings/cpp.svg", doc: "/docs/bindings/cpp" },
-  { name: ".NET", icon: "/img/bindings/dotnet.svg", doc: "/docs/bindings/dotnet" },
-  { name: "Ruby", icon: "/img/bindings/ruby.svg", doc: "/docs/bindings/ruby" },
-  { name: "PHP", icon: "/img/bindings/php.svg", doc: "/docs/bindings/php" },
-  { name: "Swift", icon: "/img/bindings/swift.svg", doc: "/docs/bindings/swift" },
-  { name: "Haskell", icon: "/img/bindings/haskell.svg", doc: "/docs/bindings/haskell" },
-  { name: "OCaml", icon: "/img/bindings/ocaml.svg", doc: "/docs/bindings/ocaml" },
-  { name: "Lua", icon: "/img/bindings/lua.svg", doc: "/docs/bindings/lua" },
-  { name: "Dart", icon: "/img/bindings/dart.svg", doc: "/docs/bindings/dart" },
-  { name: "D", icon: "/img/bindings/d.svg", doc: "/docs/bindings/d" },
-  { name: "Zig", icon: "/img/bindings/zig.svg", doc: "/docs/bindings/zig" },
+export const serviceGroups = Object.entries(categories).map(([id, category]) => ({
+  category,
+  services: highlights
+    .filter((scheme) => builtins[scheme].category === id)
+    .map((name) => ({ name, icon: `/img/services/${builtins[name].icon}` })),
+}));
+
+// Community projects featured on the landing page, by slug in
+// data/ecosystem/. Feature published projects only; /ecosystem lists the rest.
+export const ecosystemHighlights = [
+  "opendal-java-nio",
+  "opendalfs",
+  "object_store_opendal",
+  "parquet_opendal",
 ];

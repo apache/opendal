@@ -1,0 +1,334 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+use crate::raw::MaybeSend;
+use crate::raw::oio::ReadStream;
+use crate::{
+    Buffer, BufferStream, Error, ErrorKind, HttpBody, HttpBodyStream, HttpTransporter, Reader,
+    Result,
+};
+use http::{Request, Response, StatusCode, Uri};
+use std::ops::Range;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, ready};
+use url::Url;
+
+// Pending reads can be Send-only. Polling has exclusive access, so neither
+// adapter needs to acquire its mutex.
+struct UploadStream(Mutex<BufferStream>);
+
+impl HttpBodyStream for UploadStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        self.0.get_mut().unwrap().poll_next_inner(cx)
+    }
+}
+
+async fn read_mapped<R: ReadStream>(mut reader: R) -> (R, Result<Buffer>) {
+    let result = reader.read().await;
+    (reader, result)
+}
+
+struct MappedStream<R, F> {
+    read: Option<Mutex<Pin<Box<F>>>>,
+    next: fn(R) -> F,
+}
+
+impl<R, F> HttpBodyStream for MappedStream<R, F>
+where
+    R: ReadStream + 'static,
+    F: Future<Output = (R, Result<Buffer>)> + MaybeSend + 'static,
+{
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        let Some(read) = &mut self.read else {
+            return Poll::Ready(None);
+        };
+        let read = read.get_mut().unwrap();
+        let (reader, result) = ready!(read.as_mut().poll(cx));
+        match result {
+            Ok(buf) if !buf.is_empty() => {
+                // Reuse the pinned storage. The next read starts only when polled.
+                read.set((self.next)(reader));
+                Poll::Ready(Some(Ok(buf)))
+            }
+            terminal => {
+                self.read = None;
+                Poll::Ready(terminal.err().map(Err))
+            }
+        }
+    }
+}
+
+struct ExactUpload {
+    input: Box<dyn HttpBodyStream>,
+    remaining: u64,
+    last: Option<Buffer>,
+    progress: Arc<Mutex<Result<bool>>>,
+}
+
+impl HttpBodyStream for ExactUpload {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        loop {
+            if self.remaining == 0 && self.last.is_none() {
+                return Poll::Ready(None);
+            }
+            let error = match ready!(self.input.poll_next(cx)) {
+                Some(Err(err)) => err,
+                Some(Ok(buf)) if buf.is_empty() => continue,
+                Some(Ok(buf)) if buf.len() as u64 <= self.remaining => {
+                    self.remaining -= buf.len() as u64;
+                    if self.remaining > 0 {
+                        return Poll::Ready(Some(Ok(buf)));
+                    }
+                    // Content-Length lets a server commit before a transport polls EOF.
+                    self.last = Some(buf);
+                    continue;
+                }
+                Some(Ok(_)) => Error::new(ErrorKind::Unexpected, "upload source exceeded range"),
+                None => {
+                    if let Some(buf) = self.last.take() {
+                        *self.progress.lock().unwrap() = Ok(true);
+                        return Poll::Ready(Some(Ok(buf)));
+                    }
+                    Error::new(ErrorKind::Unexpected, "upload source ended early")
+                }
+            };
+            self.remaining = 0;
+            self.last = None;
+            *self.progress.lock().unwrap() = Err(error);
+            return Poll::Ready(Some(Err(Error::new(
+                ErrorKind::Unexpected,
+                "upload source failed",
+            ))));
+        }
+    }
+}
+
+/// Wrap every range opened for an upload, including retries and redirects.
+/// The adapter travels with the source even if a route replaces the destination context.
+pub fn map_upload_stream<R: ReadStream + 'static>(
+    mut reader: Reader,
+    map: impl Fn(HttpBody) -> R + Send + Sync + 'static,
+) -> Reader {
+    let previous = reader.upload_map.take();
+    reader.upload_map = Some(Arc::new(move |body| {
+        let body = match &previous {
+            Some(wrap) => wrap(body),
+            None => body,
+        };
+
+        HttpBody::new(
+            MappedStream {
+                read: Some(Mutex::new(Box::pin(read_mapped(map(body))))),
+                next: read_mapped,
+            },
+            None,
+        )
+    }));
+    reader
+}
+
+impl Reader {
+    pub(crate) async fn open_upload_stream(mut self, range: Range<u64>) -> Result<HttpBody> {
+        let map = self.upload_map.take();
+        let input = HttpBody::new(
+            UploadStream(Mutex::new(self.into_stream(range).await?)),
+            None,
+        );
+        Ok(match map {
+            Some(map) => map(input),
+            None => input,
+        })
+    }
+}
+
+async fn source_body(
+    reader: Reader,
+    range: Range<u64>,
+    size: u64,
+    state: Arc<Mutex<Result<bool>>>,
+) -> Result<HttpBody> {
+    if size == 0 {
+        Ok(HttpBody::empty())
+    } else {
+        // Count bytes after any adapter has split its pending buffer. A successful
+        // source read alone does not mean the transport has consumed the request.
+        let input = reader.open_upload_stream(range).await?;
+        Ok(HttpBody::new(
+            ExactUpload {
+                input: input.into_stream(),
+                remaining: size,
+                last: None,
+                progress: state,
+            },
+            Some(size),
+        ))
+    }
+}
+
+/// Send one exact range. Build each hop afresh so URI-bound conditions and
+/// signatures never carry over. Once an origin changes, credentials stay off.
+pub async fn send_write_source<F: Future<Output = Result<Request<Buffer>>> + MaybeSend>(
+    transport: &HttpTransporter,
+    reader: Reader,
+    range: Range<u64>,
+    mut uri: Uri,
+    build: impl Fn(Uri, bool) -> F,
+) -> Result<Response<Buffer>> {
+    let size = range
+        .end
+        .checked_sub(range.start)
+        .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "inverted upload range"))?;
+    let mut credentials = true;
+    for _ in 0..=10 {
+        let req = build(uri.clone(), credentials).await?;
+        // Some clients turn a body failure into a retryable network error.
+        // Preserve the original error and detect premature success responses.
+        let progress = Arc::new(Mutex::new(Ok(size == 0)));
+        let body = source_body(reader.clone(), range.clone(), size, progress.clone()).await?;
+        let result = transport.send_stream(req.map(|_| body)).await;
+        let complete = std::mem::replace(&mut *progress.lock().unwrap(), Ok(false))?;
+        let response = result?;
+        if response.status().is_success() && !complete {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "upload succeeded before consuming the entire request body",
+            ));
+        }
+        if !matches!(
+            response.status(),
+            StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
+        ) {
+            return Ok(response);
+        }
+        let invalid = || Error::new(ErrorKind::Unexpected, "invalid streaming redirect");
+        let location = response
+            .headers()
+            .get(http::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(invalid)?;
+        let base = Url::parse(&uri.to_string()).map_err(|_| invalid())?;
+        let mut next = base.join(location).map_err(|_| invalid())?;
+        if !matches!(next.scheme(), "http" | "https")
+            || !next.username().is_empty()
+            || next.password().is_some()
+        {
+            return Err(invalid());
+        }
+        next.set_fragment(None);
+        credentials &= base.origin() == next.origin();
+        uri = next.as_str().parse().map_err(|_| invalid())?;
+    }
+    Err(Error::new(
+        ErrorKind::Unexpected,
+        "too many streaming redirects",
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::raw::{OpRead, OpReader, RpRead, oio};
+    use crate::{BytesRange, Operator, services};
+    use crate::{HttpTransport, ReadContext};
+
+    struct Source(ErrorKind);
+    impl oio::StreamRead for Source {
+        async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+            assert_eq!(range, BytesRange::from(7..13));
+            let chunks = [
+                Ok(Buffer::from("abc")),
+                Ok(Buffer::from("def")),
+                Err(Error::new(self.0, "source verification")),
+            ]
+            .into_iter();
+            Ok((RpRead::default(), Box::new(HttpBody::new(chunks, Some(6)))))
+        }
+    }
+    struct Transport;
+    impl HttpTransport for Transport {
+        async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
+            panic!("must stream")
+        }
+        async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+            let mut body = req.into_body();
+            assert_eq!(body.size(), Some(6));
+            assert_eq!(body.read().await?.to_bytes(), "abc");
+            body.read()
+                .await
+                .expect_err("final bytes must wait for clean EOF");
+            Err(Error::new(ErrorKind::Unexpected, "network send failed").set_temporary())
+        }
+    }
+    #[tokio::test]
+    async fn mapped_upload_resumes_pending_reads_and_stops_after_error() -> Result<()> {
+        struct Delayed(HttpBody);
+        impl ReadStream for Delayed {
+            async fn read(&mut self) -> Result<Buffer> {
+                let buf = self.0.read().await?;
+                // Cancel after consuming the input, before handing it to the transport.
+                tokio::task::yield_now().await;
+                if buf.is_empty() {
+                    return Err(Error::new(ErrorKind::ChecksumMismatch, "bad checksum"));
+                }
+                Ok(buf)
+            }
+        }
+
+        let op = Operator::new(services::Memory::default())?;
+        op.write("input", "abc").await?;
+        let reader = map_upload_stream(op.reader("input").await?, Delayed);
+        let mut body = reader.open_upload_stream(0..3).await?;
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        assert!(std::pin::pin!(body.read()).poll(&mut cx).is_pending());
+        assert_eq!(body.read().await?.to_bytes(), "abc");
+        assert!(std::pin::pin!(body.read()).poll(&mut cx).is_pending());
+        assert_eq!(
+            body.read().await.unwrap_err().kind(),
+            ErrorKind::ChecksumMismatch
+        );
+        assert!(body.read().await?.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn preserves_source_failure_before_releasing_last_bytes() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        for kind in [ErrorKind::ChecksumMismatch, ErrorKind::Conflict] {
+            let reader = Reader::new(ReadContext::new(
+                op.context().clone(),
+                op.service().clone(),
+                "input".to_owned(),
+                OpRead::new(),
+                OpReader::new(),
+                Box::new(oio::StreamReader::new(Source(kind))),
+            ));
+            let err = send_write_source(
+                &HttpTransporter::new(Transport),
+                reader,
+                7..13,
+                Uri::from_static("http://localhost/"),
+                |_, _| async { Ok(Request::new(Buffer::new())) },
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.kind(), kind);
+            assert!(err.is_permanent());
+        }
+        Ok(())
+    }
+}

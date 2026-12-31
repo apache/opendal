@@ -33,7 +33,9 @@ import org.apache.opendal.PresignedRequest;
 import org.apache.opendal.ReadOptions;
 import org.apache.opendal.ServiceConfig;
 import org.apache.opendal.StatOptions;
+import org.apache.opendal.WriteChecksum;
 import org.apache.opendal.WriteOptions;
+import org.apache.opendal.test.condition.OpenDALExceptionCondition;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -121,6 +123,43 @@ public class PresignOptionsTest {
                     .containsEntry("content-disposition", DISPOSITION)
                     .containsEntry("cache-control", "private, max-age=60")
                     .containsEntry("x-amz-meta-source", "java");
+        }
+    }
+
+    @Test
+    public void testPresignWriteChecksum() {
+        try (final AsyncOperator op = AsyncOperator.of(CONFIG)) {
+            final byte[] crc32cDigest = new byte[] {(byte) 0xe3, (byte) 0x06, (byte) 0x92, (byte) 0x83};
+            final WriteOptions expected = WriteOptions.builder()
+                    .checksum(WriteChecksum.expected("crc32c", crc32cDigest))
+                    .build();
+            final PresignedRequest request =
+                    op.presignWrite("report.csv", EXPIRY, expected).join();
+
+            assertThat(request.getMethod()).isEqualTo("PUT");
+            assertThat(request.getHeaders()).containsEntry("x-amz-checksum-crc32c", "4waSgw==");
+
+            for (final WriteChecksum unsupported :
+                    Arrays.asList(WriteChecksum.any(), WriteChecksum.algorithm("crc32c"))) {
+                final WriteOptions options =
+                        WriteOptions.builder().checksum(unsupported).build();
+                assertThatThrownBy(() ->
+                                op.presignWrite("report.csv", EXPIRY, options).join())
+                        .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.Unsupported));
+            }
+
+            final WriteOptions unknownAlgorithm = WriteOptions.builder()
+                    .checksum(WriteChecksum.algorithm("unknown"))
+                    .build();
+            assertThatThrownBy(() -> op.presignWrite("report.csv", EXPIRY, unknownAlgorithm))
+                    .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.ConfigInvalid));
+
+            final WriteOptions wrongLength = WriteOptions.builder()
+                    .checksum(WriteChecksum.expected("crc32c", new byte[3]))
+                    .build();
+            assertThatThrownBy(() ->
+                            op.presignWrite("report.csv", EXPIRY, wrongLength).join())
+                    .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.ConfigInvalid));
         }
     }
 

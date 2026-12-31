@@ -19,53 +19,52 @@ use anyhow::Result;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
+    let restore = cap.restore() && cap.read() && cap.write();
 
-    if cap.restore() && cap.read() && cap.write() && cap.delete() {
-        tests.extend(async_trials!(
-            op,
+    tests.extend([
+        case!(
             test_restore_deleted_file,
-            test_restore_repeated_delete,
-            test_restore_live_file,
-            test_restore_not_found,
-            test_restore_not_found_with_matching_prefix
-        ));
-    }
-
-    if cap.restore() && cap.restore_with_version() && cap.read() && cap.write() && cap.stat() {
-        tests.extend(async_trials!(op, test_restore_with_version));
-    }
-
-    if op.info().scheme() == "tos"
-        && cap.restore()
-        && cap.read()
-        && cap.write()
-        && cap.delete_with_version()
-        && cap.list_with_versions()
-        && cap.list_with_deleted()
-    {
-        tests.extend(async_trials!(op, test_tos_restore_adjacent_markers));
-    }
-
-    if cap.restore()
-        && cap.restore_with_version()
-        && cap.restore_with_if_not_exists()
-        && cap.read()
-        && cap.write()
-        && cap.delete()
-        && cap.stat_with_version()
-    {
-        tests.extend(async_trials!(
-            op,
+            covers(restore),
+            restore && cap.delete()
+        ),
+        case!(test_restore_repeated_delete, restore && cap.delete()),
+        case!(test_restore_live_file, restore && cap.delete()),
+        case!(test_restore_not_found, restore && cap.delete()),
+        case!(
+            test_restore_not_found_with_matching_prefix,
+            restore && cap.delete()
+        ),
+        case!(
+            test_restore_with_version,
+            covers(restore_with_version),
+            restore && cap.restore_with_version() && cap.stat()
+        ),
+        case!(
             test_restore_with_if_not_exists,
-            test_restore_with_if_not_exists_conflict
-        ));
-    }
+            covers(restore_with_if_not_exists),
+            restore
+                && cap.restore_with_version()
+                && cap.restore_with_if_not_exists()
+                && cap.delete()
+                && cap.stat_with_version(),
+            "conditional-operations"
+        ),
+        case!(
+            test_restore_with_if_not_exists_conflict,
+            restore
+                && cap.restore_with_version()
+                && cap.restore_with_if_not_exists()
+                && cap.delete()
+                && cap.stat_with_version(),
+            "conditional-operations"
+        ),
+    ]);
 }
 
-pub async fn test_restore_deleted_file(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_restore_deleted_file(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(&path, content.clone()).await?;
     op.delete(&path).await?;
 
@@ -76,8 +75,8 @@ pub async fn test_restore_deleted_file(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_restore_repeated_delete(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_restore_repeated_delete(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(&path, content.clone()).await?;
     op.delete(&path).await?;
     op.delete(&path).await?;
@@ -88,8 +87,8 @@ pub async fn test_restore_repeated_delete(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_restore_live_file(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_restore_live_file(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(&path, content.clone()).await?;
 
     op.restore(&path).await?;
@@ -98,7 +97,7 @@ pub async fn test_restore_live_file(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_restore_not_found(op: Operator) -> Result<()> {
+pub async fn test_restore_not_found(op: Operator, _fixture: &mut Fixture) -> Result<()> {
     let path = uuid::Uuid::new_v4().to_string();
     let err = op
         .restore(&path)
@@ -108,8 +107,8 @@ pub async fn test_restore_not_found(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_restore_with_version(op: Operator) -> Result<()> {
-    let (path, old_content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_restore_with_version(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, old_content, _) = fixture.new_file(op.clone());
     let (new_content, _) = gen_bytes(op.info().capability());
     assert_ne!(old_content, new_content);
 
@@ -128,8 +127,8 @@ pub async fn test_restore_with_version(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_restore_with_if_not_exists(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_restore_with_if_not_exists(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(&path, content.clone()).await?;
     let version = op
         .stat(&path)
@@ -148,8 +147,11 @@ pub async fn test_restore_with_if_not_exists(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_restore_with_if_not_exists_conflict(op: Operator) -> Result<()> {
-    let (path, old_content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_restore_with_if_not_exists_conflict(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let (path, old_content, _) = fixture.new_file(op.clone());
     let (new_content, _) = gen_bytes(op.info().capability());
     assert_ne!(old_content, new_content);
 
@@ -173,64 +175,12 @@ pub async fn test_restore_with_if_not_exists_conflict(op: Operator) -> Result<()
     Ok(())
 }
 
-pub async fn test_tos_restore_adjacent_markers(op: Operator) -> Result<()> {
-    use anyhow::Context as _;
-
-    let path = uuid::Uuid::new_v4().to_string();
-    let result = async {
-        let older = op.write(&path, "older version").await?;
-        op.delete(&path).await?;
-        let newer = op.write(&path, "newer version").await?;
-        op.delete(&path).await?;
-        // TOS reuses a current marker on repeated deletes. Remove the data
-        // version between the two markers to exercise adjacent markers.
-        op.delete_with(&path)
-            .version(newer.version().context("missing newer version ID")?)
-            .await?;
-
-        op.restore(&path).await?;
-        anyhow::ensure!(!op.exists(&path).await?, "the older marker must remain");
-        op.restore(&path).await?;
-        anyhow::ensure!(op.read(&path).await?.to_bytes().as_ref() == b"older version");
-
-        op.delete(&path).await?;
-        op.delete_with(&path)
-            .version(older.version().context("missing older version ID")?)
-            .await?;
-        let err = op
-            .restore(&path)
-            .await
-            .err()
-            .context("restore must fail when only a marker remains")?;
-        anyhow::ensure!(err.kind() == ErrorKind::NotFound);
-        Ok(())
-    }
-    .await;
-
-    for entry in op
-        .list_with(&path)
-        .recursive(true)
-        .versions(true)
-        .deleted(true)
-        .await?
-    {
-        if entry.path() == path {
-            op.delete_with(&path)
-                .version(
-                    entry
-                        .metadata()
-                        .version()
-                        .context("missing cleanup version ID")?,
-                )
-                .await?;
-        }
-    }
-    result
-}
-
 /// A prefix match must not restore or otherwise change a different object.
-pub async fn test_restore_not_found_with_matching_prefix(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_restore_not_found_with_matching_prefix(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(&path, content.clone()).await?;
     op.delete(&path).await?;
 

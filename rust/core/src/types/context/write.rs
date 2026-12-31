@@ -16,7 +16,6 @@
 // under the License.
 
 use bytes::Buf;
-use futures::TryStreamExt;
 
 use crate::raw::oio::Write;
 use crate::raw::*;
@@ -85,32 +84,8 @@ impl WriteContext {
         &self.options
     }
 
-    /// Calculate the chunk size for this write process.
-    ///
-    /// Returns the chunk size and if the chunk size is exact.
     fn calculate_chunk_size(&self) -> (Option<usize>, bool) {
-        let cap = self.srv.capability();
-        let min_size = cap
-            .write_multi_min_size()
-            .map(|size| usize::try_from(size).unwrap_or(usize::MAX));
-        let max_size = cap
-            .write_multi_max_size()
-            .map(|size| usize::try_from(size).unwrap_or(usize::MAX));
-        let option_chunk = self.options().chunk();
-
-        let exact = option_chunk.is_some();
-        let chunk_size = option_chunk.or(min_size).map(|mut size| {
-            if let Some(v) = max_size {
-                size = size.min(v);
-            }
-            if let Some(v) = min_size {
-                size = size.max(v);
-            }
-
-            size
-        });
-
-        (chunk_size, exact)
+        self.options.calculate_chunk_size(&self.srv.capability())
     }
 
     fn read_context(&self, path: &str, args: OpRead, options: OpReader) -> Result<ReadContext> {
@@ -181,6 +156,10 @@ pub struct WriteState {
 }
 
 impl WriteState {
+    pub(crate) fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        self.w.resume_token()
+    }
+
     /// Create the write state for the given write context.
     pub fn create(ctx: &WriteContext) -> Result<Self> {
         let (chunk_size, exact) = ctx.calculate_chunk_size();
@@ -348,7 +327,7 @@ impl WriteState {
             .into_stream_with_limit(range, limit)
             .await?;
         while let Some(mut bs) = stream
-            .try_next()
+            .next()
             .await
             .map_err(|err| self.copy_source_error(err))?
         {
@@ -661,7 +640,6 @@ mod tests {
     use bytes::Buf;
     use bytes::BufMut;
     use bytes::Bytes;
-    use log::debug;
     use pretty_assertions::assert_eq;
     use rand::{Rng, RngExt, rng};
     use sha2::Digest;
@@ -689,7 +667,6 @@ mod tests {
     impl Write for MockWriter {
         async fn write(&mut self, bs: Buffer) -> Result<()> {
             let size = bs.len();
-            debug!("test_fuzz_exact_buf_writer: flush size: {}", size);
 
             let mut write_sizes = self.write_sizes.lock().await;
             write_sizes.push(size);
@@ -1109,7 +1086,9 @@ mod tests {
         {
             let mut fut = std::pin::pin!(writer.copy_from("source", 0..20));
             for _ in 0..100 {
-                let _ = futures::poll!(&mut fut);
+                let _ = fut
+                    .as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
                 if copy_pending.load(Ordering::SeqCst) {
                     break;
                 }
@@ -2080,7 +2059,9 @@ mod tests {
         {
             let mut fut = std::pin::pin!(writer.copy_from("source", 0..20));
             for _ in 0..100 {
-                let _ = futures::poll!(&mut fut);
+                let _ = fut
+                    .as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
                 if copy_pending.load(Ordering::SeqCst) {
                     break;
                 }
@@ -2108,7 +2089,9 @@ mod tests {
         {
             let mut fut = std::pin::pin!(writer.copy_from("source", 0..20));
             for _ in 0..100 {
-                let _ = futures::poll!(&mut fut);
+                let _ = fut
+                    .as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
                 if copy_pending.load(Ordering::SeqCst) {
                     break;
                 }
@@ -2137,7 +2120,9 @@ mod tests {
         {
             let mut fut = std::pin::pin!(writer.copy_from("source", 0..20));
             for _ in 0..100 {
-                let _ = futures::poll!(&mut fut);
+                let _ = fut
+                    .as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
                 if copy_pending.load(Ordering::SeqCst) {
                     break;
                 }
@@ -2226,6 +2211,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "futures")]
     #[tokio::test]
     async fn test_sink_position_after_partial_write() -> Result<()> {
         use futures::SinkExt;
@@ -2266,14 +2252,8 @@ mod tests {
         Ok(())
     }
 
-    fn setup() {
-        let _ = logforth::starter_log::testing().try_install();
-    }
-
     #[tokio::test]
     async fn test_inexact_buf_writer_accepts_entire_writes() -> Result<()> {
-        setup();
-
         let data = b"abcdefghijklmnopqrstuvwxyz0123456789AB";
         for sizes in [&[15][..], &[15, 5, 15], &[15, 5, 3, 15]] {
             let buf = Arc::new(Mutex::new(vec![]));
@@ -2300,8 +2280,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_fuzz_exact_buf_writer() -> Result<()> {
-        setup();
-
         let mut rng = rng();
         let mut expected = vec![];
 
@@ -2315,11 +2293,9 @@ mod tests {
             Some(buffer_size),
             true,
         );
-        debug!("test_fuzz_exact_buf_writer: buffer size: {buffer_size}");
 
         for _ in 0..1000 {
             let size = rng.random_range(1..20);
-            debug!("test_fuzz_exact_buf_writer: write size: {size}");
             let mut content = vec![0; size];
             rng.fill_bytes(&mut content);
 
@@ -2341,8 +2317,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_exact_buf_writer_chunk_sizes() -> Result<()> {
-        setup();
-
         for (data, expected_sizes) in [
             ("abcde", &[5][..]),
             ("abcdefghijklmnopqrstuvwxy", &[10, 10, 5]),

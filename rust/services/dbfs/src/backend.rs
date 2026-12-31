@@ -184,9 +184,10 @@ impl Service for DbfsBackend {
                 let bs = resp.into_body();
                 let decoded_response: DbfsStatus =
                     serde_json::from_reader(bs.reader()).map_err(new_json_deserialize_error)?;
-                meta.last_modified(Timestamp::from_millisecond(
-                    decoded_response.modification_time,
-                )?);
+                meta.last_modified(
+                    Timestamp::from_millisecond(decoded_response.modification_time)
+                        .map_err(new_timestamp_error)?,
+                );
                 match decoded_response.is_dir {
                     true => meta.set_dir(),
                     false => meta.set_file(decoded_response.file_size as u64),
@@ -279,8 +280,6 @@ impl Service for DbfsBackend {
 
 #[derive(Deserialize)]
 struct DbfsStatus {
-    // Not used fields.
-    // path: String,
     is_dir: bool,
     file_size: i64,
     modification_time: i64,

@@ -33,7 +33,6 @@ all-features = true
 
 [dependencies]
 bytes = { workspace = true }
-futures = { workspace = true, features = ["alloc"] }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 sha2 = { workspace = true }
 
@@ -42,13 +41,12 @@ tokio = { workspace = true, features = ["sync"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true, features = ["rt"] }
 
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+web-time = "1.1.0"
+
 [dev-dependencies]
-futures = { workspace = true, features = ["executor"] }
 http = { workspace = true }
-# The FS origin tests use suffix reads provided by the default operator stack.
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "auto-simulate",
-] }
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
 opendal-layer-checksum = { path = "../checksum", version = "0.60.0" }
 opendal-layer-concurrent-limit = { path = "../concurrent-limit", version = "0.60.0" }

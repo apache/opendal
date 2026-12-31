@@ -3,6 +3,7 @@ title: "Apache OpenDAL™ is now Graduated"
 date: 2024-01-22
 slug: apache-opendal-graduated
 tags: [announcement]
+description: "Apache OpenDAL has graduated from the Apache Incubator. Learn what becoming an Apache top-level project means for the community."
 authors: xuanwo
 ---
 
@@ -145,7 +146,7 @@ After graduation, the OpenDAL community will focus on attracting more production
 We plan to:
 
 - Optimize the feature set for adoption like [uri initiation](https://github.com/apache/opendal/issues/3022) and [config](https://github.com/apache/opendal/issues/3240).
-- Expand more ways to use OpenDAL via [fuse](https://github.com/apache/opendal/tree/main/bin/ofs), [cli](https://github.com/apache/opendal/tree/main/bin/oli), [S3/WebDAV API](https://github.com/apache/opendal/tree/main/bin/oli), [object_store binding](https://github.com/apache/opendal/tree/main/integrations/object_store).
+- Expand more ways to use OpenDAL via [fuse](https://github.com/apache/opendal/tree/main/bin/ofs), [cli](https://github.com/apache/opendal/tree/main/bin/oli), [S3/WebDAV API](https://github.com/apache/opendal/tree/main/bin/oli), [object_store binding](https://github.com/apache/opendal/tree/v0.60.0/integrations/object_store).
 
 ## Conclusion
 

@@ -111,7 +111,7 @@ fn item_metadata(path: &str, item: FolderItem) -> Result<Metadata> {
         meta.content_type(v);
     }
     if let Some(v) = item.last_modified {
-        meta.last_modified(Timestamp::parse_rfc2822(&v)?);
+        meta.last_modified(parse_rfc2822(&v)?);
     }
 
     Ok(meta.build())
@@ -147,13 +147,9 @@ mod tests {
                 0 => (StatusCode::SERVICE_UNAVAILABLE, ""),
                 _ => (StatusCode::OK, LISTING),
             };
-            let size = body.len() as u64;
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .expect("response must build"))
         }
     }

@@ -19,13 +19,10 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
-use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Context;
 use std::task::Poll;
 
-use futures::Stream;
-use futures::StreamExt;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -239,6 +236,18 @@ impl<R: oio::Write> oio::Write for HotpathWrapper<R> {
         hotpath::measure_async(LABEL_WRITER_WRITE, self.inner.write(bs)).await
     }
 
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        self.inner.resume_token()
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        hotpath::measure_async(LABEL_WRITER_WRITE, self.inner.write_source(reader, range)).await
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         hotpath::measure_async(LABEL_WRITER_WRITE, self.inner.copy_from(path, args, range)).await
     }
@@ -253,6 +262,10 @@ impl<R: oio::Write> oio::Write for HotpathWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for HotpathWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         hotpath::measure_async(LABEL_LISTER_NEXT, self.inner.next()).await
     }
@@ -298,25 +311,32 @@ struct HotpathHttpTransport {
 
 impl HttpTransport for HotpathHttpTransport {
     async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
-        let resp = hotpath::measure_async(LABEL_HTTP_FETCH, self.inner.fetch(req)).await?;
+        self.observe(req, |req| self.inner.fetch(req)).await
+    }
+    async fn fetch_stream(&self, req: http::Request<HttpBody>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch_stream(req)).await
+    }
+}
+impl HotpathHttpTransport {
+    async fn observe<B, F: std::future::Future<Output = Result<http::Response<HttpBody>>>>(
+        &self,
+        req: http::Request<B>,
+        send: impl FnOnce(http::Request<B>) -> F,
+    ) -> Result<http::Response<HttpBody>> {
+        let resp = hotpath::measure_async(LABEL_HTTP_FETCH, send(req)).await?;
         let (parts, body) = resp.into_parts();
         let body = body.map_inner(|stream| Box::new(HotpathStream { inner: stream }));
         Ok(http::Response::from_parts(parts, body))
     }
 }
 
-struct HotpathStream<S> {
-    inner: S,
+struct HotpathStream {
+    inner: Box<dyn HttpBodyStream>,
 }
 
-impl<S> Stream for HotpathStream<S>
-where
-    S: Stream<Item = Result<Buffer>> + Unpin + 'static,
-{
-    type Item = Result<Buffer>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+impl HttpBodyStream for HotpathStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
         let _label = LABEL_HTTP_BODY_POLL;
-        hotpath::measure_block!(_label, self.inner.poll_next_unpin(cx))
+        hotpath::measure_block!(_label, self.inner.poll_next(cx))
     }
 }

@@ -25,6 +25,7 @@ use super::backend::AzblobBuilder;
 
 /// Azure Storage Blob services support.
 #[derive(Default, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AzblobConfig {
     /// The root of Azblob service backend.
     ///
@@ -91,13 +92,6 @@ pub struct AzblobConfig {
     ///
     /// Defaults to `https://login.microsoftonline.com`.
     pub authority_host: Option<String>,
-
-    /// Deprecated: Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit.
-    #[deprecated(
-        since = "0.57.0",
-        note = "Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."
-    )]
-    pub batch_max_operations: Option<usize>,
 
     /// Skip signature will skip loading credentials and signing requests.
     #[serde(default)]
@@ -269,5 +263,46 @@ mod tests {
             let cfg = AzblobConfig::from_uri(&uri).unwrap();
             assert_eq!(cfg.container, "example-container", "{key}");
         }
+    }
+
+    #[test]
+    fn removed_deprecated_options_are_ignored() {
+        let config: AzblobConfig = serde_json::from_value(serde_json::json!({
+            "container": "test-container",
+            "batch_max_operations": 7,
+            "skip_signature": true
+        }))
+        .unwrap();
+        assert_eq!(config.container, "test-container");
+        assert!(config.skip_signature);
+        let serialized = serde_json::to_value(&config).unwrap();
+        assert!(serialized.get("batch_max_operations").is_none());
+
+        let uri = OperatorUri::new(
+            "azblob://test-container/path",
+            vec![
+                (
+                    "batch_max_operations".to_string(),
+                    "not-a-number".to_string(),
+                ),
+                ("skip_signature".to_string(), "true".to_string()),
+            ],
+        )
+        .unwrap();
+        let cfg = AzblobConfig::from_uri(&uri).unwrap();
+        assert_eq!(cfg.container, "test-container");
+        assert!(cfg.skip_signature);
+
+        let op = opendal_core::Operator::from_iter::<AzblobBuilder>(vec![
+            ("container".to_string(), "test-container".to_string()),
+            (
+                "endpoint".to_string(),
+                "https://account.blob.core.windows.net".to_string(),
+            ),
+            ("skip_signature".to_string(), "true".to_string()),
+            ("BATCH_MAX_OPERATIONS".to_string(), "-1".to_string()),
+        ])
+        .unwrap();
+        assert_eq!(op.info().capability().delete_max_size(), Some(256));
     }
 }

@@ -117,15 +117,6 @@ impl OssBuilder {
         self
     }
 
-    /// Deprecated: OSS versioning capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OSS versioning capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn enable_versioning(self, _enabled: bool) -> Self {
-        self
-    }
-
     /// Set an endpoint for generating presigned urls.
     ///
     /// You can offer a public endpoint like <https://oss-cn-beijing.aliyuncs.com> to return a presinged url for
@@ -226,11 +217,6 @@ impl OssBuilder {
                         }
                     }
                 };
-                if let Some(port) = uri.port_u16() {
-                    format!("{bucket}.{host}:{port}")
-                } else {
-                    format!("{bucket}.{host}")
-                };
                 let endpoint = match uri.scheme_str() {
                     Some(scheme_str) => match scheme_str {
                         "http" | "https" => format!("{scheme_str}://{full_host}"),
@@ -290,24 +276,6 @@ impl OssBuilder {
         if !v.is_empty() {
             self.config.server_side_encryption_key_id = Some(v.to_string())
         }
-        self
-    }
-
-    /// Deprecated: OSS delete batch capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OSS delete batch capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn batch_max_operations(self, _delete_max_size: usize) -> Self {
-        self
-    }
-
-    /// Deprecated: OSS delete batch capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OSS delete batch capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn delete_max_size(self, _delete_max_size: usize) -> Self {
         self
     }
 
@@ -396,7 +364,7 @@ impl OssBuilder {
     ///
     /// The last call wins and replaces all built-in providers, including explicit
     /// access keys, OIDC, ECS RAM Role, and AssumeRole. Use the types from
-    /// [`opendal_core::reqsign_core`] and [`crate::reqsign_aliyun_oss`].
+    /// [`opendal_reqsign::reqsign_core`] and [`crate::reqsign_aliyun_oss`].
     ///
     /// Set [`Credential::expires_in`] for temporary credentials. The reqsign
     /// signer caches credentials and calls the provider again as they approach
@@ -517,7 +485,7 @@ impl Builder for OssBuilder {
         // Alibaba Cloud files) and ambient environment variables through this
         // context. `OperationContext` supplies the HTTP sender for STS and
         // metadata requests when requests are signed.
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
 
@@ -671,7 +639,6 @@ impl Builder for OssBuilder {
                 root,
                 bucket: bucket.to_owned(),
                 endpoint,
-                host,
                 presign_endpoint,
                 skip_signature,
                 sign_ctx,
@@ -864,7 +831,7 @@ impl Service for OssBackend {
 
         let output: ListObjectVersionsOutput =
             quick_xml::de::from_reader(resp.into_body().reader())
-                .map_err(new_xml_deserialize_error)
+                .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))
                 .map_err(Error::set_temporary)?;
         let key = build_absolute_path(&self.core.root, path);
         if output
@@ -1140,7 +1107,7 @@ mod tests {
                 ]);
             }
             let http = CredentialHttpSend::default();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(StaticEnv {
                     home_dir: None,
                     envs,
@@ -1237,7 +1204,7 @@ mod tests {
             ),
         ]);
         let http = CredentialHttpSend::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs,
@@ -1464,7 +1431,7 @@ mod tests {
         // No `ALIBABA_CLOUD_OIDC_*` or `ALIBABA_CLOUD_ROLE_ARN` variables: the
         // STS request can only be built when every OIDC option comes from the
         // builder.
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([(
@@ -1512,7 +1479,7 @@ mod tests {
             "/mock/oss-credentials",
             "[default]\naccess_key_id = profile-ak\naccess_key_secret = profile-secret\nsecurity_token = profile-token\n",
         )]);
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([
@@ -1547,7 +1514,7 @@ mod tests {
 
         // Explicit access keys still take precedence over the profile file.
         let static_file_read = TestFileRead::new([]);
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([
@@ -1590,7 +1557,7 @@ mod tests {
             "[default]\naccess_key_id = profile-ak\naccess_key_secret = profile-secret\n",
         )]);
         let http = CredentialHttpSend::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([
@@ -1677,10 +1644,7 @@ mod tests {
                 assert_eq!(req.method(), http::Method::POST);
                 assert_eq!(req.uri().query(), Some("uploads"));
                 assert_eq!(req.headers()["x-oss-meta-job-id"], "42");
-                Ok(http::Response::new(HttpBody::new(
-                    futures::stream::empty(),
-                    Some(0),
-                )))
+                Ok(http::Response::new(HttpBody::empty()))
             }
         }
 
@@ -1693,17 +1657,13 @@ mod tests {
         );
         let ctx =
             OperationContext::new().with_http_transport(HttpTransporter::new(CheckInitiation));
-        let (args, _) = OpWrite::from_options(
-            &core.capability,
-            options::WriteOptions {
-                user_metadata: Some(HashMap::from([("job-id".to_owned(), "42".to_owned())])),
-                ..Default::default()
-            },
-        )
+        let (args, _) = OpWrite::from_options(&core.capability, {
+            let mut options = options::WriteOptions::default();
+            options.user_metadata = Some(HashMap::from([("job-id".to_owned(), "42".to_owned())]));
+            options
+        })
         .unwrap();
-        core.oss_initiate_upload(&ctx, "data", &args, false)
-            .await
-            .unwrap();
+        core.oss_initiate_upload(&ctx, "data", &args).await.unwrap();
     }
 
     #[tokio::test]

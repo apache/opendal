@@ -25,6 +25,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "lib.rs.h"
@@ -303,6 +304,23 @@ TEST_F(MetadataTest, WrittenFieldsRoundTrip) {
   EXPECT_EQ(metadata.UserMetadata(), expected);
   EXPECT_EQ(metadata.user_metadata, expected);
   EXPECT_EQ(metadata.ContentLanguage(), std::nullopt);
+  EXPECT_EQ(metadata.Checksum(), std::nullopt);
+}
+
+TEST(MetadataConversionTest, OwnsChecksumAlgorithmAndRawDigest) {
+  const auto metadata = [] {
+    opendal::ffi::metadata::Metadata raw{};
+    raw.checksum.has_value = true;
+    raw.checksum.algorithm = "crc32c";
+    raw.checksum.digest = {0x00, 0xff, 0x80, 0x42};
+    return opendal::utils::parse_metadata(raw);
+  }();
+
+  ASSERT_TRUE(metadata.Checksum().has_value());
+  EXPECT_EQ(metadata.Checksum()->algorithm, "crc32c");
+  const std::vector<std::uint8_t> expected{0x00, 0xff, 0x80, 0x42};
+  EXPECT_EQ(metadata.Checksum()->digest, expected);
+  EXPECT_EQ(&metadata.Checksum(), &metadata.checksum);
 }
 
 TEST_F(MetadataTest, ContentLanguageCrossesBridge) {
@@ -423,6 +441,7 @@ TEST(MetadataCompatibilityTest, PositionalInitializerKeepsFrozenOrder) {
   const std::unordered_map<std::string, std::string> expected{
       {"owner", "opendal"}};
   EXPECT_EQ(metadata.user_metadata, expected);
+  EXPECT_EQ(metadata.checksum, std::nullopt);
 }
 
 // The members appended since have default member initializers, so existing

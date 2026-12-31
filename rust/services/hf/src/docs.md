@@ -26,6 +26,12 @@ Depending on its configuration and the backing system, this service can expose:
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
+### Deleting multiple paths
+
+Git-backed repositories delete each path in a separate commit request.
+A missing path succeeds without creating a commit or blocking other deletes.
+Buckets support batches of up to 100 paths.
+
 ## Configuration
 
 Use [`crate::HfConfig`] for serializable configuration and this builder's
@@ -35,9 +41,12 @@ accepted values, defaults, and environment interaction.
 ### Caching resolve results
 
 By default, each new reader resolves through the Hugging Face Hub. An XET-mode
-reader retains the XET metadata returned by its first read for its lifetime.
-Subsequent ranges, including concurrent reads, use that file version. Create a
-new reader to resolve an updated path. HTTP reads resolve each range.
+reader retains the XET metadata returned by its first read for its lifetime, and
+an HTTP-mode reader reuses a supported
+[`HttpRedirect`](opendal_core::HttpRedirect) destination returned by its first
+read (refreshing 30 seconds before signed expiry or once after a 401 or 403
+response). Subsequent ranges, including concurrent reads, reuse that resolved
+state. Create a new reader to resolve an updated path.
 
 Enable
 [`enable_resolve_cache`](crate::Hf::enable_resolve_cache) to share resolved HTTP

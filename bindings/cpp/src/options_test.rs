@@ -17,13 +17,21 @@
 
 //! The generated `ListOptions`, `StatOptions`, `DeleteOptions`,
 //! `ReadOptions`, `ReaderOptions`, `WriteOptions`, `CopyOptions`,
-//! `RenameOptions`, `DeleterOptions`, and `RestoreOptions` conversions in
-//! `options.rs` carry every bridge field to the core field of the same name,
-//! and absent values stay absent.
+//! `RenameOptions`, `DeleterOptions`, `RestoreOptions`,
+//! `ComposeSourceOptions`, and `ComposeOptions` conversions in `options.rs`
+//! carry every bridge field to the core field of the same name, and absent
+//! values stay absent.
 
 use std::collections::HashMap;
 
 use opendal::BytesRange;
+use opendal::Checksum;
+use opendal::ChecksumAlgo;
+use opendal::MetadataBuilder;
+use opendal::Timestamp;
+use opendal::WriteChecksum;
+use opendal::options::ComposeOptions;
+use opendal::options::ComposeSourceOptions;
 use opendal::options::CopyOptions;
 use opendal::options::DeleteOptions;
 use opendal::options::DeleterOptions;
@@ -34,23 +42,24 @@ use opendal::options::RenameOptions;
 use opendal::options::RestoreOptions;
 use opendal::options::StatOptions;
 use opendal::options::WriteOptions;
-use opendal::raw::Timestamp;
 
 use crate::options::ffi;
 
-fn bridge_list_options(limit: Option<usize>, start_after: Option<&str>) -> ffi::FfiListOptions {
+fn bridge_list_options(
+    limit: Option<usize>,
+    start_after: Option<&str>,
+    glob: Option<&str>,
+) -> ffi::FfiListOptions {
     ffi::FfiListOptions {
         limit: ffi::OptionalUsize {
             has_value: limit.is_some(),
             value: limit.unwrap_or(7),
         },
-        start_after: ffi::OptionalString {
-            has_value: start_after.is_some(),
-            value: start_after.unwrap_or("ignored").to_string(),
-        },
+        start_after: bridge_string(start_after),
         recursive: false,
         versions: false,
         deleted: false,
+        glob: bridge_string(glob),
     }
 }
 
@@ -60,31 +69,37 @@ fn test_list_options_carry_every_field() {
         recursive: true,
         versions: true,
         deleted: true,
-        ..bridge_list_options(Some(16), Some("start_after"))
+        ..bridge_list_options(Some(16), Some("start_after"), Some("*.txt"))
     };
 
-    let expected = ListOptions {
-        limit: Some(16),
-        start_after: Some("start_after".to_string()),
-        recursive: true,
-        versions: true,
-        deleted: true,
-        ..Default::default()
-    };
+    let mut expected = ListOptions::default();
+    expected.limit = Some(16);
+    expected.start_after = Some("start_after".to_string());
+    expected.recursive = true;
+    expected.versions = true;
+    expected.deleted = true;
+    expected.glob = Some("*.txt".to_string());
     assert_eq!(ListOptions::from(opts), expected);
 }
 
 #[test]
 fn test_list_options_keep_explicit_zero_limit() {
-    let opts = bridge_list_options(Some(0), None);
+    let opts = bridge_list_options(Some(0), None, None);
 
     assert_eq!(ListOptions::from(opts).limit, Some(0));
 }
 
 #[test]
+fn test_list_options_keep_explicit_empty_glob() {
+    let opts = bridge_list_options(None, None, Some(""));
+
+    assert_eq!(ListOptions::from(opts).glob.as_deref(), Some(""));
+}
+
+#[test]
 fn test_list_options_keep_absent_values_absent() {
     // C++ sends a value behind `has_value == false`; it must not reach core.
-    let opts = bridge_list_options(None, None);
+    let opts = bridge_list_options(None, None, None);
 
     assert_eq!(ListOptions::from(opts), ListOptions::default());
 }
@@ -131,17 +146,15 @@ fn test_stat_options_carry_every_field() {
         override_content_disposition: bridge_string(Some("override_content_disposition")),
     };
 
-    let expected = StatOptions {
-        version: Some("version".to_string()),
-        if_match: Some("if_match".to_string()),
-        if_none_match: Some("if_none_match".to_string()),
-        if_modified_since: Some(Timestamp::new(1_700_000_000, 250_000).unwrap()),
-        if_unmodified_since: Some(Timestamp::new(-1, 999_999_000).unwrap()),
-        override_content_type: Some("override_content_type".to_string()),
-        override_cache_control: Some("override_cache_control".to_string()),
-        override_content_disposition: Some("override_content_disposition".to_string()),
-        ..Default::default()
-    };
+    let mut expected = StatOptions::default();
+    expected.version = Some("version".to_string());
+    expected.if_match = Some("if_match".to_string());
+    expected.if_none_match = Some("if_none_match".to_string());
+    expected.if_modified_since = Some(Timestamp::new(1_700_000_000, 250_000).unwrap());
+    expected.if_unmodified_since = Some(Timestamp::new(-1, 999_999_000).unwrap());
+    expected.override_content_type = Some("override_content_type".to_string());
+    expected.override_cache_control = Some("override_cache_control".to_string());
+    expected.override_content_disposition = Some("override_content_disposition".to_string());
     assert_eq!(StatOptions::try_from(opts).unwrap(), expected);
 }
 
@@ -182,26 +195,68 @@ fn test_delete_options_carry_every_field() {
     let opts = ffi::FfiDeleteOptions {
         version: bridge_string(Some("version")),
         recursive: true,
+        if_match: bridge_string(Some("\"match\"")),
+        if_none_match: bridge_string(Some("\"none-match\"")),
+        if_version_match: bridge_string(Some("v1")),
+        if_version_not_match: bridge_string(Some("v2")),
+        if_not_changed: bridge_metadata_condition(true, Some("snap-v1"), Some("\"snap-etag\"")),
     };
 
-    // The conditions that C++ does not expose stay unset, as on `main`.
-    let expected = DeleteOptions {
-        version: Some("version".to_string()),
-        recursive: true,
-        ..Default::default()
-    };
+    let mut expected_meta = MetadataBuilder::unknown();
+    expected_meta.version("snap-v1").etag("\"snap-etag\"");
+    let mut expected = DeleteOptions::default();
+    expected.version = Some("version".to_string());
+    expected.recursive = true;
+    expected.if_match = Some("\"match\"".to_string());
+    expected.if_none_match = Some("\"none-match\"".to_string());
+    expected.if_version_match = Some("v1".to_string());
+    expected.if_version_not_match = Some("v2".to_string());
+    expected.if_not_changed = Some(expected_meta.build());
     assert_eq!(DeleteOptions::from(opts), expected);
+}
+
+fn absent_delete_options() -> ffi::FfiDeleteOptions {
+    ffi::FfiDeleteOptions {
+        version: bridge_string(None),
+        recursive: false,
+        if_match: bridge_string(None),
+        if_none_match: bridge_string(None),
+        if_version_match: bridge_string(None),
+        if_version_not_match: bridge_string(None),
+        if_not_changed: bridge_metadata_condition(false, Some("ignored-ver"), Some("\"ignored\"")),
+    }
+}
+
+#[test]
+fn test_delete_options_preserve_weak_and_empty_if_not_changed() {
+    let weak_opts = ffi::FfiDeleteOptions {
+        if_not_changed: bridge_metadata_condition(true, None, Some("W/\"weak-etag\"")),
+        ..absent_delete_options()
+    };
+    let weak = DeleteOptions::from(weak_opts);
+    let weak_meta = weak.if_not_changed.expect("present metadata condition");
+    assert_eq!(weak_meta.version(), None);
+    assert_eq!(weak_meta.etag(), Some("W/\"weak-etag\""));
+
+    let empty_opts = ffi::FfiDeleteOptions {
+        if_not_changed: bridge_metadata_condition(true, None, None),
+        ..absent_delete_options()
+    };
+    let empty = DeleteOptions::from(empty_opts);
+    let empty_meta = empty
+        .if_not_changed
+        .expect("empty metadata condition stays Some so core rejects ConfigInvalid");
+    assert_eq!(empty_meta.version(), None);
+    assert_eq!(empty_meta.etag(), None);
 }
 
 #[test]
 fn test_delete_options_keep_absent_values_absent() {
-    // C++ sends a value behind `has_value == false`; it must not reach core.
-    let opts = ffi::FfiDeleteOptions {
-        version: bridge_string(None),
-        recursive: false,
-    };
-
-    assert_eq!(DeleteOptions::from(opts), DeleteOptions::default());
+    // Payloads that C++ sends behind `has_value == false` must not reach core.
+    assert_eq!(
+        DeleteOptions::from(absent_delete_options()),
+        DeleteOptions::default()
+    );
 }
 
 fn bridge_usize(value: Option<usize>) -> ffi::OptionalUsize {
@@ -260,21 +315,19 @@ fn test_read_options_carry_every_field() {
 
     // The options that C++ does not expose keep their core defaults, as on
     // `main`.
-    let expected = ReadOptions {
-        range: BytesRange::new(3, Some(7)),
-        version: Some("version".to_string()),
-        if_match: Some("if_match".to_string()),
-        if_none_match: Some("if_none_match".to_string()),
-        if_modified_since: Some(Timestamp::new(1_700_000_000, 250_000).unwrap()),
-        if_unmodified_since: Some(Timestamp::new(-1, 999_999_000).unwrap()),
-        content_length_hint: Some(u64::MAX),
-        concurrent: 4,
-        chunk: Some(16),
-        override_content_type: Some("override_content_type".to_string()),
-        override_cache_control: Some("override_cache_control".to_string()),
-        override_content_disposition: Some("override_content_disposition".to_string()),
-        ..Default::default()
-    };
+    let mut expected = ReadOptions::default();
+    expected.range = BytesRange::new(3, Some(7));
+    expected.version = Some("version".to_string());
+    expected.if_match = Some("if_match".to_string());
+    expected.if_none_match = Some("if_none_match".to_string());
+    expected.if_modified_since = Some(Timestamp::new(1_700_000_000, 250_000).unwrap());
+    expected.if_unmodified_since = Some(Timestamp::new(-1, 999_999_000).unwrap());
+    expected.content_length_hint = Some(u64::MAX);
+    expected.concurrent = 4;
+    expected.chunk = Some(16);
+    expected.override_content_type = Some("override_content_type".to_string());
+    expected.override_cache_control = Some("override_cache_control".to_string());
+    expected.override_content_disposition = Some("override_content_disposition".to_string());
     assert_eq!(ReadOptions::try_from(opts).unwrap(), expected);
 }
 
@@ -379,18 +432,16 @@ fn test_reader_options_carry_every_field() {
 
     // The options that C++ does not expose keep their core defaults, as on
     // `main`.
-    let expected = ReaderOptions {
-        version: Some("version".to_string()),
-        if_match: Some("if_match".to_string()),
-        if_none_match: Some("if_none_match".to_string()),
-        if_modified_since: Some(Timestamp::new(1_700_000_000, 250_000).unwrap()),
-        if_unmodified_since: Some(Timestamp::new(-1, 999_999_000).unwrap()),
-        content_length_hint: Some(u64::MAX),
-        concurrent: 4,
-        chunk: Some(16),
-        prefetch: 8,
-        ..Default::default()
-    };
+    let mut expected = ReaderOptions::default();
+    expected.version = Some("version".to_string());
+    expected.if_match = Some("if_match".to_string());
+    expected.if_none_match = Some("if_none_match".to_string());
+    expected.if_modified_since = Some(Timestamp::new(1_700_000_000, 250_000).unwrap());
+    expected.if_unmodified_since = Some(Timestamp::new(-1, 999_999_000).unwrap());
+    expected.content_length_hint = Some(u64::MAX);
+    expected.concurrent = 4;
+    expected.chunk = Some(16);
+    expected.prefetch = 8;
     assert_eq!(ReaderOptions::try_from(opts).unwrap(), expected);
 }
 
@@ -466,6 +517,12 @@ fn absent_write_options() -> ffi::FfiWriteOptions {
         if_not_exists: false,
         concurrent: 0,
         chunk: bridge_usize(None),
+        checksum: ffi::OptionalWriteChecksum {
+            has_value: false,
+            kind: u8::MAX,
+            algorithm: "ignored".to_string(),
+            digest: vec![1],
+        },
     }
 }
 
@@ -483,40 +540,43 @@ fn test_write_options_carry_every_field() {
         if_not_exists: true,
         concurrent: 4,
         chunk: bridge_usize(Some(16)),
+        checksum: ffi::OptionalWriteChecksum {
+            has_value: true,
+            kind: 0,
+            algorithm: String::new(),
+            digest: Vec::new(),
+        },
     };
 
-    // The options that C++ does not expose keep their core defaults, as on
-    // `main`.
-    let expected = WriteOptions {
-        append: true,
-        cache_control: Some("cache_control".to_string()),
-        content_type: Some("content_type".to_string()),
-        content_disposition: Some("content_disposition".to_string()),
-        content_encoding: Some("content_encoding".to_string()),
-        user_metadata: Some(HashMap::from([
-            ("owner".to_string(), "cpp".to_string()),
-            ("Key".to_string(), "Value".to_string()),
-        ])),
-        if_match: Some("if_match".to_string()),
-        if_none_match: Some("if_none_match".to_string()),
-        if_not_exists: true,
-        concurrent: 4,
-        chunk: Some(16),
-        ..Default::default()
-    };
-    assert_eq!(WriteOptions::from(opts), expected);
+    let mut expected = WriteOptions::default();
+    expected.append = true;
+    expected.cache_control = Some("cache_control".to_string());
+    expected.content_type = Some("content_type".to_string());
+    expected.content_disposition = Some("content_disposition".to_string());
+    expected.content_encoding = Some("content_encoding".to_string());
+    expected.user_metadata = Some(HashMap::from([
+        ("owner".to_string(), "cpp".to_string()),
+        ("Key".to_string(), "Value".to_string()),
+    ]));
+    expected.if_match = Some("if_match".to_string());
+    expected.if_none_match = Some("if_none_match".to_string());
+    expected.if_not_exists = true;
+    expected.concurrent = 4;
+    expected.chunk = Some(16);
+    expected.checksum = Some(WriteChecksum::Any);
+    assert_eq!(WriteOptions::try_from(opts).unwrap(), expected);
 }
 
 #[test]
 fn test_write_options_keep_explicit_empty_values() {
-    // An empty map and a zero chunk are set values, as on `main`.
+    // An empty map and a zero chunk are set values.
     let opts = ffi::FfiWriteOptions {
         user_metadata: bridge_string_map(Some(&[])),
         chunk: bridge_usize(Some(0)),
         ..absent_write_options()
     };
 
-    let options = WriteOptions::from(opts);
+    let options = WriteOptions::try_from(opts).unwrap();
     assert_eq!(options.user_metadata, Some(HashMap::new()));
     assert_eq!(options.chunk, Some(0));
 }
@@ -525,9 +585,67 @@ fn test_write_options_keep_explicit_empty_values() {
 fn test_write_options_keep_absent_values_absent() {
     // C++ sends a value behind `has_value == false`; it must not reach core.
     assert_eq!(
-        WriteOptions::from(absent_write_options()),
+        WriteOptions::try_from(absent_write_options()).unwrap(),
         WriteOptions::default()
     );
+}
+
+fn write_with_checksum(
+    kind: u8,
+    algorithm: &str,
+    digest: Vec<u8>,
+) -> opendal::Result<WriteOptions> {
+    WriteOptions::try_from(ffi::FfiWriteOptions {
+        checksum: ffi::OptionalWriteChecksum {
+            has_value: true,
+            kind,
+            algorithm: algorithm.to_string(),
+            digest,
+        },
+        ..absent_write_options()
+    })
+}
+
+#[test]
+fn test_write_checksum_algorithms_and_raw_digests() {
+    for (name, algo) in [
+        ("crc32c", ChecksumAlgo::Crc32c),
+        ("crc64nvme", ChecksumAlgo::Crc64Nvme),
+        ("crc64ecma", ChecksumAlgo::Crc64Ecma),
+        ("md5", ChecksumAlgo::Md5),
+        ("sha1", ChecksumAlgo::Sha1),
+        ("sha256", ChecksumAlgo::Sha256),
+    ] {
+        let options = write_with_checksum(1, name, Vec::new()).unwrap();
+        assert_eq!(options.checksum, Some(WriteChecksum::Algo(algo)));
+
+        let mut digest = vec![0; algo.digest_len()];
+        digest[0] = 0xff;
+        let options = write_with_checksum(2, name, digest.clone()).unwrap();
+        assert_eq!(
+            options.checksum,
+            Some(WriteChecksum::Expected(Checksum::new(algo, digest)))
+        );
+    }
+}
+
+#[test]
+fn test_invalid_write_checksum_is_config_invalid() {
+    for (kind, name, digest) in [
+        (3, "crc32c", vec![0; 4]),
+        (1, "bogus", vec![]),
+        (1, "CRC32C", vec![]),
+        (2, "bogus", vec![0; 4]),
+        (2, "crc32c", vec![1, 2]),
+        (2, "sha256", vec![0; 33]),
+    ] {
+        let err = write_with_checksum(kind, name, digest).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            opendal::ErrorKind::ConfigInvalid,
+            "{kind} {name}"
+        );
+    }
 }
 
 fn absent_copy_options() -> ffi::FfiCopyOptions {
@@ -555,16 +673,14 @@ fn test_copy_options_carry_every_field() {
     };
 
     // The options that C++ does not expose keep their core defaults.
-    let expected = CopyOptions {
-        if_not_exists: true,
-        if_match: Some("if_match".to_string()),
-        source_version: Some("source_version".to_string()),
-        source_content_length_hint: Some(1024),
-        concurrent: 4,
-        chunk: Some(16),
-        replace_metadata: true,
-        ..Default::default()
-    };
+    let mut expected = CopyOptions::default();
+    expected.if_not_exists = true;
+    expected.if_match = Some("if_match".to_string());
+    expected.source_version = Some("source_version".to_string());
+    expected.source_content_length_hint = Some(1024);
+    expected.concurrent = 4;
+    expected.chunk = Some(16);
+    expected.replace_metadata = true;
     assert_eq!(CopyOptions::from(opts), expected);
 }
 
@@ -597,7 +713,11 @@ fn test_rename_options_carry_every_field() {
 
         assert_eq!(
             RenameOptions::from(opts),
-            RenameOptions { if_not_exists },
+            {
+                let mut options = RenameOptions::default();
+                options.if_not_exists = if_not_exists;
+                options
+            },
             "if_not_exists={if_not_exists}"
         );
     }
@@ -610,7 +730,11 @@ fn test_deleter_options_carry_every_field() {
 
         assert_eq!(
             DeleterOptions::from(opts),
-            DeleterOptions { concurrent },
+            {
+                let mut options = DeleterOptions::default();
+                options.concurrent = concurrent;
+                options
+            },
             "concurrent={concurrent}"
         );
     }
@@ -623,10 +747,9 @@ fn test_restore_options_carry_every_field() {
         if_not_exists: true,
     };
 
-    let expected = RestoreOptions {
-        version: Some("version".to_string()),
-        if_not_exists: true,
-    };
+    let mut expected = RestoreOptions::default();
+    expected.version = Some("version".to_string());
+    expected.if_not_exists = true;
     assert_eq!(RestoreOptions::from(opts), expected);
 }
 
@@ -639,4 +762,148 @@ fn test_restore_options_keep_absent_values_absent() {
     };
 
     assert_eq!(RestoreOptions::from(opts), RestoreOptions::default());
+}
+
+fn bridge_metadata_condition(
+    present: bool,
+    version: Option<&str>,
+    etag: Option<&str>,
+) -> ffi::OptionalMetadataCondition {
+    ffi::OptionalMetadataCondition {
+        has_value: present,
+        version: bridge_string(version),
+        etag: bridge_string(etag),
+    }
+}
+
+fn absent_compose_options() -> ffi::FfiComposeOptions {
+    ffi::FfiComposeOptions {
+        cache_control: bridge_string(None),
+        content_type: bridge_string(None),
+        content_disposition: bridge_string(None),
+        content_encoding: bridge_string(None),
+        user_metadata: bridge_string_map(None),
+        if_match: bridge_string(None),
+        if_none_match: bridge_string(None),
+        if_version_match: bridge_string(None),
+        if_version_not_match: bridge_string(None),
+        if_not_exists: false,
+        if_not_changed: bridge_metadata_condition(false, Some("ignored-ver"), Some("\"ignored\"")),
+        concurrent: 0,
+    }
+}
+
+#[test]
+fn test_compose_source_options_carry_every_field() {
+    let opts = ffi::FfiComposeSourceOptions {
+        version: bridge_string(Some("src-v1")),
+        if_match: bridge_string(Some("\"src-etag\"")),
+        if_not_changed: bridge_metadata_condition(true, Some("snap-v1"), Some("\"snap-etag\"")),
+    };
+
+    let mut expected_meta = MetadataBuilder::unknown();
+    expected_meta.version("snap-v1").etag("\"snap-etag\"");
+    let mut expected = ComposeSourceOptions::default();
+    expected.version = Some("src-v1".to_string());
+    expected.if_match = Some("\"src-etag\"".to_string());
+    expected.if_not_changed = Some(expected_meta.build());
+    assert_eq!(ComposeSourceOptions::from(opts), expected);
+}
+
+#[test]
+fn test_compose_source_options_preserve_weak_and_empty_if_not_changed() {
+    let weak_opts = ffi::FfiComposeSourceOptions {
+        version: bridge_string(None),
+        if_match: bridge_string(None),
+        if_not_changed: bridge_metadata_condition(true, None, Some("W/\"weak-etag\"")),
+    };
+    let weak = ComposeSourceOptions::from(weak_opts);
+    let weak_meta = weak.if_not_changed.expect("present metadata condition");
+    assert_eq!(weak_meta.version(), None);
+    assert_eq!(weak_meta.etag(), Some("W/\"weak-etag\""));
+
+    let empty_opts = ffi::FfiComposeSourceOptions {
+        version: bridge_string(None),
+        if_match: bridge_string(None),
+        if_not_changed: bridge_metadata_condition(true, None, None),
+    };
+    let empty = ComposeSourceOptions::from(empty_opts);
+    let empty_meta = empty
+        .if_not_changed
+        .expect("empty metadata condition stays Some so core rejects ConfigInvalid");
+    assert_eq!(empty_meta.version(), None);
+    assert_eq!(empty_meta.etag(), None);
+}
+
+#[test]
+fn test_compose_source_options_keep_absent_values_absent() {
+    // C++ sends payloads behind `has_value == false`; they must not reach core.
+    let opts = ffi::FfiComposeSourceOptions {
+        version: bridge_string(None),
+        if_match: bridge_string(None),
+        if_not_changed: bridge_metadata_condition(false, Some("ignored-ver"), Some("\"ignored\"")),
+    };
+
+    assert_eq!(
+        ComposeSourceOptions::from(opts),
+        ComposeSourceOptions::default()
+    );
+}
+
+#[test]
+fn test_compose_options_carry_every_field() {
+    let opts = ffi::FfiComposeOptions {
+        cache_control: bridge_string(Some("no-cache")),
+        content_type: bridge_string(Some("text/plain")),
+        content_disposition: bridge_string(Some("attachment")),
+        content_encoding: bridge_string(Some("gzip")),
+        user_metadata: bridge_string_map(Some(&[("owner", "cpp"), ("Key", "Value")])),
+        if_match: bridge_string(Some("\"etag-match\"")),
+        if_none_match: bridge_string(Some("\"etag-none\"")),
+        if_version_match: bridge_string(Some("v-match")),
+        if_version_not_match: bridge_string(Some("v-none")),
+        if_not_exists: true,
+        if_not_changed: bridge_metadata_condition(true, Some("snap-v2"), Some("W/\"weak-etag\"")),
+        concurrent: 4,
+    };
+
+    let mut expected_meta = MetadataBuilder::unknown();
+    expected_meta.version("snap-v2").etag("W/\"weak-etag\"");
+    let mut expected = ComposeOptions::default();
+    expected.cache_control = Some("no-cache".to_string());
+    expected.content_type = Some("text/plain".to_string());
+    expected.content_disposition = Some("attachment".to_string());
+    expected.content_encoding = Some("gzip".to_string());
+    expected.user_metadata = Some(HashMap::from([
+        ("owner".to_string(), "cpp".to_string()),
+        ("Key".to_string(), "Value".to_string()),
+    ]));
+    expected.if_match = Some("\"etag-match\"".to_string());
+    expected.if_none_match = Some("\"etag-none\"".to_string());
+    expected.if_version_match = Some("v-match".to_string());
+    expected.if_version_not_match = Some("v-none".to_string());
+    expected.if_not_exists = true;
+    expected.if_not_changed = Some(expected_meta.build());
+    expected.concurrent = 4;
+    assert_eq!(ComposeOptions::from(opts), expected);
+}
+
+#[test]
+fn test_compose_options_keep_explicit_empty_user_metadata() {
+    let opts = ffi::FfiComposeOptions {
+        user_metadata: bridge_string_map(Some(&[])),
+        ..absent_compose_options()
+    };
+
+    let options = ComposeOptions::from(opts);
+    assert_eq!(options.user_metadata, Some(HashMap::new()));
+}
+
+#[test]
+fn test_compose_options_keep_absent_values_absent() {
+    // C++ sends payloads behind `has_value == false`; they must not reach core.
+    assert_eq!(
+        ComposeOptions::from(absent_compose_options()),
+        ComposeOptions::default()
+    );
 }

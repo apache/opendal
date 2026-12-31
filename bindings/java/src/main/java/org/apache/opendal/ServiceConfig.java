@@ -60,87 +60,6 @@ public interface ServiceConfig {
     Map<String, String> configMap();
 
     /**
-     * Configuration for service akamai.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Akamai implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style bucket addressing.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>HTTPS S3 base URL for the bucket’s region and endpoint type.</p>
-         */
-        public final @NonNull String endpoint;
-        /**
-         * <p>Signing region. Defaults to <code>us-east-1</code>.</p>
-         */
-        public final String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class AkamaiBuilder {
-            @Override
-            public String toString() {
-                return "AkamaiBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "akamai";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            map.put("endpoint", endpoint);
-            if (region != null) {
-                map.put("region", region);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            return map;
-        }
-    }
-
-    /**
      * Configuration for service aliyun-drive.
      */
     @Builder
@@ -240,12 +159,6 @@ public interface ServiceConfig {
          */
         public final String authorityHost;
         /**
-         * <p>Deprecated: Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit.</p>
-         *
-         * @deprecated Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-         */
-        public final Long batchMaxOperations;
-        /**
          * <p>The client id of the service principal for Microsoft Entra ID authentication.</p>
          */
         public final String clientId;
@@ -321,9 +234,6 @@ public interface ServiceConfig {
             }
             if (authorityHost != null) {
                 map.put("authority_host", authorityHost);
-            }
-            if (batchMaxOperations != null) {
-                map.put("batch_max_operations", String.valueOf(batchMaxOperations));
             }
             if (clientId != null) {
                 map.put("client_id", clientId);
@@ -666,87 +576,6 @@ public interface ServiceConfig {
     }
 
     /**
-     * Configuration for service b2-s3.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class B2S3 implements ServiceConfig {
-        /**
-         * <p>Backblaze application key ID (<code>keyID</code>).</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style addressing.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>HTTP(S) base endpoint override.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>Bucket region from the S3 endpoint. Also used to sign requests.</p>
-         */
-        public final @NonNull String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Backblaze application key (<code>applicationKey</code>).</p>
-         */
-        public final String secretAccessKey;
-
-        public static class B2S3Builder {
-            @Override
-            public String toString() {
-                return "B2S3Builder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "b2-s3";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            map.put("region", region);
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            return map;
-        }
-    }
-
-    /**
      * Configuration for service baidu-netdisk.
      */
     @Builder
@@ -814,87 +643,6 @@ public interface ServiceConfig {
             final HashMap<String, String> map = new HashMap<>();
             if (datadir != null) {
                 map.put("datadir", datadir);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service ceph-rgw.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class CephRgw implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style addressing when the gateway has a matching <code>rgw_dns_name</code> or zonegroup hostname.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>HTTP(S) base URL of the RADOS Gateway S3 API.</p>
-         */
-        public final @NonNull String endpoint;
-        /**
-         * <p>Signing region. Defaults to <code>us-east-1</code>.</p>
-         */
-        public final String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class CephRgwBuilder {
-            @Override
-            public String toString() {
-                return "CephRgwBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "ceph-rgw";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            map.put("endpoint", endpoint);
-            if (region != null) {
-                map.put("region", region);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
             }
             return map;
         }
@@ -1016,12 +764,6 @@ public interface ServiceConfig {
          */
         public final Boolean disableConfigLoad;
         /**
-         * <p>Deprecated: COS versioning capability is enabled by default.</p>
-         *
-         * @deprecated COS versioning capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean enableVersioning;
-        /**
          * <p>Endpoint of this backend.</p>
          */
         public final String endpoint;
@@ -1072,9 +814,6 @@ public interface ServiceConfig {
             if (disableConfigLoad != null) {
                 map.put("disable_config_load", String.valueOf(disableConfigLoad));
             }
-            if (enableVersioning != null) {
-                map.put("enable_versioning", String.valueOf(enableVersioning));
-            }
             if (endpoint != null) {
                 map.put("endpoint", endpoint);
             }
@@ -1089,87 +828,6 @@ public interface ServiceConfig {
             }
             if (securityToken != null) {
                 map.put("security_token", securityToken);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service cos-s3.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class CosS3 implements ServiceConfig {
-        /**
-         * <p>Tencent Cloud <code>SecretId</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Full COS bucket name including the numeric <code>APPID</code> suffix.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>HTTP(S) base endpoint override.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>COS bucket region. Also used to sign requests.</p>
-         */
-        public final @NonNull String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Tencent Cloud <code>SecretKey</code>.</p>
-         */
-        public final String secretAccessKey;
-        /**
-         * <p>Session token for temporary credentials. Requires both keys.</p>
-         */
-        public final String sessionToken;
-
-        public static class CosS3Builder {
-            @Override
-            public String toString() {
-                return "CosS3Builder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "cos-s3";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            map.put("region", region);
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            if (sessionToken != null) {
-                map.put("session_token", sessionToken);
             }
             return map;
         }
@@ -1501,87 +1159,6 @@ public interface ServiceConfig {
     }
 
     /**
-     * Configuration for service exoscale.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Exoscale implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style bucket addressing.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>Explicit HTTP(S) base endpoint. The default is <code>https://sos-&lt;zone&gt;.exo.io</code>.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-        /**
-         * <p>Bucket zone, used as the signing region.</p>
-         */
-        public final @NonNull String zone;
-
-        public static class ExoscaleBuilder {
-            @Override
-            public String toString() {
-                return "ExoscaleBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "exoscale";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            map.put("zone", zone);
-            return map;
-        }
-    }
-
-    /**
      * Configuration for service foyer.
      */
     @Builder
@@ -1725,85 +1302,6 @@ public interface ServiceConfig {
             }
             if (root != null) {
                 map.put("root", root);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service garage.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Garage implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style addressing when the cluster has a matching <code>root_domain</code>.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>HTTP(S) base URL of the cluster’s S3 API.</p>
-         */
-        public final @NonNull String endpoint;
-        /**
-         * <p>Signing region from <code>s3_region</code> in the cluster’s <code>[s3_api]</code> configuration.</p>
-         */
-        public final @NonNull String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class GarageBuilder {
-            @Override
-            public String toString() {
-                return "GarageBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "garage";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            map.put("endpoint", endpoint);
-            map.put("region", region);
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
             }
             return map;
         }
@@ -2047,89 +1545,6 @@ public interface ServiceConfig {
             }
             if (token != null) {
                 map.put("token", token);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service gcs-s3.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class GcsS3 implements ServiceConfig {
-        /**
-         * <p>Cloud Storage HMAC access ID.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style addressing for DNS-compatible buckets without dots.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>HTTP(S) XML API base endpoint. Defaults to <code>https://storage.googleapis.com</code>.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>Signing region. Defaults to <code>auto</code>.</p>
-         */
-        public final String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Cloud Storage HMAC secret.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class GcsS3Builder {
-            @Override
-            public String toString() {
-                return "GcsS3Builder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "gcs-s3";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            if (region != null) {
-                map.put("region", region);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
             }
             return map;
         }
@@ -2536,12 +1951,6 @@ public interface ServiceConfig {
          */
         public final String configDir;
         /**
-         * <p>Deprecated: HDFS Native append capability is enabled by default.</p>
-         *
-         * @deprecated HDFS Native append capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean enableAppend;
-        /**
          * <p>Kerberos credential cache that the client reads tickets from.</p>
          * <p>Requires <code>kerberos_principal</code>. With <code>kerberos_keytab</code>, the client also
          * stores the tickets it obtains from the keytab in this cache.</p>
@@ -2629,9 +2038,6 @@ public interface ServiceConfig {
             if (configDir != null) {
                 map.put("config_dir", configDir);
             }
-            if (enableAppend != null) {
-                map.put("enable_append", String.valueOf(enableAppend));
-            }
             if (kerberosCache != null) {
                 map.put("kerberos_cache", kerberosCache);
             }
@@ -2652,96 +2058,6 @@ public interface ServiceConfig {
             }
             if (user != null) {
                 map.put("user", user);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service hetzner.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Hetzner implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style bucket addressing.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>Explicit HTTP(S) base endpoint. The default is <code>https://&lt;location&gt;.your-objectstorage.com</code>.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>Bucket location. Required unless <code>endpoint</code> is set.</p>
-         */
-        public final String location;
-        /**
-         * <p>Signing region. Defaults to <code>location</code>.</p>
-         */
-        public final String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class HetznerBuilder {
-            @Override
-            public String toString() {
-                return "HetznerBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "hetzner";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            if (location != null) {
-                map.put("location", location);
-            }
-            if (region != null) {
-                map.put("region", region);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
             }
             return map;
         }
@@ -2774,9 +2090,9 @@ public interface ServiceConfig {
          * <p>Enable caching of resolved HTTP download addresses and XET file metadata.</p>
          * <p>Defaults to <code>false</code>. Set to <code>true</code> to share resolve results across readers
          * on the same backend. Changed files may remain invisible while cached
-         * results are reused. A reader retains XET metadata from its first read for
-         * its lifetime. Create a new reader to resolve the path again when this
-         * option is disabled.</p>
+         * results are reused. A reader retains XET metadata or a supported HTTP
+         * redirect destination from its first read for its lifetime. Create a new
+         * reader to resolve the path again when this option is disabled.</p>
          */
         public final Boolean enableResolveCache;
         /**
@@ -2919,236 +2235,6 @@ public interface ServiceConfig {
     }
 
     /**
-     * Configuration for service ibm-cos.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class IbmCos implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style bucket addressing.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>HTTPS S3 base URL for the bucket’s storage location and network access type.</p>
-         */
-        public final @NonNull String endpoint;
-        /**
-         * <p>Signing region. Defaults to <code>us-standard</code>.</p>
-         */
-        public final String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class IbmCosBuilder {
-            @Override
-            public String toString() {
-                return "IbmCosBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "ibm-cos";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            map.put("endpoint", endpoint);
-            if (region != null) {
-                map.put("region", region);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service idrive-e2.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class IdriveE2 implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Endpoint Access URL associated with the IDrive e2 access key.</p>
-         */
-        public final @NonNull String endpoint;
-        /**
-         * <p>Signing region. Defaults to <code>us-east-1</code>.</p>
-         */
-        public final String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class IdriveE2Builder {
-            @Override
-            public String toString() {
-                return "IdriveE2Builder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "idrive-e2";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            map.put("endpoint", endpoint);
-            if (region != null) {
-                map.put("region", region);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service ionos.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Ionos implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Explicit HTTP(S) S3 base endpoint. By default, OpenDAL selects the
-         * endpoint from the bucket’s region.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>Bucket region from the IONOS endpoint table, also used for signing.</p>
-         */
-        public final @NonNull String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class IonosBuilder {
-            @Override
-            public String toString() {
-                return "IonosBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "ionos";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            map.put("region", region);
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            return map;
-        }
-    }
-
-    /**
      * Configuration for service koofr.
      */
     @Builder
@@ -3272,92 +2358,6 @@ public interface ServiceConfig {
             }
             if (username != null) {
                 map.put("username", username);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service lakefs-s3.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class LakefsS3 implements ServiceConfig {
-        /**
-         * <p>lakeFS access key ID.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>lakeFS repository name as exposed by the S3 Gateway.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style addressing when the gateway is configured for it.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>HTTP(S) base URL of the lakeFS S3 Gateway.</p>
-         */
-        public final @NonNull String endpoint;
-        /**
-         * <p>Signing region. Defaults to <code>us-east-1</code>.</p>
-         */
-        public final String region;
-        /**
-         * <p>S3 key prefix starting with a branch or other lakeFS reference.</p>
-         */
-        public final @NonNull String root;
-        /**
-         * <p>lakeFS secret access key.</p>
-         */
-        public final String secretAccessKey;
-        /**
-         * <p>Session token from issued lakeFS Enterprise temporary credentials. Requires both keys.</p>
-         */
-        public final String sessionToken;
-
-        public static class LakefsS3Builder {
-            @Override
-            public String toString() {
-                return "LakefsS3Builder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "lakefs-s3";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            map.put("endpoint", endpoint);
-            if (region != null) {
-                map.put("region", region);
-            }
-            map.put("root", root);
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            if (sessionToken != null) {
-                map.put("session_token", sessionToken);
             }
             return map;
         }
@@ -3533,111 +2533,6 @@ public interface ServiceConfig {
             }
             if (timeToLive != null) {
                 map.put("time_to_live", timeToLive.toString());
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service minio.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Minio implements ServiceConfig {
-        /**
-         * <p>Access key ID.</p>
-         * <p>Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         * <p>This field is required.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>When enabled, signing requires both <code>access_key_id</code> and <code>secret_access_key</code>.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style addressing with a DNS endpoint configured in <code>MINIO_DOMAIN</code>.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>HTTP(S) base URL of the MinIO server.</p>
-         * <p>This field is required because MinIO deployments do not share a
-         * universal endpoint.</p>
-         */
-        public final @NonNull String endpoint;
-        /**
-         * <p>Signing region.</p>
-         * <p>The default is <code>auto</code>. Set this field when the deployment requires a
-         * configured region.</p>
-         */
-        public final String region;
-        /**
-         * <p>Root within the bucket.</p>
-         * <p>All operations happen under this root. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key.</p>
-         * <p>Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-        /**
-         * <p>Session token for temporary credentials.</p>
-         * <p>This field requires <code>access_key_id</code> and <code>secret_access_key</code>.</p>
-         */
-        public final String sessionToken;
-        /**
-         * <p>Send requests without signing them.</p>
-         * <p>This option cannot be combined with direct credentials.</p>
-         */
-        public final Boolean skipSignature;
-
-        public static class MinioBuilder {
-            @Override
-            public String toString() {
-                return "MinioBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "minio";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            map.put("endpoint", endpoint);
-            if (region != null) {
-                map.put("region", region);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            if (sessionToken != null) {
-                map.put("session_token", sessionToken);
-            }
-            if (skipSignature != null) {
-                map.put("skip_signature", String.valueOf(skipSignature));
             }
             return map;
         }
@@ -3852,81 +2747,6 @@ public interface ServiceConfig {
     }
 
     /**
-     * Configuration for service neon.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Neon implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>HTTPS S3 endpoint of the Neon branch, or an HTTP(S) custom endpoint.</p>
-         */
-        public final @NonNull String endpoint;
-        /**
-         * <p>Signing region. Defaults to the project region in a standard Neon branch URL.
-         * Required with a custom endpoint.</p>
-         */
-        public final String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class NeonBuilder {
-            @Override
-            public String toString() {
-                return "NeonBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "neon";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            map.put("endpoint", endpoint);
-            if (region != null) {
-                map.put("region", region);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            return map;
-        }
-    }
-
-    /**
      * Configuration for service obs.
      */
     @Builder
@@ -3951,12 +2771,6 @@ public interface ServiceConfig {
          * </ul>
          */
         public final Boolean disableConfigLoad;
-        /**
-         * <p>Deprecated: OBS versioning capability is not controlled by service config.</p>
-         *
-         * @deprecated OBS versioning capability is not controlled by this option and this option is no longer needed.
-         */
-        public final Boolean enableVersioning;
         /**
          * <p>Enable virtual host style so that OpenDAL addresses the bucket as
          * <code>{bucket}.{endpoint}</code> and signs with <code>/bucket/object</code> as
@@ -4024,9 +2838,6 @@ public interface ServiceConfig {
             if (disableConfigLoad != null) {
                 map.put("disable_config_load", String.valueOf(disableConfigLoad));
             }
-            if (enableVersioning != null) {
-                map.put("enable_versioning", String.valueOf(enableVersioning));
-            }
             if (enableVirtualHostStyle != null) {
                 map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
             }
@@ -4044,87 +2855,6 @@ public interface ServiceConfig {
             }
             if (skipSignature != null) {
                 map.put("skip_signature", String.valueOf(skipSignature));
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service obs-s3.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class ObsS3 implements ServiceConfig {
-        /**
-         * <p>Huawei Cloud access key ID (AK).</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>OBS bucket name as a single lowercase DNS label.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>HTTP(S) base endpoint override. OpenDAL prepends the bucket to the host.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>OBS bucket region. Also used to sign requests.</p>
-         */
-        public final @NonNull String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Huawei Cloud secret access key (SK).</p>
-         */
-        public final String secretAccessKey;
-        /**
-         * <p>Session token for temporary Huawei Cloud credentials. Requires both keys.</p>
-         */
-        public final String sessionToken;
-
-        public static class ObsS3Builder {
-            @Override
-            public String toString() {
-                return "ObsS3Builder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "obs-s3";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            map.put("region", region);
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            if (sessionToken != null) {
-                map.put("session_token", sessionToken);
             }
             return map;
         }
@@ -4233,12 +2963,6 @@ public interface ServiceConfig {
          */
         public final String clientSecret;
         /**
-         * <p>Deprecated: OneDrive supports version listing without this option.</p>
-         *
-         * @deprecated OneDrive supports version listing without this option.
-         */
-        public final Boolean enableVersioning;
-        /**
          * <p>Microsoft Graph API (also OneDrive API) refresh token</p>
          */
         public final String refreshToken;
@@ -4270,9 +2994,6 @@ public interface ServiceConfig {
             }
             if (clientSecret != null) {
                 map.put("client_secret", clientSecret);
-            }
-            if (enableVersioning != null) {
-                map.put("enable_versioning", String.valueOf(enableVersioning));
             }
             if (refreshToken != null) {
                 map.put("refresh_token", refreshToken);
@@ -4354,21 +3075,9 @@ public interface ServiceConfig {
          */
         public final Boolean allowAnonymous;
         /**
-         * <p>Deprecated: OSS delete batch capability is enabled by default.</p>
-         *
-         * @deprecated OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-         */
-        public final Long batchMaxOperations;
-        /**
          * <p>Bucket for oss.</p>
          */
         public final @NonNull String bucket;
-        /**
-         * <p>Deprecated: OSS delete batch capability is enabled by default.</p>
-         *
-         * @deprecated OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-         */
-        public final Long deleteMaxSize;
         /**
          * <p>Disable loading credentials from ambient sources.</p>
          * <p>This removes the environment provider and the OSS profile, Alibaba
@@ -4379,12 +3088,6 @@ public interface ServiceConfig {
          * from instance metadata.</p>
          */
         public final Boolean disableConfigLoad;
-        /**
-         * <p>Deprecated: OSS versioning capability is enabled by default.</p>
-         *
-         * @deprecated OSS versioning capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean enableVersioning;
         /**
          * <p>Endpoint for oss.</p>
          */
@@ -4490,18 +3193,9 @@ public interface ServiceConfig {
             if (allowAnonymous != null) {
                 map.put("allow_anonymous", String.valueOf(allowAnonymous));
             }
-            if (batchMaxOperations != null) {
-                map.put("batch_max_operations", String.valueOf(batchMaxOperations));
-            }
             map.put("bucket", bucket);
-            if (deleteMaxSize != null) {
-                map.put("delete_max_size", String.valueOf(deleteMaxSize));
-            }
             if (disableConfigLoad != null) {
                 map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVersioning != null) {
-                map.put("enable_versioning", String.valueOf(enableVersioning));
             }
             if (endpoint != null) {
                 map.put("endpoint", endpoint);
@@ -4544,168 +3238,6 @@ public interface ServiceConfig {
             }
             if (stsEndpoint != null) {
                 map.put("sts_endpoint", stsEndpoint);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service oss-s3.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class OssS3 implements ServiceConfig {
-        /**
-         * <p>Alibaba Cloud RAM AccessKey ID.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>HTTP(S) base endpoint override.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>OSS bucket region. Also used to sign requests.</p>
-         */
-        public final @NonNull String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Alibaba Cloud RAM AccessKey secret.</p>
-         */
-        public final String secretAccessKey;
-        /**
-         * <p>Session token for temporary credentials. Requires both keys.</p>
-         */
-        public final String sessionToken;
-
-        public static class OssS3Builder {
-            @Override
-            public String toString() {
-                return "OssS3Builder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "oss-s3";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            map.put("region", region);
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            if (sessionToken != null) {
-                map.put("session_token", sessionToken);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service ovhcloud.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Ovhcloud implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style bucket addressing.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>Explicit HTTP(S) base endpoint. The default is <code>https://s3.&lt;region&gt;.io.cloud.ovh.net</code>.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>Bucket region, used as the signing region.</p>
-         */
-        public final @NonNull String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class OvhcloudBuilder {
-            @Override
-            public String toString() {
-                return "OvhcloudBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "ovhcloud";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            map.put("region", region);
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
             }
             return map;
         }
@@ -4883,87 +3415,6 @@ public interface ServiceConfig {
             if (valueField != null) {
                 map.put("value_field", valueField);
             }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service qingstor.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Qingstor implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style bucket addressing.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>Explicit HTTP(S) base endpoint. The default is <code>https://s3.&lt;zone&gt;.qsstor.com</code>.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-        /**
-         * <p>Bucket zone, used as the signing region.</p>
-         */
-        public final @NonNull String zone;
-
-        public static class QingstorBuilder {
-            @Override
-            public String toString() {
-                return "QingstorBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "qingstor";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            map.put("zone", zone);
             return map;
         }
     }
@@ -5279,87 +3730,6 @@ public interface ServiceConfig {
     }
 
     /**
-     * Configuration for service rustfs.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Rustfs implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style addressing when the deployment has a matching <code>RUSTFS_SERVER_DOMAINS</code>.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>HTTP(S) base URL of the deployment’s S3 API.</p>
-         */
-        public final @NonNull String endpoint;
-        /**
-         * <p>Signing region. Defaults to <code>us-east-1</code>.</p>
-         */
-        public final String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class RustfsBuilder {
-            @Override
-            public String toString() {
-                return "RustfsBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "rustfs";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            map.put("endpoint", endpoint);
-            if (region != null) {
-                map.put("region", region);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            return map;
-        }
-    }
-
-    /**
      * Configuration for service s3.
      */
     @Builder
@@ -5390,12 +3760,6 @@ public interface ServiceConfig {
          * <p>assume_role_session_tags for this backend.</p>
          */
         public final Map<String, String> assumeRoleSessionTags;
-        /**
-         * <p>Deprecated: S3 delete batch capability is enabled by default.</p>
-         *
-         * @deprecated S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-         */
-        public final Long batchMaxOperations;
         /**
          * <p>bucket name of this backend.</p>
          * <p>required.</p>
@@ -5477,12 +3841,6 @@ public interface ServiceConfig {
          */
         public final String defaultStorageClass;
         /**
-         * <p>Deprecated: S3 delete batch capability is enabled by default.</p>
-         *
-         * @deprecated S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-         */
-        public final Long deleteMaxSize;
-        /**
          * <p>Disable automatic endpoint loading and ambient environment/profile
          * credential providers.</p>
          * <p>This skips endpoint environment variables and removes the static
@@ -5505,59 +3863,18 @@ public interface ServiceConfig {
          */
         public final Boolean disableListObjectsV2;
         /**
-         * <p>Deprecated: S3 stat override capabilities are enabled by default.</p>
-         *
-         * @deprecated S3 stat override capabilities are enabled by default. Use CapabilityOverrideLayer to override them for specific endpoints.
-         */
-        public final Boolean disableStatWithOverride;
-        /**
-         * <p>Deprecated: S3 write with If-Match capability is enabled by default.</p>
-         *
-         * @deprecated S3 write with If-Match capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean disableWriteWithIfMatch;
-        /**
          * <p>Indicates whether the client agrees to pay for the requests made to the S3 bucket.</p>
          */
         public final Boolean enableRequestPayer;
         /**
-         * <p>Deprecated: S3 versioning capability is enabled by default.</p>
-         *
-         * @deprecated S3 versioning capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean enableVersioning;
-        /**
-         * <p>Enable virtual host style so that opendal will send API requests
-         * in virtual host style instead of path style.</p>
-         * <ul>
-         * <li>By default, opendal will send API to <code>https://s3.us-east-1.amazonaws.com/bucket_name</code></li>
-         * <li>Enabled, opendal will send API to <code>https://bucket_name.s3.us-east-1.amazonaws.com</code></li>
-         * </ul>
+         * <p>Use virtual-hosted addressing when true and path-style addressing when false.
+         * Omit to use the provider default or path style for generic S3.</p>
          */
         public final Boolean enableVirtualHostStyle;
         /**
-         * <p>Deprecated: S3 append capability is enabled by default.</p>
-         *
-         * @deprecated S3 append capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean enableWriteWithAppend;
-        /**
-         * <p>endpoint of this backend.</p>
-         * <p>Endpoint must be full uri, e.g.</p>
-         * <ul>
-         * <li>AWS S3: <code>https://s3.amazonaws.com</code> or <code>https://s3.{region}.amazonaws.com</code></li>
-         * <li>Cloudflare R2: <code>https://&lt;ACCOUNT_ID&gt;.r2.cloudflarestorage.com</code></li>
-         * <li>Aliyun OSS: <code>https://{region}.aliyuncs.com</code></li>
-         * <li>Tencent COS: <code>https://cos.{region}.myqcloud.com</code></li>
-         * <li>Minio: <code>http://127.0.0.1:9000</code></li>
-         * </ul>
-         * <p>If user inputs endpoint without scheme like &quot;s3.amazonaws.com&quot;, we
-         * will prepend &quot;https://&quot; before it.</p>
-         * <ul>
-         * <li>If endpoint is set, we will take user's input first.</li>
-         * <li>If not, we will try to load it from environment.</li>
-         * <li>If still not set, default to <code>https://s3.amazonaws.com</code>.</li>
-         * </ul>
+         * <p>HTTP(S) base URL without a bucket, query, credentials or fragment.
+         * A provider uses this URL or its regional endpoint and ignores AWS endpoint variables.
+         * Without a provider, a bare host implies HTTPS and AWS endpoint discovery applies.</p>
          */
         public final String endpoint;
         /**
@@ -5576,13 +3893,19 @@ public interface ServiceConfig {
          */
         public final String profile;
         /**
-         * <p>Region represent the signing region of this endpoint. This is required
-         * if you are using the default AWS S3 endpoint.</p>
-         * <p>If using a custom endpoint,</p>
-         * <ul>
-         * <li>If region is set, we will take user's input first.</li>
-         * <li>If not, we will try to load it from environment.</li>
-         * </ul>
+         * <p>S3-compatible provider. Omit for AWS, or use <code>custom</code> with an explicit endpoint and region.</p>
+         * <p>Regional providers: <code>b2</code>, <code>cos</code>, <code>exoscale</code>, <code>hetzner</code>, <code>ionos</code>, <code>obs</code>, <code>oss</code>,
+         * <code>ovhcloud</code>, <code>qingstor</code>, <code>scaleway</code>, <code>spaces</code>, <code>wasabi</code>.
+         * Protocol-specific providers (explicit endpoint required): <code>minio</code>, <code>ceph-rgw</code>,
+         * <code>garage</code>, <code>rustfs</code>, <code>seaweedfs</code>, <code>swift</code>.
+         * Provider credentials use direct keys, environment keys and shared profile keys only.
+         * For Cloudflare R2, Oracle Cloud Infrastructure, and Supabase Storage, use the
+         * <code>r2</code>, <code>oci</code>, and <code>supabase</code> schemes (included in <code>services-s3</code>).</p>
+         */
+        public final String provider;
+        /**
+         * <p>Signing region. Providers ignore AWS region variables. For Spaces without an
+         * explicit endpoint, this selects the datacenter and requests sign in us-east-1.</p>
          */
         public final String region;
         /**
@@ -5690,9 +4013,6 @@ public interface ServiceConfig {
                         "assume_role_session_tags",
                         ConfigJson.encodeObject("assume_role_session_tags", assumeRoleSessionTags));
             }
-            if (batchMaxOperations != null) {
-                map.put("batch_max_operations", String.valueOf(batchMaxOperations));
-            }
             map.put("bucket", bucket);
             if (checksumAlgorithm != null) {
                 map.put("checksum_algorithm", checksumAlgorithm);
@@ -5721,9 +4041,6 @@ public interface ServiceConfig {
             if (defaultStorageClass != null) {
                 map.put("default_storage_class", defaultStorageClass);
             }
-            if (deleteMaxSize != null) {
-                map.put("delete_max_size", String.valueOf(deleteMaxSize));
-            }
             if (disableConfigLoad != null) {
                 map.put("disable_config_load", String.valueOf(disableConfigLoad));
             }
@@ -5733,23 +4050,11 @@ public interface ServiceConfig {
             if (disableListObjectsV2 != null) {
                 map.put("disable_list_objects_v2", String.valueOf(disableListObjectsV2));
             }
-            if (disableStatWithOverride != null) {
-                map.put("disable_stat_with_override", String.valueOf(disableStatWithOverride));
-            }
-            if (disableWriteWithIfMatch != null) {
-                map.put("disable_write_with_if_match", String.valueOf(disableWriteWithIfMatch));
-            }
             if (enableRequestPayer != null) {
                 map.put("enable_request_payer", String.valueOf(enableRequestPayer));
             }
-            if (enableVersioning != null) {
-                map.put("enable_versioning", String.valueOf(enableVersioning));
-            }
             if (enableVirtualHostStyle != null) {
                 map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            if (enableWriteWithAppend != null) {
-                map.put("enable_write_with_append", String.valueOf(enableWriteWithAppend));
             }
             if (endpoint != null) {
                 map.put("endpoint", endpoint);
@@ -5759,6 +4064,9 @@ public interface ServiceConfig {
             }
             if (profile != null) {
                 map.put("profile", profile);
+            }
+            if (provider != null) {
+                map.put("provider", provider);
             }
             if (region != null) {
                 map.put("region", region);
@@ -5800,87 +4108,6 @@ public interface ServiceConfig {
             }
             if (skipSignature != null) {
                 map.put("skip_signature", String.valueOf(skipSignature));
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service scaleway.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Scaleway implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style bucket addressing.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>Explicit HTTP(S) base endpoint. The default is <code>https://s3.&lt;region&gt;.scw.cloud</code>.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>Bucket region, used as the signing region.</p>
-         */
-        public final @NonNull String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class ScalewayBuilder {
-            @Override
-            public String toString() {
-                return "ScalewayBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "scaleway";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            map.put("region", region);
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
             }
             return map;
         }
@@ -5950,87 +4177,6 @@ public interface ServiceConfig {
     }
 
     /**
-     * Configuration for service seaweedfs.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Seaweedfs implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style addressing when the gateway has a matching <code>domainName</code>.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>HTTP(S) base URL of the deployment’s S3 gateway.</p>
-         */
-        public final @NonNull String endpoint;
-        /**
-         * <p>Signing region. Defaults to <code>us-east-1</code>.</p>
-         */
-        public final String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class SeaweedfsBuilder {
-            @Override
-            public String toString() {
-                return "SeaweedfsBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "seaweedfs";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            map.put("endpoint", endpoint);
-            if (region != null) {
-                map.put("region", region);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            return map;
-        }
-    }
-
-    /**
      * Configuration for service sftp.
      */
     @Builder
@@ -6038,26 +4184,6 @@ public interface ServiceConfig {
     @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Sftp implements ServiceConfig {
-        /**
-         * <p>Time limit for waiting for an SFTP connection pool slot. Defaults to 10 seconds. Zero disables the limit.</p>
-         */
-        public final Duration acquireTimeout;
-        /**
-         * <p>Time limit for each SFTP connection setup stage and each pooled connection health check. Defaults to 10 seconds. Zero disables the limit.</p>
-         */
-        public final Duration connectTimeout;
-        /**
-         * <p>Deprecated: the SSH client no longer uses a control socket.</p>
-         *
-         * @deprecated The SSH client no longer uses a control socket, so this option has no effect.
-         */
-        public final String controlDirectory;
-        /**
-         * <p>Deprecated: SFTP copy capability is enabled by default.</p>
-         *
-         * @deprecated SFTP copy capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean enableCopy;
         /**
          * <p>endpoint of this backend</p>
          */
@@ -6098,18 +4224,6 @@ public interface ServiceConfig {
         @Override
         public Map<String, String> configMap() {
             final HashMap<String, String> map = new HashMap<>();
-            if (acquireTimeout != null) {
-                map.put("acquire_timeout", acquireTimeout.toString());
-            }
-            if (connectTimeout != null) {
-                map.put("connect_timeout", connectTimeout.toString());
-            }
-            if (controlDirectory != null) {
-                map.put("control_directory", controlDirectory);
-            }
-            if (enableCopy != null) {
-                map.put("enable_copy", String.valueOf(enableCopy));
-            }
             if (endpoint != null) {
                 map.put("endpoint", endpoint);
             }
@@ -6176,97 +4290,6 @@ public interface ServiceConfig {
             }
             if (tree != null) {
                 map.put("tree", tree);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service spaces.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Spaces implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Spaces datacenter slug. Required unless <code>endpoint</code> is set.</p>
-         */
-        public final String datacenter;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style bucket addressing.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>Explicit HTTP(S) base endpoint. The default is
-         * <code>https://&lt;datacenter&gt;.digitaloceanspaces.com</code>.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>Signing region, independent of the Spaces datacenter.</p>
-         */
-        public final String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class SpacesBuilder {
-            @Override
-            public String toString() {
-                return "SpacesBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "spaces";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (datacenter != null) {
-                map.put("datacenter", datacenter);
-            }
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            if (region != null) {
-                map.put("region", region);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
             }
             return map;
         }
@@ -6341,80 +4364,6 @@ public interface ServiceConfig {
             }
             if (valueField != null) {
                 map.put("value_field", valueField);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service storj.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Storj implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>HTTPS gateway URL issued with the S3 key pair for the access grant.</p>
-         */
-        public final @NonNull String endpoint;
-        /**
-         * <p>Signing region. Defaults to <code>us-east-1</code>.</p>
-         */
-        public final String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class StorjBuilder {
-            @Override
-            public String toString() {
-                return "StorjBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "storj";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            map.put("endpoint", endpoint);
-            if (region != null) {
-                map.put("region", region);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
             }
             return map;
         }
@@ -6722,177 +4671,6 @@ public interface ServiceConfig {
     }
 
     /**
-     * Configuration for service swift-s3api.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class SwiftS3api implements ServiceConfig {
-        /**
-         * <p>S3 access key ID, such as the access key from a Keystone EC2 credential.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Swift container name as exposed by <code>s3api</code>.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style addressing when the proxy defines a matching <code>storage_domain</code>.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>HTTP(S) base URL of the Swift proxy with <code>s3api</code> enabled.</p>
-         */
-        public final @NonNull String endpoint;
-        /**
-         * <p>Signing region configured as <code>location</code> in <code>s3api</code>. Defaults to <code>us-east-1</code>.</p>
-         */
-        public final String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>S3 secret access key, such as the secret from a Keystone EC2 credential.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class SwiftS3apiBuilder {
-            @Override
-            public String toString() {
-                return "SwiftS3apiBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "swift-s3api";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            map.put("endpoint", endpoint);
-            if (region != null) {
-                map.put("region", region);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service tigris.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Tigris implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style bucket addressing.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>Explicit HTTP(S) base endpoint. The default is <code>https://t3.storage.dev</code>.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>Signing region.</p>
-         */
-        public final String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-        /**
-         * <p>Session token for temporary credentials. Requires both access keys.</p>
-         */
-        public final String sessionToken;
-
-        public static class TigrisBuilder {
-            @Override
-            public String toString() {
-                return "TigrisBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "tigris";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            if (region != null) {
-                map.put("region", region);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            if (sessionToken != null) {
-                map.put("session_token", sessionToken);
-            }
-            return map;
-        }
-    }
-
-    /**
      * Configuration for service tos.
      */
     @Builder
@@ -6923,14 +4701,10 @@ public interface ServiceConfig {
          */
         public final Boolean disableConfigLoad;
         /**
-         * <p>endpoint of this backend.</p>
-         * <p>Endpoint must be full uri, e.g.</p>
-         * <ul>
-         * <li>TOS: <code>https://tos-cn-beijing.volces.com</code></li>
-         * <li>TOS with region: <code>https://tos-{region}.volces.com</code></li>
-         * </ul>
-         * <p>If user inputs endpoint without scheme like &quot;tos-cn-beijing.volces.com&quot;, we
-         * will prepend &quot;https://&quot; before it.</p>
+         * <p>The TOS endpoint.</p>
+         * <p>Requests and presigned URLs use HTTPS by default, including when the
+         * endpoint omits the scheme. An explicit <code>http://</code> uses plaintext HTTP.
+         * To keep TLS, change <code>http://</code> to <code>https://</code> before upgrading to Rust 0.61.</p>
          */
         public final String endpoint;
         /**
@@ -7007,78 +4781,6 @@ public interface ServiceConfig {
             }
             if (skipSignature != null) {
                 map.put("skip_signature", String.valueOf(skipSignature));
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service tos-s3.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class TosS3 implements ServiceConfig {
-        /**
-         * <p>TOS access key ID.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>HTTP(S) S3-compatible base endpoint for the selected TOS product and region.</p>
-         */
-        public final @NonNull String endpoint;
-        /**
-         * <p>Signing region for the selected TOS S3 endpoint.</p>
-         */
-        public final @NonNull String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>TOS secret access key.</p>
-         */
-        public final String secretAccessKey;
-
-        public static class TosS3Builder {
-            @Override
-            public String toString() {
-                return "TosS3Builder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "tos-s3";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            map.put("endpoint", endpoint);
-            map.put("region", region);
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
             }
             return map;
         }
@@ -7242,95 +4944,6 @@ public interface ServiceConfig {
     }
 
     /**
-     * Configuration for service wasabi.
-     */
-    @Builder
-    @Data
-    @ToString(onlyExplicitlyIncluded = true)
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Wasabi implements ServiceConfig {
-        /**
-         * <p>Access key ID. Set this field together with <code>secret_access_key</code>.</p>
-         */
-        public final String accessKeyId;
-        /**
-         * <p>Bucket name.</p>
-         */
-        public final @NonNull String bucket;
-        /**
-         * <p>Disable loading credentials from AWS environment variables and shared profile files.</p>
-         * <p>Set both <code>access_key_id</code> and <code>secret_access_key</code> when enabled.</p>
-         */
-        public final Boolean disableConfigLoad;
-        /**
-         * <p>Use virtual-hosted-style bucket addressing.</p>
-         */
-        public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>Explicit HTTP(S) base endpoint. The default is
-         * the published service URL for the bucket region.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>Bucket region, used as the signing region.</p>
-         */
-        public final @NonNull String region;
-        /**
-         * <p>Root within the bucket. The default is <code>/</code>.</p>
-         */
-        public final String root;
-        /**
-         * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
-         */
-        public final String secretAccessKey;
-        /**
-         * <p>Session token for temporary credentials. Requires both access keys.</p>
-         */
-        public final String sessionToken;
-
-        public static class WasabiBuilder {
-            @Override
-            public String toString() {
-                return "WasabiBuilder";
-            }
-        }
-
-        @Override
-        public String scheme() {
-            return "wasabi";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (accessKeyId != null) {
-                map.put("access_key_id", accessKeyId);
-            }
-            map.put("bucket", bucket);
-            if (disableConfigLoad != null) {
-                map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVirtualHostStyle != null) {
-                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            map.put("region", region);
-            if (root != null) {
-                map.put("root", root);
-            }
-            if (secretAccessKey != null) {
-                map.put("secret_access_key", secretAccessKey);
-            }
-            if (sessionToken != null) {
-                map.put("session_token", sessionToken);
-            }
-            return map;
-        }
-    }
-
-    /**
      * Configuration for service webdav.
      */
     @Builder
@@ -7338,12 +4951,6 @@ public interface ServiceConfig {
     @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Webdav implements ServiceConfig {
-        /**
-         * <p>Deprecated: WebDAV copy capability is enabled by default.</p>
-         *
-         * @deprecated WebDAV copy capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean disableCopy;
         /**
          * <p>Disable automatic parent directory creation before writing files.</p>
          * <p>By default, OpenDAL checks for parent directories using <code>PROPFIND</code> and creates
@@ -7361,18 +4968,6 @@ public interface ServiceConfig {
          * <p>The default is <code>false</code>.</p>
          */
         public final Boolean disableDepthInfinity;
-        /**
-         * <p>Deprecated: WebDAV conditional read capabilities are enabled by default.</p>
-         *
-         * @deprecated WebDAV conditional read capabilities are enabled by default. Use CapabilityOverrideLayer to override read_with_if_match, read_with_if_none_match, read_with_if_modified_since and read_with_if_unmodified_since for endpoints without ETag support.
-         */
-        public final Boolean enableConditionalRead;
-        /**
-         * <p>Deprecated: WebDAV user metadata capability is enabled by default.</p>
-         *
-         * @deprecated WebDAV user metadata capability is enabled by default. Use CapabilityOverrideLayer to override write_with_user_metadata for endpoints without PROPPATCH support.
-         */
-        public final Boolean enableUserMetadata;
         /**
          * <p>endpoint of this backend</p>
          */
@@ -7424,20 +5019,11 @@ public interface ServiceConfig {
         @Override
         public Map<String, String> configMap() {
             final HashMap<String, String> map = new HashMap<>();
-            if (disableCopy != null) {
-                map.put("disable_copy", String.valueOf(disableCopy));
-            }
             if (disableCreateDir != null) {
                 map.put("disable_create_dir", String.valueOf(disableCreateDir));
             }
             if (disableDepthInfinity != null) {
                 map.put("disable_depth_infinity", String.valueOf(disableDepthInfinity));
-            }
-            if (enableConditionalRead != null) {
-                map.put("enable_conditional_read", String.valueOf(enableConditionalRead));
-            }
-            if (enableUserMetadata != null) {
-                map.put("enable_user_metadata", String.valueOf(enableUserMetadata));
             }
             if (endpoint != null) {
                 map.put("endpoint", endpoint);

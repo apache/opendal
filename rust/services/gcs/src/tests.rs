@@ -21,10 +21,11 @@ use std::time::Duration;
 
 use crate::Gcs;
 use crate::reqsign_google::StaticCredentialProvider;
-use futures::TryStreamExt;
 use http::{Method, Request, Response, StatusCode};
+use opendal_core::raw::oio;
 use opendal_core::{
-    Buffer, Executor, HttpBody, HttpTransport, HttpTransporter, OperationContext, Operator, Result,
+    Buffer, ChecksumAlgo, ErrorKind, Executor, HttpBody, HttpTransport, HttpTransporter,
+    OperationContext, Operator, Result, WriteChecksum,
 };
 use opendal_executor_tokio::TokioExecutor;
 use percent_encoding::percent_decode_str;
@@ -38,7 +39,7 @@ fn response(status: StatusCode, body: &str) -> Result<Response<HttpBody>> {
     Ok(Response::builder()
         .status(status)
         .header("content-length", len)
-        .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(len)))
+        .body(HttpBody::from_buffer(body))
         .unwrap())
 }
 
@@ -157,6 +158,88 @@ fn assert_json_project(req: &http::request::Parts, project: Option<&str>) {
 }
 
 #[tokio::test]
+async fn json_writes_reject_multipart_checkpoints() -> Result<()> {
+    let (op, _) = operator(None);
+    let chunk = 5 * 1024 * 1024;
+    let mut writer = op.writer_with("key").chunk(chunk).await?;
+    writer.write(vec![1; 2 * chunk + 1]).await?;
+    let token = writer.resume_token()?.unwrap();
+    drop(writer);
+
+    let (op, transport) = operator(None);
+    let err = op
+        .writer_with("key")
+        .checksum(WriteChecksum::Fast)
+        .resume_token(token.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    let err = op
+        .writer_with("key")
+        .if_not_exists(true)
+        .resume_token(token)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(transport.0.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn json_checkpoint_validation_is_local() -> Result<()> {
+    let (op, transport) = operator(None);
+    let uri = "https://storage.googleapis.com/session?upload_id=private";
+    let token = oio::gcs_write_resume_token(uri, 0);
+    let writer = op
+        .writer_with("key")
+        .if_not_exists(true)
+        .resume_token(token.clone())
+        .await?;
+    assert_eq!(writer.resume_token()?.unwrap().offset(), 0);
+    let err = op
+        .writer_with("key")
+        .resume_token(token.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    for checksum in [
+        WriteChecksum::Any,
+        WriteChecksum::Fast,
+        WriteChecksum::Algo(ChecksumAlgo::Crc32c),
+    ] {
+        let writer = op.writer_with("key").checksum(checksum.clone()).await?;
+        assert_eq!(
+            writer.resume_token().unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+        let err = op
+            .writer_with("key")
+            .checksum(checksum)
+            .resume_token(token.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+    }
+    for (session, offset) in [
+        (uri, u64::MAX),
+        ("https://other.example/session?upload_id=private", 0),
+        ("http://storage.googleapis.com/session?upload_id=private", 0),
+        ("https://storage.googleapis.com/{{BUCKET_decvooia}}", 0),
+    ] {
+        let err = op
+            .writer_with("key")
+            .if_not_exists(true)
+            .resume_token(oio::gcs_write_resume_token(session, offset))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(!format!("{err:?}").contains("private"));
+    }
+    assert!(transport.0.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn multipart_upload_complete_and_abort_carry_billing_headers() -> Result<()> {
     for project in [None, Some("billing-project")] {
         let (op, transport) = operator(project);
@@ -217,7 +300,21 @@ async fn resumable_upload_and_abort_preserve_session_uri() -> Result<()> {
         writer.write(vec![7; 9 * 1024 * 1024]).await?;
         writer.write(vec![7; 9 * 1024 * 1024]).await?;
         writer.write(vec![7; 9 * 1024 * 1024]).await?;
-        writer.abort().await?;
+        let token = writer.resume_token()?.unwrap();
+        assert_eq!(token.offset(), 8 * 1024 * 1024);
+        assert!(!format!("{token:?}").contains("opaque"));
+        let saved = serde_json::to_vec(&token).unwrap();
+        drop(writer);
+        let before = transport.0.lock().unwrap().len();
+        let mut resumed = op
+            .writer_with("resumable-abort")
+            .if_not_exists(true)
+            .resume_token(serde_json::from_slice(&saved).unwrap())
+            .await?;
+        assert_eq!(resumed.resume_token()?, Some(token));
+        assert_eq!(transport.0.lock().unwrap().len(), before);
+        resumed.abort().await?;
+        assert!(resumed.resume_token()?.is_none());
         let requests = transport.0.lock().unwrap();
         assert_eq!(
             requests.iter().filter(|r| r.method == Method::POST).count(),
@@ -363,7 +460,14 @@ impl ListingTransport {
         for pair in query.split('&') {
             let key = pair.split('=').next().unwrap();
             assert!(
-                ["prefix", "delimiter", "pageToken", "softDeleted"].contains(&key),
+                [
+                    "prefix",
+                    "delimiter",
+                    "pageToken",
+                    "softDeleted",
+                    "startOffset"
+                ]
+                .contains(&key),
                 "unsupported query parameter: {query}"
             );
         }
@@ -384,7 +488,13 @@ impl ListingTransport {
                 None => entries.insert((name.to_string(), false)),
             };
         }
-        let start: usize = param("pageToken").map_or(0, |token| token.parse().unwrap());
+        let start = if let Some(token) = param("pageToken") {
+            token.parse().unwrap()
+        } else if let Some(offset) = param("startOffset") {
+            entries.iter().take_while(|(key, _)| key < &offset).count()
+        } else {
+            0
+        };
         let end = (start + self.page_size).min(entries.len());
         let page = entries.iter().skip(start).take(end - start);
         let (prefixes, items): (Vec<_>, Vec<_>) = page.partition(|(_, is_prefix)| *is_prefix);
@@ -438,13 +548,11 @@ fn listing_operator(transport: &ListingTransport) -> Operator {
 }
 
 async fn glob(op: &Operator, path: &str, pattern: &str) -> Result<Vec<String>> {
-    let mut paths: Vec<String> = op
-        .lister_with(path)
-        .glob(pattern)
-        .await?
-        .map_ok(|entry| entry.path().to_string())
-        .try_collect()
-        .await?;
+    let mut list = op.lister_with(path).glob(pattern).await?;
+    let mut paths = Vec::new();
+    while let Some(entry) = list.next().await? {
+        paths.push(entry.path().to_string());
+    }
     paths.sort();
     Ok(paths)
 }
@@ -506,6 +614,54 @@ async fn glob_matches_siblings_across_pages() -> Result<()> {
     );
     let queries = transport.queries();
     assert!(queries.iter().all(|query| query.contains("delimiter=")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_listing_after_inclusive_offset_and_across_pages() -> Result<()> {
+    let transport = ListingTransport::new(&["a", "b:é", "c", "d", "e"], 3);
+    let op = listing_operator(&transport);
+    let mut list = op.lister_with("").start_after("b:é").await?;
+    for expected in ["c", "d", "e"] {
+        let saved = list.resume_token()?.unwrap();
+        list = op.lister_with("").resume_token(saved).await?;
+        assert_eq!(list.next().await?.unwrap().path(), expected);
+    }
+    let saved = list.resume_token()?.unwrap();
+    let mut end = op.lister_with("").resume_token(saved).await?;
+    assert!(end.next().await?.is_none());
+    assert!(end.resume_token()?.is_none());
+
+    let queries = transport.queries();
+    assert_eq!(queries.len(), 4);
+    assert!(queries[..2].iter().all(|q| q.contains("startOffset=")));
+    assert!(
+        queries[2..]
+            .iter()
+            .all(|q| q.contains("pageToken=4") && !q.contains("startOffset="))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleted_listing_cannot_resume_one_of_its_two_streams() -> Result<()> {
+    let transport = ListingTransport::new(&["a"], 1);
+    let op = listing_operator(&transport);
+    let saved = op.lister("").await?.resume_token()?.unwrap();
+    let list = op.lister_with("").deleted(true).await?;
+    assert_eq!(
+        list.resume_token().unwrap_err().kind(),
+        opendal_core::ErrorKind::Unsupported
+    );
+    let error = op
+        .lister_with("")
+        .deleted(true)
+        .resume_token(saved)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.kind(), opendal_core::ErrorKind::Unsupported);
+    assert!(transport.queries().is_empty());
     Ok(())
 }
 

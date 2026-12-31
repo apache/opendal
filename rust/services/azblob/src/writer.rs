@@ -26,6 +26,7 @@ use super::core::AzblobCore;
 use super::core::ErrorContext;
 use super::core::constants::X_MS_VERSION_ID;
 use super::core::parse_error;
+use super::core::parse_error_with_code;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -109,11 +110,12 @@ impl oio::AppendWrite for AzblobWriter {
                 Ok(parse_content_length(headers)?.unwrap_or_default())
             }
             StatusCode::NOT_FOUND => {
-                let err = parse_error(
+                let (err, code) = parse_error_with_code(
                     ErrorContext::new(ServiceOperation("GetBlobProperties")),
                     resp,
                 );
-                if err.kind() != ErrorKind::NotFound {
+                if err.kind() != ErrorKind::NotFound || code.as_deref() == Some("ContainerNotFound")
+                {
                     return Err(err);
                 }
                 if self.op.if_match().is_some() {
@@ -158,10 +160,11 @@ impl oio::AppendWrite for AzblobWriter {
         // changes nothing, so read the blob properties instead of appending.
         if size == 0 {
             let stat_args = if include_conditions {
-                OpStat::from(options::StatOptions {
-                    if_match: self.op.if_match().map(str::to_owned),
-                    if_none_match: self.op.if_none_match().map(str::to_owned),
-                    ..Default::default()
+                OpStat::from({
+                    let mut options = options::StatOptions::default();
+                    options.if_match = self.op.if_match().map(str::to_owned);
+                    options.if_none_match = self.op.if_none_match().map(str::to_owned);
+                    options
                 })
             } else {
                 OpStat::default()
@@ -185,10 +188,11 @@ impl oio::AppendWrite for AzblobWriter {
                     Ok(meta)
                 }
                 _ => {
-                    let err = parse_error(error_ctx, resp);
+                    let (err, code) = parse_error_with_code(error_ctx, resp);
                     if include_conditions
                         && self.op.if_match().is_some()
                         && err.kind() == ErrorKind::NotFound
+                        && code.as_deref() != Some("ContainerNotFound")
                     {
                         Err(Error::new(
                             ErrorKind::ConditionNotMatch,
@@ -228,13 +232,14 @@ impl oio::AppendWrite for AzblobWriter {
                 } else {
                     ErrorContext::new(ServiceOperation("AppendBlock"))
                 };
-                let err = parse_error(
+                let (err, code) = parse_error_with_code(
                     error_ctx.with_request_crc64(self.op.checksum().is_some()),
                     resp,
                 );
                 if include_conditions
                     && self.op.if_match().is_some()
                     && err.kind() == ErrorKind::NotFound
+                    && code.as_deref() != Some("ContainerNotFound")
                 {
                     Err(Error::new(
                         ErrorKind::ConditionNotMatch,
@@ -250,6 +255,10 @@ impl oio::AppendWrite for AzblobWriter {
 }
 
 impl oio::BlockWrite for AzblobWriter {
+    fn can_resume(&self) -> bool {
+        self.core.capability.write_with_resume_token()
+    }
+
     async fn write_once(&self, size: u64, body: Buffer) -> Result<Metadata> {
         let resp = self
             .core
@@ -387,17 +396,7 @@ mod tests {
                 response_status: resp.status(),
             });
 
-            let (parts, body) = resp.into_parts();
-            let size = body.len() as u64;
-            let stream_body = if body.is_empty() {
-                HttpBody::new(futures::stream::iter(std::iter::empty()), Some(0))
-            } else {
-                HttpBody::new(
-                    futures::stream::iter(vec![Ok(Buffer::from(body))]),
-                    Some(size),
-                )
-            };
-            Ok(Response::from_parts(parts, stream_body))
+            Ok(resp.map(|body| HttpBody::from_buffer(Buffer::from(body))))
         }
     }
 
@@ -420,6 +419,112 @@ mod tests {
         RetryLayer::new()
             .with_min_delay(Duration::from_millis(1))
             .with_max_times(1)
+    }
+
+    #[tokio::test]
+    async fn resume_commits_only_saved_blocks_and_replayed_suffix() -> Result<()> {
+        let transport = ScriptedTransport::new(
+            (0..4)
+                .map(|_| created().body(Bytes::new()).unwrap())
+                .chain([Response::builder()
+                    .status(StatusCode::BAD_REQUEST)
+                    .header("x-ms-error-code", "InvalidBlockList")
+                    .body(Bytes::new())
+                    .unwrap()])
+                .collect(),
+        );
+        let requests = transport.requests.clone();
+        let op = test_operator(transport);
+        let mut writer = op.writer("blob").await?;
+        writer.write("abc").await?;
+        assert!(writer.resume_token()?.is_none());
+        writer.write("de").await?;
+        let token = writer.resume_token()?.unwrap();
+        assert_eq!(token.offset(), 3);
+        writer.write("fg").await?;
+        drop(writer);
+
+        let mut bad: serde_json::Value = serde_json::to_value(&token).unwrap();
+        bad["state"]["Block"]["blocks"] = serde_json::json!([]);
+        let bad: WriteResumeToken = serde_json::from_value(bad).unwrap();
+        assert_eq!(
+            op.writer_with("blob")
+                .resume_token(bad)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::ConfigInvalid
+        );
+        let token: WriteResumeToken =
+            serde_json::from_slice(&serde_json::to_vec(&token).unwrap()).unwrap();
+        let mut writer = op
+            .writer_with("blob")
+            .resume_token(token.clone())
+            .if_not_exists(true)
+            .await?;
+        let source = Bytes::from_static(b"abcdefg");
+        writer
+            .write(source.slice(token.offset() as usize..))
+            .await?;
+        assert_eq!(writer.close().await?.content_length(), 7);
+        assert!(writer.resume_token()?.is_none());
+
+        let mut stale = op.writer_with("blob").resume_token(token.clone()).await?;
+        let err = stale.close().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_permanent());
+
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 5);
+        let block_id = |request: &RecordedRequest| {
+            percent_decode_path(request.uri.split_once("?comp=block&blockid=").unwrap().1)
+                .to_string()
+        };
+        let first = block_id(&requests[0]);
+        let orphan = block_id(&requests[1]);
+        let last = block_id(&requests[2]);
+        assert!(!format!("{token:?}").contains(&first));
+        assert_ne!(last, orphan);
+        assert_eq!(
+            [&requests[0].body[..], &requests[2].body[..]].concat(),
+            source
+        );
+        // Latest would allow an already committed block to replace the full blob.
+        assert_eq!(
+            std::str::from_utf8(&requests[4].body).unwrap(),
+            format!("<BlockList><Uncommitted>{first}</Uncommitted></BlockList>")
+        );
+        let commit = &requests[3];
+        assert_eq!(commit.headers[IF_NONE_MATCH], "*");
+        assert_eq!(
+            std::str::from_utf8(&commit.body).unwrap(),
+            format!(
+                "<BlockList><Uncommitted>{first}</Uncommitted><Uncommitted>{last}</Uncommitted></BlockList>"
+            )
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn concurrent_blocks_advance_checkpoint_before_abort() -> Result<()> {
+        let transport = ScriptedTransport::new(
+            (0..3)
+                .map(|_| created().body(Bytes::new()).unwrap())
+                .collect(),
+        );
+        let op = test_operator(transport);
+        let mut writer = op.writer_with("blob").concurrent(2).await?;
+        for data in ["abc", "de", "f", "pending"] {
+            writer.write(data).await?;
+        }
+        // Scheduling the third block requires collecting at least the first.
+        assert!(matches!(
+            writer.resume_token()?.unwrap().offset(),
+            3 | 5 | 6
+        ));
+        writer.abort().await?;
+        assert!(writer.resume_token()?.is_none());
+        Ok(())
     }
 
     fn crc64_mismatch() -> Response<Bytes> {
@@ -474,14 +579,11 @@ mod tests {
         }
         for checksum in [WriteChecksum::Any, WriteChecksum::Fast, algorithm, expected] {
             let err = op
-                .presign_write_options(
-                    "file",
-                    Duration::from_secs(60),
-                    options::WriteOptions {
-                        checksum: Some(checksum),
-                        ..Default::default()
-                    },
-                )
+                .presign_write_options("file", Duration::from_secs(60), {
+                    let mut options = options::WriteOptions::default();
+                    options.checksum = Some(checksum);
+                    options
+                })
                 .await
                 .unwrap_err();
             assert_eq!(err.kind(), ErrorKind::Unsupported);
@@ -697,11 +799,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn append_with_if_match_rejects_missing_blob_without_initializing() {
+    async fn unconditional_append_skips_blob_initialization_when_container_is_missing() {
         let transport = ScriptedTransport::new(vec![
             Response::builder()
                 .status(StatusCode::NOT_FOUND)
-                .header("x-ms-error-code", "BlobNotFound")
+                .header("x-ms-error-code", "ContainerNotFound")
                 .body(Bytes::new())
                 .unwrap(),
         ]);
@@ -711,14 +813,60 @@ mod tests {
         let err = op
             .write_with("missing.log", "hello")
             .append(true)
-            .if_match("\"etag-1\"")
             .await
-            .expect_err("append with if_match on missing blob must fail");
-        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+            .expect_err("append to a missing container must fail");
+        assert_eq!(err.kind(), ErrorKind::NotFound);
 
         let recorded = requests.lock().unwrap();
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].method, Method::HEAD);
+    }
+
+    #[tokio::test]
+    async fn append_with_if_match_distinguishes_missing_blob_from_missing_container() {
+        for (code, expected) in [
+            ("BlobNotFound", ErrorKind::ConditionNotMatch),
+            ("ContainerNotFound", ErrorKind::NotFound),
+        ] {
+            // The target can disappear after the initial offset check.
+            for (body, methods) in [
+                ("hello", vec![Method::HEAD]),
+                ("hello", vec![Method::HEAD, Method::PUT]),
+                ("", vec![Method::HEAD, Method::HEAD]),
+            ] {
+                let mut responses = Vec::new();
+                if methods.len() == 2 {
+                    responses.push(
+                        Response::builder()
+                            .status(StatusCode::OK)
+                            .header("x-ms-blob-type", "AppendBlob")
+                            .header("content-length", "3")
+                            .body(Bytes::new())
+                            .unwrap(),
+                    );
+                }
+                responses.push(
+                    Response::builder()
+                        .status(StatusCode::NOT_FOUND)
+                        .header("x-ms-error-code", code)
+                        .body(Bytes::new())
+                        .unwrap(),
+                );
+                let transport = ScriptedTransport::new(responses);
+                let requests = transport.requests.clone();
+                let op = test_operator(transport);
+
+                let err = op
+                    .write_with("missing.log", body)
+                    .append(true)
+                    .if_match("\"etag-1\"")
+                    .await
+                    .expect_err("append with if_match must fail");
+                assert_eq!(err.kind(), expected, "{code} after {methods:?}");
+                let recorded = requests.lock().unwrap();
+                assert!(recorded.iter().map(|r| &r.method).eq(&methods));
+            }
+        }
     }
 
     #[tokio::test]

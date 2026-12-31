@@ -178,7 +178,7 @@ impl oio::MultipartWrite for OssWriter {
         self.check_upload_open()?;
         let resp = self
             .core
-            .oss_initiate_upload(&self.ctx, &self.path, &self.op, false)
+            .oss_initiate_upload(&self.ctx, &self.path, &self.op)
             .await?;
 
         let status = resp.status();
@@ -188,8 +188,9 @@ impl oio::MultipartWrite for OssWriter {
                 let bs = resp.into_body();
 
                 let result: InitiateMultipartUploadResult =
-                    quick_xml::de::from_reader(bytes::Buf::reader(bs))
-                        .map_err(new_xml_deserialize_error)?;
+                    quick_xml::de::from_reader(bytes::Buf::reader(bs)).map_err(|e| {
+                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
+                    })?;
 
                 Ok(result.upload_id)
             }
@@ -215,15 +216,7 @@ impl oio::MultipartWrite for OssWriter {
 
         let resp = self
             .core
-            .oss_upload_part_request(
-                &self.ctx,
-                &self.path,
-                upload_id,
-                part_number,
-                false,
-                size,
-                body,
-            )
+            .oss_upload_part_request(&self.ctx, &self.path, upload_id, part_number, size, body)
             .await?;
 
         let status = resp.status();
@@ -398,15 +391,26 @@ mod tests {
 
     struct LostResponseBody(Arc<AtomicUsize>);
 
+    struct ResponseBody(Option<Result<Buffer>>);
+
+    impl opendal_core::HttpBodyStream for ResponseBody {
+        fn poll_next(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<Buffer>>> {
+            std::task::Poll::Ready(self.0.take())
+        }
+    }
+
     impl HttpTransport for LostResponseBody {
         async fn fetch(&self, request: Request<Buffer>) -> Result<Response<HttpBody>> {
             assert_eq!(request.method(), http::Method::PUT);
             self.0.fetch_add(1, Ordering::Relaxed);
-            let body = futures::stream::iter([Err(Error::new(
+            let body = ResponseBody(Some(Err(Error::new(
                 ErrorKind::Unexpected,
                 "test transport lost the response body",
             )
-            .set_temporary())]);
+            .set_temporary())));
             Ok(Response::builder()
                 .header(constants::X_OSS_HASH_CRC64_ECMA, "11051210869376104954")
                 .body(HttpBody::new(body, None))

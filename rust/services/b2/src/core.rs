@@ -36,6 +36,7 @@ use self::constants::X_BZ_FILE_NAME;
 use constants::X_BZ_PART_NUMBER;
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::new_request_sign_error;
 
 pub(super) mod constants {
     pub const X_BZ_FILE_NAME: &str = "X-Bz-File-Name";
@@ -87,7 +88,6 @@ impl B2Core {
         ctx: &OperationContext,
         path: &str,
         range: BytesRange,
-        _args: &OpRead,
     ) -> Result<Response<HttpBody>> {
         let path = build_absolute_path(&self.root, path);
 
@@ -1013,9 +1013,7 @@ pub(super) fn parse_file_info(file: &File) -> MetadataBuilder {
             .iter()
             .map(|(k, v)| (k.to_lowercase(), percent_decode_path(v)))
             .collect();
-        if !user_metadata.is_empty() {
-            metadata.user_metadata(user_metadata);
-        }
+        metadata.user_metadata(user_metadata);
     }
 
     metadata
@@ -1351,10 +1349,9 @@ pub(crate) mod tests {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
             self.requests.lock().unwrap().push(req.uri().to_string());
             let buf = Buffer::from(self.body.clone());
-            let len = buf.len() as u64;
             Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(futures::stream::iter([Ok(buf)]), Some(len)))
+                .body(HttpBody::from_buffer(buf))
                 .map_err(new_request_build_error)
         }
     }
@@ -1389,10 +1386,7 @@ pub(crate) mod tests {
                     }
                     path => panic!("unexpected path: {path}"),
                 };
-                Ok(Response::new(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(body.len() as u64),
-                )))
+                Ok(Response::new(HttpBody::from_buffer(Buffer::from(body))))
             }
         }
 
@@ -1404,11 +1398,11 @@ pub(crate) mod tests {
             ),
             (None, "inline"),
         ] {
-            let (args, _) = OpWrite::from_options(
-                &Capability::new().with_write_with_user_metadata(true),
-                options::WriteOptions {
-                    content_disposition: disposition.map(str::to_owned),
-                    user_metadata: Some(
+            let (args, _) =
+                OpWrite::from_options(&Capability::new().with_write_with_user_metadata(true), {
+                    let mut options = options::WriteOptions::default();
+                    options.content_disposition = disposition.map(str::to_owned);
+                    options.user_metadata = Some(
                         [
                             ("B2-Content-Disposition", "inline"),
                             ("Content-Disposition", "custom"),
@@ -1416,10 +1410,9 @@ pub(crate) mod tests {
                         ]
                         .map(|(key, value)| (key.to_owned(), value.to_owned()))
                         .into(),
-                    ),
-                    ..Default::default()
-                },
-            )?;
+                    );
+                    options
+                })?;
             let ctx = OperationContext::new().with_http_transport(HttpTransporter::new(
                 UploadTransport {
                     expected_disposition,

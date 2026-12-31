@@ -18,7 +18,6 @@
 use std::sync::Arc;
 
 use bytes::Buf;
-use bytes::Bytes;
 use http::StatusCode;
 
 use opendal_core::raw::*;
@@ -86,7 +85,7 @@ impl OneDriveWriter {
                 meta.etag(item.e_tag);
 
                 let last_modified = item.last_modified_date_time;
-                let date_utc_last_modified = last_modified.parse::<Timestamp>()?;
+                let date_utc_last_modified = parse_timestamp(&last_modified)?;
                 meta.last_modified(date_utc_last_modified);
 
                 Ok(meta.build())
@@ -110,13 +109,9 @@ impl OneDriveWriter {
         let mut offset = 0;
         let total_bytes = bs.to_bytes();
         let total_len = total_bytes.len();
-        let chunks = total_bytes.chunks(OneDriveWriter::CHUNK_SIZE_FACTOR);
 
-        for chunk in chunks {
-            let mut end = offset + OneDriveWriter::CHUNK_SIZE_FACTOR;
-            if end > total_bytes.len() {
-                end = total_bytes.len();
-            }
+        while offset < total_len {
+            let end = (offset + OneDriveWriter::CHUNK_SIZE_FACTOR).min(total_len);
             let chunk_end = end - 1;
 
             let response = self
@@ -128,7 +123,7 @@ impl OneDriveWriter {
                     offset,
                     chunk_end,
                     total_len,
-                    Buffer::from(Bytes::copy_from_slice(chunk)),
+                    Buffer::from(total_bytes.slice(offset..end)),
                 )
                 .await?;
 
@@ -145,7 +140,7 @@ impl OneDriveWriter {
                     meta.etag(item.e_tag);
 
                     let last_modified = item.last_modified_date_time;
-                    let date_utc_last_modified = last_modified.parse::<Timestamp>()?;
+                    let date_utc_last_modified = parse_timestamp(&last_modified)?;
                     meta.last_modified(date_utc_last_modified);
                     return Ok(meta.build());
                 }

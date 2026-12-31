@@ -30,14 +30,9 @@ use crate::*;
 ///
 /// We can use `PrefixLister` to filter entries with prefix `file_`.
 pub struct PrefixLister<L> {
-    lister: L,
+    pub(crate) lister: L,
     prefix: String,
 }
-
-/// # Safety
-///
-/// We will only take `&mut Self` reference for PrefixLister.
-unsafe impl<L> Sync for PrefixLister<L> {}
 
 impl<L> PrefixLister<L> {
     /// Create a new prefix lister.
@@ -53,6 +48,10 @@ impl<L> oio::List for PrefixLister<L>
 where
     L: oio::List,
 {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.lister.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         loop {
             match self.lister.next().await {

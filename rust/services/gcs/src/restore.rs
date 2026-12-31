@@ -128,15 +128,11 @@ impl GcsBackend {
         version: &str,
         protect_live: bool,
     ) -> Result<()> {
-        let args = OpCopy::from_options(
-            &self.core.capability,
-            CopyOptions {
-                source_version: Some(version.to_string()),
-                // GCS reserves generation zero for an absent live destination.
-                if_version_match: protect_live.then(|| "0".to_string()),
-                ..Default::default()
-            },
-        )?;
+        let mut options = CopyOptions::default();
+        options.source_version = Some(version.to_string());
+        // GCS reserves generation zero for an absent live destination.
+        options.if_version_match = protect_live.then(|| "0".to_string());
+        let args = OpCopy::from_options(&self.core.capability, options)?;
         GcsCopier::new(self.core.clone(), ctx.clone(), path, path, args)
             .with_operation(Operation::Restore)
             .close()
@@ -228,7 +224,7 @@ impl GcsCore {
                             Error::new(ErrorKind::Unexpected, "invalid restore generation")
                                 .set_source(err)
                         })?,
-                        deleted_at: deleted_at.parse()?,
+                        deleted_at: parse_timestamp(deleted_at)?,
                         soft_deleted,
                         requires_restore_token: item.restore_token.is_some(),
                     };

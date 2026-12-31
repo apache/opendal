@@ -345,10 +345,15 @@ mod tests {
             assert_eq!(stat_meta.mode(), EntryMode::FILE);
             assert_eq!(stat_meta.content_length(), 5);
 
-            // Verify Operator with SimulateLayer::with_stat_dir(false) also observes DIR.
-            let srv: Servicer = Arc::new(service);
-            let op = Operator::from_parts(OperationContext::default(), srv)
-                .layer(layers::SimulateLayer::default().with_stat_dir(false));
+            // Verify Operator with dir_stat fallback disabled also observes DIR.
+            drop((root_writer, dir_writer, file_writer, service));
+            let op = Operator::new(
+                PersyBuilder::default()
+                    .datafile(datafile.to_str().expect("valid utf-8 path"))
+                    .segment("data")
+                    .index("index"),
+            )?
+            .with_fallbacks(Fallbacks::default().with_dir_stat(false));
             assert_eq!(op.stat("/").await?.mode(), EntryMode::DIR);
             assert_eq!(op.stat("a/").await?.mode(), EntryMode::DIR);
             assert_eq!(op.stat("a/file.txt").await?.mode(), EntryMode::FILE);

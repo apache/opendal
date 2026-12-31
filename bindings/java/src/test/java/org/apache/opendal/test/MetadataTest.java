@@ -177,6 +177,7 @@ public class MetadataTest {
         assertThat(metadata.getContentDisposition()).isEqualTo(metadata.contentDisposition);
         assertThat(metadata.contentMd5).isEqualTo("example-md5");
         assertThat(metadata.getContentMd5()).isEqualTo(metadata.contentMd5);
+        assertThat(metadata.getChecksum()).isNull();
         assertThat(metadata.contentType).isEqualTo("text/plain");
         assertThat(metadata.getContentType()).isEqualTo(metadata.contentType);
         assertThat(metadata.cacheControl).isEqualTo("max-age=60");
@@ -236,6 +237,7 @@ public class MetadataTest {
                         tuple("cacheControl", String.class),
                         tuple("contentLength", long.class),
                         tuple("contentMd5", String.class),
+                        tuple("checksum", Metadata.Checksum.class),
                         tuple("contentType", String.class),
                         tuple("contentEncoding", String.class),
                         tuple("contentLanguage", String.class),
@@ -261,6 +263,7 @@ public class MetadataTest {
         assertThat(defaults.getCacheControl()).isNull();
         assertThat(defaults.getContentLength()).isZero();
         assertThat(defaults.getContentMd5()).isNull();
+        assertThat(defaults.getChecksum()).isNull();
         assertThat(defaults.getContentType()).isNull();
         assertThat(defaults.getContentEncoding()).isNull();
         assertThat(defaults.getContentLanguage()).isNull();
@@ -409,7 +412,6 @@ public class MetadataTest {
                 .region("us-east-1")
                 .endpoint("http://127.0.0.1:" + server.getAddress().getPort())
                 .skipSignature(true)
-                .enableVersioning(true)
                 .build())) {
             final Metadata metadata = op.stat("dir/file");
             assertThat(metadata.getContentLength()).isEqualTo(5L);

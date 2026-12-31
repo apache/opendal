@@ -24,8 +24,8 @@ use crate::{
     reader::BaiduNetdiskReader,
     writer::{BaiduNetdiskWriter, MAX_WRITE_SIZE},
 };
-use opendal_core::reqsign_core::{Context, Signer};
 use opendal_core::{raw::*, *};
+use opendal_reqsign::reqsign_core::{Context, Signer};
 use reqsign_baidu_netdisk::{RequestSigner, StaticCredentialProvider};
 use std::sync::{Arc, OnceLock};
 

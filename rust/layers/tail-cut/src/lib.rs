@@ -29,6 +29,11 @@ use std::task::Poll;
 use opendal_core::raw::*;
 use opendal_core::*;
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::time::Instant;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use web_time::Instant;
+
 /// Register the `tail_cut` layer with an operator registry.
 ///
 /// Set options under `layer.tail_cut.*`. `percentile` accepts an integer from
@@ -625,6 +630,25 @@ impl<R: oio::Write> oio::Write for TailCutWrapper<R> {
             .await
     }
 
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        self.inner.resume_token()
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::Write(Some(range.end - range.start)),
+                DeadlineKind::BufferedIo,
+                self.inner.write_source(reader, range),
+            )
+            .await
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         self.state
             .with_deadline(
@@ -660,6 +684,10 @@ impl<R: oio::Write> oio::Write for TailCutWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for TailCutWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.state
             .with_deadline(

@@ -27,6 +27,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace opendal {
 
@@ -38,6 +39,14 @@ enum class EntryMode : int {
   FILE = 1,
   DIR = 2,
   UNKNOWN = 0,
+};
+
+/// A full-file checksum reported by the service.
+struct Checksum {
+  /// Algorithm name (crc32c, crc64nvme, crc64ecma, md5, sha1, sha256).
+  std::string algorithm;
+  /// Raw digest bytes in algorithm order (big-endian for CRCs).
+  std::vector<std::uint8_t> digest;
 };
 
 /**
@@ -80,6 +89,8 @@ class Metadata {
   std::optional<std::string> content_language{};
   /// Return this entry's user metadata.
   std::optional<std::unordered_map<std::string, std::string>> user_metadata{};
+  /// Return this entry's full-file checksum, if available.
+  std::optional<opendal::Checksum> checksum{};
 
   Metadata() = default;
 
@@ -152,6 +163,9 @@ class Metadata {
   UserMetadata() const {
     return user_metadata;
   }
+
+  /// Return this entry's full-file checksum, if available.
+  const std::optional<opendal::Checksum>& Checksum() const { return checksum; }
 };
 
 }  // namespace opendal

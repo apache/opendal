@@ -56,12 +56,38 @@ pub mod ffi {
         value: Vec<HashMapValue>,
     }
 
+    #[derive(Default)]
+    struct OptionalChecksum {
+        has_value: bool,
+        algorithm: String,
+        digest: Vec<u8>,
+    }
+
     /// Metadata of an entry.
     struct Metadata {
 {%- for f in fields %}
         /// {{ f.doc }}
         {{ f.name }}: {{ f.bridge_type }},
 {%- endfor %}
+    }
+}
+
+impl From<Option<opendal::Checksum>> for ffi::OptionalChecksum {
+    fn from(checksum: Option<opendal::Checksum>) -> Self {
+        let Some(checksum) = checksum else {
+            return Self::default();
+        };
+        let algorithm = match checksum.algo {
+{%- for name, variant in algorithms %}
+            opendal::ChecksumAlgo::{{ variant }} => "{{ name }}",
+{%- endfor %}
+            _ => return Self::default(),
+        };
+        Self {
+            has_value: true,
+            algorithm: algorithm.to_owned(),
+            digest: checksum.value,
+        }
     }
 }
 

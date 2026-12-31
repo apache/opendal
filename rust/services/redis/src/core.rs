@@ -156,17 +156,7 @@ impl RedisCore {
     }
 
     pub async fn conn(&self) -> Result<bounded::Object<RedisConnectionManager>> {
-        let fut = self.conn.get();
-
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(10)) => {
-                Err(Error::new(ErrorKind::Unexpected, "connection request: timeout").set_temporary())
-            }
-            result = fut => match result {
-                Ok(conn) => Ok(conn),
-                Err(err) => Err(err),
-            }
-        }
+        self.conn.get().await
     }
 
     pub async fn get(&self, key: &str) -> Result<Option<Buffer>> {
@@ -242,6 +232,29 @@ impl RedisCore {
             })?;
         } else {
             let _: () = conn.set(key, value).await.map_err(format_redis_error)?;
+        }
+        Ok(())
+    }
+
+    pub async fn rename(&self, from: &str, to: &str, if_not_exists: bool) -> Result<()> {
+        let mut conn = self.conn().await?;
+        let map_error = |err: RedisError| {
+            if err.detail() == Some("no such key") {
+                return Error::new(ErrorKind::NotFound, "rename source not found").set_source(err);
+            }
+            format_redis_error(err)
+        };
+
+        if if_not_exists {
+            let renamed: bool = conn.rename_nx(from, to).await.map_err(map_error)?;
+            if !renamed {
+                return Err(Error::new(
+                    ErrorKind::ConditionNotMatch,
+                    "rename destination already exists",
+                ));
+            }
+        } else {
+            let _: () = conn.rename(from, to).await.map_err(map_error)?;
         }
         Ok(())
     }

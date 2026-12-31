@@ -81,8 +81,8 @@ impl oio::BatchDelete for OssDeleter {
 
         let bs = resp.into_body();
 
-        let result: DeleteObjectsResult =
-            quick_xml::de::from_reader(bs.reader()).map_err(new_xml_deserialize_error)?;
+        let result: DeleteObjectsResult = quick_xml::de::from_reader(bs.reader())
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))?;
 
         if result.deleted.is_empty() {
             return Err(Error::new(
@@ -145,7 +145,6 @@ mod tests {
     use std::sync::Mutex;
 
     use bytes::Bytes;
-    use futures::stream;
     use http::Request;
     use http::Response;
     use http::StatusCode;
@@ -180,10 +179,9 @@ mod tests {
                 .pop_front()
                 .expect("unexpected extra delete request");
             let buf = Buffer::from(Bytes::from_static(body.as_bytes()));
-            let size = buf.len() as u64;
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(stream::iter([Ok(buf)]), Some(size)))
+                .body(HttpBody::from_buffer(buf))
                 .expect("mock response must build"))
         }
     }

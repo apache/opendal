@@ -107,17 +107,19 @@
 
 use std::fmt::Debug;
 use std::fmt::Formatter;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Context;
 use std::task::Poll;
 use std::task::ready;
 
-use futures::Stream;
-use futures::StreamExt;
 use http::StatusCode;
 use opendal_core::raw::*;
 use opendal_core::*;
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::time::Instant;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use web_time::Instant;
 
 const KIB: f64 = 1024.0;
 const MIB: f64 = 1024.0 * KIB;
@@ -654,6 +656,22 @@ fn compute_rate(count: u64, duration: Duration) -> Option<f64> {
 
 impl<I: MetricsIntercept> HttpTransport for MetricsHttpTransport<I> {
     async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+        let size = req.body().len() as u64;
+        self.observe(req, size, |req| self.inner.fetch(req)).await
+    }
+    async fn fetch_stream(&self, req: http::Request<HttpBody>) -> Result<http::Response<HttpBody>> {
+        let size = req.body().size().unwrap_or_default();
+        self.observe(req, size, |req| self.inner.fetch_stream(req))
+            .await
+    }
+}
+impl<I: MetricsIntercept> MetricsHttpTransport<I> {
+    async fn observe<B, F: std::future::Future<Output = Result<http::Response<HttpBody>>>>(
+        &self,
+        req: http::Request<B>,
+        req_size: u64,
+        send: impl FnOnce(http::Request<B>) -> F,
+    ) -> Result<http::Response<HttpBody>> {
         let mut labels = MetricLabels::new(
             self.info.clone(),
             req.extensions()
@@ -666,13 +684,12 @@ impl<I: MetricsIntercept> HttpTransport for MetricsHttpTransport<I> {
         labels.http_method = Some(http_method_label(req.method()));
 
         let start = Instant::now();
-        let req_size = req.body().len() as u64;
 
         self.interceptor
             .observe(labels.clone(), MetricValue::HttpExecuting(1));
         let mut guard = ExecutingGuard::new_http(self.interceptor.clone(), labels.clone(), start);
 
-        let res = self.inner.fetch(req).await;
+        let res = send(req).await;
         guard.complete();
         let req_duration = start.elapsed();
 
@@ -737,8 +754,8 @@ impl<I: MetricsIntercept> HttpTransport for MetricsHttpTransport<I> {
     }
 }
 
-struct MetricsStream<S, I: MetricsIntercept> {
-    inner: S,
+struct MetricsStream<I: MetricsIntercept> {
+    inner: Box<dyn HttpBodyStream>,
     interceptor: I,
 
     labels: MetricLabels,
@@ -758,16 +775,10 @@ struct MetricsStream<S, I: MetricsIntercept> {
     polled: bool,
 }
 
-impl<S, I> Stream for MetricsStream<S, I>
-where
-    S: Stream<Item = Result<Buffer>> + Unpin + 'static,
-    I: MetricsIntercept,
-{
-    type Item = Result<Buffer>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+impl<I: MetricsIntercept> HttpBodyStream for MetricsStream<I> {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
         self.polled = true;
-        match ready!(self.inner.poll_next_unpin(cx)) {
+        match ready!(self.inner.poll_next(cx)) {
             Some(Ok(bs)) => {
                 self.size += bs.len() as u64;
                 Poll::Ready(Some(Ok(bs)))
@@ -784,7 +795,7 @@ where
     }
 }
 
-impl<S, I: MetricsIntercept> Drop for MetricsStream<S, I> {
+impl<I: MetricsIntercept> Drop for MetricsStream<I> {
     fn drop(&mut self) {
         let resp_size = self.size;
         let resp_duration = self.start.elapsed();
@@ -1361,6 +1372,10 @@ impl<R: oio::ReadStream, I: MetricsIntercept> oio::ReadStream for MetricsWrapper
 }
 
 impl<R: oio::Write, I: MetricsIntercept> oio::Write for MetricsWrapper<R, I> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        self.inner.resume_token()
+    }
+
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         let size = bs.len();
 
@@ -1369,6 +1384,22 @@ impl<R: oio::Write, I: MetricsIntercept> oio::Write for MetricsWrapper<R, I> {
             .await
             .inspect(|_| {
                 self.size += size as u64;
+            })
+            .inspect_err(|err| self.record_error(err))
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let size = range.end - range.start;
+
+        self.inner
+            .write_source(reader, range)
+            .await
+            .inspect(|_| {
+                self.size += size;
             })
             .inspect_err(|err| self.record_error(err))
     }
@@ -1409,6 +1440,10 @@ impl<R: oio::Write, I: MetricsIntercept> oio::Write for MetricsWrapper<R, I> {
 }
 
 impl<R: oio::List, I: MetricsIntercept> oio::List for MetricsWrapper<R, I> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.inner
             .next()
@@ -1505,10 +1540,11 @@ impl<C: oio::Copy, I: MetricsIntercept> oio::Copy for MetricsWrapper<C, I> {
 mod tests {
     use std::collections::HashMap;
     use std::collections::VecDeque;
+    use std::future::poll_fn;
+    use std::pin::Pin;
     use std::sync::Mutex;
-    use std::time::Instant;
 
-    use futures::stream;
+    use futures_io::AsyncRead;
 
     use super::*;
 
@@ -1636,6 +1672,14 @@ mod tests {
         ConnectionError,
     }
 
+    struct MockBody(std::vec::IntoIter<Result<Buffer>>);
+
+    impl HttpBodyStream for MockBody {
+        fn poll_next(&mut self, _: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+            Poll::Ready(self.0.next())
+        }
+    }
+
     struct MockHttpTransport {
         behavior: Mutex<MockFetchBehavior>,
     }
@@ -1648,7 +1692,7 @@ mod tests {
             );
             match behavior {
                 MockFetchBehavior::Respond(status, items) => {
-                    let body = HttpBody::new(stream::iter(items), None);
+                    let body = HttpBody::new(MockBody(items.into_iter()), None);
                     let resp = http::Response::builder().status(status).body(body).unwrap();
                     Ok(resp)
                 }
@@ -1657,7 +1701,9 @@ mod tests {
                     for (name, value) in headers {
                         resp = resp.header(name, value);
                     }
-                    Ok(resp.body(HttpBody::new(stream::iter(items), None)).unwrap())
+                    Ok(resp
+                        .body(HttpBody::new(MockBody(items.into_iter()), None))
+                        .unwrap())
                 }
                 MockFetchBehavior::ConnectionError => {
                     Err(Error::new(ErrorKind::Unexpected, "mock connection refused"))
@@ -2268,9 +2314,14 @@ mod tests {
             .await
             .unwrap();
         let mut buf = [0; 10];
-        futures::AsyncReadExt::read_exact(&mut reader, &mut buf)
-            .await
-            .unwrap();
+        let mut filled = 0;
+        while filled < buf.len() {
+            let n = poll_fn(|cx| Pin::new(&mut reader).poll_read(cx, &mut buf[filled..]))
+                .await
+                .unwrap();
+            assert_ne!(n, 0, "unexpected EOF");
+            filled += n;
+        }
         drop(reader);
 
         assert_eq!(mock.count_metric("opendal_operation_errors_total"), 0);
@@ -2763,7 +2814,7 @@ mod tests {
             mock.observe(labels.clone(), MetricValue::HttpExecuting(1));
 
             let s = MetricsStream {
-                inner: stream::empty::<Result<Buffer>>(),
+                inner: HttpBody::empty().into_stream(),
                 interceptor: mock.clone(),
                 labels,
                 size,
@@ -2793,7 +2844,7 @@ mod tests {
         mock.observe(labels.clone(), MetricValue::HttpExecuting(1));
 
         let s = MetricsStream {
-            inner: stream::empty::<Result<Buffer>>(),
+            inner: HttpBody::empty().into_stream(),
             interceptor: mock.clone(),
             labels,
             size: 1024,

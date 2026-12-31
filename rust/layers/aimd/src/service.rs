@@ -210,6 +210,20 @@ impl<T: oio::Write> oio::Write for Observed<T> {
         result
     }
 
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        self.inner.resume_token()
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let result = self.inner.write_source(reader, range).await;
+        self.bucket.observe(&result);
+        result
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         let result = self.inner.copy_from(path, args, range).await;
         self.bucket.observe(&result);
@@ -230,6 +244,10 @@ impl<T: oio::Write> oio::Write for Observed<T> {
 }
 
 impl<T: oio::List> oio::List for Observed<T> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let result = self.inner.next().await;
         self.bucket.observe(&result);

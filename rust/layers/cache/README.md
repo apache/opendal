@@ -54,9 +54,15 @@ targets, and run inline otherwise.
 
 The cache operator must support read, write, and delete. Use a backend with
 capacity eviction in production. Identity changes can leave old chunks in the
-cache until the backend evicts them. Use a dedicated cache root or a separate
-cache instance for each tenant, endpoint, or credential boundary. Hot reads
-can reuse cached metadata and data without re-authorizing against the source.
+cache until the backend evicts them.
+
+Give each distinct source operator a dedicated cache root on a shared backend
+or a separate cache instance. For the same path and requested version,
+`CacheLayer` uses the scheme, root, and name from `ServiceInfo` to distinguish
+sources. These fields can be identical across tenants, credentials, endpoints,
+branches, revisions, or repository types. With fresh metadata and all requested
+chunks in the cache, `CacheLayer` can serve a read without contacting the
+source or rechecking access.
 When a read requests an applicable checksum missing from cached metadata,
 `CacheLayer` can still contact the source before the metadata TTL expires.
 

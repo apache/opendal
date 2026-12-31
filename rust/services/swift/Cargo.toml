@@ -37,9 +37,8 @@ bytes = { workspace = true }
 hmac = "0.13.0"
 http = { workspace = true }
 log = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "reqsign",
-] }
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false }
 percent-encoding = "2"
 quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
 reqsign-core = { version = "4.0.0", default-features = false }
@@ -51,5 +50,4 @@ sha2 = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-futures = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

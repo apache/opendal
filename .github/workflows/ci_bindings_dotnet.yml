@@ -24,13 +24,9 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "rust/layers/concurrent-limit/**"
-      - "rust/layers/logging/**"
-      - "rust/layers/mime-guess/**"
-      - "rust/layers/retry/**"
-      - "rust/layers/throttle/**"
-      - "rust/layers/timeout/**"
+      - "dev/src/generate/**"
       - "bindings/dotnet/**"
       - ".github/actions/setup/**"
       - ".github/workflows/ci_bindings_dotnet.yml"
@@ -46,6 +42,7 @@ permissions:
 
 jobs:
   lint:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -64,9 +61,12 @@ jobs:
 
       - name: Clippy Check
         working-directory: "bindings/dotnet"
-        run: cargo clippy -- -D warnings
+        # The release profile makes this fail if it stops unwinding, because the
+        # binding rejects panic = "abort" at compile time.
+        run: cargo clippy --release --all-targets --all-features -- -D warnings
 
   test:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -92,6 +92,10 @@ jobs:
           need-rocksdb: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Test native library
+        working-directory: "bindings/dotnet"
+        run: cargo test
+
       - name: Build native library
         working-directory: "bindings/dotnet"
         run: cargo build
@@ -111,3 +115,15 @@ jobs:
         run: |
           dotnet run --project examples/GettingStarted -f net8.0
           dotnet run --project examples/GettingStarted -f net10.0
+
+      # Run last, so that the steps above use the library without the feature.
+      - name: Test native panics
+        working-directory: "bindings/dotnet"
+        shell: bash
+        run: |
+          cargo build --features test-native-panics
+          dotnet test --filter FullyQualifiedName~NativePanicTest
+        env:
+          OPENDAL_TEST_NATIVE_PANICS: "true"
+          # The tests panic on purpose, so keep the backtraces out of the log.
+          RUST_BACKTRACE: "0"

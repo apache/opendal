@@ -49,14 +49,14 @@ class ImpactTests(unittest.TestCase):
             Path(".github/pull_request_template.md").read_text(encoding="utf-8"),
         ):
             self.assertIsNone(
-                impact.breaking_declaration(self.pull(body), impact.package_names())
+                impact.breaking_declaration(self.pull(body), impact.package_versions().keys())
             )
 
     def test_scoped_breaking_declaration_preserves_migration(self):
         body = "# Breaking changes\nAffected packages: core, bindings/java\n\nMigration:\n- Replace `old()` with `new()`.\n\n# AI Usage Statement\nNone"
         body = body.replace("\n", "\r\n")
         declaration = impact.breaking_declaration(
-            self.pull(body, True), impact.package_names()
+            self.pull(body, True), impact.package_versions().keys()
         )
         self.assertEqual(
             declaration,
@@ -70,7 +70,7 @@ class ImpactTests(unittest.TestCase):
         migration = "```bash\n# Update callers\nuse_new_api\n```"
         body = f"# Breaking changes\nAffected packages: core\nMigration:\n{migration}\n# AI Usage Statement\nNone"
         self.assertEqual(
-            impact.breaking_declaration(self.pull(body, True), impact.package_names())[
+            impact.breaking_declaration(self.pull(body, True), impact.package_versions().keys())[
                 "migration"
             ],
             migration,
@@ -93,7 +93,7 @@ class ImpactTests(unittest.TestCase):
         ):
             with self.subTest(body=body), self.assertRaises(ValueError):
                 impact.breaking_declaration(
-                    self.pull(body, labeled), impact.package_names()
+                    self.pull(body, labeled), impact.package_versions().keys()
                 )
 
     def test_check_command_handles_real_event_file(self):
@@ -253,14 +253,14 @@ class ImpactTests(unittest.TestCase):
             patch.object(impact, "source_commits", return_value=(sha, [sha])),
             patch.object(release, "pages", return_value=[unrelated, pull]),
         ):
-            plan = impact.collect_plan("v0.59.1", sha, impact.package_names())
+            plan = impact.collect_plan("v0.59.1", sha, impact.package_versions().keys())
             self.assertEqual(plan["pulls"][0]["breaking"]["packages"], ["rust"])
         with (
             patch.object(impact, "source_commits", return_value=(sha, [sha])),
             patch.object(release, "pages", return_value=[]),
             self.assertRaisesRegex(ValueError, "expected one merged main PR"),
         ):
-            impact.collect_plan("v0.59.1", sha, impact.package_names())
+            impact.collect_plan("v0.59.1", sha, impact.package_versions().keys())
 
     def test_collection_recovers_the_two_archived_compatible_pulls(self):
         for sha, number in (
@@ -272,7 +272,7 @@ class ImpactTests(unittest.TestCase):
                 patch.object(impact, "source_commits", return_value=(sha, [sha])),
                 patch.object(release, "pages", return_value=[]),
             ):
-                plan = impact.collect_plan("v0.59.5", sha, impact.package_names())
+                plan = impact.collect_plan("v0.59.5", sha, impact.package_versions().keys())
                 self.assertEqual(
                     plan["pulls"],
                     [
@@ -302,7 +302,7 @@ class ImpactTests(unittest.TestCase):
             patch.object(impact, "source_commits", return_value=(sha, [sha])),
             patch.object(release, "pages", return_value=[pull]) as pages,
         ):
-            packages = impact.package_names()
+            packages = impact.package_versions().keys()
             plan = impact.collect_plan("v0.59.5", sha, packages)
             self.assertEqual(
                 plan["pulls"][0]["breaking"],
@@ -371,8 +371,16 @@ class ImpactTests(unittest.TestCase):
         go_migration = '- Update constructors.\n\n```go\nop, err := NewOperator("memory", nil)\n```'
         ocaml_migration = "Include `Opendal.Operator.Metadata` in wrappers."
         for affected, migration, breaking_args in (
+            ("bindings/haskell", "Use `deleteOpWith` for recursive deletion.", []),
             ("bindings/zig", zig_migration, []),
             ("bindings/ocaml", ocaml_migration, []),
+            ("integrations/dav-server", "Create the parent before PUT.", []),
+            (
+                "integrations/dav-server, integrations/object_store, "
+                "integrations/parquet, integrations/unftp-sbe",
+                "Replace path dependencies with published crates.",
+                [],
+            ),
             ("bindings/go", go_migration, ["--breaking", "bindings/go"]),
             (
                 "bindings/go, bindings/ocaml, bindings/zig, bindings/python",
@@ -402,7 +410,6 @@ class ImpactTests(unittest.TestCase):
                         "target": "0.2.0",
                         "configured": "0.2.0",
                         "breaking": "bindings/go" in expected_breaking,
-                        "public_dependency_reason": None,
                     }
                 ]
                 Path(args[report_index]).write_text(
@@ -415,7 +422,17 @@ class ImpactTests(unittest.TestCase):
                 patch.object(
                     impact, "PLAN_PATH", str(Path(directory) / impact.PLAN_PATH)
                 ),
-                patch.object(release, "command", return_value=sha),
+                patch.object(
+                    release,
+                    "command",
+                    side_effect=[
+                        sha,
+                        "\n".join(
+                            f'make_package("integrations/{name}", "0.1.0")'
+                            for name in ("dav-server", "object_store", "parquet", "unftp-sbe")
+                        ),
+                    ],
+                ),
                 patch.object(impact, "source_commits", return_value=(sha, [sha])),
                 patch.object(release, "pages", return_value=[pull]),
                 patch.object(
@@ -443,6 +460,9 @@ class ImpactTests(unittest.TestCase):
                 self.assertIn(migration, notes)
                 self.assertIn("| bindings/go | New package | 0.2.0 |", notes)
                 self.assertNotIn("`bindings/go` (no standalone artifact", notes)
+                for name in affected.split(", "):
+                    if name.startswith("integrations/"):
+                        self.assertIn(f"`{name}` (no standalone artifact in this release)", notes)
 
     def test_prepare_passes_scoped_breaking_and_reuses_frozen_declarations(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -481,7 +501,7 @@ class ImpactTests(unittest.TestCase):
 
             with (
                 patch.object(impact, "PLAN_PATH", str(path)),
-                patch.object(release, "command", return_value=sha),
+                patch.object(release, "command", side_effect=[sha]),
                 patch.object(impact, "collect_plan") as collect,
                 patch.object(impact.subprocess, "run", side_effect=run),
             ):
@@ -573,7 +593,14 @@ class ImpactTests(unittest.TestCase):
             "# Breaking changes\nAffected packages: bindings/dotnet\nMigration:\nUpdate callers.",
             True,
         )
-        with patch.object(impact, "configured_core_version", return_value="0.60.0"):
+        removed = self.pull(
+            "# Breaking changes\nAffected packages: integrations/dav-server\n"
+            "Migration:\nUse the community repository.",
+            True,
+        )
+        with patch.object(release, "command", return_value='make_package("core", "0.60.0")'):
+            with self.assertRaisesRegex(ValueError, "invalid affected packages"):
+                impact.check_pull(removed, base_ref="origin/main")
             with self.assertRaisesRegex(
                 ValueError,
                 r"core breaking changes are closed on the 0\.60\.x release line.*bump rust to 0\.61\.0",
@@ -585,7 +612,15 @@ class ImpactTests(unittest.TestCase):
                 )["packages"],
                 ["bindings/dotnet"],
             )
-        with patch.object(impact, "configured_core_version", return_value="0.61.0"):
+        with patch.object(
+            release,
+            "command",
+            return_value='make_package("rust", "0.61.0")\nmake_package("integrations/dav-server", "0.8.0")',
+        ):
+            self.assertEqual(
+                impact.check_pull(removed, base_ref="origin/main")["packages"],
+                ["integrations/dav-server"],
+            )
             self.assertEqual(
                 impact.check_pull(core_pull, baseline="v0.60.0", base_ref="origin/main")[
                     "packages"
@@ -615,7 +650,7 @@ class ImpactTests(unittest.TestCase):
             with (
                 patch.object(impact, "PLAN_PATH", str(path)),
                 patch.object(release, "command", return_value=sha),
-                patch.object(impact, "configured_core_version", return_value="0.60.0"),
+                patch.object(impact, "package_versions", return_value={"rust": "0.60.0"}),
                 patch.object(impact.subprocess, "run") as update,
                 self.assertRaisesRegex(
                     ValueError, "core breaking changes are closed on the 0.60.x release line"
@@ -674,7 +709,10 @@ class ImpactTests(unittest.TestCase):
             git("config", "user.name", "Test")
             git("config", "user.email", "test@example.com")
             git("config", "commit.gpgsign", "false")
-            write(impact.INVENTORY_PATH, 'make_package("core", "0.60.0")\n')
+            write(
+                impact.INVENTORY_PATH,
+                'make_package("core", "0.60.0")\nmake_package("integrations/dav-server", "0.8.0")\n',
+            )
             write(
                 "core/Cargo.toml",
                 '[workspace]\nmembers = ["core", "layers/*", "services/*"]\n'
@@ -712,14 +750,15 @@ class ImpactTests(unittest.TestCase):
             self.assertEqual(closed["need_java"], "false")
 
             write("core/core/src/lib.rs", "pub fn added() {}\n")
-            git("add", "core")
+            write(impact.INVENTORY_PATH, 'make_package("core", "0.60.0")\n')
+            git("add", "core", "dev")
             git("commit", "-qm", "Change opendal-core")
 
             open_undeclared = plan("HEAD^", "v0.59.0", self.pull())
             self.assertEqual(open_undeclared["packages"], "opendal opendal-core")
             self.assertEqual(open_undeclared["should_run"], "true")
             core_pull = self.pull(
-                "# Breaking changes\nAffected packages: core\nMigration:\nUpdate callers.",
+                "# Breaking changes\nAffected packages: core, integrations/dav-server\nMigration:\nUpdate callers.",
                 True,
             )
             open_declared = plan("HEAD^", "v0.59.0", core_pull)

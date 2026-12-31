@@ -45,8 +45,11 @@ enum OpenMode {
 }
 
 impl OpenMode {
-    fn parse(mode: &str) -> PyResult<Self> {
+    fn parse(mode: &str, abort_on_error: bool) -> PyResult<Self> {
         match mode {
+            "r" | "rb" | "br" if abort_on_error => Err(PyTypeError::new_err(
+                "abort_on_error=True requires a write, append, or create mode",
+            )),
             "r" | "rb" | "br" => Ok(Self::Read),
             "w" | "wb" | "bw" => Ok(Self::Write),
             "a" | "ab" | "ba" => Ok(Self::Append),
@@ -391,32 +394,176 @@ fn extract_typed_config(
     Ok((scheme, map))
 }
 
+// Only pickle reconstruction accepts the pre-0.49 schemes. Store the migrated
+// options so a subsequent pickle no longer depends on the legacy spelling.
+fn migrate_pickled_s3_preset(
+    base: &str,
+    map: HashMap<String, String>,
+) -> PyResult<(String, HashMap<String, String>)> {
+    let scheme = base
+        .split_once("://")
+        .map_or(base, |(scheme, _)| scheme)
+        .to_ascii_lowercase();
+    let provider = match scheme.as_str() {
+        "b2-s3" | "cos-s3" | "obs-s3" | "oss-s3" => scheme.trim_end_matches("-s3"),
+        "swift-s3api" => "swift",
+        "ceph-rgw" | "garage" | "minio" | "rustfs" | "seaweedfs" | "exoscale" | "hetzner"
+        | "ionos" | "ovhcloud" | "qingstor" | "scaleway" | "spaces" | "wasabi" => &scheme,
+        "akamai" | "gcs-s3" | "ibm-cos" | "idrive-e2" | "lakefs-s3" | "neon" | "storj"
+        | "tigris" | "tos-s3" => "custom",
+        _ => return Ok((base.to_owned(), map)),
+    };
+    let uri = ocore::OperatorUri::new(base, map).map_err(format_pyerr)?;
+    let mut options = uri.options().clone();
+    // The old configs decoded empty optional values as None. Apply that rule
+    // after keyword arguments override the URI and before choosing defaults.
+    for key in [
+        "endpoint",
+        "region",
+        "location",
+        "datacenter",
+        "enable_virtual_host_style",
+    ] {
+        if options.get(key).is_some_and(String::is_empty) {
+            options.remove(key);
+        }
+    }
+    if let Some(bucket) = uri.name() {
+        options.insert("bucket".into(), bucket.into());
+    }
+    if let Some(root) = uri.root() {
+        options.insert("root".into(), root.into());
+    }
+    options.insert("provider".into(), provider.into());
+    match scheme.as_str() {
+        "exoscale" | "qingstor" => {
+            if let Some(zone) = options.remove("zone") {
+                options.insert("region".into(), zone);
+            }
+        }
+        "hetzner" | "spaces" => {
+            let (field, suffix) = if scheme == "hetzner" {
+                ("location", "your-objectstorage.com")
+            } else {
+                ("datacenter", "digitaloceanspaces.com")
+            };
+            if let Some(location) = options.remove(field) {
+                if !options.contains_key("endpoint") && !options.contains_key("region") {
+                    options.insert("region".into(), location);
+                    return Ok(("s3".into(), options));
+                }
+                if !options.contains_key("endpoint") {
+                    if !location
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                        || location.is_empty()
+                        || location.len() > 63
+                        || location.starts_with('-')
+                        || location.ends_with('-')
+                    {
+                        return Err(PyValueError::new_err("invalid storage location"));
+                    }
+                    options.insert("endpoint".into(), format!("https://{location}.{suffix}"));
+                }
+                options.entry("region".into()).or_insert_with(|| {
+                    if scheme == "spaces" {
+                        "us-east-1".into()
+                    } else {
+                        location
+                    }
+                });
+            } else if scheme == "spaces" {
+                options
+                    .entry("region".into())
+                    .or_insert_with(|| "us-east-1".into());
+            }
+        }
+        _ if provider == "custom" => {
+            if matches!(scheme.as_str(), "akamai" | "tos-s3" | "tigris") {
+                options
+                    .entry("enable_virtual_host_style".into())
+                    .or_insert_with(|| "true".into());
+            }
+            let region = match scheme.as_str() {
+                "gcs-s3" | "tigris" => {
+                    let endpoint = if scheme == "gcs-s3" {
+                        "https://storage.googleapis.com"
+                    } else {
+                        "https://t3.storage.dev"
+                    };
+                    options
+                        .entry("endpoint".into())
+                        .or_insert_with(|| endpoint.into());
+                    "auto"
+                }
+                "ibm-cos" => "us-standard",
+                "neon" | "tos-s3" => {
+                    if scheme == "neon"
+                        && !options.contains_key("region")
+                        && let Some(endpoint) = options.get("endpoint")
+                    {
+                        let endpoint =
+                            ocore::raw::parse_http_endpoint_url(endpoint).map_err(format_pyerr)?;
+                        if endpoint.scheme() == "https"
+                            && let Some(region) = endpoint
+                                .host_str()
+                                .and_then(|host| host.strip_suffix(".aws.neon.tech"))
+                                .and_then(|host| host.split_once(".storage."))
+                                .and_then(|(_, suffix)| suffix.split_once('.'))
+                                .map(|(_, region)| region)
+                        {
+                            options.insert("region".into(), region.into());
+                        }
+                    }
+                    return Ok(("s3".into(), options));
+                }
+                _ => "us-east-1",
+            };
+            options
+                .entry("region".into())
+                .or_insert_with(|| region.into());
+        }
+        _ => {}
+    }
+    Ok(("s3".into(), options))
+}
+
 /// Rebuild a blocking [`Operator`] while unpickling.
 ///
 /// Routes through `from_uri`, not the scheme-based `__new__`, whose scheme
 /// normalization would corrupt a URI held in `__scheme`. Bare schemes work too:
 /// the core resolves both through the same path.
-#[pyfunction]
-pub fn _reconstruct_operator(scheme: &str, map: HashMap<String, String>) -> PyResult<Operator> {
-    Ok(Operator {
-        core: build_blocking_operator_from_uri(scheme, map.clone())?,
-        __scheme: scheme.to_string(),
-        __map: map,
-    })
-}
-
-/// Rebuild an [`AsyncOperator`] while unpickling.
-///
-/// See [`_reconstruct_operator`] for why a dedicated reconstructor is used.
-#[pyfunction]
-pub fn _reconstruct_async_operator(
+#[pyfunction(signature = (scheme, map, layers=Vec::new()))]
+pub fn _reconstruct_operator(
+    py: Python,
     scheme: &str,
     map: HashMap<String, String>,
+    layers: Vec<Py<Layer>>,
+) -> PyResult<Operator> {
+    _reconstruct_async_operator(py, scheme, map, layers)?.to_operator(py)
+}
+
+/// Rebuild an `AsyncOperator` from its configuration and dynamic layers.
+///
+/// Older pickles supply only the scheme and map. Apply dynamic layers after
+/// the declared layers, preserving repeated instances and their order.
+#[pyfunction(signature = (scheme, map, layers=Vec::new()))]
+pub fn _reconstruct_async_operator(
+    py: Python,
+    scheme: &str,
+    map: HashMap<String, String>,
+    layers: Vec<Py<Layer>>,
 ) -> PyResult<AsyncOperator> {
+    let (scheme, map) = migrate_pickled_s3_preset(scheme, map)?;
+    let mut core = build_operator_from_uri(&scheme, map.clone())?;
+    for layer in &layers {
+        core = layer.borrow(py).inner.layer(core);
+    }
     Ok(AsyncOperator {
-        core: build_operator_from_uri(scheme, map.clone())?,
-        __scheme: scheme.to_string(),
+        core,
+        __scheme: scheme,
         __map: map,
+        layers,
     })
 }
 
@@ -432,6 +579,9 @@ pub struct Operator {
     core: ocore::blocking::Operator,
     __scheme: String,
     __map: HashMap<String, String>,
+    // Python memoizes these objects across operators in the same pickle or
+    // deepcopy, preserving the identity of shared concurrency limits.
+    layers: Vec<Py<Layer>>,
 }
 #[pymethods]
 impl Operator {
@@ -484,6 +634,7 @@ impl Operator {
             core: build_blocking_operator(&scheme, map.clone())?,
             __scheme: scheme,
             __map: map,
+            layers: Vec::new(),
         })
     }
 
@@ -530,6 +681,7 @@ impl Operator {
             core: build_blocking_operator_from_uri(uri, map.clone())?,
             __scheme: uri.to_string(),
             __map: map,
+            layers: Vec::new(),
         })
     }
 
@@ -545,7 +697,8 @@ impl Operator {
     /// mappings, and nested sequences, raise ``Unsupported``.
     ///
     /// Construction options are stored when pickling the operator and may
-    /// include credentials. Reapply layers added via ``.layer()`` after unpickling.
+    /// include credentials. Pickle and copy restore these options before
+    /// replaying layers added via ``.layer()`` in order.
     ///
     /// Parameters
     /// ----------
@@ -586,10 +739,16 @@ impl Operator {
             core: build_blocking_operator(&scheme, map.clone())?,
             __scheme: scheme,
             __map: map,
+            layers: Vec::new(),
         })
     }
 
     /// Add a new layer to this operator.
+    ///
+    /// Pickle and copy preserve the order of all layers, including repeats.
+    /// A shallow copy shares dynamic concurrency limits with the original.
+    /// Operators pickled or deep-copied together share fresh limits if they
+    /// shared them before. Spawned workers have separate counters.
     ///
     /// Parameters
     /// ----------
@@ -600,8 +759,10 @@ impl Operator {
     /// -------
     /// Operator
     ///     A new operator with the layer added.
-    pub fn layer(&self, layer: &layers::Layer) -> PyResult<Self> {
-        let op = layer.0.layer(self.core.clone().into());
+    pub fn layer(&self, py: Python, layer: Py<Layer>) -> PyResult<Self> {
+        let op = layer.borrow(py).inner.layer(self.core.clone().into());
+        let mut layers: Vec<_> = self.layers.iter().map(|l| l.clone_ref(py)).collect();
+        layers.push(layer);
 
         let runtime = get_runtime()?;
         let _guard = runtime.enter();
@@ -610,6 +771,7 @@ impl Operator {
             core: op,
             __scheme: self.__scheme.clone(),
             __map: self.__map.clone(),
+            layers,
         })
     }
 
@@ -628,6 +790,14 @@ impl Operator {
     ///     after the letter. All supported modes are binary; text modes such as
     ///     `"rt"` raise `ValueError`. Wrap the returned file with
     ///     `io.TextIOWrapper` to read or write text.
+    /// abort_on_error : bool, optional
+    ///     In write, append, or create mode, an exception escaping the `with`
+    ///     block closes the handle and discards pending buffers. Set `True`
+    ///     to also ask the service to abort the write.
+    ///     Unsupported cleanup is ignored. Other cleanup errors add a note to
+    ///     the original exception. Already visible data may remain. Normal exit
+    ///     commits an unfinished write. Call `close()` to commit or `abort()`
+    ///     to request cleanup explicitly.
     /// **kwargs
     ///     Additional options for the underlying reader or writer. In write and
     ///     create modes, `checksum` takes a `WriteChecksum`: `"any"`, a
@@ -676,15 +846,16 @@ impl Operator {
     /// -------
     /// File
     ///     A file-like object.
-    #[pyo3(signature = (path, mode, *, **kwargs: "Unpack[OpenKwargs]"))]
+    #[pyo3(signature = (path, mode, *, abort_on_error=false, **kwargs: "Unpack[OpenKwargs]"))]
     pub fn open(
         &self,
         py: Python<'_>,
         path: PathBuf,
         mode: String,
+        abort_on_error: bool,
         kwargs: Option<&Bound<PyDict>>,
     ) -> PyResult<File> {
-        let mode = OpenMode::parse(&mode)?;
+        let mode = OpenMode::parse(&mode, abort_on_error)?;
         let this = self.core.clone();
         let path = path.to_string_lossy().to_string();
 
@@ -724,7 +895,7 @@ impl Operator {
                         .block_on(op.writer_options(&path, writer_opts.into()))
                 })
                 .map_err(format_pyerr)?;
-            Ok(File::new_writer(writer))
+            Ok(File::new_writer(writer, abort_on_error))
         }
     }
 
@@ -1129,6 +1300,13 @@ impl Operator {
     ///     The requested Content-Type when replacing metadata (best effort).
     /// content_language : str, optional
     ///     The requested Content-Language when replacing metadata (best effort).
+    /// content_disposition : str, optional
+    ///     The requested Content-Disposition when replacing metadata (best effort).
+    /// content_encoding : str, optional
+    ///     The requested Content-Encoding when replacing metadata (best effort).
+    ///     Copy does not re-encode the bytes.
+    /// cache_control : str, optional
+    ///     The requested Cache-Control when replacing metadata (best effort).
     /// source_content_length_hint : int, optional
     ///     The known size of the source file. Set it only when the source
     ///     cannot change, for example with `source_version`.
@@ -1149,6 +1327,9 @@ impl Operator {
         user_metadata=None,
         content_type=None,
         content_language=None,
+        content_disposition=None,
+        content_encoding=None,
+        cache_control=None,
         source_content_length_hint=None,
         concurrent=None,
         chunk=None))]
@@ -1168,6 +1349,9 @@ impl Operator {
         user_metadata: Option<HashMap<String, String>>,
         content_type: Option<String>,
         content_language: Option<String>,
+        content_disposition: Option<String>,
+        content_encoding: Option<String>,
+        cache_control: Option<String>,
         source_content_length_hint: Option<u64>,
         concurrent: Option<usize>,
         chunk: Option<usize>,
@@ -1186,6 +1370,9 @@ impl Operator {
             user_metadata,
             content_type,
             content_language,
+            content_disposition,
+            content_encoding,
+            cache_control,
             source_content_length_hint,
             concurrent,
             chunk,
@@ -1406,34 +1593,11 @@ impl Operator {
             .map_err(format_pyerr)
     }
 
-    /// Recursively remove all files and directories at the given path.
-    ///
-    /// Parameters
-    /// ----------
-    /// path : str
-    ///     The path to remove.
-    pub fn remove_all(&self, py: Python<'_>, path: PathBuf) -> PyResult<()> {
-        use ocore::options::DeleteOptions;
-        let path = path.to_string_lossy().to_string();
-        check_runtime_process()?;
-        let this = self.core.clone();
-        py.detach(move || {
-            this.delete_options(
-                &path,
-                DeleteOptions {
-                    recursive: true,
-                    ..Default::default()
-                },
-            )
-        })
-        .map_err(format_pyerr)
-    }
-
     /// Create a directory at the given path.
     ///
     /// Notes
     /// -----
-    /// To indicate that a path is a directory, it must end with a `/`.
+    /// The trailing `/` is optional.
     /// This operation is always recursive, like `mkdir -p`.
     ///
     /// Parameters
@@ -1522,7 +1686,7 @@ impl Operator {
     /// Empty collections do nothing. Paths that do not exist are ignored.
     /// Storage or path-validation errors can leave some paths deleted; this
     /// operation is not atomic and does not guarantee a single remote request.
-    /// Use `remove_all` to recursively delete a path prefix.
+    /// Use `delete(path, recursive=True)` to delete a path and its descendants.
     ///
     /// Parameters
     /// ----------
@@ -2113,11 +2277,12 @@ impl Operator {
     /// -------
     /// AsyncOperator
     ///     The async operator.
-    pub fn to_async_operator(&self) -> PyResult<AsyncOperator> {
+    pub fn to_async_operator(&self, py: Python) -> PyResult<AsyncOperator> {
         Ok(AsyncOperator {
             core: self.core.clone().into(),
             __scheme: self.__scheme.clone(),
             __map: self.__map.clone(),
+            layers: self.layers.iter().map(|l| l.clone_ref(py)).collect(),
         })
     }
 
@@ -2138,7 +2303,11 @@ impl Operator {
         let reconstructor = py
             .import("opendal._opendal")?
             .getattr("_reconstruct_operator")?;
-        let args = (self.__scheme.clone(), self.__map.clone()).into_py_any(py)?;
+        let args = if self.layers.is_empty() {
+            (&self.__scheme, &self.__map).into_py_any(py)?
+        } else {
+            (&self.__scheme, &self.__map, &self.layers).into_py_any(py)?
+        };
         PyTuple::new(py, [reconstructor.into_py_any(py)?, args])?.into_py_any(py)
     }
 }
@@ -2155,6 +2324,7 @@ pub struct AsyncOperator {
     core: ocore::Operator,
     __scheme: String,
     __map: HashMap<String, String>,
+    layers: Vec<Py<Layer>>,
 }
 #[pymethods]
 impl AsyncOperator {
@@ -2208,6 +2378,7 @@ impl AsyncOperator {
             core: build_operator(&scheme, map.clone())?,
             __scheme: scheme,
             __map: map,
+            layers: Vec::new(),
         })
     }
 
@@ -2254,6 +2425,7 @@ impl AsyncOperator {
             core: build_operator_from_uri(uri, map.clone())?,
             __scheme: uri.to_string(),
             __map: map,
+            layers: Vec::new(),
         })
     }
 
@@ -2269,7 +2441,8 @@ impl AsyncOperator {
     /// mappings, and nested sequences, raise ``Unsupported``.
     ///
     /// Construction options are stored when pickling the operator and may
-    /// include credentials. Reapply layers added via ``.layer()`` after unpickling.
+    /// include credentials. Pickle and copy restore these options before
+    /// replaying layers added via ``.layer()`` in order.
     ///
     /// Parameters
     /// ----------
@@ -2310,10 +2483,16 @@ impl AsyncOperator {
             core: build_operator(&scheme, map.clone())?,
             __scheme: scheme,
             __map: map,
+            layers: Vec::new(),
         })
     }
 
     /// Add a new layer to the operator.
+    ///
+    /// Pickle and copy preserve the order of all layers, including repeats.
+    /// A shallow copy shares dynamic concurrency limits with the original.
+    /// Operators pickled or deep-copied together share fresh limits if they
+    /// shared them before. Spawned workers have separate counters.
     ///
     /// Parameters
     /// ----------
@@ -2324,12 +2503,15 @@ impl AsyncOperator {
     /// -------
     /// AsyncOperator
     ///     A new operator with the layer added.
-    pub fn layer(&self, layer: &layers::Layer) -> PyResult<Self> {
-        let op = layer.0.layer(self.core.clone());
+    pub fn layer(&self, py: Python, layer: Py<Layer>) -> PyResult<Self> {
+        let op = layer.borrow(py).inner.layer(self.core.clone());
+        let mut layers: Vec<_> = self.layers.iter().map(|l| l.clone_ref(py)).collect();
+        layers.push(layer);
         Ok(Self {
             core: op,
             __scheme: self.__scheme.clone(),
             __map: self.__map.clone(),
+            layers,
         })
     }
 
@@ -2348,6 +2530,15 @@ impl AsyncOperator {
     ///     after the letter. All supported modes are binary; text modes such as
     ///     `"rt"` raise `ValueError`. `AsyncFile` writes bytes, so encode text
     ///     with `str.encode()` and decode reads with `bytes.decode()`.
+    /// abort_on_error : bool, optional
+    ///     In write, append, or create mode, an exception escaping the
+    ///     `async with` block, including `asyncio.CancelledError`, closes the
+    ///     handle and discards pending buffers. Set `True` to also ask the
+    ///     service to abort the write. Unsupported cleanup is ignored.
+    ///     Other cleanup errors add a note to the original exception. Already
+    ///     visible data may remain. Normal exit commits an unfinished write.
+    ///     Use `await file.close()` to commit or `await file.abort()` to request
+    ///     cleanup explicitly.
     /// **kwargs : dict
     ///     Additional options for the underlying reader or writer. In write and
     ///     create modes, `checksum` takes a `WriteChecksum`: `"any"`, a
@@ -2394,15 +2585,16 @@ impl AsyncOperator {
     /// -------
     /// coroutine
     ///     An awaitable that returns a file-like object.
-    #[pyo3(signature = (path, mode, *, **kwargs: "Unpack[OpenKwargs]") -> "collections.abc.Awaitable[AsyncFile]")]
+    #[pyo3(signature = (path, mode, *, abort_on_error=false, **kwargs: "Unpack[OpenKwargs]") -> "collections.abc.Awaitable[AsyncFile]")]
     pub fn open<'p>(
         &'p self,
         py: Python<'p>,
         path: PathBuf,
         mode: String,
+        abort_on_error: bool,
         kwargs: Option<&Bound<PyDict>>,
     ) -> PyResult<Bound<'p, PyAny>> {
-        let mode = OpenMode::parse(&mode)?;
+        let mode = OpenMode::parse(&mode, abort_on_error)?;
         let this = self.core.clone();
         let path = path.to_string_lossy().to_string();
 
@@ -2444,7 +2636,7 @@ impl AsyncOperator {
                     .writer_options(&path, writer_opts.into())
                     .await
                     .map_err(format_pyerr)?;
-                Ok(AsyncFile::new_writer(writer))
+                Ok(AsyncFile::new_writer(writer, abort_on_error))
             })
         }
     }
@@ -2862,6 +3054,13 @@ impl AsyncOperator {
     ///     The requested Content-Type when replacing metadata (best effort).
     /// content_language : str, optional
     ///     The requested Content-Language when replacing metadata (best effort).
+    /// content_disposition : str, optional
+    ///     The requested Content-Disposition when replacing metadata (best effort).
+    /// content_encoding : str, optional
+    ///     The requested Content-Encoding when replacing metadata (best effort).
+    ///     Copy does not re-encode the bytes.
+    /// cache_control : str, optional
+    ///     The requested Cache-Control when replacing metadata (best effort).
     /// source_content_length_hint : int, optional
     ///     The known size of the source file. Set it only when the source
     ///     cannot change, for example with `source_version`.
@@ -2887,6 +3086,9 @@ impl AsyncOperator {
         user_metadata=None,
         content_type=None,
         content_language=None,
+        content_disposition=None,
+        content_encoding=None,
+        cache_control=None,
         source_content_length_hint=None,
         concurrent=None,
         chunk=None) -> "collections.abc.Awaitable[None]")]
@@ -2906,6 +3108,9 @@ impl AsyncOperator {
         user_metadata: Option<HashMap<String, String>>,
         content_type: Option<String>,
         content_language: Option<String>,
+        content_disposition: Option<String>,
+        content_encoding: Option<String>,
+        cache_control: Option<String>,
         source_content_length_hint: Option<u64>,
         concurrent: Option<usize>,
         chunk: Option<usize>,
@@ -2925,6 +3130,9 @@ impl AsyncOperator {
             user_metadata,
             content_type,
             content_language,
+            content_disposition,
+            content_encoding,
+            cache_control,
             source_content_length_hint,
             concurrent,
             chunk,
@@ -3098,30 +3306,6 @@ impl AsyncOperator {
         })
     }
 
-    /// Recursively remove all files and directories at the given path.
-    ///
-    /// Parameters
-    /// ----------
-    /// path : str
-    ///     The path to remove.
-    ///
-    /// Returns
-    /// -------
-    /// coroutine
-    ///     An awaitable that completes when the removal is finished.
-    #[pyo3(signature = (path) -> "collections.abc.Awaitable[None]")]
-    pub fn remove_all<'p>(&'p self, py: Python<'p>, path: PathBuf) -> PyResult<Bound<'p, PyAny>> {
-        let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
-        future_into_py(py, async move {
-            this.delete_with(&path)
-                .recursive(true)
-                .await
-                .map_err(format_pyerr)?;
-            Ok(None::<()>)
-        })
-    }
-
     /// Check if the operator is able to work correctly.
     ///
     /// Returns
@@ -3146,7 +3330,7 @@ impl AsyncOperator {
     ///
     /// Notes
     /// -----
-    /// To indicate that a path is a directory, it must end with a `/`.
+    /// The trailing `/` is optional.
     /// This operation is always recursive, like `mkdir -p`.
     ///
     /// Parameters
@@ -3250,7 +3434,7 @@ impl AsyncOperator {
     /// Empty collections do nothing. Paths that do not exist are ignored.
     /// Storage or path-validation errors can leave some paths deleted; this
     /// operation is not atomic and does not guarantee a single remote request.
-    /// Use `remove_all` to recursively delete a path prefix.
+    /// Use `delete(path, recursive=True)` to delete a path and its descendants.
     ///
     /// Parameters
     /// ----------
@@ -3837,7 +4021,7 @@ impl AsyncOperator {
     /// -------
     /// Operator
     ///     The blocking operator.
-    pub fn to_operator(&self) -> PyResult<Operator> {
+    pub fn to_operator(&self, py: Python) -> PyResult<Operator> {
         let runtime = get_runtime()?;
         let _guard = runtime.enter();
         let op = ocore::blocking::Operator::new(self.core.clone()).map_err(format_pyerr)?;
@@ -3846,6 +4030,7 @@ impl AsyncOperator {
             core: op,
             __scheme: self.__scheme.clone(),
             __map: self.__map.clone(),
+            layers: self.layers.iter().map(|l| l.clone_ref(py)).collect(),
         })
     }
 
@@ -3870,7 +4055,11 @@ impl AsyncOperator {
         let reconstructor = py
             .import("opendal._opendal")?
             .getattr("_reconstruct_async_operator")?;
-        let args = (self.__scheme.clone(), self.__map.clone()).into_py_any(py)?;
+        let args = if self.layers.is_empty() {
+            (&self.__scheme, &self.__map).into_py_any(py)?
+        } else {
+            (&self.__scheme, &self.__map, &self.layers).into_py_any(py)?
+        };
         PyTuple::new(py, [reconstructor.into_py_any(py)?, args])?.into_py_any(py)
     }
 }
@@ -3970,20 +4159,16 @@ invalid_paths = ['earlier', InheritedPath(('unavailable', {}))]
                 extract_delete_entries(&input.getattr("paths")?)?,
                 [
                     ("scoped/item".to_owned(), Default::default()),
-                    (
-                        "old".to_owned(),
-                        ocore::options::DeleteOptions {
-                            version: Some("v1".to_owned()),
-                            ..Default::default()
-                        },
-                    ),
-                    (
-                        "branch/".to_owned(),
-                        ocore::options::DeleteOptions {
-                            recursive: true,
-                            ..Default::default()
-                        },
-                    ),
+                    ("old".to_owned(), {
+                        let mut options = ocore::options::DeleteOptions::default();
+                        options.version = Some("v1".to_owned());
+                        options
+                    },),
+                    ("branch/".to_owned(), {
+                        let mut options = ocore::options::DeleteOptions::default();
+                        options.recursive = true;
+                        options
+                    },),
                 ],
             );
             let error = extract_delete_entries(&input.getattr("invalid_paths")?).unwrap_err();

@@ -87,15 +87,22 @@ def test_from_config_stringifies_native_values():
     assert args[1]["probe_path"] == "/x"
 
 
-@pytest.mark.parametrize("scheme", ["moka", "mini-moka"])
+@pytest.mark.parametrize(
+    ("config_type", "scheme_attr", "cache_scheme"),
+    [
+        (MokaConfig, "Moka", "moka"),
+        (MiniMokaConfig, "MiniMoka", "mini-moka"),
+    ],
+)
 @pytest.mark.parametrize(
     "duration", ["2s", timedelta(days=1, seconds=2, microseconds=3)]
 )
-def test_from_config_cache_durations(service_name, scheme, duration):
-    if service_name.replace("_", "-") != scheme:
-        pytest.skip("requires the matching cache service")
-    config_type = MokaConfig if scheme == "moka" else MiniMokaConfig
-    config = config_type(scheme=scheme, time_to_live=duration, time_to_idle=duration)
+def test_from_config_cache_durations(config_type, scheme_attr, cache_scheme, duration):
+    if not hasattr(opendal.services.Scheme, scheme_attr):
+        pytest.skip(f"{cache_scheme} service is not enabled")
+    config = config_type(
+        scheme=cache_scheme, time_to_live=duration, time_to_idle=duration
+    )
     operator = opendal.Operator.from_config(config)
     operator.write("test", b"hello")
     assert operator.read("test") == b"hello"
@@ -395,3 +402,16 @@ def test_config_type_hints_are_resolvable_at_runtime():
     assert typing.get_origin(hints["bucket"]) is typing.Required
     assert typing.get_origin(hints["allow_anonymous"]) is typing.NotRequired
     assert S3Config.__required_keys__ == {"scheme", "bucket"}
+
+
+def test_scheme_members_match_names_and_configs():
+    members = [
+        value
+        for value in vars(opendal.services.Scheme).values()
+        if isinstance(value, opendal.services.Scheme)
+    ]
+    assert members
+    for member in members:
+        assert getattr(opendal.services.Scheme, member.name) == member
+        assert repr(member) == f"Scheme.{member.name}"
+        assert hasattr(opendal.config, f"{member.name}Config")

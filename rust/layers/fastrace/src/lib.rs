@@ -21,7 +21,6 @@
 #![deny(missing_docs)]
 use std::future::Future;
 use std::future::poll_fn;
-use std::pin::Pin;
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::Context;
@@ -29,7 +28,6 @@ use std::task::Poll;
 use std::time::Duration;
 
 use fastrace::prelude::*;
-use futures::Stream;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -149,8 +147,20 @@ struct FastraceHttpTransport {
 
 impl HttpTransport for FastraceHttpTransport {
     async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch(req)).await
+    }
+    async fn fetch_stream(&self, req: http::Request<HttpBody>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch_stream(req)).await
+    }
+}
+impl FastraceHttpTransport {
+    async fn observe<B, F: std::future::Future<Output = Result<http::Response<HttpBody>>>>(
+        &self,
+        req: http::Request<B>,
+        send: impl FnOnce(http::Request<B>) -> F,
+    ) -> Result<http::Response<HttpBody>> {
         let span = Span::enter_with_local_parent("http::fetch");
-        let mut fetch = pin!(self.inner.fetch(req));
+        let mut fetch = pin!(send(req));
         // Enter the span for each poll so the response body can take ownership of it.
         let response = poll_fn(|cx| {
             let _guard = span.set_local_parent();
@@ -169,18 +179,16 @@ impl HttpTransport for FastraceHttpTransport {
     }
 }
 
-struct FastraceHttpStream<S> {
-    inner: S,
+struct FastraceHttpStream {
+    inner: Box<dyn HttpBodyStream>,
     span: Option<Span>,
 }
 
-impl<S: Stream<Item = Result<Buffer>> + Unpin> Stream for FastraceHttpStream<S> {
-    type Item = Result<Buffer>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+impl HttpBodyStream for FastraceHttpStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
         let result = {
             let _guard = self.span.as_ref().map(Span::set_local_parent);
-            Pin::new(&mut self.inner).poll_next(cx)
+            self.inner.poll_next(cx)
         };
         if matches!(result, Poll::Ready(None | Some(Err(_)))) {
             self.span.take();
@@ -419,6 +427,20 @@ impl<R: oio::Write> oio::Write for FastraceWrapper<R> {
         self.inner.write(bs).in_span(span)
     }
 
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        self.inner.resume_token()
+    }
+
+    fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> impl Future<Output = Result<()>> + MaybeSend {
+        let span = Span::enter_with_parent(Operation::Write.into_static(), &self.span);
+        let _guard = span.set_local_parent();
+        self.inner.write_source(reader, range).in_span(span)
+    }
+
     fn copy_from(
         &mut self,
         path: &str,
@@ -443,6 +465,10 @@ impl<R: oio::Write> oio::Write for FastraceWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for FastraceWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     fn next(&mut self) -> impl Future<Output = Result<Option<oio::Entry>>> + MaybeSend {
         let span = Span::enter_with_parent(Operation::List.into_static(), &self.span);
         let _guard = span.set_local_parent();

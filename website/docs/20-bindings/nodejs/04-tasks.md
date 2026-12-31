@@ -7,7 +7,7 @@ description: Task-oriented recipes for OpenDAL in Node.js — read, write, strea
 # Common tasks
 
 These recipes assume an `op` built as in
-[Getting started](./02-getting-started.md). For full signatures, see the
+the [S3 example](./01-overview.md#amazon-s3). For full signatures, see the
 [API reference](https://opendal.apache.org/docs/nodejs/).
 
 A few conventions used throughout:
@@ -79,14 +79,13 @@ export default {
 };
 ```
 
-The binding returns a Node.js readable stream. Convert it with
-`Readable.toWeb()` before passing it to a Web `Response`.
+Pass the reader's Web Stream directly to `Response`. Cancelling the response
+body stops further reads. A pending read can still advance the reader's cursor.
 
 For example, put a public file at `downloads/report.csv` under your project
 root and create `app/api/report/route.js`.
 
 ```javascript
-import { Readable } from "node:stream";
 import { Operator } from "opendal";
 
 export const runtime = "nodejs";
@@ -94,7 +93,7 @@ export const runtime = "nodejs";
 export async function GET() {
   const op = new Operator("fs", { root: process.cwd() });
   const reader = await op.reader("downloads/report.csv");
-  return new Response(Readable.toWeb(reader.createReadStream()), {
+  return new Response(reader.createReadableStream(), {
     headers: { "Content-Type": "text/csv" },
   });
 }
@@ -138,6 +137,16 @@ await pipeline(createReadStream("/tmp/big.bin"), ws);
 By default, when the stream is destroyed, it waits for pending I/O and tries
 to abort any uncommitted upload. Depending on the service, partial data may
 remain at the destination.
+
+For a Web Stream such as a Fetch response body, use `pipeTo()`. By default,
+it closes the writer and waits for the upload to commit. If the source fails
+or the writer fails to write or close, the stream attempts to abort the upload.
+
+```javascript
+if (!response.ok || !response.body) throw new Error("Download failed");
+const writer = await op.writer("big.bin");
+await response.body.pipeTo(writer.createWritableStream());
+```
 
 ## Upload concurrently
 
@@ -199,18 +208,18 @@ const entries = await op.list("dir/", { recursive: true });
 ```javascript
 await op.delete("path/to/file");      // single path; succeeds even if missing
 await op.remove(["a.txt", "b.txt"]);  // a batch of paths
-await op.removeAll("a/");
+await op.delete("a/", { recursive: true });
 ```
 
 `delete` succeeds even if the path does not exist.
 
-Pass a trailing slash to limit recursive deletion to the directory. On
-prefix-based services, `"a"` can also match entries under `"ab/"`.
+Recursive deletion of `"a"` removes the exact entry and the entire `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
 
 ## Create a directory
 
 ```javascript
-await op.createDir("path/to/dir/");   // the trailing slash is required
+await op.createDir("path/to/dir/");   // the trailing slash is optional
 ```
 
 ## Copy and rename

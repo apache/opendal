@@ -23,6 +23,7 @@ use quick_xml::de;
 use super::core::parse_error;
 use super::core::*;
 use opendal_core::Error;
+use opendal_core::ErrorKind;
 use opendal_core::MetadataBuilder;
 use opendal_core::OperationContext;
 use opendal_core::Result;
@@ -80,8 +81,8 @@ impl oio::PageList for CosLister {
 
         let bs = resp.into_body();
 
-        let output: ListObjectsOutput =
-            de::from_reader(bs.reader()).map_err(new_xml_deserialize_error)?;
+        let output: ListObjectsOutput = de::from_reader(bs.reader())
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))?;
 
         // Try our best to check whether this list is done.
         //
@@ -112,7 +113,7 @@ impl oio::PageList for CosLister {
             } else {
                 MetadataBuilder::file(object.size)
             };
-            meta.last_modified(object.last_modified.parse::<Timestamp>()?);
+            meta.last_modified(parse_timestamp(&object.last_modified)?);
             if let Some(etag) = object.etag {
                 meta.etag(&etag);
                 meta.content_md5(etag.trim_matches('"'));
@@ -187,7 +188,7 @@ impl oio::PageList for CosObjectVersionsLister {
 
         let body = resp.into_body();
         let output: ListObjectVersionsOutput = de::from_reader(body.reader())
-            .map_err(new_xml_deserialize_error)
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))
             // Allow Cos list to retry on XML deserialization errors.
             //
             // This is because the Cos list API may return incomplete XML data under high load.
@@ -235,7 +236,7 @@ impl oio::PageList for CosObjectVersionsLister {
             };
             meta.version(&version_object.version_id);
             meta.is_current(Some(version_object.is_latest));
-            meta.last_modified(version_object.last_modified.parse::<Timestamp>()?);
+            meta.last_modified(parse_timestamp(&version_object.last_modified)?);
             if let Some(etag) = version_object.etag {
                 meta.etag(&etag);
                 meta.content_md5(etag.trim_matches('"'));
@@ -260,7 +261,7 @@ impl oio::PageList for CosObjectVersionsLister {
                 meta.version(&delete_marker.version_id);
                 meta.is_deleted(true);
                 meta.is_current(Some(delete_marker.is_latest));
-                meta.last_modified(delete_marker.last_modified.parse::<Timestamp>()?);
+                meta.last_modified(parse_timestamp(&delete_marker.last_modified)?);
 
                 let entry = oio::Entry::new(&path, meta.build());
                 ctx.entries.push_back(entry);

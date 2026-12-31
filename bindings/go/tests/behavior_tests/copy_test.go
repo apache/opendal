@@ -26,11 +26,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func testsCopy(cap *opendal.Capability) []behaviorTest {
-	if !cap.Read() || !cap.Write() || !cap.Copy() {
-		return nil
-	}
-	tests := []behaviorTest{
+func (s *suite) testsCopy(cap *opendal.Capability) {
+	enabled := cap.Read() && cap.Write() && cap.Copy()
+	s.add(enabled,
 		testCopyFileWithASCIIName,
 		testCopyFileWithNonASCIIName,
 		testCopyNonExistingSource,
@@ -41,27 +39,14 @@ func testsCopy(cap *opendal.Capability) []behaviorTest {
 		testCopierCompletion,
 		testCopierAbort,
 		testCopierClosed,
-	}
-	if cap.CreateDir() {
-		tests = append(tests, testCopySourceDir, testCopyTargetDir)
-	}
-	if isCapEnabled(cap.CopyWithIfNotExists, "copy_with_if_not_exists") {
-		tests = append(tests, testCopyWithIfNotExistsToNewFile, testCopyWithIfNotExistsToExistingFile,
-			testCopierWithIfNotExistsToNewFile, testCopierWithIfNotExistsToExistingFile)
-	}
-	if isCapEnabled(cap.CopyWithIfMatch, "copy_with_if_match") {
-		tests = append(tests, testCopyWithIfMatchMatch, testCopyWithIfMatchMismatch)
-	}
-	if cap.Stat() && (isCapEnabled(cap.CopyWithIfMatch, "copy_with_if_match") || isCapEnabled(cap.CopyWithIfVersionMatch, "copy_with_if_version_match")) {
-		tests = append(tests, testCopyWithIfNotChanged)
-	}
-	if isCapEnabled(cap.CopyWithSourceVersion, "copy_with_source_version") {
-		tests = append(tests, testCopyWithSourceVersionToNewFile, testCopyWithSourceVersionToSameFile)
-	}
-	if isCapEnabled(cap.CopyCanMulti, "copy_can_multi") {
-		tests = append(tests, testCopyWithChunk, testCopyWithChunkAndConcurrent, testCopierMultipart)
-	}
-	return tests
+	)
+	s.add(enabled && cap.CreateDir(), testCopySourceDir, testCopyTargetDir)
+	s.add(enabled && isCapEnabled(cap.CopyWithIfNotExists, "copy_with_if_not_exists"), testCopyWithIfNotExistsToNewFile, testCopyWithIfNotExistsToExistingFile,
+		testCopierWithIfNotExistsToNewFile, testCopierWithIfNotExistsToExistingFile)
+	s.add(enabled && isCapEnabled(cap.CopyWithIfMatch, "copy_with_if_match"), testCopyWithIfMatchMatch, testCopyWithIfMatchMismatch)
+	s.add(enabled && cap.Stat() && (isCapEnabled(cap.CopyWithIfMatch, "copy_with_if_match") || isCapEnabled(cap.CopyWithIfVersionMatch, "copy_with_if_version_match")), testCopyWithIfNotChanged)
+	s.add(enabled && isCapEnabled(cap.CopyWithSourceVersion, "copy_with_source_version"), testCopyWithSourceVersionToNewFile, testCopyWithSourceVersionToSameFile)
+	s.add(enabled && isCapEnabled(cap.CopyCanMulti, "copy_can_multi"), testCopyWithChunk, testCopyWithChunkAndConcurrent, testCopierMultipart)
 }
 
 func testCopyFileWithASCIIName(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
@@ -399,7 +384,7 @@ func testCopyWithSourceVersionToNewFile(ctx context.Context, assert *require.Ass
 	assert.Nil(err, "stat must succeed")
 	version, ok := meta.Version()
 	if !ok {
-		return
+		fixture.t.Skip("stat returned no version")
 	}
 
 	newContent := genFixedBytes(uint(len(sourceContent)) + 1)
@@ -423,7 +408,7 @@ func testCopyWithSourceVersionToSameFile(ctx context.Context, assert *require.As
 	assert.Nil(err, "stat must succeed")
 	version, ok := meta.Version()
 	if !ok {
-		return
+		fixture.t.Skip("stat returned no version")
 	}
 
 	newContent := genFixedBytes(uint(len(sourceContent)) + 1)
@@ -453,7 +438,7 @@ func copyMultiChunkSize(cap *opendal.Capability) (uint, uint) {
 func testCopyWithChunk(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	chunk, sourceSize := copyMultiChunkSize(op.Info().GetCapability())
 	if sourceSize == 0 {
-		return
+		fixture.t.Skip("multipart source exceeds the supported size")
 	}
 
 	sourcePath := fixture.NewFilePath()
@@ -472,7 +457,7 @@ func testCopyWithChunk(ctx context.Context, assert *require.Assertions, op *open
 func testCopyWithChunkAndConcurrent(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	chunk, sourceSize := copyMultiChunkSize(op.Info().GetCapability())
 	if sourceSize == 0 {
-		return
+		fixture.t.Skip("multipart source exceeds the supported size")
 	}
 
 	sourcePath := fixture.NewFilePath()
@@ -491,7 +476,7 @@ func testCopyWithChunkAndConcurrent(ctx context.Context, assert *require.Asserti
 func testCopierMultipart(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	chunk, sourceSize := copyMultiChunkSize(op.Info().GetCapability())
 	if sourceSize == 0 {
-		return
+		fixture.t.Skip("multipart source exceeds the supported size")
 	}
 
 	sourcePath := fixture.NewFilePath()

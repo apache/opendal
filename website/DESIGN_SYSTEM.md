@@ -57,7 +57,7 @@ OpenDAL wordmark.
 | Landing sections                | `src/components/landing/sections.jsx`     |
 | Code window / language tabs     | `src/components/landing/CodeTabs.jsx`     |
 | Landing styles                  | `src/components/landing/styles.module.css`|
-| Content model (copy, catalogs)  | `src/components/landing/data.js`          |
+| Content model (copy, catalogs)  | `src/components/landing/data.js`, `data/bindings.js`, `data/service-catalog.js`          |
 
 All shared design values are encoded as CSS custom properties, also called CSS
 variables, prefixed `--odl-*` in `src/css/variables.css`. Components never
@@ -202,6 +202,7 @@ Used consistently, the bar makes the minimal system unmistakably OpenDAL.
 | Value card       | `.valueCard`                               | Mono index, title, body; 1px-gap grid.           |
 | Service chip     | `.serviceChip`                             | Mono name + 15px icon, grouped by family.        |
 | Binding / layer  | `.bindingCard` / `.layerItem`              | Icon + mono label in a hairline grid.            |
+| Community badge  | `CommunityBadge` (`components/ui/Community.jsx`)  | Neutral mono outline, never the accent; marks projects maintained outside the ASF. |
 
 Layout grids use a **1px gap over a border-colored background** to render crisp
 hairline dividers between cells — a precise, technical signature.

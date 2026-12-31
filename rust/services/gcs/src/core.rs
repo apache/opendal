@@ -49,6 +49,8 @@ use serde_json::de;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 
 pub mod constants {
     pub const X_GOOG_GENERATION: &str = "x-goog-generation";
@@ -100,7 +102,9 @@ impl GcsCore {
     fn signer(&self, ctx: &OperationContext) -> Signer<Credential> {
         self.signers.get_or_init(ctx.http_transport(), |transport| {
             Signer::new(
-                self.sign_ctx.clone().with_http_send(transport),
+                self.sign_ctx
+                    .clone()
+                    .with_http_send(WeakHttpSendAdapter(transport)),
                 self.credential_provider.clone(),
                 self.request_signer.clone(),
             )
@@ -292,11 +296,11 @@ impl GcsCore {
         }
 
         if let Some(if_modified_since) = args.if_modified_since() {
-            req = req.header(IF_MODIFIED_SINCE, if_modified_since.format_http_date());
+            req = req.header(IF_MODIFIED_SINCE, format_http_date(if_modified_since));
         }
 
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
-            req = req.header(IF_UNMODIFIED_SINCE, if_unmodified_since.format_http_date());
+            req = req.header(IF_UNMODIFIED_SINCE, format_http_date(if_unmodified_since));
         }
         if !range.is_full() {
             req = req.header(http::header::RANGE, range.to_header());
@@ -396,22 +400,17 @@ impl GcsCore {
             .unwrap();
         }
 
-        let mut req = Request::post(&url);
-
-        req = req.header(CONTENT_LENGTH, size.unwrap_or_default());
+        let mut req = Request::post(url)
+            .extension(Operation::Write)
+            .extension(ServiceOperation("InsertObject"));
         if let Some(token) = idempotency_token {
             req = req.header(X_GOOG_GCS_IDEMPOTENCY_TOKEN, token);
         }
 
         if request_metadata.is_empty() {
-            let req = req
-                .extension(Operation::Write)
-                .extension(ServiceOperation("InsertObject"));
-            // If the metadata is empty, we do not set any `Content-Type` header,
-            // since if we had it in the `op.content_type()`, it would be already set in the
-            // `multipart` metadata body and this branch won't be executed.
-            let req = req.body(body).map_err(new_request_build_error)?;
-            Ok(req)
+            req.header(CONTENT_LENGTH, size.unwrap_or_default())
+                .body(body)
+                .map_err(new_request_build_error)
         } else {
             let mut multipart = Multipart::new();
             let metadata_part = RelatedPart::new()
@@ -431,15 +430,7 @@ impl GcsCore {
                 .content(body);
             multipart = multipart.part(media_part);
 
-            let mut req = Request::post(url)
-                .extension(Operation::Write)
-                .extension(ServiceOperation("InsertObject"));
-            if let Some(token) = idempotency_token {
-                req = req.header(X_GOOG_GCS_IDEMPOTENCY_TOKEN, token);
-            }
-            let req = multipart.apply(req)?;
-
-            Ok(req)
+            multipart.apply(req)
         }
     }
 
@@ -631,11 +622,7 @@ impl GcsCore {
         }
 
         if let Some(acl) = &self.predefined_acl {
-            if let Some(predefined_acl_in_xml_spec) = predefined_acl_to_xml_header(acl) {
-                req = req.header(X_GOOG_ACL, predefined_acl_in_xml_spec);
-            } else {
-                log::warn!("Unrecognized predefined_acl. Ignoring");
-            }
+            req = req.header(X_GOOG_ACL, predefined_acl_to_xml_header(acl)?);
         }
 
         if let Some(storage_class) = &self.default_storage_class {
@@ -998,6 +985,7 @@ impl GcsCore {
         &self,
         path: &str,
         page_token: &str,
+        start_after: Option<&str>,
         args: &OpList,
         soft_deleted: bool,
     ) -> Result<Request<Buffer>> {
@@ -1020,7 +1008,7 @@ impl GcsCore {
             url = url.push("maxResults", &limit.to_string());
         }
         if page_token.is_empty() {
-            if let Some(start_after) = args.start_after() {
+            if let Some(start_after) = start_after {
                 let start_after = build_absolute_path(&self.root, start_after);
                 url = url.push("startOffset", &gcs_percent_encode_path(&start_after));
             }
@@ -1040,10 +1028,12 @@ impl GcsCore {
         ctx: &OperationContext,
         path: &str,
         page_token: &str,
+        start_after: Option<&str>,
         args: &OpList,
         soft_deleted: bool,
     ) -> Result<Response<Buffer>> {
-        let req = self.gcs_build_list_objects_request(path, page_token, args, soft_deleted)?;
+        let req =
+            self.gcs_build_list_objects_request(path, page_token, start_after, args, soft_deleted)?;
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
     }
@@ -1094,12 +1084,8 @@ impl GcsCore {
             }
         }
 
-        if let Some(acl) = self.predefined_acl.as_ref() {
-            if let Some(predefined_acl_in_xml_spec) = predefined_acl_to_xml_header(acl) {
-                builder = builder.header(X_GOOG_ACL, predefined_acl_in_xml_spec);
-            } else {
-                log::warn!("Unrecognized predefined_acl. Ignoring");
-            }
+        if let Some(acl) = &self.predefined_acl {
+            builder = builder.header(X_GOOG_ACL, predefined_acl_to_xml_header(acl)?);
         }
 
         let req = builder
@@ -1170,7 +1156,7 @@ impl GcsCore {
         }
 
         let content = quick_xml::se::to_string(&CompleteMultipartUploadRequest { part: parts })
-            .map_err(new_xml_serialize_error)?;
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
         // Make sure content length has been set to avoid post with chunked encoding.
         let req = req.header(CONTENT_LENGTH, content.len());
         // Set content-type to `application/xml` to avoid mixed with form post.
@@ -1269,7 +1255,7 @@ impl GetObjectJsonResponse {
         }
 
         if !self.updated.is_empty() {
-            m.last_modified(self.updated.parse::<Timestamp>()?);
+            m.last_modified(parse_timestamp(&self.updated)?);
         }
 
         if !self.metadata.is_empty() {
@@ -1281,15 +1267,18 @@ impl GetObjectJsonResponse {
 }
 
 // https://cloud.google.com/storage/docs/xml-api/reference-headers#xgoogacl
-fn predefined_acl_to_xml_header(predefined_acl: &str) -> Option<&'static str> {
+fn predefined_acl_to_xml_header(predefined_acl: &str) -> Result<&'static str> {
     match predefined_acl {
-        "projectPrivate" => Some("project-private"),
-        "private" => Some("private"),
-        "bucketOwnerRead" => Some("bucket-owner-read"),
-        "bucketOwnerFullControl" => Some("bucket-owner-full-control"),
-        "publicRead" => Some("public-read"),
-        "authenticatedRead" => Some("authenticated-read"),
-        _ => None,
+        "projectPrivate" => Ok("project-private"),
+        "private" => Ok("private"),
+        "bucketOwnerRead" => Ok("bucket-owner-read"),
+        "bucketOwnerFullControl" => Ok("bucket-owner-full-control"),
+        "publicRead" => Ok("public-read"),
+        "authenticatedRead" => Ok("authenticated-read"),
+        _ => Err(Error::new(
+            ErrorKind::ConfigInvalid,
+            "Invalid predefined_acl for GCS XML writes",
+        )),
     }
 }
 
@@ -1525,7 +1514,7 @@ mod tests {
             endpoint: "https://storage.googleapis.com".to_string(),
             bucket: "test-bucket".to_string(),
             root: "/".to_string(),
-            sign_ctx: opendal_core::raw::reqsign_context(),
+            sign_ctx: opendal_reqsign::context(),
             credential_provider: Arc::new(
                 ProvideCredentialChain::new().push(TokenCredentialProvider::new("test-token")),
             ),
@@ -1575,9 +1564,9 @@ mod tests {
                     .unwrap(),
                 core.gcs_head_object_request("object", &OpStat::new())
                     .unwrap(),
-                core.gcs_build_list_objects_request("dir/", "", &OpList::new(), false)
+                core.gcs_build_list_objects_request("dir/", "", None, &OpList::new(), false)
                     .unwrap(),
-                core.gcs_build_list_objects_request("dir/", "page+/=", &OpList::new(), true)
+                core.gcs_build_list_objects_request("dir/", "page+/=", None, &OpList::new(), true)
                     .unwrap(),
                 core.gcs_delete_object_request("object", &OpDelete::new())
                     .unwrap(),
@@ -1593,9 +1582,10 @@ mod tests {
                 core.gcs_insert_object_request(
                     "object",
                     Some(0),
-                    &write_args(options::WriteOptions {
-                        content_type: Some("text/plain".to_string()),
-                        ..Default::default()
+                    &write_args({
+                        let mut options = options::WriteOptions::default();
+                        options.content_type = Some("text/plain".to_string());
+                        options
                     }),
                     Buffer::new(),
                     Some("token"),
@@ -1638,9 +1628,10 @@ mod tests {
                     ("one".to_string(), OpDelete::new()),
                     (
                         "two".to_string(),
-                        delete_args(options::DeleteOptions {
-                            version: Some("123".to_string()),
-                            ..Default::default()
+                        delete_args({
+                            let mut options = options::DeleteOptions::default();
+                            options.version = Some("123".to_string());
+                            options
                         }),
                     ),
                 ])
@@ -1694,7 +1685,7 @@ mod tests {
     fn test_list_request_defaults() {
         let core = test_core();
         let request = core
-            .gcs_build_list_objects_request("dir/", "", &OpList::default(), false)
+            .gcs_build_list_objects_request("dir/", "", None, &OpList::default(), false)
             .unwrap();
         let query = request.uri().query().unwrap();
         assert!(query.contains(&format!("prefix={}", gcs_percent_encode_path("dir/"))));
@@ -1708,15 +1699,14 @@ mod tests {
     #[test]
     fn test_version_list_request_preserves_pagination_options() {
         let core = test_core();
-        let args = OpList::from(options::ListOptions {
-            versions: true,
-            recursive: true,
-            limit: Some(2),
-            start_after: Some("after one/".to_owned()),
-            ..Default::default()
-        });
+        let mut options = options::ListOptions::default();
+        options.versions = true;
+        options.recursive = true;
+        options.limit = Some(2);
+        options.start_after = Some("after one/".to_owned());
+        let args = OpList::from(options);
         let first = core
-            .gcs_build_list_objects_request("dir/", "", &args, false)
+            .gcs_build_list_objects_request("dir/", "", args.start_after(), &args, false)
             .unwrap();
         let query = first.uri().query().unwrap();
         assert!(query.contains("versions=true"));
@@ -1729,7 +1719,7 @@ mod tests {
         assert!(!query.contains("pageToken="));
 
         let next = core
-            .gcs_build_list_objects_request("dir/", "page+/=", &args, false)
+            .gcs_build_list_objects_request("dir/", "page+/=", args.start_after(), &args, false)
             .unwrap();
         let query = next.uri().query().unwrap();
         assert!(query.contains(&format!("prefix={}", gcs_percent_encode_path("dir/"))));
@@ -1790,9 +1780,10 @@ mod tests {
             .gcs_insert_object_request(
                 "object",
                 Some(0),
-                &write_args(options::WriteOptions {
-                    content_type: Some("text/plain".to_owned()),
-                    ..Default::default()
+                &write_args({
+                    let mut options = options::WriteOptions::default();
+                    options.content_type = Some("text/plain".to_owned());
+                    options
                 }),
                 Buffer::new(),
                 Some("token-2"),
@@ -1837,9 +1828,10 @@ mod tests {
             .gcs_insert_object_request(
                 "object",
                 Some(0),
-                &write_args(options::WriteOptions {
-                    content_type: Some("text/plain\n".to_owned()),
-                    ..Default::default()
+                &write_args({
+                    let mut options = options::WriteOptions::default();
+                    options.content_type = Some("text/plain\n".to_owned());
+                    options
                 }),
                 Buffer::new(),
                 None,
@@ -1858,9 +1850,10 @@ mod tests {
             .gcs_get_object_request(
                 "object",
                 BytesRange::default(),
-                &read_args(options::ReadOptions {
-                    if_version_match: Some("123".to_owned()),
-                    ..Default::default()
+                &read_args({
+                    let mut options = options::ReadOptions::default();
+                    options.if_version_match = Some("123".to_owned());
+                    options
                 }),
             )
             .expect("read request must build");
@@ -1875,9 +1868,10 @@ mod tests {
             .gcs_get_object_request(
                 "object",
                 BytesRange::default(),
-                &read_args(options::ReadOptions {
-                    if_version_match: Some("0".to_owned()),
-                    ..Default::default()
+                &read_args({
+                    let mut options = options::ReadOptions::default();
+                    options.if_version_match = Some("0".to_owned());
+                    options
                 }),
             )
             .expect("generation zero must be forwarded");
@@ -1892,9 +1886,10 @@ mod tests {
         let stat = core
             .gcs_head_object_request(
                 "object",
-                &options::StatOptions {
-                    if_version_not_match: Some("456".to_owned()),
-                    ..Default::default()
+                &{
+                    let mut options = options::StatOptions::default();
+                    options.if_version_not_match = Some("456".to_owned());
+                    options
                 }
                 .into(),
             )
@@ -1909,13 +1904,11 @@ mod tests {
         let delete = core
             .gcs_delete_object_request(
                 "object",
-                &OpDelete::from_options(
-                    &core.capability,
-                    options::DeleteOptions {
-                        if_version_not_match: Some("456".to_owned()),
-                        ..Default::default()
-                    },
-                )
+                &OpDelete::from_options(&core.capability, {
+                    let mut options = options::DeleteOptions::default();
+                    options.if_version_not_match = Some("456".to_owned());
+                    options
+                })
                 .unwrap(),
             )
             .expect("delete request must build");
@@ -1931,9 +1924,10 @@ mod tests {
             .gcs_rewrite_object_request(
                 "source",
                 "target",
-                &copy_args(options::CopyOptions {
-                    if_version_not_match: Some("456".to_owned()),
-                    ..Default::default()
+                &copy_args({
+                    let mut options = options::CopyOptions::default();
+                    options.if_version_not_match = Some("456".to_owned());
+                    options
                 }),
                 Some(GCS_REWRITE_MIN_CHUNK_SIZE),
                 Some("token"),
@@ -1947,10 +1941,11 @@ mod tests {
             .gcs_rewrite_object_request(
                 "source",
                 "target",
-                &copy_args(options::CopyOptions {
-                    if_not_exists: true,
-                    if_version_match: Some("123".to_owned()),
-                    ..Default::default()
+                &copy_args({
+                    let mut options = options::CopyOptions::default();
+                    options.if_not_exists = true;
+                    options.if_version_match = Some("123".to_owned());
+                    options
                 }),
                 None,
                 None,
@@ -1988,10 +1983,11 @@ mod tests {
             .gcs_get_object_xml_request(
                 "object",
                 BytesRange::default(),
-                &read_args(options::ReadOptions {
-                    version: Some("123".to_owned()),
-                    override_content_type: Some("text/plain".to_string()),
-                    ..Default::default()
+                &read_args({
+                    let mut options = options::ReadOptions::default();
+                    options.version = Some("123".to_owned());
+                    options.override_content_type = Some("text/plain".to_string());
+                    options
                 }),
             )
             .expect("read request must build");
@@ -2004,9 +2000,10 @@ mod tests {
         let stat = core
             .gcs_head_object_xml_request(
                 "object",
-                &options::StatOptions {
-                    version: Some("123".to_owned()),
-                    ..Default::default()
+                &{
+                    let mut options = options::StatOptions::default();
+                    options.version = Some("123".to_owned());
+                    options
                 }
                 .into(),
             )
@@ -2039,10 +2036,11 @@ mod tests {
             .gcs_get_object_request(
                 "object",
                 BytesRange::default(),
-                &read_args(options::ReadOptions {
-                    version: Some("123".to_owned()),
-                    if_version_match: Some("456".to_owned()),
-                    ..Default::default()
+                &read_args({
+                    let mut options = options::ReadOptions::default();
+                    options.version = Some("123".to_owned());
+                    options.if_version_match = Some("456".to_owned());
+                    options
                 }),
             )
             .expect("read request must build");
@@ -2061,9 +2059,10 @@ mod tests {
             .gcs_rewrite_object_request(
                 "source",
                 "target",
-                &copy_args(options::CopyOptions {
-                    source_version: Some("123".to_owned()),
-                    ..Default::default()
+                &copy_args({
+                    let mut options = options::CopyOptions::default();
+                    options.source_version = Some("123".to_owned());
+                    options
                 }),
                 None,
                 Some("token"),
@@ -2083,10 +2082,11 @@ mod tests {
         let req = core
             .gcs_head_object_request(
                 "object",
-                &options::StatOptions {
-                    version: Some("123".to_owned()),
-                    if_version_match: Some("456".to_owned()),
-                    ..Default::default()
+                &{
+                    let mut options = options::StatOptions::default();
+                    options.version = Some("123".to_owned());
+                    options.if_version_match = Some("456".to_owned());
+                    options
                 }
                 .into(),
             )
@@ -2109,9 +2109,10 @@ mod tests {
         let req = core
             .gcs_delete_object_request(
                 "object",
-                &delete_args(options::DeleteOptions {
-                    version: Some("123".to_owned()),
-                    ..Default::default()
+                &delete_args({
+                    let mut options = options::DeleteOptions::default();
+                    options.version = Some("123".to_owned());
+                    options
                 }),
             )
             .expect("delete request must build");
@@ -2124,10 +2125,11 @@ mod tests {
         let req = core
             .gcs_delete_object_request(
                 "object",
-                &delete_args(options::DeleteOptions {
-                    version: Some("123".to_owned()),
-                    if_version_match: Some("456".to_owned()),
-                    ..Default::default()
+                &delete_args({
+                    let mut options = options::DeleteOptions::default();
+                    options.version = Some("123".to_owned());
+                    options.if_version_match = Some("456".to_owned());
+                    options
                 }),
             )
             .expect("delete request must build");
@@ -2143,9 +2145,10 @@ mod tests {
         let batch = vec![
             (
                 "one".to_string(),
-                delete_args(options::DeleteOptions {
-                    version: Some("123".to_owned()),
-                    ..Default::default()
+                delete_args({
+                    let mut options = options::DeleteOptions::default();
+                    options.version = Some("123".to_owned());
+                    options
                 }),
             ),
             ("two".to_string(), OpDelete::new()),
@@ -2177,18 +2180,16 @@ mod tests {
                 if_version_match: Some("22".to_string()),
             },
         ];
-        let args = OpCompose::from_options(
-            &core.capability,
-            options::ComposeOptions {
-                if_version_match: Some("33".to_string()),
-                cache_control: Some("no-cache".to_string()),
-                content_type: Some("text/plain".to_string()),
-                content_disposition: Some("attachment".to_string()),
-                content_encoding: Some("gzip".to_string()),
-                user_metadata: Some(HashMap::from([("key".to_string(), "value".to_string())])),
-                ..Default::default()
-            },
-        )
+        let args = OpCompose::from_options(&core.capability, {
+            let mut options = options::ComposeOptions::default();
+            options.if_version_match = Some("33".to_string());
+            options.cache_control = Some("no-cache".to_string());
+            options.content_type = Some("text/plain".to_string());
+            options.content_disposition = Some("attachment".to_string());
+            options.content_encoding = Some("gzip".to_string());
+            options.user_metadata = Some(HashMap::from([("key".to_string(), "value".to_string())]));
+            options
+        })
         .unwrap();
 
         let req = core
@@ -2235,31 +2236,35 @@ mod tests {
 
         for (options, expected) in [
             (
-                options::WriteOptions {
-                    if_not_exists: true,
-                    ..Default::default()
+                {
+                    let mut options = options::WriteOptions::default();
+                    options.if_not_exists = true;
+                    options
                 },
                 &["ifGenerationMatch=0"][..],
             ),
             (
-                options::WriteOptions {
-                    if_version_match: Some("123".to_owned()),
-                    ..Default::default()
+                {
+                    let mut options = options::WriteOptions::default();
+                    options.if_version_match = Some("123".to_owned());
+                    options
                 },
                 &["ifGenerationMatch=123"][..],
             ),
             (
-                options::WriteOptions {
-                    if_version_not_match: Some("456".to_owned()),
-                    ..Default::default()
+                {
+                    let mut options = options::WriteOptions::default();
+                    options.if_version_not_match = Some("456".to_owned());
+                    options
                 },
                 &["ifGenerationNotMatch=456"][..],
             ),
             (
-                options::WriteOptions {
-                    if_not_exists: true,
-                    if_version_not_match: Some("456".to_owned()),
-                    ..Default::default()
+                {
+                    let mut options = options::WriteOptions::default();
+                    options.if_not_exists = true;
+                    options.if_version_not_match = Some("456".to_owned());
+                    options
                 },
                 &["ifGenerationMatch=0", "ifGenerationNotMatch=456"][..],
             ),
@@ -2288,10 +2293,9 @@ mod tests {
     #[test]
     fn test_insert_requests_carry_content_disposition() {
         let core = test_core();
-        let args = write_args(options::WriteOptions {
-            content_disposition: Some("attachment".to_owned()),
-            ..Default::default()
-        });
+        let mut options = options::WriteOptions::default();
+        options.content_disposition = Some("attachment".to_owned());
+        let args = write_args(options);
 
         let insert = core
             .gcs_insert_object_request("object", Some(0), &args, Buffer::new(), None, None)
@@ -2324,11 +2328,10 @@ mod tests {
     #[test]
     fn test_write_requests_reject_combining_if_not_exists_with_version_match() {
         let core = test_core();
-        let args = write_args(options::WriteOptions {
-            if_not_exists: true,
-            if_version_match: Some("123".to_owned()),
-            ..Default::default()
-        });
+        let mut options = options::WriteOptions::default();
+        options.if_not_exists = true;
+        options.if_version_match = Some("123".to_owned());
+        let args = write_args(options);
 
         let insert = core
             .gcs_insert_object_request("object", Some(0), &args, Buffer::new(), None, None)
@@ -2354,9 +2357,10 @@ mod tests {
             .gcs_get_object_xml_request(
                 "object",
                 BytesRange::default(),
-                &read_args(options::ReadOptions {
-                    if_version_match: Some("123".to_owned()),
-                    ..Default::default()
+                &read_args({
+                    let mut options = options::ReadOptions::default();
+                    options.if_version_match = Some("123".to_owned());
+                    options
                 }),
             )
             .expect("read request must build");
@@ -2365,9 +2369,10 @@ mod tests {
         let stat = core
             .gcs_head_object_xml_request(
                 "object",
-                &options::StatOptions {
-                    if_version_match: Some("123".to_owned()),
-                    ..Default::default()
+                &{
+                    let mut options = options::StatOptions::default();
+                    options.if_version_match = Some("123".to_owned());
+                    options
                 }
                 .into(),
             )
@@ -2377,9 +2382,10 @@ mod tests {
         let write = core
             .gcs_insert_object_xml_request(
                 "object",
-                &write_args(options::WriteOptions {
-                    if_version_match: Some("123".to_owned()),
-                    ..Default::default()
+                &write_args({
+                    let mut options = options::WriteOptions::default();
+                    options.if_version_match = Some("123".to_owned());
+                    options
                 }),
                 Buffer::new(),
             )
@@ -2397,9 +2403,10 @@ mod tests {
         let create = core
             .gcs_insert_object_xml_request(
                 "object",
-                &write_args(options::WriteOptions {
-                    if_not_exists: true,
-                    ..Default::default()
+                &write_args({
+                    let mut options = options::WriteOptions::default();
+                    options.if_not_exists = true;
+                    options
                 }),
                 Buffer::new(),
             )
@@ -2413,18 +2420,20 @@ mod tests {
         let read = core.gcs_get_object_xml_request(
             "object",
             BytesRange::default(),
-            &read_args(options::ReadOptions {
-                if_version_not_match: Some("456".to_owned()),
-                ..Default::default()
+            &read_args({
+                let mut options = options::ReadOptions::default();
+                options.if_version_not_match = Some("456".to_owned());
+                options
             }),
         );
         assert_eq!(read.unwrap_err().kind(), ErrorKind::Unsupported);
 
         let stat = core.gcs_head_object_xml_request(
             "object",
-            &options::StatOptions {
-                if_version_not_match: Some("456".to_owned()),
-                ..Default::default()
+            &{
+                let mut options = options::StatOptions::default();
+                options.if_version_not_match = Some("456".to_owned());
+                options
             }
             .into(),
         );
@@ -2432,13 +2441,71 @@ mod tests {
     }
 
     #[test]
+    fn test_xml_write_predefined_acl() {
+        let mut core = test_core();
+        for (acl, header) in [
+            (None, None),
+            (Some("private"), Some("private")),
+            (Some("projectPrivate"), Some("project-private")),
+            (Some("bucketOwnerRead"), Some("bucket-owner-read")),
+            (
+                Some("bucketOwnerFullControl"),
+                Some("bucket-owner-full-control"),
+            ),
+            (Some("publicRead"), Some("public-read")),
+            (Some("authenticatedRead"), Some("authenticated-read")),
+        ] {
+            core.predefined_acl = acl.map(str::to_owned);
+            let req = core
+                .gcs_insert_object_xml_request("object", &OpWrite::default(), Buffer::new())
+                .unwrap();
+            assert_eq!(
+                req.headers().get("x-goog-acl").map(|v| v.to_str().unwrap()),
+                header
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_unknown_predefined_acl_is_rejected_only_for_xml_writes() {
+        struct NoRequests;
+        impl HttpTransport for NoRequests {
+            async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
+                panic!("invalid ACL must fail before sending a request")
+            }
+        }
+
+        let mut core = test_core();
+        core.predefined_acl = Some("project-private".to_owned());
+        let args = OpWrite::default();
+        let json = core
+            .gcs_insert_object_request("object", Some(0), &args, Buffer::new(), None, None)
+            .unwrap();
+        assert!(
+            json.uri()
+                .query()
+                .unwrap()
+                .contains("predefinedAcl=project-private")
+        );
+
+        let ctx = OperationContext::new().with_http_transport(HttpTransporter::new(NoRequests));
+        let put = core.gcs_insert_object_xml_request("object", &args, Buffer::new());
+        let multipart = core
+            .gcs_initiate_multipart_upload(&ctx, "object", &args)
+            .await;
+        assert_eq!(put.unwrap_err().kind(), ErrorKind::ConfigInvalid);
+        assert_eq!(multipart.unwrap_err().kind(), ErrorKind::ConfigInvalid);
+    }
+
+    #[test]
     fn test_gcs_insert_object_xml_request_rejects_version_not_match() {
         let err = test_core()
             .gcs_insert_object_xml_request(
                 "object",
-                &write_args(options::WriteOptions {
-                    if_version_not_match: Some("456".to_owned()),
-                    ..Default::default()
+                &write_args({
+                    let mut options = options::WriteOptions::default();
+                    options.if_version_not_match = Some("456".to_owned());
+                    options
                 }),
                 Buffer::new(),
             )
@@ -2452,10 +2519,11 @@ mod tests {
         let request = test_core()
             .gcs_insert_object_xml_request(
                 "object",
-                &write_args(options::WriteOptions {
-                    cache_control: Some("private, max-age=137".to_owned()),
-                    content_disposition: Some(content_disposition.to_owned()),
-                    ..Default::default()
+                &write_args({
+                    let mut options = options::WriteOptions::default();
+                    options.cache_control = Some("private, max-age=137".to_owned());
+                    options.content_disposition = Some(content_disposition.to_owned());
+                    options
                 }),
                 Buffer::new(),
             )
@@ -2473,13 +2541,13 @@ mod tests {
             .gcs_get_object_xml_request(
                 "object",
                 BytesRange::default(),
-                &read_args(options::ReadOptions {
-                    override_content_disposition: Some(
-                        "attachment; filename=\"other.txt\"".to_string(),
-                    ),
-                    override_content_type: Some("application/pdf".to_string()),
-                    override_cache_control: Some("max-age=3600".to_string()),
-                    ..Default::default()
+                &read_args({
+                    let mut options = options::ReadOptions::default();
+                    options.override_content_disposition =
+                        Some("attachment; filename=\"other.txt\"".to_string());
+                    options.override_content_type = Some("application/pdf".to_string());
+                    options.override_cache_control = Some("max-age=3600".to_string());
+                    options
                 }),
             )
             .expect("read request must build");
@@ -2501,13 +2569,13 @@ mod tests {
         let stat = core
             .gcs_head_object_xml_request(
                 "object",
-                &options::StatOptions {
-                    override_content_disposition: Some(
-                        "attachment; filename=\"other.txt\"".to_string(),
-                    ),
-                    override_content_type: Some("application/pdf".to_string()),
-                    override_cache_control: Some("max-age=3600".to_string()),
-                    ..Default::default()
+                &{
+                    let mut options = options::StatOptions::default();
+                    options.override_content_disposition =
+                        Some("attachment; filename=\"other.txt\"".to_string());
+                    options.override_content_type = Some("application/pdf".to_string());
+                    options.override_cache_control = Some("max-age=3600".to_string());
+                    options
                 }
                 .into(),
             )
@@ -2674,6 +2742,7 @@ mod tests {
 
 #[derive(Clone, Copy, Debug)]
 pub struct ErrorContext {
+    redact_list_cursor: bool,
     service_operation: ServiceOperation,
     caller_condition: bool,
     delete_match_condition: bool,
@@ -2684,9 +2753,17 @@ impl ErrorContext {
     pub const fn new(service_operation: ServiceOperation) -> Self {
         Self {
             service_operation,
+            redact_list_cursor: false,
             caller_condition: false,
             delete_match_condition: false,
             internal_condition: false,
+        }
+    }
+
+    pub(super) fn for_list(redact_list_cursor: bool) -> Self {
+        Self {
+            redact_list_cursor,
+            ..Self::new(ServiceOperation("ListObjects"))
         }
     }
 
@@ -2742,7 +2819,7 @@ struct GcsErrorDetail {
 
 /// Parse error response into Error.
 pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
-    let (parts, body) = resp.into_parts();
+    let (mut parts, body) = resp.into_parts();
     let bs = body.to_bytes();
 
     let gcs_error = de::from_slice::<GcsErrorResponse>(&bs).ok();
@@ -2817,6 +2894,10 @@ pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     }
 
     let message = match gcs_error {
+        _ if ctx.redact_list_cursor => {
+            parts.extensions.remove::<http::Uri>();
+            "ListObjects failed with a continuation cursor".to_string()
+        }
         Some(gcs_err) => format!("{gcs_err:?}"),
         None => String::from_utf8_lossy(&bs).into_owned(),
     };
@@ -2836,6 +2917,21 @@ pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
 #[cfg(test)]
 mod error_tests {
     use super::*;
+
+    #[test]
+    fn list_error_hides_cursor_and_preserves_retryability() {
+        let resp = Response::builder()
+            .status(StatusCode::TOO_MANY_REQUESTS)
+            .extension(http::Uri::from_static(
+                "https://storage.googleapis.com/b/o?pageToken=opaque-marker",
+            ))
+            .body(Buffer::from("Failed to list with opaque-marker"))
+            .unwrap();
+        let err = parse_error(ErrorContext::for_list(true), resp);
+        assert_eq!(err.kind(), ErrorKind::RateLimited);
+        assert!(err.is_temporary());
+        assert!(!format!("{err:?}").contains("opaque-marker"));
+    }
 
     #[test]
     fn test_parse_error_range_not_satisfiable() {

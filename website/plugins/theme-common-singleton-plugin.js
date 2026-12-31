@@ -47,7 +47,9 @@ module.exports = function themeCommonSingletonPlugin() {
               themeCommonRoot,
               "lib/components/Details/index.js",
             ),
-            "@docusaurus/theme-common": themeCommonRoot,
+            // Wrap PageMetadata without creating a second theme context.
+            "@opendal/theme-common-original": themeCommonRoot,
+            "@docusaurus/theme-common$": path.resolve(__dirname, "../src/theme/SiteMetadata/theme-common.jsx"),
           },
         },
       };

@@ -99,11 +99,9 @@ impl CosCopier {
             return Ok(source);
         }
 
-        let args = options::StatOptions {
-            version: self.args.source_version().map(str::to_owned),
-            ..Default::default()
-        }
-        .into();
+        let mut options = options::StatOptions::default();
+        options.version = self.args.source_version().map(str::to_owned);
+        let args = options.into();
         let resp = self
             .core
             .cos_head_object(&self.ctx, &self.from, &args)
@@ -207,7 +205,7 @@ impl oio::MultipartCopy for CosCopier {
         }
         let result: InitiateMultipartUploadResult =
             quick_xml::de::from_reader(resp.into_body().reader())
-                .map_err(new_xml_deserialize_error)?;
+                .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))?;
         if result.upload_id.is_empty() {
             return Err(Error::new(
                 ErrorKind::Unexpected,
@@ -354,7 +352,7 @@ mod tests {
             bucket: "test".to_owned(),
             root: "/".to_owned(),
             endpoint: "https://cos.example.com".to_owned(),
-            sign_ctx: opendal_core::raw::reqsign_context(),
+            sign_ctx: opendal_reqsign::context(),
             credential_provider: Arc::new(reqsign_tencent_cos::StaticCredentialProvider::new(
                 "test", "test",
             )),

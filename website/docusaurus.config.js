@@ -20,7 +20,8 @@
 // @ts-check
 // Note: type annotations allow type checking and IDEs autocompletion
 
-const { themes } = require("prism-react-renderer");
+const bindings = require("./data/bindings");
+const prismTheme = require("./config/prism-theme");
 const {
   applyGeneratedConfig,
   createLegacyDocsRedirect,
@@ -57,7 +58,7 @@ const config = {
 
   // .cache/contributors/static holds the contributors' pictures, fetched by
   // `pnpm contributors` (plugins/contributors-plugin.js)
-  staticDirectories: ["static", ".cache/contributors/static"],
+  staticDirectories: ["static", ".cache/contributors/static", ".cache/social"],
 
   // Always set trailingSlash to true to avoid redirecting to a URL with a trailing slash
   trailingSlash: true,
@@ -100,10 +101,27 @@ const config = {
           rehypePlugins: [localImages.rehype],
         },
         blog: {
+          blogTitle: "Engineering Blog",
+          blogDescription:
+            "Release highlights, storage engineering and stories from the Apache OpenDAL community.",
           showReadingTime: true,
+          blogSidebarCount: 0,
+          postsPerPage: "ALL",
+          tags: "tags.yml",
+          onInlineTags: "throw",
           editUrl: "https://github.com/apache/opendal/tree/main/website/",
           onUntruncatedBlogPosts: "warn",
-          rehypePlugins: [localImages.rehype],
+          feedOptions: {
+            type: ["rss", "atom"],
+            title: "Apache OpenDAL™ Blog",
+            description:
+              "Release highlights, storage engineering and stories from the Apache OpenDAL community.",
+            copyright: `Copyright © 2022-${new Date().getFullYear()} The Apache Software Foundation`,
+          },
+          rehypePlugins: [
+            localImages.rehype,
+            require("./plugins/rehype-blog-figure"),
+          ],
         },
         pages: {
           rehypePlugins: [localImages.rehype],
@@ -149,6 +167,14 @@ const config = {
       "@docusaurus/plugin-client-redirects",
       {
         redirects: [
+          ...Object.values(bindings).map(({ guide }) => ({
+            from: [`${guide}/getting-started`, `${guide.slice("/docs".length)}/getting-started`],
+            to: `${guide}/`,
+          })),
+          {
+            from: "/ecosystem/opendal-service-aistore",
+            to: "/services/aistore/",
+          },
           {
             from: "/discord",
             to: "https://discord.com/invite/XQy8yGR2dg",
@@ -162,12 +188,24 @@ const config = {
       },
     ],
     [require.resolve("docusaurus-lunr-search"), {
-      excludeRoutes: ["community/contributors", "community/contributors/**"],
+      // Index each service and layer once, without its language-specific copies.
+      excludeRoutes: [
+        "community/contributors",
+        "community/contributors/**",
+        "layers/*/*",
+        "services/*/*",
+      ],
     }],
-    // Generates the /services section from data/services.json.
+    // Generates the /services section from data/services.json and data/services/*.js.
     require.resolve("./plugins/services-docs-plugin"),
+    require.resolve("./plugins/layers-docs-plugin"),
+    // Generates the /ecosystem section from data/ecosystem/*.js.
+    require.resolve("./plugins/ecosystem-docs-plugin"),
     // Supplies the Community directory and generates individual contributor profiles.
     require.resolve("./plugins/contributors-plugin"),
+    require.resolve("./plugins/social-images"),
+    // Exposes global blog tag counts so tag pages render the full filter bar.
+    require.resolve("./plugins/blog-tags-index"),
     localImages.plugin,
     [
       require.resolve("./plugins/llms"),
@@ -190,7 +228,16 @@ const config = {
                 sessionName: "Docs",
                 sitemap: "sitemap.xml",
                 patterns: {
-                  ignorePatterns: ["**/blog/**", "**/blog", "**/community/**"],
+                  // The directory catalogs supply one Markdown entry per entity,
+                  // including every binding, in place of the HTML tab routes.
+                  ignorePatterns: [
+                    "**/blog/**", "**/blog", "**/community/**",
+                    "**/services/*/*", "**/services/*/*/",
+                    "**/layers/*/*", "**/layers/*/*/",
+                    "**/{services,layers,ecosystem}/*", "**/{services,layers,ecosystem}/*/",
+                    "**/{services,layers,ecosystem}", "**/{services,layers,ecosystem}/",
+                    "**/search/**", "**/search", "**/download/**", "**/download",
+                  ],
                   orderPatterns: orderByPathDepth,
                 },
               },
@@ -204,6 +251,15 @@ const config = {
                 type: "docs",
                 docsDir: "community",
                 sessionName: "Community",
+                sitemap: "sitemap.xml",
+                patterns: {
+                  includePatterns: ["**/community/**"],
+                  ignorePatterns: [
+                    "**/blog/**", "**/community/category/**",
+                    "**/community/contributors/*", "**/community/contributors/*/",
+                  ],
+                  orderPatterns: orderByPathDepth,
+                },
               },
             ],
           },
@@ -215,8 +271,8 @@ const config = {
   themeConfig:
     /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
     ({
-      // TODO social card image
-      // image: 'img/opendal-social-card.jpg',
+      image: "/img/social/site.png",
+      metadata: [{ property: "og:type", content: "website" }],
       colorMode: {
         defaultMode: "light",
         disableSwitch: false,
@@ -244,6 +300,16 @@ const config = {
             position: "right",
           },
           {
+            to: "/layers",
+            label: "Layers",
+            position: "right",
+          },
+          {
+            to: "/ecosystem",
+            label: "Ecosystem",
+            position: "right",
+          },
+          {
             to: "/blog",
             label: "Blog",
             position: "right",
@@ -254,50 +320,6 @@ const config = {
             position: "right",
             // also active on /community/contributors, which is not a doc
             activeBasePath: "community",
-          },
-          {
-            to: "/download",
-            label: "Download",
-            position: "right",
-          },
-          {
-            type: "dropdown",
-            label: "ASF",
-            position: "right",
-            items: [
-              {
-                label: "Foundation",
-                to: "https://www.apache.org/",
-              },
-              {
-                label: "License",
-                to: "https://www.apache.org/licenses/",
-              },
-              {
-                label: "Events",
-                to: "https://www.apache.org/events/current-event.html",
-              },
-              {
-                label: "Privacy",
-                to: "https://privacy.apache.org/policies/privacy-policy-public.html",
-              },
-              {
-                label: "Security",
-                to: "https://www.apache.org/security/",
-              },
-              {
-                label: "Sponsorship",
-                to: "https://www.apache.org/foundation/sponsorship.html",
-              },
-              {
-                label: "Thanks",
-                to: "https://www.apache.org/foundation/thanks.html",
-              },
-              {
-                label: "Code of Conduct",
-                to: "https://www.apache.org/foundation/policies/conduct.html",
-              },
-            ],
           },
           {
             href: repoAddress,
@@ -315,6 +337,48 @@ const config = {
       },
       footer: {
         style: "light",
+        links: [
+          {
+            title: "OpenDAL",
+            items: [
+              { label: "Docs", to: "/docs/" },
+              { label: "Services", to: "/services" },
+              { label: "Layers", to: "/layers" },
+              { label: "Ecosystem", to: "/ecosystem" },
+              { label: "Blog", to: "/blog" },
+              { label: "Community", to: "/community/" },
+              { label: "Download", to: "/download" },
+            ],
+          },
+          {
+            title: "Apache Software Foundation",
+            items: [
+              { label: "Foundation", to: "https://www.apache.org/" },
+              { label: "License", to: "https://www.apache.org/licenses/" },
+              {
+                label: "Events",
+                to: "https://www.apache.org/events/current-event.html",
+              },
+              {
+                label: "Privacy",
+                to: "https://privacy.apache.org/policies/privacy-policy-public.html",
+              },
+              { label: "Security", to: "https://www.apache.org/security/" },
+              {
+                label: "Sponsorship",
+                to: "https://www.apache.org/foundation/sponsorship.html",
+              },
+              {
+                label: "Thanks",
+                to: "https://www.apache.org/foundation/thanks.html",
+              },
+              {
+                label: "Code of Conduct",
+                to: "https://www.apache.org/foundation/policies/conduct.html",
+              },
+            ],
+          },
+        ],
         logo: {
           alt: "Apache Software Foundation",
           src: "./img/asf_logo_wide.svg",
@@ -324,9 +388,9 @@ const config = {
         copyright: `Copyright © 2022-${new Date().getFullYear()}, The Apache Software Foundation<br/>Apache OpenDAL, OpenDAL, Apache, the Apache feather and the Apache OpenDAL project logo are either registered trademarks or trademarks of the Apache Software Foundation.`,
       },
       prism: {
-        theme: themes.github,
-        darkTheme: themes.dracula,
-        additionalLanguages: ["rust", "java", "groovy", "python", "ruby", "cpp"],
+        theme: prismTheme.light,
+        darkTheme: prismTheme.dark,
+        additionalLanguages: ["rust", "java", "groovy", "python", "ruby", "cpp", "csharp"],
       },
       zoom: {
         selector: "img:not(a img)",

@@ -179,19 +179,11 @@ impl OneDriveUploadSessionCreationRequestBody {
     }
 }
 
-/// represents copy and rename (update) operations
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OneDrivePatchRequestBody {
     pub parent_reference: ParentReference,
     pub name: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OneDriveMonitorStatus {
-    pub percentage_complete: f64, // useful for debugging
-    pub status: String,
 }
 
 #[cfg(test)]
@@ -313,19 +305,6 @@ mod tests {
         } else {
             panic!("item_type is not a file");
         }
-    }
-
-    #[test]
-    fn test_parse_one_drive_monitor_status_json() {
-        let data = r#"{
-            "@odata.context": "https://my.microsoftpersonalcontent.com/personal/A0AA0A000A000A0A/_api/v2.0/$metadata#oneDrive.asynchronousOperationStatus",
-            "percentageComplete": 100.0,
-            "resourceId": "01JP3NYHGSBJ7R42UN65HZ333HZFWQTGL4",
-            "status": "completed"
-        }"#;
-
-        let response: OneDriveMonitorStatus = serde_json::from_str(data).unwrap();
-        assert_eq!(response.status, "completed");
     }
 
     #[test]

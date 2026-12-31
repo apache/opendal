@@ -6,7 +6,6 @@ rust/examples -export-ignore
 # We will not export unreleased components.
 # If any of these are released, remove the line.
 bin export-ignore
-integrations export-ignore
 
 bindings/c export-ignore
 bindings/cpp export-ignore

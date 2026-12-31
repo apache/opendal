@@ -34,10 +34,7 @@ public sealed class RestoreBehaviorTest : BehaviorTestBase
     [Fact]
     public void RestoreBehavior_RestoresDeletedFile()
     {
-        if (!Supports(c => c.Restore && c.Read && c.Write && c.Delete))
-        {
-            return;
-        }
+        Require(c => c.Restore && c.Read && c.Write && c.Delete && c.Stat);
 
         var path = NewPath("restore-deleted");
         var content = RandomBytes(64);
@@ -54,10 +51,7 @@ public sealed class RestoreBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task RestoreBehavior_LiveFileIsUnchangedAsync()
     {
-        if (!Supports(c => c.Restore && c.Read && c.Write && c.Delete))
-        {
-            return;
-        }
+        Require(c => c.Restore && c.Read && c.Write && c.Delete);
 
         var path = NewPath("restore-live");
         var content = RandomBytes(64);
@@ -71,10 +65,7 @@ public sealed class RestoreBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task RestoreBehavior_UnknownPath_ReturnsNotFoundAsync()
     {
-        if (!Supports(c => c.Restore && c.Read && c.Write && c.Delete))
-        {
-            return;
-        }
+        Require(c => c.Restore && c.Read && c.Write && c.Delete);
 
         var ex = await Assert.ThrowsAsync<OpenDALException>(
             () => Op.RestoreAsync(NewPath("restore-unknown"), cancellationToken: CT));
@@ -84,10 +75,7 @@ public sealed class RestoreBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task RestoreBehavior_WithVersion_RestoresThatVersionAsync()
     {
-        if (!Supports(c => c.Restore && c.RestoreWithVersion && c.Read && c.Write && c.StatWithVersion))
-        {
-            return;
-        }
+        Require(c => c.Restore && c.RestoreWithVersion && c.Read && c.Write && c.Stat && c.StatWithVersion);
 
         var path = NewPath("restore-version");
         var oldContent = RandomBytes(64);
@@ -105,11 +93,8 @@ public sealed class RestoreBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task RestoreBehavior_IfNotExists_RejectsLivePathAsync()
     {
-        if (!Supports(c => c.Restore && c.RestoreWithVersion && c.RestoreWithIfNotExists
-            && c.Read && c.Write && c.StatWithVersion))
-        {
-            return;
-        }
+        Require(c => c.Restore && c.RestoreWithVersion && c.RestoreWithIfNotExists
+            && c.Read && c.Write && c.Stat && c.StatWithVersion);
 
         var path = NewPath("restore-if-not-exists");
         await Op.WriteAsync(path, RandomBytes(64), cancellationToken: CT);

@@ -32,10 +32,8 @@ pub(crate) struct Writer<W> {
     pub(crate) path: String,
     pub(crate) inner: Arc<Inner>,
     pub(crate) size_limit: std::ops::Range<usize>,
-    /// Whether the write appends to an existing object. Appended chunks never
-    /// complete the cached object, so they are not buffered and a successful
-    /// close evicts the superseded entry instead of inserting one.
-    pub(crate) append: bool,
+    /// Appends, resumed writes and pull writes never have a complete cacheable buffer.
+    evict_only: bool,
     /// Once the buffered bytes can no longer match the object's final size,
     /// the writer stops buffering and stays uncacheable until close.
     pub(crate) skip_cache: bool,
@@ -47,7 +45,7 @@ impl<W> Writer<W> {
         path: String,
         inner: Arc<Inner>,
         size_limit: std::ops::Range<usize>,
-        append: bool,
+        evict_only: bool,
     ) -> Self {
         Self {
             w,
@@ -55,7 +53,7 @@ impl<W> Writer<W> {
             path,
             inner,
             size_limit,
-            append,
+            evict_only,
             skip_cache: false,
         }
     }
@@ -70,17 +68,14 @@ impl<W> Writer<W> {
 
 impl<W: oio::Write> oio::Write for Writer<W> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
-        if self.append {
-            let res = self.w.write(bs).await;
-            // Append writers may persist bytes to the backend immediately in
-            // `write()` without rolling them back on error, `abort()`, or drop.
-            // Evict the unversioned entry right away so readers do not observe
-            // stale cached bytes.
-            let unversioned = self.unversioned_key();
-            self.inner
+        if self.evict_only {
+            // Append may commit before the caller cancels the write.
+            let keys = [self.unversioned_key()];
+            let _guard = self
+                .inner
                 .deleted_keys
-                .evict(&self.inner.cache, &unversioned);
-            return res;
+                .begin_mutation(&self.inner.cache, &[], &keys);
+            return self.w.write(bs).await;
         }
 
         self.w.write(bs.clone()).await?;
@@ -98,20 +93,37 @@ impl<W: oio::Write> oio::Write for Writer<W> {
         Ok(())
     }
 
+    fn resume_token(&self) -> Result<Option<opendal_core::WriteResumeToken>> {
+        self.w.resume_token()
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        self.evict_only = true;
+        let keys = [self.unversioned_key()];
+        let _guard = self
+            .inner
+            .deleted_keys
+            .begin_mutation(&self.inner.cache, &[], &keys);
+        self.w.write_source(reader, range).await
+    }
+
     async fn close(&mut self) -> Result<Metadata> {
-        let res = self.w.close().await;
-        if self.append {
-            // Appended bytes are only a suffix of the object, so the cached
-            // entry is superseded while the object remains cacheable. Evict on
-            // both success and failure because a buffered append writer may
-            // have already committed bytes before returning an error.
-            let unversioned = self.unversioned_key();
-            self.inner
-                .deleted_keys
-                .evict(&self.inner.cache, &unversioned);
-        }
-        let metadata = res?;
-        if self.append {
+        // A PUT may commit while close is still waiting for metadata. Block
+        // stale fills and evict on cancellation as well as success or failure.
+        let unversioned = self.unversioned_key();
+        let metadata = {
+            let _guard = self.inner.deleted_keys.begin_mutation(
+                &self.inner.cache,
+                &[],
+                std::slice::from_ref(&unversioned),
+            );
+            self.w.close().await?
+        };
+        if self.evict_only {
             return Ok(metadata);
         }
         // Keep the buffer intact until close succeeds so a failed or
@@ -121,7 +133,6 @@ impl<W: oio::Write> oio::Write for Writer<W> {
             path: self.path.clone(),
             version: metadata.version().map(|v| v.to_string()),
         };
-        let unversioned = self.unversioned_key();
         let cacheable = !self.skip_cache && self.size_limit.contains(&buffer.len());
         if cacheable {
             // On a versioned backend the write produced a new version, so the

@@ -161,9 +161,9 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::AtomicUsize;
     use std::sync::atomic::Ordering;
+    use std::task::{Context, Poll};
     use std::time::Duration;
 
-    use futures::StreamExt;
     use http::HeaderMap;
     use http::HeaderValue;
     use http::Request;
@@ -275,6 +275,18 @@ mod tests {
         assert_eq!(err.kind(), ErrorKind::Unexpected);
     }
 
+    struct ObservedBody {
+        content: Option<Buffer>,
+        polled: Arc<AtomicBool>,
+    }
+
+    impl HttpBodyStream for ObservedBody {
+        fn poll_next(&mut self, _: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+            self.polled.store(true, Ordering::Relaxed);
+            Poll::Ready(self.content.take().map(Ok))
+        }
+    }
+
     #[derive(Debug)]
     struct AlwaysOkTransport {
         content: &'static [u8],
@@ -284,11 +296,11 @@ mod tests {
 
     impl HttpTransport for AlwaysOkTransport {
         async fn fetch(&self, _req: Request<Buffer>) -> Result<Response<HttpBody>> {
-            let body_polled = self.body_polled.clone();
             let content = self.content;
-            let stream = futures::stream::iter([Ok(Buffer::from(content))]).inspect(move |_| {
-                body_polled.store(true, Ordering::Relaxed);
-            });
+            let stream = ObservedBody {
+                content: Some(Buffer::from(content)),
+                polled: self.body_polled.clone(),
+            };
             let mut builder = Response::builder().status(StatusCode::OK);
             let body_size = if self.include_content_length {
                 builder = builder.header(http::header::CONTENT_LENGTH, content.len().to_string());
@@ -331,19 +343,13 @@ mod tests {
                     .status(StatusCode::PARTIAL_CONTENT)
                     .header(http::header::CONTENT_LENGTH, slice.len().to_string())
                     .header(http::header::CONTENT_RANGE, content_range)
-                    .body(HttpBody::new(
-                        futures::stream::iter([Ok(Buffer::from(slice))]),
-                        Some(slice.len() as u64),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from(slice)))
                     .expect("206 response must build"))
             } else {
                 Ok(Response::builder()
                     .status(StatusCode::OK)
                     .header(http::header::CONTENT_LENGTH, total.to_string())
-                    .body(HttpBody::new(
-                        futures::stream::iter([Ok(Buffer::from(self.content))]),
-                        Some(total as u64),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from(self.content)))
                     .expect("200 response must build"))
             }
         }
@@ -360,10 +366,7 @@ mod tests {
             Ok(Response::builder()
                 .status(StatusCode::OK)
                 .header(http::header::CONTENT_LENGTH, "10")
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from("0123456789"))]),
-                    Some(10),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from("0123456789")))
                 .expect("response must build"))
         }
     }
@@ -507,14 +510,11 @@ mod tests {
             BytesRange::new(0, Some(0)),
         ] {
             let err = op
-                .presign_read_options(
-                    "file.txt",
-                    Duration::from_secs(60),
-                    options::ReadOptions {
-                        range,
-                        ..Default::default()
-                    },
-                )
+                .presign_read_options("file.txt", Duration::from_secs(60), {
+                    let mut options = options::ReadOptions::default();
+                    options.range = range;
+                    options
+                })
                 .await
                 .expect_err(&format!(
                     "presign with unrepresentable range {range:?} must fail"
@@ -536,15 +536,15 @@ mod tests {
 
     impl HttpTransport for ConditionalReadTransport {
         async fn fetch(&self, _req: Request<Buffer>) -> Result<Response<HttpBody>> {
-            let body_polled = self.body_polled.clone();
             let payload: &'static [u8] = if self.status == StatusCode::PARTIAL_CONTENT {
                 b"0123"
             } else {
                 b"0123456789"
             };
-            let stream = futures::stream::iter([Ok(Buffer::from(payload))]).inspect(move |_| {
-                body_polled.store(true, Ordering::Relaxed);
-            });
+            let stream = ObservedBody {
+                content: Some(Buffer::from(payload)),
+                polled: self.body_polled.clone(),
+            };
             let mut b = Response::builder().status(self.status);
             if matches!(self.status, StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
                 b = b.header(http::header::CONTENT_LENGTH, payload.len().to_string());
@@ -560,8 +560,7 @@ mod tests {
                 Ok(b.body(HttpBody::new(stream, Some(payload.len() as u64)))
                     .unwrap())
             } else {
-                Ok(b.body(HttpBody::new(futures::stream::empty(), Some(0)))
-                    .unwrap())
+                Ok(b.body(HttpBody::empty()).unwrap())
             }
         }
     }
@@ -631,10 +630,10 @@ mod tests {
                     fut = fut.if_none_match(inm);
                 }
                 if let Some(ms) = ims_ms {
-                    fut = fut.if_modified_since(Timestamp::from_millisecond(ms)?);
+                    fut = fut.if_modified_since(Timestamp::from_millisecond(ms).unwrap());
                 }
                 if let Some(ms) = ius_ms {
-                    fut = fut.if_unmodified_since(Timestamp::from_millisecond(ms)?);
+                    fut = fut.if_unmodified_since(Timestamp::from_millisecond(ms).unwrap());
                 }
                 assert_eq!(fut.await.unwrap_err().kind(), ErrorKind::ConditionNotMatch);
                 assert!(!polled.load(Ordering::Relaxed));
@@ -645,8 +644,8 @@ mod tests {
                 .range(range)
                 .if_match("\"e1\"")
                 .if_none_match("\"other\"")
-                .if_modified_since(Timestamp::from_millisecond(-1)?)
-                .if_unmodified_since(Timestamp::from_millisecond(999)?)
+                .if_modified_since(Timestamp::from_millisecond(-1).unwrap())
+                .if_unmodified_since(Timestamp::from_millisecond(999).unwrap())
                 .await?;
             assert_eq!(ok.to_bytes(), expected);
         }
@@ -658,7 +657,7 @@ mod tests {
             None,
             Arc::new(AtomicBool::new(false)),
         );
-        let epoch = Timestamp::from_second(0)?;
+        let epoch = Timestamp::UNIX_EPOCH;
         assert_eq!(
             op_no_lm
                 .read_with("f")

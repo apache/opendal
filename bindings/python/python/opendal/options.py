@@ -619,7 +619,12 @@ class ListKwargs(TypedDict, total=False):
     - A backslash escapes the next character within a component.
     - A trailing slash restricts matches to directories.
 
-    Requires `op.capability().list_with_glob`. Services with native glob support handle patterns directly; otherwise OpenDAL evaluates patterns client-side. Empty or malformed patterns fail with `opendal.exceptions.ConfigInvalid`.
+    Requires `op.capability().list_with_glob`. Services with native glob
+    support handle patterns directly; otherwise OpenDAL evaluates patterns
+    client-side. Combining a multi-directory pattern with
+    `start_after`, `versions`, or `deleted` during client-side simulation
+    also requires `op.capability().list_with_recursive`.
+    Empty or malformed patterns fail with `opendal.exceptions.ConfigInvalid`.
 
     OpenDAL can infer parent directories from object keys and track which
     implied directories it has already returned within a listing. A new
@@ -892,6 +897,28 @@ class CopyKwargs(TypedDict, total=False):
     Requires `replace_metadata`. The service applies this field on
     a best-effort basis. Stat the destination to verify the stored value.
     """
+    content_disposition: str | None
+    """Request the destination's Content-Disposition when replacing metadata.
+
+    Use a value such as `inline` or `attachment; filename="report.pdf"`.
+    Requires `replace_metadata`. The service applies this field on
+    a best-effort basis. Stat the destination to verify the stored value.
+    """
+    content_encoding: str | None
+    """Request the destination's Content-Encoding when replacing metadata.
+
+    Use a value such as `gzip` or `br`. OpenDAL does not encode the copied
+    bytes; the value describes the encoding the source content already has.
+    Requires `replace_metadata`. The service applies this field on
+    a best-effort basis. Stat the destination to verify the stored value.
+    """
+    cache_control: str | None
+    """Request the destination's Cache-Control when replacing metadata.
+
+    Use a value such as `max-age=3600` or `no-store`.
+    Requires `replace_metadata`. The service applies this field on
+    a best-effort basis. Stat the destination to verify the stored value.
+    """
     source_content_length_hint: int | None
     """Asserted complete content length of the source object.
 
@@ -990,11 +1017,12 @@ class DeleteKwargs(TypedDict, total=False):
     recursive: bool
     """Whether to delete the target recursively.
 
-    The default, `false`, deletes a single object. With `true`, a trailing
-    slash (for example, `"a/"`) scopes deletion to a directory and its
-    descendants across services. Prefix matching for paths without a
-    trailing slash is service-specific. On prefix-based services such as
-    `memory`, `"a"` also matches entries under `"ab/"`.
+    The default, `false`, deletes a single object. With `true`, `"a"` removes
+    the exact entry and the entire `"a/"` tree. Use `"a/"` to preserve a
+    coexisting file `"a"`. Neither form removes siblings such as `"ab/"`.
+    Deleting `"/"` recursively clears the root but preserves the root itself.
+    Clearing the root requires list access.
+    Root cleanup rejects conditions and version selectors as unsupported.
 
     With `true`, the operation raises `opendal.exceptions.Unsupported`
     when the service does not advertise

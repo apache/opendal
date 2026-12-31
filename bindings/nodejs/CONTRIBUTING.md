@@ -89,6 +89,10 @@ Contains the following tools:
 
 ## Test
 
+Shared cases in `tests/suites/` verify portable contracts and Node.js guarantees such as option forwarding, native types, error mapping, and stream lifetimes. Use capability gates and explicit Vitest skips. Keep service names, environment switches, early returns that skip tests, and backend polling out of these cases. Put local Memory or fs checks in ordinary `tests/*.test.mjs` files with an explicit operator and service-specific checks in `tests/live/`. Run `just lint` from the repository root. Only remove entries from `.github/scripts/test_behavior/nodejs-allowlist.txt`.
+
+For a [setup exception](../../rust/opendal/tests/behavior/README.md#setup-specific-skips), target the `nodejs` harness. List tests with `OPENDAL_TEST=memory pnpm exec vitest list tests/service.test.mjs`. Use the case-sensitive suite and test names after `Behavior Test`, joining words with underscores and replacing punctuation and spaces with a single underscore. For example, `OPENDAL_TEST_SKIP=get_capability,async_tests_test_check` skips only those cases. Unknown, ambiguous, duplicate, and malformed names fail the run. To retry a case, unset the variable and use Vitest's `-t` filter.
+
 We are using our own developed behavior testing framework.
 Taking 'service-memory' as an example, you can use the following command to run it.
 
@@ -110,6 +114,15 @@ the vars directly. For example, to run the `fs` service tests against `/tmp`:
 ```properties
 OPENDAL_TEST=fs
 OPENDAL_FS_ROOT=/tmp
+```
+
+After building the native module, run the same memory-backed compatibility
+checks with each installed runtime:
+
+```shell
+node tests/portable.mjs
+bun tests/portable.mjs
+deno run --allow-read --allow-env --allow-ffi tests/portable.mjs
 ```
 
 ## Docs

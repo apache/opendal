@@ -22,6 +22,7 @@ use super::backend::CompfsBuilder;
 
 /// compio-based file system support.
 #[derive(Default, Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CompfsConfig {
     /// root of this backend.
     ///

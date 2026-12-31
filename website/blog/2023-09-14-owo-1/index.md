@@ -2,7 +2,8 @@
 title: "OwO #1: The v0.40 Release"
 date: 2023-09-15
 slug: owo-1
-tags: [owo]
+tags: [release]
+description: "OpenDAL v0.40 brings a new lister API, buffered writes and a unified interface for writes and appends. Explore the changes across core and bindings."
 authors: xuanwo
 ---
 
@@ -123,7 +124,7 @@ We fixed some experience issues in this release and improved some docs. Welcome 
 
 #### object_store
 
-[object_store](https://github.com/apache/opendal/tree/main/integrations/object_store) instead to implement [`object_store`](https://github.com/apache/arrow-rs/tree/master/object_store)'s trait over OpenDAL Operator so that users can use OpenDAL as a backend for `object_store`.
+[object_store](https://github.com/apache/opendal/tree/v0.60.0/integrations/object_store) instead to implement [`object_store`](https://github.com/apache/arrow-rs/tree/master/object_store)'s trait over OpenDAL Operator so that users can use OpenDAL as a backend for `object_store`.
 
 `object_store` is mostly functional, but there are some edge use cases that OpenDAL has yet to support.
 

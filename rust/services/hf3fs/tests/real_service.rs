@@ -19,7 +19,6 @@
 
 use std::time::Duration;
 
-use futures::TryStreamExt;
 use opendal_core::{Entry, ErrorKind, Executor, Operator};
 use opendal_executor_tokio::TokioExecutor;
 use opendal_service_hf3fs::Hf3fs;
@@ -69,7 +68,7 @@ async fn read_write_ranges_and_metadata() {
         .unwrap();
     let mut streamed = Vec::new();
     tokio::time::timeout(Duration::from_secs(10), async {
-        while let Some(buffer) = stream.try_next().await.unwrap() {
+        while let Some(buffer) = stream.next().await.unwrap() {
             streamed.extend(buffer.to_vec());
         }
     })

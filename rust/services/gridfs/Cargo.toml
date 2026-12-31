@@ -33,7 +33,8 @@ all-features = true
 
 [dependencies]
 asyncband = { workspace = true, features = ["once-cell"] }
-futures = { workspace = true }
+futures-core = { workspace = true }
+futures-io = { workspace = true, features = ["std"] }
 mongodb = "3.3.0"
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }

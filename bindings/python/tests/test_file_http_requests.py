@@ -590,6 +590,7 @@ async def test_write_and_open_forward_checksum(
         (("any", bytes(4)), ValueError, "unknown checksum algorithm"),
         (["crc32c", bytes(4)], TypeError, "checksum must be a str or an"),
         (("crc32c",), TypeError, "must have 2 items"),
+        ((123, bytes(4)), TypeError, "checksum algorithm must be a str"),
         (("crc32c", "e3069283"), TypeError, "checksum digest must be bytes"),
         (("crc32c", [227, 6, 146, 131]), TypeError, "checksum digest must be bytes"),
         (
@@ -683,7 +684,16 @@ async def test_read_range_uses_chunk_size(request_server, prefetch, blocking):
 
 
 @pytest.mark.asyncio
-async def test_read_rejects_prefetch_with_response_overrides():
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"content_type": "text/plain"},
+        {"cache_control": "no-cache"},
+        {"content_disposition": "inline"},
+    ],
+    ids=["content_type", "cache_control", "content_disposition"],
+)
+async def test_read_rejects_prefetch_with_response_overrides(override):
     operator = opendal.Operator("memory")
     async_operator = opendal.AsyncOperator("memory")
     operator.write("file", CONTENT)
@@ -691,9 +701,9 @@ async def test_read_rejects_prefetch_with_response_overrides():
 
     message = "prefetch cannot be combined with response header overrides"
     with pytest.raises(ValueError, match=message):
-        operator.read("file", prefetch=1, content_type="text/plain")
+        operator.read("file", prefetch=1, **override)
     with pytest.raises(ValueError, match=message):
-        await async_operator.read("file", prefetch=1, content_type="text/plain")
+        await async_operator.read("file", prefetch=1, **override)
 
 
 def test_sync_file_sequential_read_uses_one_request(request_server):

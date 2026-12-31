@@ -27,7 +27,6 @@ use super::deleter::GoosefsDeleter;
 use super::lister::GoosefsLister;
 use super::reader::*;
 use super::writer::GoosefsWriter;
-use super::writer::GoosefsWriters;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -443,7 +442,7 @@ pub struct GoosefsBackend {
 
 impl Service for GoosefsBackend {
     type Reader = oio::StreamReader<GoosefsReader>;
-    type Writer = GoosefsWriters;
+    type Writer = GoosefsWriter;
     type Lister = oio::PageLister<GoosefsLister>;
     type Deleter = oio::OneShotDeleter<GoosefsDeleter>;
     type Copier = ();

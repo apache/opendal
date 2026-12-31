@@ -16,10 +16,9 @@
 // under the License.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use asyncband::pool::{ManageObject, ObjectStatus, bounded};
-use log::warn;
+use log::debug;
 use suppaftp::FtpError;
 use suppaftp::Status;
 use suppaftp::tokio::AsyncRustlsConnector;
@@ -46,13 +45,13 @@ fn build_tls_config_from_parts(
     errors: Vec<rustls_native_certs::Error>,
 ) -> Result<Arc<ClientConfig>> {
     for err in &errors {
-        warn!("failed to load native certificate: {err}");
+        debug!("failed to load native certificate: {err}");
     }
 
     let mut root_store = RootCertStore::empty();
     let (added, ignored) = root_store.add_parsable_certificates(certs);
     if ignored > 0 {
-        warn!("ignored {ignored} unparsable native certificate(s)");
+        debug!("ignored {ignored} unparsable native certificate(s)");
     }
 
     if added == 0 {
@@ -180,17 +179,7 @@ impl FtpCore {
     }
 
     pub async fn ftp_connect(&self, _: Operation) -> Result<bounded::Object<Manager>> {
-        let fut = self.pool.get();
-
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(10)) => {
-                Err(Error::new(ErrorKind::Unexpected, "connection request: timeout").set_temporary())
-            }
-            result = fut => match result {
-                Ok(conn) => Ok(conn),
-                Err(err) => Err(format_ftp_error(err)),
-            }
-        }
+        self.pool.get().await.map_err(format_ftp_error)
     }
 }
 

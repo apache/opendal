@@ -162,7 +162,7 @@ async def test_async_list_with_start_after(service_name, operator, async_operato
         f"Expected {expected_files_after} after {start_after_file}, got {entries_after}"
     )
     # 6. Cleanup
-    await async_operator.remove_all(test_dir)
+    await async_operator.delete(test_dir, recursive=True)
 
 
 @pytest.mark.asyncio
@@ -179,4 +179,23 @@ async def test_async_list_with_glob(service_name, operator, async_operator):
     with pytest.raises(opendal.exceptions.ConfigInvalid):
         await async_operator.list(test_dir, glob="")
 
-    await async_operator.remove_all(test_dir)
+    await async_operator.delete(test_dir, recursive=True)
+
+
+@pytest.mark.asyncio
+async def test_async_list_entry_attributes_and_missing_prefix():
+    op = opendal.AsyncOperator("memory")
+    test_dir = f"test_async_list_entry_{uuid4()}/"
+    file_path = f"{test_dir}item.txt"
+    await op.write(file_path, b"payload")
+
+    lister = await op.list(test_dir)
+    entries = {entry.path: entry async for entry in lister}
+    assert file_path in entries
+    entry = entries[file_path]
+    assert entry.name == "item.txt"
+    assert entry.metadata.mode == opendal.types.EntryMode.File
+    assert str(entry) == file_path
+    assert file_path in repr(entry)
+    missing_lister = await op.list(f"missing_prefix_{uuid4()}/")
+    assert [entry async for entry in missing_lister] == []

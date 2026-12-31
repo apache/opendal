@@ -20,7 +20,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use futures::stream;
 use http::{Request, Response, StatusCode, header};
 use opendal_core::options::WriteOptions;
 use opendal_core::{
@@ -122,10 +121,9 @@ impl HttpTransport for UploadScript {
             }
         };
         let buffer = Buffer::from(body.to_string());
-        let len = buffer.len() as u64;
         Ok(Response::builder()
             .status(status)
-            .body(HttpBody::new(stream::iter([Ok(buffer)]), Some(len)))
+            .body(HttpBody::from_buffer(buffer))
             .unwrap())
     }
 }
@@ -198,10 +196,8 @@ async fn unsupported_checksum_intents_fail_before_io() -> Result<()> {
                 ErrorKind::Unsupported,
             );
         }
-        let opts = WriteOptions {
-            checksum: Some(intent),
-            ..Default::default()
-        };
+        let mut opts = WriteOptions::default();
+        opts.checksum = Some(intent);
         let err = op
             .presign_write_options("file", expire, opts)
             .await
@@ -261,6 +257,17 @@ async fn ordinary_success_with_unconfirmed_sha1_cannot_publish_twice() -> Result
 
 #[tokio::test]
 async fn ordinary_success_with_an_incomplete_receipt_is_not_retried() -> Result<()> {
+    struct EmptyStream;
+
+    impl opendal_core::HttpBodyStream for EmptyStream {
+        fn poll_next(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<Buffer>>> {
+            std::task::Poll::Ready(None)
+        }
+    }
+
     struct TruncatedReceipt(UploadScript);
 
     impl HttpTransport for TruncatedReceipt {
@@ -268,7 +275,7 @@ async fn ordinary_success_with_an_incomplete_receipt_is_not_retried() -> Result<
             let upload = req.uri().path() == "/file";
             let mut response = self.0.fetch(req).await?;
             if upload {
-                *response.body_mut() = HttpBody::new(stream::empty(), Some(1));
+                *response.body_mut() = HttpBody::new(EmptyStream, Some(1));
             }
             Ok(response)
         }
@@ -399,5 +406,112 @@ async fn no_intent_keeps_unchecked_uploads_and_presign() -> Result<()> {
     assert_eq!(signed.header()[header::AUTHORIZATION], "file-token");
     assert_eq!(signed.header()[SHA1_HEADER], no_verify);
     assert!(script.0.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_presign_write_b2_headers() -> Result<()> {
+    fn assert_header_values(headers: &http::HeaderMap, name: &str, expected: &[&str]) {
+        let mut values: Vec<_> = headers
+            .get_all(name)
+            .iter()
+            .map(|value| value.to_str().unwrap())
+            .collect();
+        values.sort_unstable();
+        assert_eq!(values, expected, "{name}");
+    }
+
+    let (op, _) = scripted_operator([])?;
+    let path = "file";
+    let expire = Duration::from_secs(60);
+    let default_request = op.presign_write(path, expire).await?;
+    assert_header_values(default_request.header(), "content-type", &["b2/x-auto"]);
+    assert!(
+        !default_request
+            .header()
+            .contains_key("x-bz-info-cache-control")
+    );
+
+    let mut options = WriteOptions::default();
+    options.user_metadata = Some(
+        [
+            ("Application-Validation", "b2 trial + café %"),
+            ("cache-control", "no-cache"),
+            ("Cache-Control", "no-store"),
+            ("b2-cache-control", "max-age=30"),
+            ("B2-Cache-Control", "max-age=60"),
+            ("B2-Content-Disposition", "inline"),
+            ("Content-Disposition", "attachment"),
+            ("B2-Content-Encoding", "identity"),
+            ("Content-Encoding", "br"),
+            ("B2-Content-Language", "de"),
+            ("Content-Language", "es"),
+            ("CoNtEnT-TyPe", "text/plain"),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .into(),
+    );
+    let metadata_only = op
+        .presign_write_options(path, expire, options.clone())
+        .await?;
+    options.content_type = Some("application/json".to_owned());
+    options.cache_control = Some("private, max-age=137".to_owned());
+    options.content_disposition =
+        Some("attachment; filename=\"OpenDAL %20 + probe.txt\"".to_owned());
+    options.content_encoding = Some("gzip".to_owned());
+    options.content_language = Some("fr-CA, en".to_owned());
+    let combined = op.presign_write_options(path, expire, options).await?;
+
+    assert_header_values(metadata_only.header(), "content-type", &["b2/x-auto"]);
+    assert_header_values(combined.header(), "content-type", &["application/json"]);
+    let reserved: [(&str, &[&str], &str); 4] = [
+        (
+            "x-bz-info-b2-cache-control",
+            &["max-age%3D30", "max-age%3D60"],
+            "private%2C%20max-age%3D137",
+        ),
+        (
+            "x-bz-info-b2-content-disposition",
+            &["inline"],
+            "attachment%3B%20filename%3D%22OpenDAL%20%2520%20%2B%20probe.txt%22",
+        ),
+        ("x-bz-info-b2-content-encoding", &["identity"], "gzip"),
+        ("x-bz-info-b2-content-language", &["de"], "fr-CA%2C%20en"),
+    ];
+    for (name, metadata_values, dedicated_value) in reserved {
+        assert_header_values(default_request.header(), name, &[]);
+        assert_header_values(metadata_only.header(), name, metadata_values);
+        assert_header_values(combined.header(), name, &[dedicated_value]);
+    }
+
+    for headers in [metadata_only.header(), combined.header()] {
+        for (name, values) in [
+            ("x-bz-info-cache-control", &["no-cache", "no-store"][..]),
+            ("x-bz-info-content-disposition", &["attachment"][..]),
+            ("x-bz-info-content-encoding", &["br"][..]),
+            ("x-bz-info-content-language", &["es"][..]),
+            ("x-bz-info-content-type", &["text/plain"][..]),
+            (
+                "x-bz-info-application-validation",
+                &["b2%20trial%20%2B%20caf%C3%A9%20%25"][..],
+            ),
+        ] {
+            assert_header_values(headers, name, values);
+        }
+    }
+    for headers in [
+        default_request.header(),
+        metadata_only.header(),
+        combined.header(),
+    ] {
+        for name in [
+            "cache-control",
+            "content-disposition",
+            "content-encoding",
+            "content-language",
+        ] {
+            assert_header_values(headers, name, &[]);
+        }
+    }
     Ok(())
 }

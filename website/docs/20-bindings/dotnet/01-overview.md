@@ -1,65 +1,124 @@
 ---
-title: .NET
-sidebar_label: Overview
+sidebar_label: .NET
 slug: /bindings/dotnet
-description: The OpenDAL .NET binding — install it, see what it supports, and where to go next.
+description: Write, read, and inspect an S3 object with the OpenDAL .NET binding.
 ---
 
-# Apache OpenDAL™ .NET Binding
+# Apache OpenDAL™ for .NET
 
-A native .NET binding for OpenDAL: access S3, GCS, Azure Blob, the local
-filesystem, and [50+ more services](/services) through one API, with the
-performance of the Rust core underneath.
-
-New to the model behind the API? Read [Concepts](../../03-concepts.mdx) first —
-the shared storage semantics and path and operation concepts every binding
-expresses through its own native API.
-
-:::note
-This binding has its own version number, independent of the Rust core. Check
-compatibility against the binding's version, not the core's.
-:::
-
-## Status
-
-Unreleased. The package is not yet published to NuGet, so today you build the
-binding from source (see [Installation](#installation)). The intended package id
-is `Apache.OpenDAL`. The API is functional and covered by tests.
-
-## Capabilities
-
-- **Sync and async** — every operation has a blocking method and an
-  `…Async` (`Task`-based) counterpart with `CancellationToken` support.
-- **`Stream` wrappers** — `OpenReadStream` / `OpenWriteStream` return ordinary
-  .NET `Stream`s you can pipe through.
-- **All services included** — the binding bundles every backend; there are no
-  build flags to enable individual services.
-- **Composable layers** for retry, timeout, and concurrency limits.
-- **Presigned URLs** for services that support them (async API).
+Read and write objects from .NET with synchronous methods or cancellable async tasks.
 
 ## Installation
 
-The binding targets `net8.0` and `net10.0`. Until a NuGet package is published,
-build it from source — you need the [.NET SDK](https://dotnet.microsoft.com/en-us/download/dotnet)
-and a Rust toolchain for the native library:
+[Apache.OpenDAL 0.4.0](https://www.nuget.org/packages/Apache.OpenDAL/0.4.0)
+targets .NET 8 and 10. It includes native libraries for Linux x64 and Arm64,
+macOS Arm64, and Windows x64. With the .NET 8 or 10 SDK, run
+
+```shell
+dotnet new console -o S3Quickstart
+cd S3Quickstart
+dotnet add package Apache.OpenDAL --version 0.4.0
+```
+
+## Write and read an S3 object
+
+Replace the generated `Program.cs` with the example below and run `dotnet run`.
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For MinIO, use your server's keys and signing region and add its S3 API
+endpoint. For example, add `["endpoint"] = "https://minio.example.com"` to `options`.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](/services/s3/#compatible-providers).
+
+```csharp
+using System;
+using System.Collections.Generic;
+using System.Text;
+using OpenDAL;
+
+var options = new Dictionary<string, string>
+{
+    ["bucket"] = "my-bucket",
+    ["region"] = "us-east-1",
+};
+using var op = new Operator("s3", options);
+
+const string path = "opendal-quickstart/hello.txt";
+op.Write(path, Encoding.UTF8.GetBytes("Hello, OpenDAL!"));
+Console.WriteLine(Encoding.UTF8.GetString(op.Read(path)));
+Console.WriteLine(op.Stat(path).ContentLength);
+```
+
+`Write` takes a `byte[]`, and `Read` returns a `byte[]`. The `using` declaration
+disposes the operator and frees its native handle when it goes out of scope.
+
+<details>
+<summary>Test without credentials using the built-in <code>memory</code> service</summary>
+
+```csharp file=bindings/dotnet/examples/GettingStarted/Program.cs region=quickstart
+```
+
+</details>
+
+## Async usage {#blocking-vs-async}
+
+Each `…Async` method returns a `Task` and accepts a `CancellationToken`.
+With the same operator and path, replace the synchronous calls with these:
+
+```csharp
+await op.WriteAsync(path, Encoding.UTF8.GetBytes("Hello, OpenDAL!"));
+var bytes = await op.ReadAsync(path);
+Console.WriteLine(Encoding.UTF8.GetString(bytes));
+```
+
+## Executors {#executors}
+
+Every operation runs on a native Tokio runtime. By default OpenDAL uses a shared
+executor, so you can call any method without configuring anything. To control
+the worker-thread count, create an [`Executor`] and pass it alongside the
+S3 options above when constructing the operator.
+
+```csharp
+using var executor = new Executor(2); // two Tokio worker threads
+using var op = new Operator("s3", options, executor);
+```
+
+The operator keeps its runtime alive on the native side, so disposing the
+`Executor` handle never affects operators already bound to it — it only makes
+constructing new operators with it throw `ObjectDisposedException`. One
+operator binds one executor; to spread work across two runtimes, construct two
+operators. See [Going to production](./05-production.md#executor-and-lifetime)
+for the lifetime rules.
+
+## Build from source
+
+Install the .NET 10 SDK, Rust, and the Protocol Buffers compiler (`protoc`).
+From `bindings/dotnet/`, run
 
 ```bash
 cargo build
 dotnet build
 ```
 
-See [Getting started](./02-getting-started.md) for a runnable example and the
-[build details](https://github.com/apache/opendal/tree/main/bindings/dotnet).
+For a source build, reference `OpenDAL/OpenDAL.csproj` in your app instead of
+adding the NuGet package.
 
-## Useful Links
-
-- **Services & configuration**: [/services](/services)
-- **OpenDAL service reference**: [opendal::services](https://opendal.apache.org/docs/rust/opendal/services/index.html)
-- **Source & examples**: [`bindings/dotnet/`](https://github.com/apache/opendal/tree/main/bindings/dotnet)
+[`Executor`]: https://github.com/apache/opendal/blob/main/bindings/dotnet/OpenDAL/Executor.cs
 
 ## Next steps
 
-1. [Getting started](./02-getting-started.md) — a runnable program, then a real backend.
-2. [Connecting to your storage](./03-connecting.md) — build an operator for any service.
-3. [Common tasks](./04-tasks.md) — read, write, stream, list, presign, and more.
-4. [Going to production](./05-production.md) — layers, errors, and capability checks.
+- [Connecting to your storage](./03-connecting.md)
+- [Common tasks](./04-tasks.md)
+- [Going to production](./05-production.md)
+
+## Reference
+
+- [Upgrade guide](https://github.com/apache/opendal/blob/main/bindings/dotnet/upgrade.md)
+- [Source and examples](https://github.com/apache/opendal/tree/main/bindings/dotnet)

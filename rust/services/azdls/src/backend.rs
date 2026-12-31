@@ -195,7 +195,7 @@ impl AzdlsBuilder {
     ///
     /// The last call wins. The custom provider replaces shared keys, SAS tokens,
     /// client secrets, and default credential discovery.
-    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and
     /// [`crate::reqsign_azure_storage`].
     pub fn credential_provider(
         mut self,
@@ -298,7 +298,7 @@ impl AzdlsBuilder {
             .as_deref()
             .filter(|key| !key.is_empty());
 
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
@@ -480,7 +480,19 @@ impl Service for AzdlsBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
+        if args.source().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "Azdls does not support reader input",
+            ));
+        }
         if args.append() {
+            if args.if_match().is_some() || args.if_none_match().is_some_and(|v| v != "*") {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "Azdls does not support ETag conditions on append",
+                ));
+            }
             let w = AzdlsWriter::new(
                 self.core.clone(),
                 ctx.clone(),
@@ -557,15 +569,32 @@ impl Service for AzdlsBackend {
 
         let resp = self.core.azdls_rename(ctx, from, to).await?;
 
-        let status = resp.status();
-
-        match status {
-            StatusCode::CREATED => Ok(RpRename::default()),
-            _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("RenamePath")),
-                resp,
-            )),
+        if resp.status() == StatusCode::CREATED {
+            return Ok(RpRename::default());
         }
+
+        // Azure reports different collisions for empty and non-empty directories.
+        let collision = resp.status() == StatusCode::CONFLICT
+            && matches!(
+                resp.headers()
+                    .get("x-ms-error-code")
+                    .and_then(|v| v.to_str().ok()),
+                Some("PathAlreadyExists" | "InvalidSourceOrDestinationResourceType")
+            );
+        let err = parse_error(ErrorContext::new(ServiceOperation("RenamePath")), resp);
+        if collision
+            && self
+                .core
+                .azdls_stat_metadata(ctx, to, &OpStat::default())
+                .await
+                .is_ok_and(|meta| meta.is_dir())
+        {
+            return Err(
+                Error::new(ErrorKind::IsADirectory, "rename destination is a directory")
+                    .set_source(err),
+            );
+        }
+        Err(err)
     }
 
     async fn presign(
@@ -632,17 +661,7 @@ pub(crate) mod test_util {
                 .unwrap()
                 .pop_front()
                 .expect("unexpected HTTP request");
-            let (parts, body) = resp.into_parts();
-            let size = body.len() as u64;
-            let stream_body = if body.is_empty() {
-                HttpBody::new(futures::stream::iter(std::iter::empty()), Some(0))
-            } else {
-                HttpBody::new(
-                    futures::stream::iter(vec![Ok(Buffer::from(body))]),
-                    Some(size),
-                )
-            };
-            Ok(Response::from_parts(parts, stream_body))
+            Ok(resp.map(|body| HttpBody::from_buffer(Buffer::from(body))))
         }
     }
 
@@ -669,6 +688,51 @@ pub(crate) mod test_util {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn rename_reports_directory_for_confirmed_destination_collisions() {
+        use super::test_util::{ScriptedTransport, test_operator};
+
+        for code in [
+            "PathAlreadyExists",
+            "InvalidSourceOrDestinationResourceType",
+        ] {
+            let op = test_operator(ScriptedTransport::new(vec![
+                http::Response::builder()
+                    .status(StatusCode::CONFLICT)
+                    .header("x-ms-error-code", code)
+                    .body(bytes::Bytes::new())
+                    .unwrap(),
+                http::Response::builder()
+                    .status(StatusCode::OK)
+                    .header("x-ms-resource-type", "directory")
+                    .header("content-length", 0)
+                    .body(bytes::Bytes::new())
+                    .unwrap(),
+            ]));
+            let err = op.rename("src", "p").await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::IsADirectory, "{code}");
+        }
+    }
+
+    #[tokio::test]
+    async fn rename_preserves_collision_when_destination_lookup_fails() {
+        use super::test_util::{ScriptedTransport, test_operator};
+
+        let op = test_operator(ScriptedTransport::new(vec![
+            http::Response::builder()
+                .status(StatusCode::CONFLICT)
+                .header("x-ms-error-code", "PathAlreadyExists")
+                .body(bytes::Bytes::new())
+                .unwrap(),
+            http::Response::builder()
+                .status(StatusCode::FORBIDDEN)
+                .body(bytes::Bytes::new())
+                .unwrap(),
+        ]));
+        let err = op.rename("src", "p").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::AlreadyExists);
+    }
 
     #[test]
     fn rejects_credentials_before_building_the_core() {
@@ -789,8 +853,7 @@ mod tests {
             for builder in [separate_key, connection_string] {
                 let backend = builder.build_backend().unwrap();
                 let signer = backend.core.signer_with_context(
-                    opendal_core::raw::reqsign_context()
-                        .with_env(reqsign_core::StaticEnv::default()),
+                    opendal_reqsign::context().with_env(reqsign_core::StaticEnv::default()),
                 );
                 let (mut parts, _) =
                     http::Request::get("https://account.dfs.core.windows.net/test/a")
@@ -823,7 +886,7 @@ mod tests {
             .account_key("*invalid*")
             .build_backend()?;
         let signer = backend.core.signer_with_context(
-            opendal_core::raw::reqsign_context().with_env(reqsign_core::StaticEnv::default()),
+            opendal_reqsign::context().with_env(reqsign_core::StaticEnv::default()),
         );
         let (mut parts, ()) = http::Request::get("https://account.dfs.core.windows.net/test/a")
             .body(())
@@ -887,7 +950,7 @@ mod tests {
                     .client_secret("dummy-client-secret")
                     .build_backend()?;
                 let signer = backend.core.signer_with_context(
-                    opendal_core::raw::reqsign_context()
+                    opendal_reqsign::context()
                         .with_env(reqsign_core::StaticEnv::default())
                         .with_http_send(MockTokenHttpSend::default()),
                 );
@@ -922,7 +985,7 @@ mod tests {
             .unwrap();
 
         let az_cli = MockAzCli::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_command_execute(az_cli.clone());
         let signer = backend.core.signer_with_context(ctx);
@@ -961,7 +1024,7 @@ mod tests {
 
             let http = MockTokenHttpSend::default();
             let az_cli = MockAzCli::default();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv::default())
                 .with_http_send(http.clone())
                 .with_command_execute(az_cli.clone());
@@ -986,5 +1049,25 @@ mod tests {
                 format!("{expected}/tenant-123/oauth2/v2.0/token")
             );
         }
+    }
+
+    #[tokio::test]
+    async fn streaming_reader_write_is_rejected_before_io() -> Result<()> {
+        let transport = test_util::ScriptedTransport::new(vec![]);
+        let op = test_util::test_operator(transport.clone());
+
+        let source = Operator::new(opendal_core::services::Memory::default())?;
+        source.write("input", "abc").await?;
+        let reader = source.reader("input").await?;
+
+        for range in [0..3, 0..0] {
+            let err = op
+                .write("target", (reader.clone(), range))
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        }
+        assert!(transport.requests().is_empty());
+        Ok(())
     }
 }

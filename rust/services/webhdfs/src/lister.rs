@@ -159,7 +159,10 @@ impl oio::PageList for WebhdfsLister {
                 FileStatusType::Directory => MetadataBuilder::dir().build(),
                 FileStatusType::File => {
                     let mut metadata = MetadataBuilder::file(status.length);
-                    metadata.last_modified(Timestamp::from_millisecond(status.modification_time)?);
+                    metadata.last_modified(
+                        Timestamp::from_millisecond(status.modification_time)
+                            .map_err(new_timestamp_error)?,
+                    );
                     metadata.build()
                 }
                 FileStatusType::Symlink => MetadataBuilder::unknown().build(),
@@ -195,10 +198,9 @@ mod tests {
     impl HttpTransport for StaticTransport {
         async fn fetch(&self, _req: Request<Buffer>) -> Result<Response<HttpBody>> {
             let body = Buffer::from(self.0.clone());
-            let size = body.len() as u64;
             Ok(Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(size)))
+                .body(HttpBody::from_buffer(body))
                 .unwrap())
         }
     }

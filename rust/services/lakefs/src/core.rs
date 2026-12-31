@@ -74,7 +74,7 @@ impl LakefsCore {
         req = req.header(header::AUTHORIZATION, auth_header_content);
         // Inject operation to the request.
         let req = req
-            .extension(Operation::Read)
+            .extension(Operation::Stat)
             .extension(ServiceOperation("StatObject"));
         let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
@@ -157,7 +157,7 @@ impl LakefsCore {
         req = req.header(header::AUTHORIZATION, auth_header_content);
         // Inject operation to the request.
         let req = req
-            .extension(Operation::Read)
+            .extension(Operation::List)
             .extension(ServiceOperation("ListObjects"));
         let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
@@ -257,7 +257,7 @@ impl LakefsCore {
 
         let req = req
             // Inject operation to the request.
-            .extension(Operation::Delete)
+            .extension(Operation::Copy)
             .extension(ServiceOperation("CopyObject"))
             .body(serde_json::to_vec(&map).unwrap().into())
             .map_err(new_request_build_error)?;
@@ -404,24 +404,19 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn delete_preserves_directory_keys() -> Result<()> {
-        use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex};
 
-        #[derive(Default, Clone)]
-        struct Capture(Arc<Mutex<Vec<String>>>);
+    #[derive(Default, Clone)]
+    struct Capture(Arc<Mutex<Vec<Request<Buffer>>>>);
 
-        impl HttpTransport for Capture {
-            async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
-                assert_eq!(req.method(), http::Method::DELETE);
-                self.0
-                    .lock()
-                    .unwrap()
-                    .push(req.uri().query().unwrap().to_owned());
-                Err(Error::new(ErrorKind::Unexpected, "request captured"))
-            }
+    impl HttpTransport for Capture {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            self.0.lock().unwrap().push(req);
+            Err(Error::new(ErrorKind::Unexpected, "request captured"))
         }
+    }
 
+    fn capturing_operator() -> Result<(Operator, Capture)> {
         let capture = Capture::default();
         let op = Operator::new(
             crate::Lakefs::default()
@@ -430,15 +425,70 @@ mod tests {
                 .branch("main")
                 .username("user")
                 .password("secret")
-                .root("/sub/"),
+                .root("sub"),
         )?
         .with_context(
             OperationContext::new().with_http_transport(HttpTransporter::new(capture.clone())),
         );
 
+        Ok((op, capture))
+    }
+
+    #[test]
+    fn info_reports_normalized_root_and_repository() -> Result<()> {
+        let (op, _) = capturing_operator()?;
+        assert_eq!(op.info().root(), "/sub/");
+        assert_eq!(op.info().name(), "repo");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn requests_identify_storage_operations() -> Result<()> {
+        let (op, capture) = capturing_operator()?;
+        op.stat("a").await.unwrap_err();
+        op.list("/").await.unwrap_err();
+        // Skip the source stat so the capture reaches CopyObject.
+        op.copy_with("a", "b")
+            .source_content_length_hint(1)
+            .await
+            .unwrap_err();
+
+        let requests = capture.0.lock().unwrap();
+        let operations: Vec<_> = requests
+            .iter()
+            .map(|req| {
+                let ext = req.extensions();
+                (
+                    ext.get::<ServiceOperation>().unwrap().0,
+                    *ext.get::<Operation>().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            operations,
+            [
+                ("StatObject", Operation::Stat),
+                ("ListObjects", Operation::List),
+                ("CopyObject", Operation::Copy)
+            ]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn delete_preserves_directory_keys() -> Result<()> {
+        let (op, capture) = capturing_operator()?;
         op.delete("a/").await.unwrap_err();
         op.delete("/").await.unwrap_err();
-        assert_eq!(*capture.0.lock().unwrap(), ["path=sub/a/", "path=sub/"]);
+        let requests = capture.0.lock().unwrap();
+        let queries: Vec<_> = requests
+            .iter()
+            .map(|req| {
+                assert_eq!(req.method(), http::Method::DELETE);
+                req.uri().query().unwrap()
+            })
+            .collect();
+        assert_eq!(queries, ["path=sub/a/", "path=sub/"]);
         Ok(())
     }
 

@@ -15,15 +15,23 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::future::{Future, poll_fn};
 use std::ops::Range;
 use std::sync::{Arc, RwLock};
+use std::task::Poll;
 use std::time::Duration;
 
-use futures::future::join_all;
 use opendal_core::options::{ReadOptions, StatOptions};
 use opendal_core::raw::oio::{Read, ReadStream, ReadStreamDyn, Reader};
-use opendal_core::raw::{Instant, OpRead, OpStat, RpRead, Service, Servicer, Timestamp};
-use opendal_core::{Buffer, BytesRange, Error, ErrorKind, Metadata, OperationContext, Result};
+use opendal_core::raw::{OpRead, OpStat, RpRead, Service, Servicer};
+use opendal_core::{
+    Buffer, BytesRange, Error, ErrorKind, Metadata, OperationContext, Result, Timestamp,
+};
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::time::Instant;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use web_time::Instant;
 
 use crate::key::{Subject, Tier, data_prefix, is_immutable_version, strong_etag};
 use crate::record::Pointer;
@@ -34,6 +42,29 @@ use crate::state::State;
 const FILL_BYTES: u64 = 4 * 1024 * 1024;
 const FILL_CHUNKS: u64 = 16;
 const LOCAL_POINTER_WINDOW: Duration = Duration::from_secs(1);
+
+// A fill has at most FILL_CHUNKS operations. Poll them together and keep
+// results in chunk order even when the cache completes them out of order.
+async fn join_all<F: Future>(tasks: impl IntoIterator<Item = F>) -> Vec<F::Output> {
+    let mut pending: Vec<_> = tasks.into_iter().map(Box::pin).enumerate().collect();
+    let mut results: Vec<_> = (0..pending.len()).map(|_| None).collect();
+    poll_fn(|cx| {
+        pending.retain_mut(|(index, task)| match task.as_mut().poll(cx) {
+            Poll::Ready(output) => {
+                results[*index] = Some(output);
+                false
+            }
+            Poll::Pending => true,
+        });
+        if pending.is_empty() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
+    results.into_iter().map(Option::unwrap).collect()
+}
 
 pub(crate) struct LocalPointer {
     epoch: u64,
@@ -184,11 +215,9 @@ impl CachedReader {
     }
 
     async fn stat(&self, version: Option<&str>, checksum: bool) -> Result<Metadata> {
-        let options = StatOptions {
-            version: version.map(str::to_owned),
-            checksum,
-            ..Default::default()
-        };
+        let mut options = StatOptions::default();
+        options.version = version.map(str::to_owned);
+        options.checksum = checksum;
         let args = OpStat::from_options(&self.source.capability(), options)?;
         Ok(self
             .source
@@ -615,12 +644,10 @@ impl CachedReader {
         let checksum = checksum_requested && self.args.checksum_for_range(range);
         let args = if version != self.args.version() || etag.is_some() {
             let explicit = self.args.checksum();
-            let options = ReadOptions {
-                version: version.map(str::to_owned),
-                if_match: etag.map(str::to_owned),
-                checksum: explicit,
-                ..Default::default()
-            };
+            let mut options = ReadOptions::default();
+            options.version = version.map(str::to_owned);
+            options.if_match = etag.map(str::to_owned);
+            options.checksum = explicit;
             let (_, args, _) = OpRead::from_options(&cap, options)?;
             if checksum && !explicit {
                 // Retain the range scope and verification requirement for lower layers.
@@ -1007,6 +1034,21 @@ mod tests {
 
     use crate::CacheLayer;
     use crate::key::subject;
+
+    #[tokio::test]
+    async fn concurrent_reads_keep_chunk_order_when_the_first_chunk_stalls() {
+        let second_finished = std::cell::Cell::new(false);
+        let read = async |index| {
+            if index == 0 {
+                tokio::task::yield_now().await;
+                assert!(second_finished.get());
+            } else {
+                second_finished.set(true);
+            }
+            index
+        };
+        assert_eq!(join_all([read(0), read(1)]).await, [0, 1]);
+    }
 
     fn test_reader(
         context: OperationContext,

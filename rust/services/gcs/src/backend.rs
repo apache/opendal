@@ -175,7 +175,7 @@ impl GcsBuilder {
     /// service tries the configured token, inline credentials, credentials file,
     /// and default credential discovery in that order.
     ///
-    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_google`].
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and [`crate::reqsign_google`].
     pub fn credential_provider(
         mut self,
         provider: impl ProvideCredential<Credential = Credential> + 'static,
@@ -203,7 +203,7 @@ impl GcsBuilder {
         self
     }
 
-    /// Set the predefined acl for GCS.
+    /// Set the predefined ACL for GCS. An empty string leaves the setting unchanged.
     ///
     /// Available values are:
     /// - `authenticatedRead`
@@ -212,6 +212,10 @@ impl GcsBuilder {
     /// - `private`
     /// - `projectPrivate`
     /// - `publicRead`
+    ///
+    /// Presigning a PUT or initiating an XML multipart upload returns
+    /// [`ErrorKind::ConfigInvalid`] for any other nonempty value. JSON API
+    /// requests pass the configured value to GCS for validation.
     pub fn predefined_acl(mut self, acl: &str) -> Self {
         if !acl.is_empty() {
             self.config.predefined_acl = Some(acl.to_string())
@@ -303,7 +307,7 @@ impl GcsBuilder {
             .clone()
             .unwrap_or_else(|| DEFAULT_GCS_SCOPE.to_string());
 
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
@@ -380,6 +384,7 @@ impl GcsBuilder {
             .with_create_dir(true)
             .with_write_can_empty(true)
             .with_write_can_multi(true)
+            .with_write_with_resume_token(true)
             .with_write_with_user_metadata(true)
             .with_write_with_if_not_exists(true)
             .with_write_with_if_version_match(true)
@@ -419,6 +424,7 @@ impl GcsBuilder {
             .with_compose_with_source_version(true)
             .with_list(true)
             .with_list_with_start_after(true)
+            .with_list_with_resume_token(true)
             .with_list_with_recursive(true)
             .with_list_with_versions(true)
             .with_list_with_deleted(gcs_can_list_deleted)
@@ -547,10 +553,12 @@ impl Service for GcsBackend {
             )?)
         } else {
             let concurrent = args.concurrent();
+            let token = args.resume_token().cloned();
             let w = GcsWriter::new(self.core.clone(), ctx.clone(), path, args);
             // Multipart uploads schedule work through the operation executor
             // supplied by the caller.
-            let w = oio::MultipartWriter::new(ctx.executor().clone(), w, concurrent);
+            let w = oio::MultipartWriter::new(ctx.executor().clone(), w, concurrent)
+                .with_resume(token.as_ref())?;
             TwoWays::One(w)
         };
 
@@ -566,17 +574,30 @@ impl Service for GcsBackend {
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
         let core = self.core.clone();
-        let lister = if args.deleted() {
-            TwoWays::Two(GcsDeletedLister::new(core, ctx.clone(), path, args))
-        } else {
-            TwoWays::One(oio::PageLister::new(GcsListPage::new(
+        if args.deleted() {
+            // The two streams also share a set of already emitted prefixes.
+            if args.resume_token().is_some() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "GCS cannot resume a listing that includes soft-deleted objects",
+                ));
+            }
+            return Ok(TwoWays::Two(GcsDeletedLister::new(
                 core,
                 ctx.clone(),
                 path,
                 args,
-            )))
-        };
-        Ok(lister)
+            )));
+        }
+
+        let initial = GcsListPage::cursor(args.start_after(), "");
+        let page = GcsListPage::new(core, ctx.clone(), path, args.clone());
+        Ok(TwoWays::One(oio::PageLister::from_options(
+            page,
+            initial,
+            &self.core.capability,
+            &args,
+        )?))
     }
 
     fn copy(
@@ -775,7 +796,7 @@ mod tests {
             ),
         ] {
             let backend = builder.build_backend().unwrap();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(StaticEnv::default())
                 .with_http_send(MockHttpSend::default());
             let (mut parts, ()) = http::Request::get("https://storage.googleapis.com")
@@ -819,11 +840,7 @@ mod tests {
             self.0.lock().unwrap().push((parts.method, parts.uri));
 
             let body = Buffer::from(r#"{"size":"1","generation":"44"}"#);
-            let size = body.len() as u64;
-            Ok(http::Response::new(HttpBody::new(
-                futures::stream::iter([Ok(body)]),
-                Some(size),
-            )))
+            Ok(http::Response::new(HttpBody::from_buffer(body)))
         }
     }
 
@@ -956,22 +973,18 @@ mod tests {
         metadata.version("33");
 
         for (condition, options) in [
-            (
-                "if_version_match",
-                options::ComposeOptions {
-                    if_not_exists: true,
-                    if_version_match: Some("33".to_string()),
-                    ..Default::default()
-                },
-            ),
-            (
-                "if_not_changed",
-                options::ComposeOptions {
-                    if_not_exists: true,
-                    if_not_changed: Some(metadata.build()),
-                    ..Default::default()
-                },
-            ),
+            ("if_version_match", {
+                let mut options = options::ComposeOptions::default();
+                options.if_not_exists = true;
+                options.if_version_match = Some("33".to_string());
+                options
+            }),
+            ("if_not_changed", {
+                let mut options = options::ComposeOptions::default();
+                options.if_not_exists = true;
+                options.if_not_changed = Some(metadata.build());
+                options
+            }),
         ] {
             let err = op
                 .composer_options("target", options)
@@ -989,16 +1002,18 @@ mod tests {
 
         for (options, query) in [
             (
-                options::ComposeOptions {
-                    if_not_exists: true,
-                    ..Default::default()
+                {
+                    let mut options = options::ComposeOptions::default();
+                    options.if_not_exists = true;
+                    options
                 },
                 "ifGenerationMatch=0",
             ),
             (
-                options::ComposeOptions {
-                    if_version_match: Some("33".to_string()),
-                    ..Default::default()
+                {
+                    let mut options = options::ComposeOptions::default();
+                    options.if_version_match = Some("33".to_string());
+                    options
                 },
                 "ifGenerationMatch=33",
             ),
@@ -1056,7 +1071,7 @@ mod tests {
         );
 
         let http = MockHttpSend::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv::default())
             .with_http_send(http.clone());
         let (mut parts, ()) =
@@ -1116,7 +1131,7 @@ mod tests {
                 paths: Arc::default(),
             };
             let http = MockHttpSend::default();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(StaticEnv {
                     home_dir: None,
                     envs: HashMap::from([(env_key.to_string(), env_value.to_string())]),
@@ -1173,7 +1188,7 @@ mod tests {
             paths: Arc::default(),
         };
         let http = MockHttpSend::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([

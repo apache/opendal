@@ -33,6 +33,27 @@ it('class & methods exists', function ($class, $methods) {
     ['OpenDAL\EntryMode', []],
 ]);
 
+describe('Operator::from_uri', function () {
+    it('opens a URI without extra options', function () {
+        $op = \OpenDAL\Operator::from_uri('memory:///');
+        $op->write('hello.txt', 'hello');
+        expect($op->read('hello.txt'))->toBe('hello');
+    });
+
+    it('overrides a query option with an explicit empty value', function () {
+        $uri = 'memory:///?layers=unknown';
+        expect(fn () => \OpenDAL\Operator::from_uri($uri, []))
+            ->toThrow(\OpenDAL\Exception::class, 'Unsupported');
+
+        $op = \OpenDAL\Operator::from_uri($uri, ['LAYERS' => '']);
+        expect($op->is_exist('missing'))->toBe(0);
+    });
+
+    it('rejects a malformed URI', function () {
+        \OpenDAL\Operator::from_uri('s3://[');
+    })->throws(\OpenDAL\Exception::class, 'ConfigInvalid');
+});
+
 describe('throw exception', function () {
     it('invalid driver', function () {
         new \OpenDAL\Operator('invalid', []);

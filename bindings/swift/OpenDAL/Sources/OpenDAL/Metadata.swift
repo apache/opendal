@@ -34,9 +34,19 @@ public struct Metadata {
     /// Unix epoch also returns `nil` because C reserves that value.
     public let lastModified: Date?
 
+    /// Full-file checksum reported by the service, if available. The digest
+    /// contains raw bytes (big-endian for CRCs), not a hex or base64 string.
+    public let checksum: (algorithm: String, digest: Data)?
+
     init(consuming metadata: UnsafeMutablePointer<opendal_metadata>) {
         defer { opendal_metadata_free(metadata) }
         let lastModifiedMilliseconds = opendal_metadata_last_modified_ms(metadata)
+        var digest = opendal_bytes()
+        if let algorithm = opendal_metadata_checksum(metadata, &digest) {
+            self.checksum = (String(cString: algorithm), Data(openDALBytes: digest))
+        } else {
+            self.checksum = nil
+        }
         self.isFile = opendal_metadata_is_file(metadata)
         self.isDirectory = opendal_metadata_is_dir(metadata)
         self.contentLength = opendal_metadata_content_length(metadata)

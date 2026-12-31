@@ -16,6 +16,7 @@
 // under the License.
 
 use std::collections::VecDeque;
+#[cfg(feature = "futures")]
 use std::convert::Infallible;
 use std::fmt::Debug;
 use std::fmt::Formatter;
@@ -29,18 +30,23 @@ use std::iter::FusedIterator;
 use std::mem;
 use std::ops::Bound;
 use std::ops::RangeBounds;
+#[cfg(feature = "futures")]
 use std::pin::Pin;
 use std::sync::Arc;
+#[cfg(feature = "futures")]
 use std::task::Context;
+#[cfg(feature = "futures")]
 use std::task::Poll;
 
 use bytes::Buf;
 use bytes::BufMut;
 use bytes::Bytes;
 use bytes::BytesMut;
-use futures::Stream;
+#[cfg(feature = "futures")]
+use futures_core::Stream;
 
-use crate::*;
+#[cfg(feature = "futures")]
+use crate::Result;
 
 /// Buffer is a wrapper of contiguous `Bytes` and non-contiguous `[Bytes]`.
 ///
@@ -53,7 +59,7 @@ use crate::*;
 ///
 /// ## Features
 ///
-/// - [`Buffer`] can be used as [`Buf`], [`Iterator`], [`Stream`] directly.
+/// - [`Buffer`] implements [`Buf`] and [`Iterator`]. The `futures` feature also enables `Stream`.
 /// - [`Buffer`] is cheap to clone like [`Bytes`], only update reference count, no allocation.
 /// - Convert [`Buffer`] to [`IoSlice`] for vectored writes.
 ///
@@ -86,11 +92,13 @@ use crate::*;
 /// }
 /// ```
 ///
-/// ### As Bytes `Stream`
+/// ### As Bytes `Stream` (requires `futures`)
 ///
 /// `Buffer` implements `Stream<Item=Result<Bytes, Infallible>>` trait:
 ///
 /// ```rust
+/// # #[cfg(feature = "futures")]
+/// # mod example_with_futures {
 /// use bytes::Bytes;
 /// use futures::TryStreamExt;
 /// use opendal_core::Buffer;
@@ -98,6 +106,7 @@ use crate::*;
 /// async fn test(mut buf: Buffer) -> Vec<Bytes> {
 ///     buf.into_iter().try_collect().await.unwrap()
 /// }
+/// # }
 /// ```
 ///
 /// ### As one contiguous Bytes
@@ -325,7 +334,7 @@ impl Buffer {
     ///
     /// This operation is zero copy if the underlying bytes are contiguous.
     /// Otherwise, it will copy all bytes into one single [`Bytes`].
-    /// Please use API from [`Buf`], [`Iterator`] or [`Stream`] whenever possible.
+    /// Please use API from [`Buf`], [`Iterator`] or `Stream` whenever possible.
     #[inline]
     pub fn to_bytes(&self) -> Bytes {
         match &self.0 {
@@ -356,12 +365,32 @@ impl Buffer {
     /// Combine all bytes together into one single [`Vec<u8>`].
     ///
     /// This operation is not zero copy, it will copy all bytes into one single [`Vec<u8>`].
-    /// Please use API from [`Buf`], [`Iterator`] or [`Stream`] whenever possible.
+    /// Please use API from [`Buf`], [`Iterator`] or `Stream` whenever possible.
     #[inline]
     pub fn to_vec(&self) -> Vec<u8> {
-        let mut ret = Vec::with_capacity(self.len());
-        ret.put(self.clone());
-        ret
+        match &self.0 {
+            Inner::Contiguous(bs) => bs.to_vec(),
+            Inner::NonContiguous {
+                parts,
+                size,
+                idx,
+                offset,
+            } => {
+                let mut ret = Vec::with_capacity(*size);
+                let mut new_offset = *offset;
+                let mut remaining = *size;
+                for part in parts.iter().skip(*idx) {
+                    if remaining == 0 {
+                        break;
+                    }
+                    let n = (part.len() - new_offset).min(remaining);
+                    ret.extend_from_slice(&part[new_offset..new_offset + n]);
+                    remaining -= n;
+                    new_offset = 0;
+                }
+                ret
+            }
+        }
     }
 
     /// Convert buffer into a slice of [`IoSlice`] for vectored write.
@@ -711,6 +740,7 @@ impl Iterator for Buffer {
     }
 }
 
+#[cfg(feature = "futures")]
 impl Stream for Buffer {
     type Item = Result<Bytes, Infallible>;
 
@@ -1808,5 +1838,62 @@ mod tests {
         assert_eq!(cur.stream_position()?, 6);
 
         Ok(())
+    }
+    #[test]
+    fn to_vec_matches_a_sliced_and_advanced_non_contiguous_view() {
+        let parts: Vec<bytes::Bytes> = (0..8)
+            .map(|i| bytes::Bytes::from(vec![i as u8; (i as usize + 1) * 3]))
+            .collect();
+        let expected: Vec<u8> = parts.iter().flat_map(|p| p.iter().copied()).collect();
+
+        for (begin, advance) in [(0, 0), (1, 0), (0, 5), (3, 4), (7, 9), (0, 17)] {
+            let mut buffer = Buffer::from(parts.clone()).slice(begin..);
+            buffer.advance(advance);
+            assert_eq!(
+                buffer.to_vec(),
+                expected[begin + advance..],
+                "slice({begin}..) then advance({advance})"
+            );
+        }
+
+        let mut buffer = Buffer::from(parts.clone());
+        buffer.truncate(11);
+        assert_eq!(buffer.to_vec(), expected[..11]);
+        let mut buffer = Buffer::from(parts.clone()).slice(2..15);
+        buffer.advance(3);
+        assert_eq!(buffer.to_vec(), expected[5..15]);
+    }
+
+    #[test]
+    fn to_vec_matches_split_helpers_and_exhausted_views() {
+        let parts: Vec<bytes::Bytes> = (0..8)
+            .map(|i| bytes::Bytes::from(vec![i as u8; (i as usize + 1) * 3]))
+            .collect();
+        let expected: Vec<u8> = parts.iter().flat_map(|p| p.iter().copied()).collect();
+
+        let mut buffer = Buffer::from(parts.clone());
+        let head = buffer.split_to(13);
+        assert_eq!(head.to_vec(), expected[..13]);
+        assert_eq!(buffer.to_vec(), expected[13..]);
+
+        let tail = buffer.split_off(expected.len() - 13 - 20);
+        assert_eq!(buffer.to_vec(), expected[13..expected.len() - 20]);
+        assert_eq!(tail.to_vec(), expected[expected.len() - 20..]);
+
+        let mut exhausted = Buffer::from(parts.clone());
+        exhausted.advance(exhausted.len());
+        assert!(exhausted.to_vec().is_empty());
+
+        let mut truncated = Buffer::from(parts.clone());
+        truncated.truncate(0);
+        assert!(truncated.to_vec().is_empty());
+
+        let mut consumed = Buffer::from(parts.clone());
+        let mut flat = Vec::new();
+        for part in Iterator::by_ref(&mut consumed) {
+            flat.extend_from_slice(&part);
+        }
+        assert_eq!(flat, expected);
+        assert!(consumed.to_vec().is_empty());
     }
 }

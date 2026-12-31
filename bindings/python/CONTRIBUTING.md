@@ -80,6 +80,24 @@ just test
 OPENDAL_TEST=fs OPENDAL_FS_ROOT=/tmp just test -vk test_write
 ```
 
+Shared tests use `operator` or `async_operator` and gate storage contracts with
+`pytest.mark.need_capability` or `pytest.mark.need_hint`. Never branch on a
+service name, scheme, provider, or setup switch. Report unsupported cases with
+an explicit pytest skip. Do not return silently or poll for convergence.
+Binding-only tests construct their own operators and run without `OPENDAL_TEST`.
+Keep checks that require a specific live service in `tests/live/`. CI collects
+both with `pytest -v tests`. Run `just lint` at the repository root and
+remove obsolete entries from `.github/scripts/test_behavior/python-allowlist.txt`.
+
+For unavoidable [setup skips](../../rust/opendal/tests/behavior/README.md#setup-specific-skips),
+use the documented `if [ "${TEST_HARNESS:-rust}" = python ]; then` block in
+shared CI setups. Locally, set `OPENDAL_TEST_SKIP` directly to comma-separated
+exact function names from `pytest --collect-only -q tests`. Each name covers
+all parameters of one configured-service test. Unknown names, ambiguous names,
+duplicate entries and globs fail collection before pytest applies filters.
+Use `-k` to filter the full collection. To retry only the named cases, run
+`pytest tests --ignored` with the same environment. Capability gates still apply.
+
 ### Code Quality: Formatting & Linting
 
 We use `ruff` for Python linting/formatting and `cargo fmt`/`clippy` for Rust. `just`

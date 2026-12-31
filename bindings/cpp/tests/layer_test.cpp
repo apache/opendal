@@ -105,6 +105,14 @@ OPENDAL_TEST_F(LayerTest, OperatorWithTimeoutAndRetry) {
   EXPECT_EQ(op.Read("layer-test.txt"), data);
 }
 
+TEST_F(LayerTest, FromUriValidatesExplicitLayers) {
+  std::vector<std::unique_ptr<OperatorOption>> options;
+  options.push_back(
+      WithTimeout(std::chrono::seconds(0), std::chrono::seconds(1)));
+  EXPECT_THROW(Operator::FromUri("memory:///", {}, std::move(options)),
+               std::invalid_argument);
+}
+
 OPENDAL_TEST_F(LayerTest, WithTimeoutRejectsZeroTimeout) {
   std::vector<std::unique_ptr<OperatorOption>> options;
   options.push_back(WithTimeout(std::chrono::seconds(0), std::chrono::seconds(1)));

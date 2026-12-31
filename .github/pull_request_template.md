@@ -9,8 +9,7 @@ Closes #.
 # Rationale for this change
 
 <!--
-Why are you proposing this change? If this is already explained clearly in the issue then this section is not needed.
-Explaining clearly why changes are proposed helps reviewers understand your changes and offer better suggestions for fixes.
+Describe the real-world use case and why it needs this change, or link to an issue that already explains both.
 -->
 
 # What changes are included in this PR?
@@ -37,8 +36,10 @@ Affected packages: rust, bindings/java
 Migration:
 - Replace `old_api()` with `new_api()`.
 
-Use package names from dev/src/release/package.rs. You can also list
-bindings/ocaml and bindings/zig for migration notes.
+Use package names from dev/src/release/package.rs in the PR or its base.
+For a removal, name the package in the PR that removes it. Removed packages
+and bindings/haskell, bindings/ocaml, and bindings/zig receive migration notes
+without a standalone release.
 Include bindings affected by behavior changes even when their source files are
 unchanged. Explain how users can migrate or which alternatives are available.
 -->

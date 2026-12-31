@@ -43,14 +43,6 @@ pub struct OssConfig {
     pub addressing_style: Option<String>,
     /// Pre sign addressing style for oss.
     pub presign_addressing_style: Option<String>,
-
-    /// Deprecated: OSS versioning capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OSS versioning capability is enabled by default and this option is no longer needed."
-    )]
-    pub enable_versioning: bool,
-
     // OSS features
     /// Server side encryption for oss.
     pub server_side_encryption: Option<String>,
@@ -90,18 +82,6 @@ pub struct OssConfig {
     /// - this field if it's `is_some`
     /// - env value: `ALIBABA_CLOUD_SECURITY_TOKEN`
     pub security_token: Option<String>,
-    /// Deprecated: OSS delete batch capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."
-    )]
-    pub batch_max_operations: Option<usize>,
-    /// Deprecated: OSS delete batch capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."
-    )]
-    pub delete_max_size: Option<usize>,
     /// If `role_arn` is set, we will use already known config as source
     /// credential to assume role with `role_arn`.
     ///
@@ -170,6 +150,115 @@ mod tests {
     use super::*;
     use opendal_core::Configurator;
     use opendal_core::OperatorUri;
+
+    #[test]
+    fn removed_deprecated_keys_are_ignored() {
+        let config: OssConfig = serde_json::from_value(serde_json::json!({
+            "bucket": "test-bucket",
+            "enable_versioning": true,
+            "batch_max_operations": 7,
+            "delete_max_size": 9,
+            "skip_signature": true
+        }))
+        .unwrap();
+        assert_eq!(config.bucket, "test-bucket");
+        assert!(config.skip_signature);
+        let serialized = serde_json::to_value(&config).unwrap();
+        for key in [
+            "enable_versioning",
+            "batch_max_operations",
+            "delete_max_size",
+        ] {
+            assert!(
+                serialized.get(key).is_none(),
+                "stale key {key} is serialized"
+            );
+        }
+    }
+
+    #[test]
+    fn removed_deprecated_uri_options_are_ignored() {
+        let uri = OperatorUri::new(
+            "oss://test-bucket/path/to/root",
+            vec![
+                ("enable_versioning".to_string(), "true".to_string()),
+                (
+                    "batch_max_operations".to_string(),
+                    "not-a-number".to_string(),
+                ),
+                (
+                    "delete_max_size".to_string(),
+                    "99999999999999999999".to_string(),
+                ),
+                ("skip_signature".to_string(), "true".to_string()),
+            ],
+        )
+        .unwrap();
+        let config = OssConfig::from_uri(&uri).unwrap();
+        assert_eq!(config.bucket, "test-bucket");
+        assert!(config.skip_signature);
+        let serialized = serde_json::to_value(&config).unwrap();
+        for key in [
+            "enable_versioning",
+            "batch_max_operations",
+            "delete_max_size",
+        ] {
+            assert!(
+                serialized.get(key).is_none(),
+                "stale key {key} is serialized"
+            );
+        }
+    }
+
+    #[test]
+    fn removed_deprecated_options_are_ignored_by_configurator() {
+        let config = OssConfig::from_iter(vec![
+            ("bucket".to_string(), "test-bucket".to_string()),
+            ("ENABLE_VERSIONING".to_string(), "true".to_string()),
+            (
+                "batch_max_operations".to_string(),
+                "not-a-number".to_string(),
+            ),
+            (
+                "delete_max_size".to_string(),
+                "99999999999999999999".to_string(),
+            ),
+            ("skip_signature".to_string(), "true".to_string()),
+        ])
+        .unwrap();
+        assert_eq!(config.bucket, "test-bucket");
+        assert!(config.skip_signature);
+        let serialized = serde_json::to_value(&config).unwrap();
+        for key in [
+            "enable_versioning",
+            "batch_max_operations",
+            "delete_max_size",
+        ] {
+            assert!(
+                serialized.get(key).is_none(),
+                "stale key {key} is serialized"
+            );
+        }
+    }
+
+    #[test]
+    fn removed_options_do_not_change_capabilities() {
+        let op = opendal_core::Operator::from_iter::<OssBuilder>(vec![
+            ("bucket".to_string(), "test-bucket".to_string()),
+            (
+                "endpoint".to_string(),
+                "https://oss-cn-hangzhou.aliyuncs.com".to_string(),
+            ),
+            ("skip_signature".to_string(), "true".to_string()),
+            ("enable_versioning".to_string(), "true".to_string()),
+            ("batch_max_operations".to_string(), "1".to_string()),
+            ("delete_max_size".to_string(), "1".to_string()),
+        ])
+        .unwrap();
+        let capability = op.info().capability();
+        assert!(capability.write_can_append());
+        assert_eq!(capability.delete_max_size(), Some(1000));
+    }
 
     #[test]
     fn from_uri_extracts_bucket_and_root() {

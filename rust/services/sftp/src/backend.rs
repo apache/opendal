@@ -17,10 +17,11 @@
 
 use std::sync::Arc;
 
+use super::core::SftpClient;
 use asyncband::semaphore::Semaphore;
 use log::debug;
 use russh_sftp::client::error::Error as SftpClientError;
-use russh_sftp::protocol::{OpenFlags, Packet, SftpHandle, StatusCode};
+use russh_sftp::protocol::{OpenFlags, Packet, SftpHandle, SftpString, StatusCode};
 use serde::Serialize;
 
 use super::SFTP_SCHEME;
@@ -33,12 +34,14 @@ use super::core::SftpCore;
 use super::core::SshEndpoint;
 use super::core::create_dir_all;
 use super::core::expand_home;
+use super::core::is_sftp_failure;
 use super::core::parse_sftp_error;
 use super::core::to_metadata;
 use super::deleter::SftpDeleter;
 use super::known_hosts::HostKeyVerifier;
 use super::known_hosts::KnownHostsStrategy;
-use super::reader::*;
+use super::lister::SftpLister;
+use super::reader::{SftpLazyWriter, SftpReader};
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -55,26 +58,6 @@ pub struct SftpBuilder {
 }
 
 impl SftpBuilder {
-    /// Sets the time limit for waiting for a connection pool slot.
-    ///
-    /// Once a slot is available, [`Self::connect_timeout`] applies to connection setup
-    /// and pooled connection health checks. Defaults to 10 seconds. A zero duration
-    /// disables the pool wait limit.
-    pub fn acquire_timeout(mut self, timeout: Duration) -> Self {
-        self.config.acquire_timeout = Some(timeout);
-        self
-    }
-
-    /// Sets the time limit for each connection setup stage and each pooled connection health check.
-    ///
-    /// The limit applies separately to waiting for an SSH handshake slot, SSH connection and
-    /// authentication, SFTP subsystem initialization, and root directory initialization.
-    /// Defaults to 10 seconds. A zero duration disables these limits.
-    pub fn connect_timeout(mut self, timeout: Duration) -> Self {
-        self.config.connect_timeout = Some(timeout);
-        self
-    }
-
     /// set endpoint for sftp backend.
     ///
     /// The format is either `[user@]hostname[:port]` or
@@ -154,24 +137,6 @@ impl SftpBuilder {
 
         self
     }
-
-    /// Deprecated: the SSH client no longer uses a control socket.
-    #[deprecated(
-        since = "0.60.0",
-        note = "The SSH client no longer uses a control socket, so this option has no effect."
-    )]
-    pub fn control_directory(self, _dir: &str) -> Self {
-        self
-    }
-
-    /// Deprecated: SFTP copy capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "SFTP copy capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn enable_copy(self, _enable_copy: bool) -> Self {
-        self
-    }
 }
 
 impl Builder for SftpBuilder {
@@ -223,13 +188,6 @@ impl Builder for SftpBuilder {
             None => KnownHostsStrategy::Strict,
         };
 
-        let resolve_timeout = |configured: Option<Duration>| {
-            let timeout = configured.unwrap_or(Duration::from_secs(10));
-            (!timeout.is_zero()).then_some(timeout)
-        };
-        let acquire_timeout = resolve_timeout(self.config.acquire_timeout);
-        let connect_timeout = resolve_timeout(self.config.connect_timeout);
-
         let info = ServiceInfo::new(SFTP_SCHEME, root.as_str(), "");
         let capability = Capability::new()
             .with_stat(true)
@@ -242,7 +200,8 @@ impl Builder for SftpBuilder {
             .with_delete(true)
             .with_list(true)
             .with_copy(true)
-            .with_rename(true);
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true);
 
         let core = Arc::new(SftpCore::new(
             info,
@@ -253,10 +212,8 @@ impl Builder for SftpBuilder {
                 user,
                 authentication,
                 host_keys: HostKeyVerifier::new(known_hosts_strategy),
-                connect_timeout,
                 handshakes: Semaphore::new(MAX_CONCURRENT_HANDSHAKES),
             },
-            acquire_timeout,
         ));
 
         debug!("sftp backend finished: {:?}", self);
@@ -272,7 +229,7 @@ pub struct SftpBackend {
 impl Service for SftpBackend {
     type Reader = oio::StreamReader<SftpReader>;
     type Writer = SftpLazyWriter;
-    type Lister = SftpLazyLister;
+    type Lister = SftpLister;
     type Deleter = oio::OneShotDeleter<SftpDeleter>;
     type Copier = oio::OneShotCopier;
     type Composer = ();
@@ -296,7 +253,7 @@ impl Service for SftpBackend {
         _: OpCreateDir,
     ) -> Result<RpCreateDir> {
         let client = self.core.connect().await?;
-        create_dir_all(&client.sftp, &self.core.root, path).await?;
+        create_dir_all(&client, &self.core.root, path).await?;
 
         Ok(RpCreateDir::default())
     }
@@ -304,8 +261,7 @@ impl Service for SftpBackend {
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
         let client = self.core.connect().await?;
         let attrs = client
-            .sftp
-            .stat(self.core.remote_path(path))
+            .request(client.sftp.stat(self.core.remote_path(path)))
             .await
             .map_err(parse_sftp_error)?;
 
@@ -331,7 +287,7 @@ impl Service for SftpBackend {
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
-        Ok(SftpLazyLister::new(self.clone(), path))
+        Ok(SftpLister::new(self.core.clone(), path))
     }
 
     fn copy(
@@ -361,7 +317,7 @@ impl Service for SftpBackend {
         _ctx: &OperationContext,
         from: &str,
         to: &str,
-        _: OpRename,
+        args: OpRename,
     ) -> Result<RpRename> {
         let client = self.core.connect().await?;
         let from = self.core.remote_path(from);
@@ -369,22 +325,26 @@ impl Service for SftpBackend {
         if let Some((dir, _)) = to.rsplit_once('/') {
             // Verify source exists before creating destination parent directories.
             client
-                .sftp
-                .stat(from.as_str())
+                .request(client.sftp.stat(from.as_str()))
                 .await
                 .map_err(parse_sftp_error)?;
-            create_dir_all(&client.sftp, &self.core.root, dir).await?;
+            create_dir_all(&client, &self.core.root, dir).await?;
         }
 
         let to = self.core.remote_path(to);
+        let if_not_exists = args.if_not_exists();
         // SFTP v3 rename fails when the destination exists, but the OpenSSH
         // extension replaces it atomically.
-        if client.posix_rename {
-            client.sftp.posix_rename(from, to).await
+        let result = if client.posix_rename && !if_not_exists {
+            client
+                .request(client.sftp.posix_rename(from, to.as_str()))
+                .await
         } else {
-            client.sftp.rename(from, to).await
+            client.request(client.sftp.rename(from, to.as_str())).await
+        };
+        if let Err(err) = result {
+            return Err(destination_error(&client, to.into(), err, if_not_exists).await);
         }
-        .map_err(parse_sftp_error)?;
 
         Ok(RpRename::default())
     }
@@ -400,6 +360,29 @@ impl Service for SftpBackend {
             "operation is not supported",
         ))
     }
+}
+
+// OpenSSH reports destination collisions as SSH_FX_FAILURE. Check the entry
+// itself because rename replaces symlinks and copy already resolved its path.
+async fn destination_error(
+    client: &SftpClient,
+    path: SftpString,
+    err: SftpClientError,
+    if_not_exists: bool,
+) -> Error {
+    if is_sftp_failure(&err)
+        && let Ok(attrs) = client.request(client.sftp.lstat(path)).await
+    {
+        if attrs.attrs.is_dir() {
+            return Error::new(ErrorKind::IsADirectory, "destination is a directory")
+                .set_source(err);
+        }
+        if if_not_exists {
+            return Error::new(ErrorKind::ConditionNotMatch, "destination already exists")
+                .set_source(err);
+        }
+    }
+    parse_sftp_error(err)
 }
 
 /// Request data of the `copy-data` extension in
@@ -431,7 +414,10 @@ async fn copy_file(
     let canonicalize = |path: String| {
         let client = client.clone();
         async move {
-            let mut name = client.sftp.realpath(path).await.map_err(parse_sftp_error)?;
+            let mut name = client
+                .request(client.sftp.realpath(path))
+                .await
+                .map_err(parse_sftp_error)?;
             name.files
                 .pop()
                 .map(|file| file.filename)
@@ -464,7 +450,7 @@ async fn copy_file(
     })?;
 
     if let Some((dir, _)) = to.rsplit_once('/') {
-        create_dir_all(&client.sftp, &core.root, dir).await?;
+        create_dir_all(&client, &core.root, dir).await?;
     }
 
     let dst_path = canonicalize(core.remote_path(&to)).await?;
@@ -475,13 +461,16 @@ async fn copy_file(
         ));
     }
 
-    let dst = OpenHandle::open(
+    let dst = match OpenHandle::open(
         client.clone(),
-        dst_path,
+        dst_path.clone(),
         OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE,
     )
     .await
-    .map_err(parse_sftp_error)?;
+    {
+        Ok(dst) => dst,
+        Err(err) => return Err(destination_error(&client, dst_path, err, false).await),
+    };
 
     let request = russh_sftp::ser::to_bytes(&CopyData {
         read_from: src.handle(),
@@ -493,7 +482,10 @@ async fn copy_file(
     .map_err(|err| {
         Error::new(ErrorKind::Unexpected, "failed to encode copy-data request").set_source(err)
     })?;
-    let copy_res = match client.sftp.extended("copy-data", request.to_vec()).await {
+    let copy_res = match client
+        .request(client.sftp.extended("copy-data", request.to_vec()))
+        .await
+    {
         Ok(Packet::Status(status)) if status.status_code == StatusCode::Ok => Ok(()),
         Ok(Packet::Status(status)) => Err(parse_sftp_error(SftpClientError::Status(status))),
         Ok(_) => Err(parse_sftp_error(SftpClientError::UnexpectedPacket)),

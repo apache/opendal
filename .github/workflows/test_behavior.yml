@@ -21,6 +21,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_call:
     inputs:
       mode:
@@ -30,8 +31,13 @@ on:
       retry_attempts:
         description: "Number of attempts per setup/job"
         required: false
-        type: number
         default: 1
+        type: number
+      base_ref:
+        description: "Base branch to diff against in pr mode when not triggered by pull_request"
+        required: false
+        default: "main"
+        type: string
     secrets:
       OP_CONNECT_HOST:
         required: false
@@ -60,6 +66,7 @@ concurrency:
 
 jobs:
   plan:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
@@ -77,6 +84,8 @@ jobs:
         env:
           MODE: ${{ inputs.mode || github.event.inputs.mode || 'pr' }}
           RETRY_ATTEMPTS: ${{ inputs.retry_attempts || github.event.inputs.retry_attempts || 1 }}
+          BASE_REF: ${{ inputs.base_ref || 'main' }}
+          BEFORE_SHA: ${{ github.event.before || '' }}
         run: |
           set -euo pipefail
           event_name="${{ github.event_name }}"
@@ -95,11 +104,24 @@ jobs:
             files_changed=$(git diff --name-only ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }})
             echo "Files changed:"
             echo "$files_changed"
-          elif [ "$event_name" == "workflow_dispatch" ] && [ "$MODE" == "pr" ]; then
+          elif [ "$MODE" == "pr" ]; then
             has_secrets="false"
-            git fetch --no-tags --prune --depth=1 origin main
-            files_changed=$(git diff --name-only origin/main HEAD)
-            echo "Files changed (main..HEAD):"
+            base_sha=""
+            if git fetch --no-tags --prune origin "$BASE_REF" 2>/dev/null; then
+              base_sha=$(git merge-base "origin/$BASE_REF" HEAD 2>/dev/null || true)
+            fi
+            if [ -z "$base_sha" ] && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+              if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+                base_sha="$BEFORE_SHA"
+              fi
+            fi
+            if [ -z "$base_sha" ] && git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              base_sha=$(git rev-parse HEAD~1)
+            fi
+            if [ -n "$base_sha" ]; then
+              files_changed=$(git diff --name-only --no-renames "$base_sha" HEAD)
+            fi
+            echo "Files changed (${base_sha:-none}..HEAD):"
             echo "$files_changed"
           fi
 
@@ -274,24 +296,6 @@ jobs:
       matrix:
         include: ${{ fromJson(needs.plan.outputs.plan).binding_dotnet }}
     uses: ./.github/workflows/test_behavior_binding_dotnet.yml
-    with:
-      os: ${{ matrix.os }}
-      cases: ${{ toJson(matrix.cases) }}
-      enable_secrets: ${{ needs.plan.outputs.enable_secrets == 'true' }}
-      retry_attempts: ${{ fromJson(needs.plan.outputs.retry_attempts) }}
-    secrets:
-      OP_CONNECT_HOST: ${{ secrets.OP_CONNECT_HOST }}
-      OP_CONNECT_TOKEN: ${{ secrets.OP_CONNECT_TOKEN }}
-
-  test_integration_object_store:
-    name: integration_object_store / ${{ matrix.os }}
-    needs: [ plan ]
-    if: fromJson(needs.plan.outputs.plan).components.integration_object_store
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJson(needs.plan.outputs.plan).integration_object_store }}
-    uses: ./.github/workflows/test_behavior_integration_object_store.yml
     with:
       os: ${{ matrix.os }}
       cases: ${{ toJson(matrix.cases) }}

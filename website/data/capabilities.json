@@ -271,6 +271,13 @@
       "doc": "Indicates if non-append writes support native verification with a checksum algorithm selected by the service. Verification may cover only individual upload requests, parts, or blocks. Support for caller-selected algorithms and full-object verification depends on the service and write mode. OpenDAL rejects unsupported explicit checksum requests before performing I/O."
     },
     {
+      "name": "write_with_resume_token",
+      "short": "with_resume_token",
+      "group": "write",
+      "kind": "bool",
+      "doc": "Writers can reopen an upload and recover its contiguous prefix."
+    },
+    {
       "name": "write_multi_min_size",
       "short": "multi_min_size",
       "group": "write",
@@ -578,6 +585,13 @@
       "doc": "Indicates if listing with a glob pattern is supported by this service stack."
     },
     {
+      "name": "list_with_resume_token",
+      "short": "with_resume_token",
+      "group": "list",
+      "kind": "bool",
+      "doc": "Supports opaque list checkpoints for native listing modes."
+    },
+    {
       "name": "presign_read",
       "short": "read",
       "group": "presign",
@@ -646,79 +660,6 @@
   ],
   "services": [
     {
-      "name": "akamai",
-      "scheme": "akamai",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
       "name": "aliyun-drive",
       "scheme": "aliyun-drive",
       "native": {
@@ -761,6 +702,7 @@
         "list": true,
         "list_with_deleted": true,
         "list_with_recursive": true,
+        "list_with_resume_token": true,
         "presign": "Requires `sas_token`, a host-style endpoint with Shared Key, or explicit service principal credentials on a matching HTTPS Blob endpoint for reads, with `skip_signature` disabled or Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled",
         "presign_read": "Requires `sas_token`, a host-style endpoint with Shared Key, or explicit service principal credentials on a matching HTTPS Blob endpoint for reads, with `skip_signature` disabled",
         "presign_stat": "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled",
@@ -784,6 +726,7 @@
         "write_with_if_match": true,
         "write_with_if_none_match": true,
         "write_with_if_not_exists": true,
+        "write_with_resume_token": true,
         "write_with_user_metadata": true
       },
       "limits": {
@@ -892,79 +835,6 @@
       }
     },
     {
-      "name": "b2-s3",
-      "scheme": "b2-s3",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
       "name": "baidu-netdisk",
       "scheme": "baidu-netdisk",
       "native": {
@@ -997,80 +867,6 @@
         "stat": true,
         "write": true,
         "write_can_empty": true
-      }
-    },
-    {
-      "name": "ceph-rgw",
-      "scheme": "ceph-rgw",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_checksum": true,
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
       }
     },
     {
@@ -1185,79 +981,6 @@
       }
     },
     {
-      "name": "cos-s3",
-      "scheme": "cos-s3",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
       "name": "d1",
       "scheme": "d1",
       "native": {
@@ -1312,6 +1035,7 @@
         "copy": true,
         "create_dir": true,
         "delete": true,
+        "delete_with_recursive": true,
         "dir_stat": true,
         "list": true,
         "list_with_recursive": true,
@@ -1338,79 +1062,6 @@
         "stat": true,
         "write": true,
         "write_can_empty": true
-      }
-    },
-    {
-      "name": "exoscale",
-      "scheme": "exoscale",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
       }
     },
     {
@@ -1485,80 +1136,6 @@
       }
     },
     {
-      "name": "garage",
-      "scheme": "garage",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_checksum": true,
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
       "name": "gcs",
       "scheme": "gcs",
       "native": {
@@ -1581,6 +1158,7 @@
         "list": true,
         "list_with_deleted": "Requires a bucket with a soft-delete policy at the default endpoint (`https://storage.googleapis.com`) with `skip_signature` and `allow_anonymous` disabled. Entries requiring a hierarchical namespace restore token are unsupported",
         "list_with_recursive": true,
+        "list_with_resume_token": true,
         "list_with_start_after": true,
         "list_with_versions": true,
         "presign": true,
@@ -1611,6 +1189,7 @@
         "write_with_if_not_exists": true,
         "write_with_if_version_match": true,
         "write_with_if_version_not_match": true,
+        "write_with_resume_token": true,
         "write_with_user_metadata": true
       },
       "limits": {
@@ -1657,79 +1236,6 @@
         "write_with_checksum": "Requires authenticated writes to the default gRPC endpoint (`https://storage.googleapis.com`)",
         "write_with_if_not_exists": true,
         "write_with_user_metadata": true
-      }
-    },
-    {
-      "name": "gcs-s3",
-      "scheme": "gcs-s3",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
       }
     },
     {
@@ -1870,79 +1376,6 @@
       }
     },
     {
-      "name": "hetzner",
-      "scheme": "hetzner",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
       "name": "hf",
       "scheme": "hf",
       "native": {
@@ -1959,7 +1392,8 @@
       },
       "limits": {
         "delete_max_size": {
-          "display": "100"
+          "display": "100",
+          "condition": "Buckets only. Git-backed repositories delete each path individually."
         }
       }
     },
@@ -2006,225 +1440,6 @@
       }
     },
     {
-      "name": "ibm-cos",
-      "scheme": "ibm-cos",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
-      "name": "idrive-e2",
-      "scheme": "idrive-e2",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
-      "name": "ionos",
-      "scheme": "ionos",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
       "name": "koofr",
       "scheme": "koofr",
       "native": {
@@ -2260,79 +1475,6 @@
       }
     },
     {
-      "name": "lakefs-s3",
-      "scheme": "lakefs-s3",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
       "name": "memcached",
       "scheme": "memcached",
       "native": {
@@ -2350,6 +1492,8 @@
       "name": "memory",
       "scheme": "memory",
       "native": {
+        "copy": true,
+        "copy_with_if_not_exists": true,
         "create_dir": true,
         "delete": true,
         "delete_with_recursive": true,
@@ -2359,6 +1503,8 @@
         "list_with_start_after": true,
         "read": true,
         "read_with_suffix": true,
+        "rename": true,
+        "rename_with_if_not_exists": true,
         "stat": true,
         "write": true,
         "write_can_empty": true,
@@ -2380,79 +1526,6 @@
         "stat": true,
         "write": true,
         "write_can_empty": true
-      }
-    },
-    {
-      "name": "minio",
-      "scheme": "minio",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_checksum": true,
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
       }
     },
     {
@@ -2494,83 +1567,12 @@
         "list": true,
         "list_with_recursive": true,
         "read": true,
+        "rename": true,
+        "rename_with_if_not_exists": true,
         "shared": true,
         "stat": true,
         "write": true,
         "write_can_empty": true
-      }
-    },
-    {
-      "name": "neon",
-      "scheme": "neon",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
       }
     },
     {
@@ -2609,79 +1611,6 @@
         },
         "write_multi_min_size": {
           "display": "5 MiB"
-        }
-      }
-    },
-    {
-      "name": "obs-s3",
-      "scheme": "obs-s3",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
         }
       }
     },
@@ -2735,6 +1664,7 @@
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
         "write_with_if_match": true,
         "write_with_if_not_exists": true,
+        "write_with_resume_token": "When `checksum_algorithm` is not `md5`",
         "write_with_user_metadata": true
       },
       "limits": {
@@ -2762,7 +1692,6 @@
       "name": "onedrive",
       "scheme": "onedrive",
       "native": {
-        "copy": true,
         "create_dir": true,
         "delete": true,
         "dir_stat": true,
@@ -2864,152 +1793,6 @@
       }
     },
     {
-      "name": "oss-s3",
-      "scheme": "oss-s3",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
-      "name": "ovhcloud",
-      "scheme": "ovhcloud",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
       "name": "pcloud",
       "scheme": "pcloud",
       "native": {
@@ -3043,6 +1826,7 @@
       "scheme": "postgresql",
       "native": {
         "copy": true,
+        "copy_with_if_not_exists": true,
         "delete": true,
         "file_and_dir_coexist": true,
         "read": true,
@@ -3052,79 +1836,6 @@
         "stat": true,
         "write": true,
         "write_can_empty": true
-      }
-    },
-    {
-      "name": "qingstor",
-      "scheme": "qingstor",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
       }
     },
     {
@@ -3177,6 +1888,7 @@
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
         "write_with_if_match": true,
         "write_with_if_not_exists": true,
+        "write_with_resume_token": "When `checksum_algorithm` is not `md5`",
         "write_with_user_metadata": true
       },
       "limits": {
@@ -3210,6 +1922,8 @@
         "list": true,
         "list_with_recursive": true,
         "read": true,
+        "rename": true,
+        "rename_with_if_not_exists": true,
         "stat": true,
         "write": true,
         "write_can_empty": true
@@ -3225,6 +1939,8 @@
         "list": "When `cluster_endpoints` is not set",
         "list_with_recursive": "When `cluster_endpoints` is not set",
         "read": true,
+        "rename": "When `cluster_endpoints` is not set",
+        "rename_with_if_not_exists": "When `cluster_endpoints` is not set",
         "shared": true,
         "stat": true,
         "write": true,
@@ -3264,80 +1980,6 @@
       }
     },
     {
-      "name": "rustfs",
-      "scheme": "rustfs",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_checksum": true,
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
       "name": "s3",
       "scheme": "s3",
       "native": {
@@ -3351,11 +1993,12 @@
         "create_dir": true,
         "delete": true,
         "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": "General-purpose S3 buckets",
+        "delete_with_version": "General-purpose S3 buckets except Garage",
+        "file_and_dir_coexist": "General-purpose S3 buckets except MinIO and SeaweedFS",
         "list": true,
         "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
         "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
+        "list_with_resume_token": "General-purpose S3 buckets without a provider",
         "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
         "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
         "presign": true,
@@ -3369,7 +2012,7 @@
         "read_with_if_none_match": true,
         "read_with_if_unmodified_since": true,
         "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
+        "read_with_version": "General-purpose S3 buckets except Garage",
         "restore": "Standard S3 buckets (not S3 Express One Zone)",
         "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
         "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
@@ -3379,88 +2022,16 @@
         "stat_with_if_modified_since": true,
         "stat_with_if_none_match": true,
         "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
+        "stat_with_version": "General-purpose S3 buckets except Garage",
         "write": true,
         "write_can_append": true,
         "write_can_copy_from": "When `checksum_algorithm` is not set",
         "write_can_empty": true,
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_checksum": "General-purpose S3 buckets, or signed non-append CRC32C writes to S3 Express One Zone directory buckets",
+        "write_with_checksum": "General-purpose S3 buckets without a provider, Ceph RGW, Garage, MinIO, RustFS, SeaweedFS, Swift S3 API, or signed non-append CRC32C writes to S3 Express One Zone directory buckets",
         "write_with_if_match": true,
         "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
-      "name": "scaleway",
-      "scheme": "scaleway",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
+        "write_with_resume_token": "When `checksum_algorithm` is not `md5`",
         "write_with_user_metadata": true
       },
       "limits": {
@@ -3500,79 +2071,6 @@
       }
     },
     {
-      "name": "seaweedfs",
-      "scheme": "seaweedfs",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_checksum": true,
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
       "name": "sftp",
       "scheme": "sftp",
       "native": {
@@ -3583,6 +2081,7 @@
         "list": true,
         "read": true,
         "rename": true,
+        "rename_with_if_not_exists": true,
         "shared": true,
         "stat": true,
         "write": true,
@@ -3607,79 +2106,6 @@
       }
     },
     {
-      "name": "spaces",
-      "scheme": "spaces",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
       "name": "sqlite",
       "scheme": "sqlite",
       "native": {
@@ -3693,79 +2119,6 @@
         "stat": true,
         "write": true,
         "write_can_empty": true
-      }
-    },
-    {
-      "name": "storj",
-      "scheme": "storj",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
       }
     },
     {
@@ -3818,6 +2171,7 @@
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
         "write_with_if_match": true,
         "write_with_if_not_exists": true,
+        "write_with_resume_token": "When `checksum_algorithm` is not `md5`",
         "write_with_user_metadata": true
       },
       "limits": {
@@ -3899,153 +2253,6 @@
       }
     },
     {
-      "name": "swift-s3api",
-      "scheme": "swift-s3api",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_checksum": true,
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
-      "name": "tigris",
-      "scheme": "tigris",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
       "name": "tos",
       "scheme": "tos",
       "native": {
@@ -4108,79 +2315,6 @@
       }
     },
     {
-      "name": "tos-s3",
-      "scheme": "tos-s3",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
-        }
-      }
-    },
-    {
       "name": "upyun",
       "scheme": "upyun",
       "native": {
@@ -4239,79 +2373,6 @@
       "limits": {
         "write_multi_min_size": {
           "display": "5 MiB"
-        }
-      }
-    },
-    {
-      "name": "wasabi",
-      "scheme": "wasabi",
-      "native": {
-        "copy": true,
-        "copy_can_multi": true,
-        "copy_with_if_match": true,
-        "copy_with_if_not_exists": true,
-        "copy_with_replace_metadata": true,
-        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "copy_with_user_metadata": true,
-        "create_dir": true,
-        "delete": true,
-        "delete_with_if_match": true,
-        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
-        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
-        "presign": true,
-        "presign_delete": true,
-        "presign_read": true,
-        "presign_stat": true,
-        "presign_write": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "read_with_suffix": true,
-        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
-        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
-        "write": true,
-        "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
-        "write_can_empty": true,
-        "write_can_multi": "When `checksum_algorithm` is not `md5`",
-        "write_with_if_match": true,
-        "write_with_if_not_exists": true,
-        "write_with_user_metadata": true
-      },
-      "limits": {
-        "copy_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "copy_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "delete_max_size": {
-          "display": "1,000"
-        },
-        "write_multi_max_size": {
-          "display": "5 GiB"
-        },
-        "write_multi_min_size": {
-          "display": "5 MiB"
-        },
-        "write_total_max_size": {
-          "display": "50,000 GiB"
         }
       }
     },

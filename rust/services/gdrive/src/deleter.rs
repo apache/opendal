@@ -17,6 +17,7 @@
 
 use std::sync::Arc;
 
+use bytes::Buf;
 use http::StatusCode;
 
 use super::core::parse_error;
@@ -33,10 +34,86 @@ impl GdriveDeleter {
     pub fn new(core: Arc<GdriveCore>, ctx: OperationContext) -> Self {
         Self { core, ctx }
     }
+
+    async fn clear_root(&self) -> Result<()> {
+        let root = build_absolute_path(&self.core.root, "/");
+        // A cached folder ID may now refer to a directory outside the configured path.
+        self.core.refresh_dir_path(&root).await;
+        let Some(root_id) = self.core.resolve_path(&self.ctx, &root).await? else {
+            return Ok(());
+        };
+
+        // Finish pagination before changing the result set. Drive allows duplicate
+        // names, so trash each direct child by ID, including whole subdirectories.
+        let mut children = Vec::new();
+        let mut token = String::new();
+        loop {
+            let resp = self
+                .core
+                .gdrive_list(&self.ctx, &root_id, 1000, &token)
+                .await?;
+            if resp.status() != StatusCode::OK {
+                return Err(parse_error(
+                    ErrorContext::new(ServiceOperation("ListFiles")),
+                    resp,
+                ));
+            }
+            let page: GdriveFileList = serde_json::from_reader(resp.into_body().reader())
+                .map_err(new_json_deserialize_error)?;
+            if page.incomplete_search
+                || page
+                    .files
+                    .iter()
+                    .any(|file| file.id == root_id || !file.parents.contains(&root_id))
+            {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "invalid or incomplete Google Drive root listing",
+                ));
+            }
+            children.extend(page.files);
+            let Some(next) = page.next_page_token else {
+                break;
+            };
+            token = next;
+        }
+
+        for child in children {
+            let resp = self.core.gdrive_trash(&self.ctx, &child.id).await?;
+            if !matches!(resp.status(), StatusCode::OK | StatusCode::NOT_FOUND) {
+                return Err(parse_error(
+                    ErrorContext::new(ServiceOperation("TrashFile")),
+                    resp,
+                ));
+            }
+            let mode = if child.mime_type == "application/vnd.google-apps.folder" {
+                EntryMode::DIR
+            } else {
+                EntryMode::FILE
+            };
+            self.core
+                .record_recent_delete(&format!("{root}{}", child.name), mode)
+                .await;
+        }
+        Ok(())
+    }
 }
 
 impl oio::OneShotDelete for GdriveDeleter {
-    async fn delete_once(&self, path: String, _: OpDelete) -> Result<()> {
+    async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
+        if path == "/" {
+            if args.recursive()
+                && self.core.root != "/"
+                && !args.is_conditional()
+                && args.version().is_none()
+            {
+                return self.clear_root().await;
+            }
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "deleting the configured root is unsupported",
+            ));
+        }
         let path = build_absolute_path(&self.core.root, &path);
         let mut file_id = match self.core.resolve_path(&self.ctx, &path).await? {
             Some(id) => id,

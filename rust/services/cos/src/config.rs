@@ -30,6 +30,7 @@ use super::backend::CosBuilder;
 /// Tencent-Cloud COS services support.
 #[derive(Default, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(default)]
+#[non_exhaustive]
 pub struct CosConfig {
     /// Root of this backend.
     pub root: Option<String>,
@@ -54,12 +55,6 @@ pub struct CosConfig {
     pub security_token: Option<String>,
     /// Bucket of this backend.
     pub bucket: Option<String>,
-    /// Deprecated: COS versioning capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "COS versioning capability is enabled by default and this option is no longer needed."
-    )]
-    pub enable_versioning: bool,
     /// Disable config load so that opendal will not load config from
     pub disable_config_load: bool,
 }
@@ -157,5 +152,33 @@ mod tests {
         let debug_output = format!("{cfg:?}");
         assert!(!debug_output.contains("super-secret-token"));
         assert!(debug_output.contains("<redacted>"));
+    }
+
+    #[test]
+    fn removed_deprecated_options_are_ignored() {
+        let uri = OperatorUri::new(
+            "cos://example-bucket/path",
+            vec![("enable_versioning".to_string(), "not-a-bool".to_string())],
+        )
+        .unwrap();
+        let cfg = CosConfig::from_uri(&uri).unwrap();
+        assert_eq!(cfg.bucket.as_deref(), Some("example-bucket"));
+        assert_eq!(cfg.root.as_deref(), Some("path"));
+
+        let op = opendal_core::Operator::from_iter::<CosBuilder>(vec![
+            ("bucket".to_string(), "example-bucket".to_string()),
+            (
+                "endpoint".to_string(),
+                "https://cos.ap-singapore.myqcloud.com".to_string(),
+            ),
+            ("disable_config_load".to_string(), "true".to_string()),
+            ("ENABLE_VERSIONING".to_string(), "false".to_string()),
+        ])
+        .unwrap();
+        let cap = op.info().capability();
+        assert!(cap.list_with_versions());
+        assert!(cap.stat_with_version());
+        assert!(cap.read_with_version());
+        assert!(cap.delete_with_version());
     }
 }

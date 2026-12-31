@@ -309,22 +309,13 @@ impl AzblobBuilder {
     ///
     /// The last call wins. The custom provider replaces shared keys, SAS tokens,
     /// client secrets, and default credential discovery.
-    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and
     /// [`crate::reqsign_azure_storage`].
     pub fn credential_provider(
         mut self,
         provider: impl ProvideCredential<Credential = Credential> + 'static,
     ) -> Self {
         self.credential_provider = Some(Arc::new(provider));
-        self
-    }
-
-    /// Deprecated: Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit.
-    #[deprecated(
-        since = "0.57.0",
-        note = "Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit and this option is no longer needed."
-    )]
-    pub fn batch_max_operations(self, _batch_max_operations: usize) -> Self {
         self
     }
 
@@ -477,7 +468,7 @@ impl AzblobBuilder {
             }
         };
 
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
@@ -611,6 +602,7 @@ impl AzblobBuilder {
             .with_create_dir(true)
             .with_write_can_empty(true)
             .with_write_can_multi(true)
+            .with_write_with_resume_token(true)
             .with_write_with_checksum(azblob_can_checksum)
             .with_write_with_if_match(true)
             .with_write_with_if_not_exists(true)
@@ -629,6 +621,7 @@ impl AzblobBuilder {
             .with_copy_multi_max_size(Some(AZBLOB_COPY_MAX_BLOCK_SIZE as u64))
             .with_list(true)
             .with_list_with_recursive(true)
+            .with_list_with_resume_token(true)
             .with_list_with_deleted(true)
             .with_presign_stat(azblob_can_presign)
             .with_presign_read(azblob_can_presign_read)
@@ -729,6 +722,7 @@ impl Service for AzblobBackend {
             .with_operation(Operation::Write));
         }
 
+        let token = args.resume_token().cloned();
         let w = AzblobWriter::new(
             self.core.clone(),
             ctx.clone(),
@@ -738,11 +732,10 @@ impl Service for AzblobBackend {
         let w = if args.append() {
             AzblobWriters::Two(oio::AppendWriter::new(w))
         } else {
-            AzblobWriters::One(oio::BlockWriter::new(
-                ctx.executor().clone(),
-                w,
-                args.concurrent(),
-            ))
+            AzblobWriters::One(
+                oio::BlockWriter::new(ctx.executor().clone(), w, args.concurrent())
+                    .with_resume(token.as_ref())?,
+            )
         };
 
         Ok(w)
@@ -773,7 +766,7 @@ impl Service for AzblobBackend {
             args.deleted(),
         );
 
-        Ok(oio::PageLister::new(l))
+        oio::PageLister::from_options(l, String::new(), &self.core.capability, &args)
     }
 
     fn copy(
@@ -851,7 +844,7 @@ impl Service for AzblobBackend {
                 .sign_read_with_user_delegation(ctx, req, account, path, args.expire())
                 .await?
         } else {
-            self.core.sign_query(ctx, req, args.expire()).await?
+            self.core.sign_query(ctx, req, &args).await?
         };
 
         let (parts, _) = req.into_parts();
@@ -904,6 +897,44 @@ mod tests {
         let err = op.lister_with("").start_after("a").await.err().unwrap();
 
         assert_eq!(err.kind(), ErrorKind::Unsupported);
+    }
+
+    #[tokio::test]
+    async fn list_rejects_invalid_checkpoints_and_unsupported_modes() -> Result<()> {
+        let op = Operator::new(
+            AzblobBuilder::default()
+                .container("test")
+                .endpoint("https://account.blob.core.windows.net")
+                .skip_signature(),
+        )?;
+        let malformed = uuid::Uuid::new_v4().to_string();
+        let err = op
+            .lister_with("")
+            .resume_token(&malformed)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(!format!("{err:?} {err}").contains(&malformed));
+
+        let start = op.lister("").await?.resume_token()?.unwrap();
+        let err = op
+            .lister_with("")
+            .versions(true)
+            .resume_token(&start)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        let err = op
+            .lister_with("")
+            .start_after("a")
+            .resume_token(start)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        Ok(())
     }
 
     #[test]
@@ -976,6 +1007,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn presign_response_overrides_use_the_effective_credential() -> Result<()> {
+        let builder = || {
+            AzblobBuilder::default()
+                .container("test")
+                .endpoint("https://account.blob.core.windows.net")
+                .account_name("account")
+                .account_key("a2V5")
+        };
+        let op = Operator::new(builder())?;
+        let expiry = Duration::from_secs(120);
+        let content_type = "application/ld+json";
+        let cache_control = "public, max-age=37";
+        let read = op
+            .presign_read_with("file", expiry)
+            .override_content_disposition("attachment")
+            .override_content_type(content_type)
+            .override_cache_control(cache_control)
+            .await?;
+        let stat = op
+            .presign_stat_with("file", expiry)
+            .override_content_type(content_type)
+            .override_cache_control(cache_control)
+            .await?;
+        for request in [&read, &stat] {
+            let params = parse_query_params(request.uri());
+            assert_eq!(params.get("rsct").map(String::as_str), Some(content_type));
+            assert_eq!(params.get("rscc").map(String::as_str), Some(cache_control));
+            assert!(request.uri().query().unwrap().contains("%20max-age"));
+        }
+        assert_eq!(parse_query_params(read.uri())["rscd"], "attachment");
+
+        let supplied = Operator::new(builder().sas_token("sv=dummy&sig=dummy"))?;
+        let request = supplied
+            .presign_read_with("file", expiry)
+            .override_content_type(content_type)
+            .override_cache_control(cache_control)
+            .await?;
+        assert_eq!(request.uri().query(), Some("sv=dummy&sig=dummy"));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn presign_shared_key_enables_capability_and_generates_service_sas() {
         let key = BASE64_STANDARD.encode([42u8; 64]);
 
@@ -1022,11 +1095,12 @@ mod tests {
                     .presign_write_options(
                         "path/to/file.txt",
                         std::time::Duration::from_secs(120),
-                        options::WriteOptions {
-                            content_disposition: Some(disposition.to_owned()),
-                            content_encoding: encoding.map(str::to_owned),
-                            content_language: language.map(str::to_owned),
-                            ..Default::default()
+                        {
+                            let mut options = options::WriteOptions::default();
+                            options.content_disposition = Some(disposition.to_owned());
+                            options.content_encoding = encoding.map(str::to_owned);
+                            options.content_language = language.map(str::to_owned);
+                            options
                         },
                     )
                     .await
@@ -1238,11 +1312,7 @@ mod tests {
                 }
                 host => panic!("unexpected request host: {host:?}"),
             };
-            let size = body.len() as u64;
-            Ok(http::Response::new(HttpBody::new(
-                futures::stream::iter([Ok(body)]),
-                Some(size),
-            )))
+            Ok(http::Response::new(HttpBody::from_buffer(body)))
         }
     }
 
@@ -1292,7 +1362,7 @@ mod tests {
             "",
         ]
         .join("\n");
-        let signing_context = opendal_core::raw::reqsign_context();
+        let signing_context = opendal_reqsign::context();
         let expected_signature = reqsign_core::hash::base64_hmac_sha256(
             signing_context.crypto_provider().unwrap(),
             &transport.key,
@@ -1501,8 +1571,7 @@ mod tests {
             for builder in [separate_key, connection_string] {
                 let backend = builder.build_backend().unwrap();
                 let signer = backend.core.signer_with_context(
-                    opendal_core::raw::reqsign_context()
-                        .with_env(reqsign_core::StaticEnv::default()),
+                    opendal_reqsign::context().with_env(reqsign_core::StaticEnv::default()),
                 );
                 let (mut parts, _) =
                     http::Request::get("https://account.blob.core.windows.net/test/a")
@@ -1588,7 +1657,7 @@ mod tests {
                     .build_backend()?;
                 let capability = backend.capability();
                 let signer = backend.core.signer_with_context(
-                    opendal_core::raw::reqsign_context()
+                    opendal_reqsign::context()
                         .with_env(reqsign_core::StaticEnv::default())
                         .with_http_send(MockTokenHttpSend::default()),
                 );
@@ -1653,7 +1722,7 @@ mod tests {
             assert!(backend.capability().presign_read());
 
             let http = MockTokenHttpSend::default();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv::default())
                 .with_http_send(http.clone());
             let signer = backend.core.signer_with_context(ctx);
@@ -1750,7 +1819,7 @@ mod tests {
             .unwrap();
 
         let az_cli = MockAzCli::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_command_execute(az_cli.clone());
         let signer = backend.core.signer_with_context(ctx);
@@ -1783,7 +1852,7 @@ mod tests {
 
         let http = MockTokenHttpSend::default();
         let az_cli = MockAzCli::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_http_send(http.clone())
             .with_command_execute(az_cli.clone());

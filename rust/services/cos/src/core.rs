@@ -40,6 +40,8 @@ use opendal_core::BytesRange;
 use opendal_core::Result;
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 
 pub mod constants {
     pub const COS_QUERY_VERSION_ID: &str = "versionId";
@@ -75,7 +77,9 @@ impl CosCore {
     fn signer(&self, ctx: &OperationContext) -> Signer<Credential> {
         self.signers.get_or_init(ctx.http_transport(), |transport| {
             Signer::new(
-                self.sign_ctx.clone().with_http_send(transport),
+                self.sign_ctx
+                    .clone()
+                    .with_http_send(WeakHttpSendAdapter(transport)),
                 self.credential_provider.clone(),
                 self.request_signer.clone(),
             )
@@ -188,11 +192,11 @@ impl CosCore {
         }
 
         if let Some(if_modified_since) = args.if_modified_since() {
-            req = req.header(IF_MODIFIED_SINCE, if_modified_since.format_http_date());
+            req = req.header(IF_MODIFIED_SINCE, format_http_date(if_modified_since));
         }
 
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
-            req = req.header(IF_UNMODIFIED_SINCE, if_unmodified_since.format_http_date());
+            req = req.header(IF_UNMODIFIED_SINCE, format_http_date(if_unmodified_since));
         }
 
         let req = req
@@ -310,11 +314,11 @@ impl CosCore {
         }
 
         if let Some(if_modified_since) = args.if_modified_since() {
-            req = req.header(IF_MODIFIED_SINCE, if_modified_since.format_http_date());
+            req = req.header(IF_MODIFIED_SINCE, format_http_date(if_modified_since));
         }
 
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
-            req = req.header(IF_UNMODIFIED_SINCE, if_unmodified_since.format_http_date());
+            req = req.header(IF_UNMODIFIED_SINCE, format_http_date(if_unmodified_since));
         }
 
         let req = req
@@ -489,7 +493,9 @@ impl CosCore {
             return Err(parse_error(ErrorContext::new(operation), resp));
         }
         let tags: ObjectTagging = de::from_reader(resp.into_body().reader()).map_err(|err| {
-            new_xml_deserialize_error(err).with_context("service_operation", operation.0)
+            Error::new(ErrorKind::Unexpected, "deserialize xml")
+                .set_source(err)
+                .with_context("service_operation", operation.0)
         })?;
         let mut pairs = Vec::new();
         for tag in tags.tag_set.tags {
@@ -649,7 +655,7 @@ impl CosCore {
         let mut req = Request::post(&url);
 
         let content = quick_xml::se::to_string(&CompleteMultipartUploadRequest { part: parts })
-            .map_err(new_xml_serialize_error)?;
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
         // Make sure content length has been set to avoid post with chunked encoding.
         req = req.header(CONTENT_LENGTH, content.len());
         // Set content-type to `application/xml` to avoid mixed with form post.
@@ -895,7 +901,7 @@ mod tests {
             bucket: "test".to_owned(),
             root: "/".to_owned(),
             endpoint: "https://cos.example.com".to_owned(),
-            sign_ctx: opendal_core::raw::reqsign_context(),
+            sign_ctx: opendal_reqsign::context(),
             credential_provider: Arc::new(reqsign_tencent_cos::StaticCredentialProvider::new(
                 "test", "test",
             )),
@@ -908,13 +914,11 @@ mod tests {
     fn test_get_object_request_encodes_version_id() {
         let core = test_cos_core();
         let capability = Capability::default().with_read_with_version(true);
-        let (range, args, _) = OpRead::from_options(
-            &capability,
-            options::ReadOptions {
-                version: Some("a&b".to_owned()),
-                ..Default::default()
-            },
-        )
+        let (range, args, _) = OpRead::from_options(&capability, {
+            let mut options = options::ReadOptions::default();
+            options.version = Some("a&b".to_owned());
+            options
+        })
         .unwrap();
 
         let req = core.cos_get_object_request("file", range, &args).unwrap();

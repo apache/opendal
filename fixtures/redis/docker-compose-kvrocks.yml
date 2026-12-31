@@ -17,6 +17,6 @@
 
 services:
   redis:
-    image: apache/kvrocks:2.5.1
+    image: apache/kvrocks:2.17.0
     ports:
       - '6379:6666'

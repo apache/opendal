@@ -26,6 +26,7 @@ use super::backend::AzfileBuilder;
 
 /// Azure File services support.
 #[derive(Default, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AzfileConfig {
     /// The root path for azfile.
     pub root: Option<String>,

@@ -103,9 +103,7 @@ func (op *Operator) Write(ctx context.Context, path string, data []byte, opts ..
 //
 // # Notes
 //
-// It is mandatory to include a trailing slash (/) in the path to indicate
-// that it is a directory. Failing to do so may result in a `CodeNotADirectory`
-// error being returned by OpenDAL.
+// Both "test" and "test/" create the directory "test/".
 //
 // # Behavior
 //
@@ -120,9 +118,6 @@ func (op *Operator) Write(ctx context.Context, path string, data []byte, opts ..
 //			log.Fatal(err)
 //		}
 //	}
-//
-// Note: This example assumes proper error handling and import statements.
-// The trailing slash in "test/" is important to indicate it's a directory.
 func (op *Operator) CreateDir(ctx context.Context, path string) error {
 	inner, release, err := op.acquire()
 	if err != nil {

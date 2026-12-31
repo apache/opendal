@@ -176,6 +176,7 @@ impl PostgresqlBackend {
             .with_write_can_empty(true)
             .with_delete(true)
             .with_copy(true)
+            .with_copy_with_if_not_exists(true)
             .with_rename(true)
             .with_rename_with_if_not_exists(true);
 
@@ -276,16 +277,17 @@ impl Service for PostgresqlBackend {
         _ctx: &OperationContext,
         from: &str,
         to: &str,
-        _args: OpCopy,
+        args: OpCopy,
     ) -> Result<Self::Copier> {
         let core = self.core.clone();
         let from = build_absolute_path(&self.root, from);
         let to = build_absolute_path(&self.root, to);
+        let if_not_exists = args.if_not_exists();
         Ok(oio::OneShotCopier::new_with(move || {
             let core = core.clone();
             let from = from.clone();
             let to = to.clone();
-            async move { core.copy(&from, &to).await }
+            async move { core.copy(&from, &to, if_not_exists).await }
         }))
     }
 
@@ -341,6 +343,177 @@ mod tests {
         assert!(metadata?.is_dir());
         assert_eq!(op.stat(&key).await.unwrap_err().kind(), ErrorKind::NotFound);
         Ok(())
+    }
+
+    async fn with_copy_table<F>(
+        columns: &'static str,
+        test: impl FnOnce(Operator, sqlx::PgPool) -> F,
+    ) -> Result<()>
+    where
+        F: Future<Output = Result<()>> + Send + 'static,
+    {
+        let url = std::env::var("OPENDAL_POSTGRESQL_CONNECTION_STRING").unwrap();
+        let separator = if url.contains('?') { '&' } else { '?' };
+        let url =
+            format!("{url}{separator}options[default_transaction_isolation]=repeatable%20read");
+        let pool = sqlx::PgPool::connect(&url).await.unwrap();
+        let table: String =
+            sqlx::query_scalar("SELECT 'copy_' || replace(gen_random_uuid()::text, '-', '')")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let op = Operator::new(
+            crate::Postgresql::default()
+                .connection_string(&url)
+                .table(&table),
+        )?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE TABLE {table} ({columns})"
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Drop the table even if an assertion in the test panics.
+        let result = tokio::spawn(test(op, pool.clone())).await;
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE {table}")))
+            .execute(&pool)
+            .await
+            .unwrap();
+        result.unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CREATE TABLE privileges at OPENDAL_POSTGRESQL_CONNECTION_STRING"]
+    async fn copy_with_if_not_exists_race() -> Result<()> {
+        with_copy_table(
+            "key TEXT PRIMARY KEY, value BYTEA NOT NULL",
+            |op, pool| async move {
+                let isolation: String = sqlx::query_scalar("SHOW default_transaction_isolation")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+                assert_eq!(isolation, "repeatable read");
+
+                let sources = [("a", "one"), ("b", "second"), ("c", "third")];
+                for (path, value) in sources {
+                    op.write(path, value).await?;
+                }
+
+                for round in 0..10 {
+                    let to = format!("destination-{round}");
+                    let [a, b, c] =
+                        sources.map(|(path, _)| op.copy_with(path, &to).if_not_exists(true));
+                    let (a, b, c) = tokio::join!(a, b, c);
+                    let mut winner = None;
+                    for ((path, value), result) in sources.into_iter().zip([a, b, c]) {
+                        match result {
+                            Ok(metadata) => {
+                                assert!(
+                                    winner.replace(value).is_none(),
+                                    "multiple copies succeeded"
+                                );
+                                assert_eq!(metadata.content_length(), value.len() as u64);
+                            }
+                            Err(err) => assert_eq!(err.kind(), ErrorKind::ConditionNotMatch),
+                        }
+                        assert_eq!(op.read(path).await?.to_bytes(), value.as_bytes());
+                    }
+                    let winner = winner.expect("one copy must succeed");
+                    assert_eq!(op.read(&to).await?.to_bytes(), winner.as_bytes());
+                }
+                Ok(())
+            },
+        )
+        .await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CREATE TABLE privileges at OPENDAL_POSTGRESQL_CONNECTION_STRING"]
+    async fn copy_with_if_not_exists_secondary_unique_conflict() -> Result<()> {
+        with_copy_table(
+            "key TEXT PRIMARY KEY, value BYTEA NOT NULL UNIQUE",
+            |op, _| async move {
+                op.write("source", "original").await?;
+                op.write("other", "untouched").await?;
+
+                let err = op
+                    .copy_with("source", "destination")
+                    .if_not_exists(true)
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::Conflict);
+                assert!(!op.exists("destination").await?);
+                assert_eq!(op.read("source").await?.to_bytes(), "original");
+                assert_eq!(op.read("other").await?.to_bytes(), "untouched");
+                Ok(())
+            },
+        )
+        .await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CREATE TABLE privileges at OPENDAL_POSTGRESQL_CONNECTION_STRING"]
+    async fn copy_rejects_null_source_value() -> Result<()> {
+        with_copy_table("key TEXT PRIMARY KEY, value BYTEA", |op, pool| async move {
+            let table = op.info().name();
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO {table} (key, value) VALUES ('source', NULL)"
+            )))
+            .execute(&pool)
+            .await
+            .unwrap();
+
+            let err = op.copy("source", "destination").await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+            assert!(!op.exists("destination").await?);
+
+            let err = op
+                .copy_with("source", "destination")
+                .if_not_exists(true)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+            assert!(!op.exists("destination").await?);
+            Ok(())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CREATE TABLE and TEMP privileges at OPENDAL_POSTGRESQL_CONNECTION_STRING"]
+    async fn copy_with_if_not_exists_trigger_skips_insert() -> Result<()> {
+        with_copy_table("key TEXT PRIMARY KEY, value BYTEA", |op, pool| async move {
+            op.write("source", "original").await?;
+            let table = op.info().name();
+            // Keep the session owning the temporary trigger function alive during the copy.
+            let mut conn = pool.acquire().await.unwrap();
+            sqlx::query(
+                "CREATE FUNCTION pg_temp.skip_copy() RETURNS trigger LANGUAGE plpgsql
+                     AS $$ BEGIN RETURN NULL; END $$",
+            )
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "CREATE TRIGGER skip_copy BEFORE INSERT ON {table}
+                     FOR EACH ROW EXECUTE FUNCTION pg_temp.skip_copy()"
+            )))
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+
+            let err = op
+                .copy_with("source", "destination")
+                .if_not_exists(true)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+            assert!(!op.exists("destination").await?);
+            assert_eq!(op.read("source").await?.to_bytes(), "original");
+            Ok(())
+        })
+        .await
     }
 
     fn valid_config() -> PostgresqlConfig {
@@ -405,6 +578,22 @@ mod tests {
         ] {
             let err = builder.build().unwrap_err();
             assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        }
+    }
+
+    #[test]
+    fn debug_omits_password() {
+        let config = PostgresqlConfig {
+            connection_string: Some(
+                "postgresql://user:fixture-secret@127.0.0.1:5432/testdb".to_string(),
+            ),
+            key_field: Some("fixture_key".to_string()),
+            ..valid_config()
+        };
+        let op = opendal_core::Operator::new(config.into_builder()).unwrap();
+        for rendered in [format!("{op:?}"), format!("{op:#?}")] {
+            assert!(!rendered.contains("fixture-secret"), "{rendered}");
+            assert!(rendered.contains("fixture_key"), "{rendered}");
         }
     }
 

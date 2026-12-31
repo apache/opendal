@@ -56,8 +56,3 @@ ocaml::custom!(Capability);
 #[ocaml::sig]
 pub struct Hints(pub(crate) od::Hints);
 ocaml::custom!(Hints);
-
-#[ocaml::sig]
-#[allow(dead_code)]
-pub struct PresignedRequest(pub(crate) od::raw::PresignedRequest);
-ocaml::custom!(PresignedRequest);

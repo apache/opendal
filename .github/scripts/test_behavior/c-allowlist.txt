@@ -1,0 +1,3 @@
+# The one-shot branch closes the writer and verifies readback before returning.
+# Remove entries as cases migrate. Do not add new exceptions.
+test_suites_reader_writer.cpp:test_writer_basic return

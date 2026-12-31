@@ -27,6 +27,11 @@ const { parse } = require("smol-toml");
 const config = require("../docusaurus.config");
 const { applyGeneratedConfig } = require("../config/site-helpers");
 const llms = require("./llms");
+const { loadEcosystem } = require("./ecosystem-docs-plugin");
+const { loadCommunityServices } = require("./services-docs-plugin");
+const { services: builtins } = require("../data/services.json");
+const { layers } = require("../data/layers");
+const capabilities = require("../data/capabilities.json");
 
 for (const publication of [
   "https://opendal.apache.org/",
@@ -34,9 +39,8 @@ for (const publication of [
   "https://nightlies.apache.org/opendal/opendal-docs-release-v0.60.0/",
   "https://opendal-guide.staged.apache.org/",
 ]) {
-  test(`versioned guides resolve within ${publication}`, (t) =>
-    checkGuides(t, new URL(publication)),
-  );
+  test(`guides and catalog artifacts resolve within ${publication}`, (t) =>
+    checkGuides(t, new URL(publication)));
 }
 
 async function checkGuides(t, publication) {
@@ -49,18 +53,46 @@ async function checkGuides(t, publication) {
     { ...config, customFields: { isStaging } },
     { baseUrl: publication.pathname },
   );
-  fs.writeFileSync(path.join(outDir, "sitemap.xml"), "<urlset/>");
-  const plugin = llms(
-    { siteDir, outDir, siteConfig },
-    {
-      llmConfigs: [
-        {
-          generateLLMsTxt: true,
-          sessions: [{ type: "docs", docsDir: "docs", sitemap: "sitemap.xml" }],
-        },
-      ],
-    },
+  const canonical = new URL(siteConfig.baseUrl, siteConfig.url);
+  const excluded = [
+    "",
+    "search",
+    "search/",
+    "download",
+    "download/",
+    "community/contributors/alice/",
+    "community/contributors/~bob-smith",
+    "services/",
+    "layers/",
+    "ecosystem/",
+    "services/s3/",
+    "services/s3/rust/",
+    "services/s3/python",
+    "services/aistore/",
+    "layers/retry/",
+    "layers/retry/rust",
+    "layers/retry/java/",
+    "ecosystem/opendalfs/",
+  ];
+  const included = ["docs/core/", "community/", "community/contributors/"];
+  const routes = [...included, ...excluded];
+  for (const route of routes) {
+    const dir = path.join(outDir, route);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "index.html"),
+      `<title>${route}</title><div class="markdown">Page ${route}</div>`,
+    );
+  }
+  const urls = routes.map((route) => `<url><loc>${canonical}${route}</loc></url>`);
+  fs.writeFileSync(path.join(outDir, "sitemap.xml"), `<urlset>${urls.join("")}</urlset>`);
+  fs.mkdirSync(path.join(outDir, "blog"));
+  fs.writeFileSync(
+    path.join(outDir, "blog/rss.xml"),
+    `<rss><channel><item><title>Post</title><link>${canonical}blog/post/</link></item></channel></rss>`,
   );
+  const [, options] = siteConfig.plugins.find((entry) => entry[0] === require.resolve("./llms"));
+  const plugin = llms({ siteDir, outDir, siteConfig }, options);
   await plugin.postBuild();
 
   const read = (file) => fs.readFileSync(path.resolve(siteDir, "..", file), "utf8");
@@ -86,11 +118,103 @@ async function checkGuides(t, publication) {
     );
   }
 
-  const index = links("llms.txt", fs.readFileSync(path.join(outDir, "llms.txt"), "utf8"));
+  const output = (file) => fs.readFileSync(path.join(outDir, file), "utf8");
+  const text = output("llms.txt");
+  const index = links("llms.txt", text);
+  const full = output("llms-full.txt");
+  const fullUrls = Array.from(
+    full.matchAll(/^url: (.+)$/gm),
+    ([, url]) => new URL(url, publication).href,
+  );
+  assert.equal(
+    siteConfig.headTags.find((tag) => tag.attributes.title === "LLMs Index").attributes.href,
+    publication.pathname + "llms.txt",
+  );
+  for (const route of [...included, "blog/post/"]) {
+    assert.ok(index.includes(publication + route), route);
+    assert.ok(fullUrls.includes(publication + route), route);
+  }
+  for (const route of excluded) {
+    const count = ["services/", "layers/", "ecosystem/"].includes(route) ? 1 : 0;
+    assert.equal(index.filter((url) => url === publication + route).length, count, route);
+    assert.ok(!fullUrls.includes(publication + route), route);
+  }
+  assert.ok(Buffer.byteLength(text) < 15 * 1024);
+  assert.ok(index.includes(publication + "llms/capabilities.json"));
+  assert.deepEqual(JSON.parse(output("llms/capabilities.json")), capabilities);
+  const { services: catalog } = JSON.parse(output("llms/services.json"));
+  const { layers: layerCatalog } = JSON.parse(output("llms/layers.json"));
+  const projects = JSON.parse(output("llms/ecosystem.json"));
+  const ecosystem = loadEcosystem();
+  const services = loadCommunityServices();
+  for (const [section, entries, sources] of [
+    ["services", catalog, [...builtins, ...services]],
+    ["layers", layerCatalog, layers],
+    ["ecosystem", projects, ecosystem],
+  ]) {
+    const file = `llms-${section}.txt`;
+    assert.ok(index.includes(publication + file));
+    assert.ok(index.includes(`${publication}llms/${section}.json`));
+    const template = section === "services" ? "{scheme}" : "{slug}";
+    const base = isStaging ? publication.pathname : publication.href;
+    assert.ok(text.includes(`${base}${section}/${template}.md`));
+    const compact = links(file, output(file));
+    assert.equal(entries.length, sources.length);
+    for (const source of sources) {
+      const id = source.scheme ?? source.slug;
+      const entry = entries.find((e) => (e.scheme ?? e.slug) === id);
+      const route = `${section}/${id}`;
+      const md = output(`${route}.md`);
+      const url = `${publication}${route}.md`;
+      assert.equal(new URL(entry.markdownUrl, publication).href, url);
+      assert.equal(new URL(entry.url, publication).href, `${publication}${route}/`);
+      assert.equal(compact.filter((link) => link === url).length, 1, route);
+      assert.equal(fullUrls.filter((link) => link === url).length, 1, route);
+      assert.ok(md.startsWith(`# ${id} `), route);
+      assert.ok(links(`${route}.md`, md).includes(`${publication}${route}/`), route);
+      assert.ok(full.includes(md.trim()), route);
+      assert.match(md, /^```\w+$/m);
+      if (source.package) {
+        assert.match(md, /outside the Apache Software Foundation.*not ASF releases/);
+        assert.match(md, /^## Installation$/m);
+        assert.match(md, /^## Quickstart$/m);
+        assert.ok(md.includes(source.links.repo));
+        assert.deepEqual(entry.package, source.package);
+      } else if (source.scheme) {
+        assert.equal(entry.configs.length, source.configs.length);
+        for (const c of source.configs) {
+          const option = entry.configs.find((option) => option.key === c.name);
+          for (const key of ["type", "required", "default", "example", "deprecated"]) {
+            assert.deepEqual(option[key], c[key], `${route} ${c.name} ${key}`);
+          }
+          assert.ok(md.includes(`| \`${c.name}\` |`), route);
+          if (c.deprecated) assert.ok(md.includes(c.deprecated.note), route);
+        }
+        assert.deepEqual(
+          entry.bindings,
+          source.examples.map((e) => e.binding),
+        );
+        for (const { language, minimal } of source.examples) {
+          assert.ok(md.includes(`\`\`\`${language}\n${minimal.trimEnd()}\n\`\`\``), route);
+        }
+      } else {
+        const { slug, description, note, ...snippets } = source;
+        assert.deepEqual([...entry.bindings].sort(), Object.keys(snippets).sort());
+        for (const code of Object.values(snippets)) assert.ok(md.includes(code.trimEnd()), route);
+      }
+    }
+  }
+  const s3 = output("services/s3.md");
+  assert.equal(catalog.find((s) => s.scheme === "r2").feature, "services-s3");
+  assert.equal(catalog.find((s) => s.scheme === "memory").feature, null);
+  assert.match(s3, /write_multi_min_size` 5 MiB/);
+  assert.match(s3, /list_with_versions` \(Standard S3 buckets/);
+  assert.match(s3, /## Compatible providers[\s\S]*backblazeb2\.com/);
+  assert.match(output("llms-ecosystem.txt"), /does not endorse/);
   for (const id of [...Object.keys(versions), "uri"]) {
     const file = `llms-${id}.txt`;
     assert.ok(index.includes(publication + file), file);
-    const text = fs.readFileSync(path.join(outDir, file), "utf8");
+    const text = output(file);
     assert.match(text, /s3:\/\/my-bucket/);
     assert.doesNotMatch(text, isStaging ? /\]\((?:\.\/|#)/ : /\]\((?:\.\/|\/|#)/);
     if (id === "uri") continue;
@@ -104,9 +228,26 @@ async function checkGuides(t, publication) {
     }
     if (id === "rust") {
       expected.push("docs/specifications/conditional-operations/");
+      assert.ok(!destinations.includes(`${publication}ecosystem/opendal-service-aistore/`));
     }
     for (const target of expected) {
       assert.ok(destinations.includes(publication + target), `${file} -> ${target}`);
+    }
+    const community = ecosystem.filter((entry) => entry.language === id);
+    const backends = services.filter((entry) => entry.language === id);
+    assert.equal(/^## Community /m.test(text), community.length + backends.length > 0, file);
+    assert.equal(/^## Community services$/m.test(text), backends.length > 0, file);
+    for (const entry of backends) {
+      assert.ok(destinations.includes(`${publication}services/${entry.scheme}/`), file);
+      assert.ok(text.includes(`Repository: ${entry.links.repo}`), file);
+    }
+    for (const entry of community) {
+      assert.match(text, new RegExp(`^## Community ${entry.kind}s$`, "m"), file);
+      assert.ok(
+        destinations.includes(`${publication}ecosystem/${entry.slug}/`),
+        `${file} -> ecosystem/${entry.slug}/`,
+      );
+      assert.ok(text.includes(`Repository: ${entry.links.repo}`), `${file} -> ${entry.links.repo}`);
     }
   }
 }

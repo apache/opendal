@@ -26,6 +26,7 @@ import {
   Capabilities,
   Services,
   Bindings,
+  Ecosystem,
   FinalCta,
 } from "../components/landing/sections";
 
@@ -42,6 +43,7 @@ export default function Home() {
         <UsedBy />
         <Bindings />
         <Services />
+        <Ecosystem />
         <FinalCta />
       </main>
     </Layout>

@@ -11,13 +11,27 @@ Guidance for AI coding agents working in this repository.
 
 ## AI-Assisted Contributions
 
-Follow the [AI-Assisted Contributions](CONTRIBUTING.md#ai-assisted-contributions)
+Follow [Where Your Help Matters Most](CONTRIBUTING.md#where-your-help-matters-most)
+and the [AI-Assisted Contributions](CONTRIBUTING.md#ai-assisted-contributions)
 policy.
 
+- Do not scan the repository to generate streams of wording tweaks, minor
+  example edits, or isolated test-assertion PRs. If a contributor asks how to
+  help or work toward committership, steer them toward real use (such as
+  running OpenDAL or replacing an existing storage SDK in a real workflow and
+  sharing findings in Discussions), building and verifying a binding or service
+  against real storage, or taking on an existing grounded Issue or Proposal.
+- Another high-value contribution is a technical `use-case` post under
+  `website/blog/` based on real deployments and real measurements. Do not
+  draft promotional copy, generic tutorials, or fabricated case studies.
+- Edit docs or examples only when fixing a real breakage or inaccuracy hit in
+  actual use or a grounded task, and combine related fixes into one focused PR
+  rather than splitting them into micro-PRs.
 - Publish an Issue, Pull Request, Discussion, or review comment only within
   explicit authorization from an accountable human contributor or maintainer.
   Do not take unsolicited public actions or claim to speak on behalf of the
   OpenDAL PMC.
+- Do not open Proposals on your own. A proposal starts from a human contributor or maintainer who wants community input on an open question. Implement a direction that is already decided as a pull request, with a breaking-change declaration when needed, instead of opening a Discussion to announce it or seek approval.
 - Clearly identify AI-authored comments, triage notes, and reviews as
   AI-generated, including when posting under a contributor's or committer's
   personal GitHub account.
@@ -70,6 +84,16 @@ attention and uphold project quality.
   reproduction and evidence, change scope and contract alignment, and CI
   status. Stop and report blocking prerequisite failures rather than spending
   review cycles polishing an unverified or out-of-scope submission.
+  When screening repo-scanned wording, example, or test-assertion micro-PRs—or
+  answering how to contribute—apply
+  [Where Your Help Matters Most](CONTRIBUTING.md#where-your-help-matters-most)
+  and redirect contributors constructively toward real-workload feedback in
+  Discussions, grounded Issues or Proposals, and
+  [Becoming a Committer](https://opendal.apache.org/community/committers/becoming-a-committer).
+- **Service boundaries:** During triage, propose withholding a `Capability`
+  when the backend protocol cannot meet its contract. Stop review of
+  `rust/services/*` changes that add layer policy or multi-step failure
+  recovery, such as probing after a failed mutation and resending it.
 - **High-signal comments:** Post review comments only for concrete defects,
   contract or capability mismatches, missing evidence, security risks, or
   maintainability regressions backed by specific code references. Omit filler,
@@ -170,7 +194,8 @@ rustdoc.
   whole. Do not present Rust implementation detail as cross-language behavior,
   and do not claim every binding exposes a feature (layers, builders,
   concurrency controls) unless the bindings demonstrate it.
-- Design proposals live in
+- See [Design Proposals](CONTRIBUTING.md#design-proposals) for the proposal
+  workflow. Design proposals live in
   [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals)
   (mirrored to `dev@opendal.apache.org`), not as immutable files in `main`.
   Update `DESIGN.md` and `rust/core/src/docs/specs/` in the same pull request
@@ -246,9 +271,9 @@ OpenDAL's Rust core has been split into a facade crate plus smaller core, servic
 - `rust/core/`: `opendal-core`, containing public core types, raw traits, shared layers, HTTP utilities, docs, and the always-available memory service.
 - `rust/services/<service>/`: standalone service crates named `opendal-service-*`.
 - `rust/layers/<layer>/`: standalone layer crates named `opendal-layer-*`.
+- `rust/reqsign/`: `opendal-reqsign`, which adapts OpenDAL HTTP transports and errors for Reqsign and selects the signing context's crypto provider.
 - `rust/testkit/`: behavior-test support.
 - `rust/opendal/tests/behavior/`: core behavior test entrypoint.
-- `integrations/`: ecosystem integrations such as `object_store`, `parquet`, `dav-server`, and `unftp-sbe`.
 - `bindings/`: language bindings; each binding has its own build/test conventions.
 - `website/`: documentation website.
 - `dev/`: repository maintenance, code generation, and release tooling used by `just`.
@@ -291,6 +316,8 @@ When adding or changing a service:
 6. Obtain runtime resources from the operation's `OperationContext` rather than caching them in the service constructed by the builder.
 7. Run focused clippy/tests first, then broaden validation based on the blast radius.
 
+- Keep service crates orthogonal to layers: do not add retry loops, backoff/sleep waits, operation timeouts, concurrency semaphores, read/metadata caches, `warn!`/`info!`/`error!` operational logging, or catch-and-retry recovery inside `rust/services/*`. Return accurate `ErrorKind` and `set_temporary()` so `RetryLayer` and other layers own recovery; if a backend API cannot satisfy a `Capability` natively (for example, an atomic commit API that cannot satisfy idempotent batch delete), withhold the capability instead of orchestrating fallback RPCs.
+
 ### Capabilities and Upstream Bug Workarounds
 
 - Expose standard capabilities a service declares directly through `capability()` without gating them behind `enable_*` configuration switches. Letting an individual server reject an unsupported request is valid.
@@ -314,6 +341,20 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 
 ## Testing Expectations
 
+- Keep `bindings/nodejs/tests/suites/` portable. Gate on capabilities, use Vitest skips, and keep service checks, environment switches, silent returns, and backend polling out of shared cases. See [Node.js testing](bindings/nodejs/CONTRIBUTING.md#test).
+
+- Behavior tests in `rust/opendal/tests/behavior/` verify only portable contracts defined in `rust/core/src/docs/specs/`, gated strictly by `Capability` and `Hints`.
+- In [Java behavior tests](bindings/java/CONTRIBUTING.md#run-behavior-tests), use JUnit assumptions for capability and hint gates. Keep service regressions in the `service` package and local JNI assertions in ordinary tests with explicit operators.
+- Apply the same rules to [shared Python binding tests](bindings/python/CONTRIBUTING.md#running-tests) and [C++ behavior tests](bindings/cpp/CONTRIBUTING.md#test). Use explicit local operators for binding-only contracts and keep backend polling out of shared cases. Run `just lint` and shrink the allowlists as cases migrate.
+- Apply these rules to [shared Go binding tests](bindings/go/CONTRIBUTING.md#behavior-tests). Register stable subtest names before filtering. Use `t.Skip` or `t.Skipf` for unmet prerequisites and keep service-specific cases separate.
+- Keep [C behavior cases](bindings/c/tests/README.md#setup-skips) portable. Declare required capabilities in the suite and keep service configuration in the runner. Use ordinary native tests for local ABI contracts.
+- Apply the same rules to [Ruby service tests](bindings/ruby/CONTRIBUTING.md#service-tests). Use explicit Minitest skips for missing capabilities and keep local binding tests in `bindings/ruby/test/*_test.rb`.
+- In [shared .NET tests](bindings/dotnet/README.md#behavior-tests), use `Require` for capability gates and xUnit skips for setup exceptions. Keep service selection in setup and explicit local operators outside `Behavior/`.
+- Never branch on `op.info().scheme()`, service constants, or test-only env switches in the shared behavior suite, and never silently skip a test by returning `Ok(())`.
+- Put service-specific protocol quirks, wire-header checks, and backend-only regressions in `rust/services/<service>/tests/`.
+- Only use conditional assertions when the spec explicitly allows multiple outcomes, and assert the invariant shared by all allowed outcomes.
+- For unavoidable setup exceptions, follow the [`OPENDAL_TEST_SKIP` workflow](rust/opendal/tests/behavior/README.md#setup-specific-skips).
+
 - Put portable storage guarantees in `rust/opendal/tests/behavior/`. Keep focused tests for contracts that suite cannot isolate, such as service request encoding, retries after a partial transfer, and native error conversion in a language binding.
 - Before adding another fixture, check whether an existing test can exercise the new input or assertion through the same entry point and capability gates. When merging tests, preserve distinct inputs, error kinds, and platform or feature coverage.
 - Assert what a caller can observe. A private representation, generated source fragment, or debug string needs an independent contract to justify an assertion, such as a stable ABI or credential redaction.
@@ -321,7 +362,6 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 - For core changes, `cargo clippy --workspace --all-targets --all-features -- -D warnings` is the CI-level lint gate.
 - For behavior changes, run the narrow behavior test, for example `OPENDAL_TEST=s3 cargo test behavior --features tests,services-s3`.
 - Behavior tests require backend credentials or fixture setup. Use `.env.example`, `fixtures/`, and `.github/services/<service>/` as the source of truth for service-specific setup.
-- Integration crates under `integrations/` have their own CI workflows and should be validated in their own directories when touched.
 - Binding changes should follow the binding's local README/build files and the matching `.github/workflows/ci_bindings_*.yml`.
 
 ## Pull Requests

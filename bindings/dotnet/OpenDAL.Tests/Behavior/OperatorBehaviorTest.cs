@@ -32,10 +32,7 @@ public sealed class OperatorBehaviorTest : BehaviorTestBase
     [Fact]
     public void OperatorBehavior_Duplicate_SharesBackendState()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         using var duplicated = Op.Duplicate();
 
@@ -49,10 +46,7 @@ public sealed class OperatorBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task OperatorBehavior_CancelAfterDispatch_DoesNotBreakSubsequentOperations()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         var path = NewPath("cancel-seed");
         await Op.WriteAsync(path, System.Text.Encoding.UTF8.GetBytes("seed-content"), cancellationToken: CT);

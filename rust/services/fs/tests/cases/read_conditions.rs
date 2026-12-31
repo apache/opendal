@@ -19,8 +19,8 @@ use std::fs::File;
 use std::io::Write;
 use std::time::Duration;
 
+use opendal_core::Timestamp;
 use opendal_core::options::ReadOptions;
-use opendal_core::raw::Timestamp;
 use opendal_core::{ErrorKind, Operator};
 use opendal_service_fs::Fs;
 
@@ -41,7 +41,7 @@ async fn check_read_time_conditions(direct_io: bool) {
     let mut file = File::create(root.path().join("data")).unwrap();
     file.write_all(contents).unwrap();
     let timestamp = Timestamp::new(1_700_000_000, 500_000_000).unwrap();
-    file.set_modified(timestamp.into()).unwrap();
+    file.set_modified(timestamp.try_into().unwrap()).unwrap();
     let modified = Timestamp::try_from(file.metadata().unwrap().modified().unwrap()).unwrap();
     drop(file);
 
@@ -74,14 +74,12 @@ async fn check_read_time_conditions(direct_io: bool) {
         (Some(earlier), Some(earlier), false),
     ] {
         let result = op
-            .read_options(
-                "data",
-                ReadOptions {
-                    if_modified_since,
-                    if_unmodified_since,
-                    ..Default::default()
-                },
-            )
+            .read_options("data", {
+                let mut options = ReadOptions::default();
+                options.if_modified_since = if_modified_since;
+                options.if_unmodified_since = if_unmodified_since;
+                options
+            })
             .await;
         if matches {
             assert_eq!(result.unwrap().to_bytes(), contents.as_slice());

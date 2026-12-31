@@ -41,7 +41,7 @@ export default function SearchPage() {
   return (
     <Layout
       title="Search"
-      description="Search Apache OpenDAL documentation, services, and project pages."
+      description="Search Apache OpenDAL documentation, services, layers, and project pages."
     >
       <main className="odl-search-page">
         <div className="odl-container">

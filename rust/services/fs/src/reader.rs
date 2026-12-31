@@ -96,7 +96,7 @@ impl oio::PositionRead for FsReader {
 
             if if_modified_since.is_some() || if_unmodified_since.is_some() {
                 let modified = metadata.modified().map_err(new_std_io_error)?;
-                let modified = Timestamp::try_from(modified)?;
+                let modified = Timestamp::try_from(modified).map_err(new_timestamp_error)?;
                 if if_modified_since.is_some_and(|since| modified <= since) {
                     return Err(Error::new(
                         ErrorKind::ConditionNotMatch,
@@ -119,7 +119,7 @@ impl oio::PositionRead for FsReader {
             })
         })
         .await
-        .map_err(new_task_join_error)?
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e))?
     }
 
     async fn read_at(handle: &Self::Handle, offset: u64, size: usize) -> Result<Buffer> {
@@ -132,7 +132,9 @@ impl oio::PositionRead for FsReader {
             let file = handle.file.clone();
             return tokio::task::spawn_blocking(move || alignment.read_at(&file, offset, size))
                 .await
-                .map_err(new_task_join_error)?;
+                .map_err(|e| {
+                    Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e)
+                })?;
         }
 
         let mut bs = handle.core.buf_pool.get();
@@ -144,7 +146,7 @@ impl oio::PositionRead for FsReader {
             Ok::<_, Error>((n, bs))
         })
         .await
-        .map_err(new_task_join_error)??;
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e))??;
 
         let frozen = bs.split_to(n).freeze();
         handle.core.buf_pool.put(bs);
@@ -202,7 +204,6 @@ mod tests {
         assert!(!err.is_temporary(), "{err:?}");
 
         // These reads call stat to resolve the range before opening the file.
-        let op = op.layer(opendal_core::layers::SimulateLayer::default());
         let suffix = BytesRange::suffix(4);
         let reader = op.reader("dir").await.unwrap();
         let chunked = op.reader_with("dir").chunk(4).await.unwrap();

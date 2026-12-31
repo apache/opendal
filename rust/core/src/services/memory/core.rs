@@ -36,6 +36,25 @@ pub struct MemoryCore {
     pub data: Arc<Mutex<BTreeMap<String, MemoryValue>>>,
 }
 
+/// Returns the source value if it can be copied or moved to `to`.
+fn check_source_and_target<'a>(
+    data: &'a BTreeMap<String, MemoryValue>,
+    from: &str,
+    to: &str,
+    if_not_exists: bool,
+) -> Result<&'a MemoryValue> {
+    let value = data
+        .get(from)
+        .ok_or_else(|| Error::new(ErrorKind::NotFound, "memory doesn't have this path"))?;
+    if if_not_exists && data.contains_key(to) {
+        return Err(Error::new(
+            ErrorKind::ConditionNotMatch,
+            "key already exists",
+        ));
+    }
+    Ok(value)
+}
+
 impl Debug for MemoryCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MemoryCore").finish_non_exhaustive()
@@ -72,6 +91,22 @@ impl MemoryCore {
         Ok(())
     }
 
+    pub fn copy(&self, from: &str, to: &str, if_not_exists: bool) -> Result<Metadata> {
+        let mut data = self.data.lock().unwrap();
+        let value = check_source_and_target(&data, from, to, if_not_exists)?.clone();
+        let metadata = value.metadata.clone();
+        data.insert(to.to_string(), value);
+        Ok(metadata)
+    }
+
+    pub fn rename(&self, from: &str, to: &str, if_not_exists: bool) -> Result<()> {
+        let mut data = self.data.lock().unwrap();
+        let value = check_source_and_target(&data, from, to, if_not_exists)?.clone();
+        data.remove(from);
+        data.insert(to.to_string(), value);
+        Ok(())
+    }
+
     pub fn delete(&self, key: &str) -> Result<()> {
         let mut data = self.data.lock().unwrap();
         if (key.is_empty() || key.ends_with('/'))
@@ -86,10 +121,21 @@ impl MemoryCore {
         Ok(())
     }
 
-    pub fn delete_prefix(&self, prefix: &str) -> Result<()> {
+    pub fn delete_recursive(&self, mut key: String, is_root: bool) -> Result<()> {
         let mut data = self.data.lock().unwrap();
+        if !is_root && !key.ends_with('/') {
+            data.remove(&key);
+            // Start a separate range at d/ because d-foo sorts between d and d/.
+            key.push('/');
+        }
+        let prefix = key.as_str();
+        let start = if is_root {
+            Bound::Excluded(prefix)
+        } else {
+            Bound::Included(prefix)
+        };
         let keys: Vec<_> = data
-            .range::<str, _>((Bound::Included(prefix), Bound::Unbounded))
+            .range::<str, _>((start, Bound::Unbounded))
             .map(|(key, _)| key)
             .take_while(|key| key.starts_with(prefix))
             .cloned()

@@ -100,6 +100,38 @@ ffi::options::FfiBytesRange ToFfiBytesRange(const ReadRange &range) {
                                      range.start, range.end};
 }
 
+ffi::options::OptionalWriteChecksum ToFfiOptionalWriteChecksum(
+    const std::optional<WriteChecksum> &value) {
+  if (!value.has_value()) {
+    return {};
+  }
+  rust::Vec<std::uint8_t> digest;
+  digest.reserve(value->digest.size());
+  for (auto byte : value->digest) {
+    digest.push_back(byte);
+  }
+  // Invalid UTF-8 cannot match an ASCII name. Let Rust report ConfigInvalid.
+  return ffi::options::OptionalWriteChecksum{
+      true, static_cast<std::uint8_t>(value->type),
+      rust::String::lossy(value->algorithm), std::move(digest)};
+}
+
+ffi::options::OptionalMetadataCondition ToFfiOptionalMetadataCondition(
+    const std::optional<Metadata> &value) {
+  if (!value.has_value()) {
+    return ffi::options::OptionalMetadataCondition{
+        false,
+        ffi::options::OptionalString{false, rust::String()},
+        ffi::options::OptionalString{false, rust::String()},
+    };
+  }
+  return ffi::options::OptionalMetadataCondition{
+      true,
+      ToFfiOptionalString(value->version),
+      ToFfiOptionalString(value->etag),
+  };
+}
+
 }  // namespace
 
 ffi::options::FfiListOptions ToFfiOptions(const ListOptions &options) {
@@ -109,6 +141,7 @@ ffi::options::FfiListOptions ToFfiOptions(const ListOptions &options) {
       options.recursive,
       options.versions,
       options.deleted,
+      ToFfiOptionalString(options.glob),
   };
 }
 
@@ -129,6 +162,11 @@ ffi::options::FfiDeleteOptions ToFfiOptions(const DeleteOptions &options) {
   return ffi::options::FfiDeleteOptions{
       ToFfiOptionalString(options.version),
       options.recursive,
+      ToFfiOptionalString(options.if_match),
+      ToFfiOptionalString(options.if_none_match),
+      ToFfiOptionalString(options.if_version_match),
+      ToFfiOptionalString(options.if_version_not_match),
+      ToFfiOptionalMetadataCondition(options.if_not_changed),
   };
 }
 
@@ -176,6 +214,7 @@ ffi::options::FfiWriteOptions ToFfiOptions(const WriteOptions &options) {
       options.if_not_exists,
       options.concurrent,
       ToFfiOptionalUsize(options.chunk),
+      ToFfiOptionalWriteChecksum(options.checksum),
   };
 }
 
@@ -207,6 +246,32 @@ ffi::options::FfiRestoreOptions ToFfiOptions(const RestoreOptions &options) {
   return ffi::options::FfiRestoreOptions{
       ToFfiOptionalString(options.version),
       options.if_not_exists,
+  };
+}
+
+ffi::options::FfiComposeSourceOptions ToFfiOptions(
+    const ComposeSourceOptions &options) {
+  return ffi::options::FfiComposeSourceOptions{
+      ToFfiOptionalString(options.version),
+      ToFfiOptionalString(options.if_match),
+      ToFfiOptionalMetadataCondition(options.if_not_changed),
+  };
+}
+
+ffi::options::FfiComposeOptions ToFfiOptions(const ComposeOptions &options) {
+  return ffi::options::FfiComposeOptions{
+      ToFfiOptionalString(options.cache_control),
+      ToFfiOptionalString(options.content_type),
+      ToFfiOptionalString(options.content_disposition),
+      ToFfiOptionalString(options.content_encoding),
+      ToFfiOptionalStringMap(options.user_metadata),
+      ToFfiOptionalString(options.if_match),
+      ToFfiOptionalString(options.if_none_match),
+      ToFfiOptionalString(options.if_version_match),
+      ToFfiOptionalString(options.if_version_not_match),
+      options.if_not_exists,
+      ToFfiOptionalMetadataCondition(options.if_not_changed),
+      options.concurrent,
   };
 }
 

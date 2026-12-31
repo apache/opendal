@@ -15,8 +15,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use asyncband::mutex::Mutex;
 use asyncband::singleflight::Group;
@@ -41,28 +43,170 @@ pub trait GdrivePathQueryer {
     ) -> Result<String>;
 }
 
-#[derive(Default)]
+/// Default maximum number of cached `path -> id` mappings in [`GdrivePathIndex`].
+const DEFAULT_MAX_ENTRIES: usize = 4096;
+
+struct GdrivePathEntry {
+    id: String,
+    seq: u64,
+}
+
 struct GdrivePathIndexState {
-    entries: HashMap<String, String>,
+    entries: HashMap<Arc<str>, GdrivePathEntry>,
+    by_seq: BTreeMap<u64, Arc<str>>,
+    next_seq: u64,
+    max_entries: usize,
+}
+
+impl GdrivePathIndexState {
+    fn new(max_entries: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            by_seq: BTreeMap::new(),
+            next_seq: 0,
+            max_entries,
+        }
+    }
+
+    fn next_seq(&mut self) -> u64 {
+        let seq = self.next_seq;
+        self.next_seq = self
+            .next_seq
+            .checked_add(1)
+            .expect("path index sequence counter overflow");
+        seq
+    }
+
+    fn remove_exact(&mut self, path: &str) {
+        if let Some(entry) = self.entries.remove(path) {
+            self.by_seq.remove(&entry.seq);
+        }
+    }
+
+    fn remove_path_candidates(&mut self, path: &str) {
+        self.remove_exact(path);
+
+        let dir_path = normalize_dir_path(path);
+        if dir_path != path {
+            self.remove_exact(&dir_path);
+        }
+    }
+
+    fn remove_subtree(&mut self, dir_path: &str) {
+        let file_path = dir_path.trim_end_matches('/');
+        self.remove_exact(file_path);
+
+        let to_remove: Vec<Arc<str>> = self
+            .entries
+            .keys()
+            .filter(|entry_path| entry_path.starts_with(dir_path))
+            .cloned()
+            .collect();
+        for key in to_remove {
+            self.remove_exact(&key);
+        }
+    }
+
+    fn touch_exact(&mut self, path: &str) -> Option<String> {
+        let (shared_key, old_seq, id) = {
+            let (key, entry) = self.entries.get_key_value(path)?;
+            (key.clone(), entry.seq, entry.id.clone())
+        };
+        let seq = self.next_seq();
+        self.by_seq.remove(&old_seq);
+        self.entries
+            .get_mut(&shared_key)
+            .expect("entry existed above")
+            .seq = seq;
+        self.by_seq.insert(seq, shared_key);
+        Some(id)
+    }
+
+    fn lookup_cached_id(&mut self, path: &str) -> Option<String> {
+        if let Some(id) = self.touch_exact(path) {
+            return Some(id);
+        }
+
+        let dir_path = normalize_dir_path(path);
+        if dir_path != path {
+            return self.touch_exact(&dir_path);
+        }
+
+        None
+    }
+
+    fn peek_cached_id(&self, path: &str) -> Option<&str> {
+        if let Some(entry) = self.entries.get(path) {
+            return Some(entry.id.as_str());
+        }
+
+        let dir_path = normalize_dir_path(path);
+        if dir_path != path {
+            return self
+                .entries
+                .get(dir_path.as_str())
+                .map(|entry| entry.id.as_str());
+        }
+
+        None
+    }
+
+    fn insert(&mut self, path: String, id: String) {
+        if self.max_entries == 0 {
+            return;
+        }
+
+        let seq = self.next_seq();
+        let key: Arc<str> = Arc::from(path);
+        if let Some(previous) = self
+            .entries
+            .insert(key.clone(), GdrivePathEntry { id, seq })
+        {
+            self.by_seq.remove(&previous.seq);
+        }
+        self.by_seq.insert(seq, key);
+
+        while self.entries.len() > self.max_entries {
+            let Some((_, oldest)) = self.by_seq.pop_first() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+    }
 }
 
 /// A gdrive-local path index that owns all cache semantics for path -> id resolution.
 ///
-/// The index keeps canonical directory paths (`dir/`) internally, supports exact upserts,
-/// can invalidate subtrees, and can refresh ancestor chains before re-resolving stale paths.
+/// The index keeps a bounded LRU map of canonical directory paths (`dir/`) and file paths
+/// internally, supports exact upserts, can invalidate subtrees, and can refresh ancestor
+/// chains before re-resolving stale paths.
 pub struct GdrivePathIndex<Q: GdrivePathQueryer> {
-    query: Q,
+    pub(super) query: Q,
     state: Mutex<GdrivePathIndexState>,
     ensure_dirs: Group<(String, String), String>,
 }
 
 impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
     pub fn new(query: Q) -> Self {
+        Self::with_max_entries(query, DEFAULT_MAX_ENTRIES)
+    }
+
+    pub(crate) fn with_max_entries(query: Q, max_entries: usize) -> Self {
         Self {
             query,
-            state: Mutex::new(GdrivePathIndexState::default()),
+            state: Mutex::new(GdrivePathIndexState::new(max_entries)),
             ensure_dirs: Group::new(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn len(&self) -> usize {
+        self.state.lock().await.entries.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn contains_cached(&self, path: &str) -> bool {
+        self.state.lock().await.peek_cached_id(path).is_some()
     }
 
     async fn root_id(&self, ctx: &OperationContext) -> Result<String> {
@@ -71,28 +215,6 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
 
     fn canonical_dir_path(path: &str) -> String {
         normalize_dir_path(path)
-    }
-
-    fn remove_path_candidates(entries: &mut HashMap<String, String>, path: &str) {
-        entries.remove(path);
-
-        let dir_path = Self::canonical_dir_path(path);
-        if dir_path != path {
-            entries.remove(&dir_path);
-        }
-    }
-
-    fn lookup_cached_id(entries: &HashMap<String, String>, path: &str) -> Option<String> {
-        if let Some(id) = entries.get(path) {
-            return Some(id.clone());
-        }
-
-        let dir_path = Self::canonical_dir_path(path);
-        if dir_path != path {
-            return entries.get(&dir_path).cloned();
-        }
-
-        None
     }
 
     fn resolution_chain(path: &str) -> Vec<String> {
@@ -111,12 +233,11 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
         &self,
         ctx: &OperationContext,
         chain: Vec<String>,
-        start_index: usize,
         start_id: String,
     ) -> Result<Option<String>> {
         let mut current_id = start_id;
 
-        for path in chain.into_iter().skip(start_index) {
+        for path in chain {
             let name = get_basename(&path);
             current_id = match self.query.query(ctx, &current_id, name).await? {
                 Some(id) => {
@@ -150,11 +271,11 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
         }
 
         let (start_id, start_index) = {
-            let state = self.state.lock().await;
+            let mut state = self.state.lock().await;
             let mut found = None;
 
             for idx in (0..chain.len()).rev() {
-                if let Some(id) = Self::lookup_cached_id(&state.entries, &chain[idx]) {
+                if let Some(id) = state.lookup_cached_id(&chain[idx]) {
                     found = Some((id, idx + 1));
                     break;
                 }
@@ -180,31 +301,25 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
         }
 
         if let Some(id) = {
-            let state = self.state.lock().await;
-            Self::lookup_cached_id(&state.entries, path)
+            let mut state = self.state.lock().await;
+            state.lookup_cached_id(path)
         } {
             return Ok(Some(id));
         }
 
         let (start_id, missing_paths) = self.lookup_resolve_plan(ctx, path).await?;
-        match start_id {
-            Some(start_id) => {
-                self.resolve_from_chain(ctx, missing_paths, 0, start_id)
-                    .await
-            }
-            None => {
-                let root_id = self.root_id(ctx).await?;
-                self.resolve_from_chain(ctx, missing_paths, 0, root_id)
-                    .await
-            }
-        }
+        let start_id = match start_id {
+            Some(id) => id,
+            None => self.root_id(ctx).await?,
+        };
+        self.resolve_from_chain(ctx, missing_paths, start_id).await
     }
 
     /// Insert or replace a file mapping.
     pub async fn upsert_file(&self, path: &str, id: &str) {
         let mut state = self.state.lock().await;
-        Self::remove_path_candidates(&mut state.entries, path);
-        state.entries.insert(path.to_string(), id.to_string());
+        state.remove_path_candidates(path);
+        state.insert(path.to_string(), id.to_string());
     }
 
     /// Insert or replace a directory mapping using canonical `dir/` storage.
@@ -212,22 +327,22 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
         let dir_path = Self::canonical_dir_path(path);
 
         let mut state = self.state.lock().await;
-        state.entries.remove(dir_path.trim_end_matches('/'));
-        Self::remove_path_candidates(&mut state.entries, &dir_path);
-        state.entries.insert(dir_path, id.to_string());
+        state.remove_exact(dir_path.trim_end_matches('/'));
+        state.remove_path_candidates(&dir_path);
+        state.insert(dir_path, id.to_string());
     }
 
     /// Remove a file mapping.
     pub async fn invalidate_file(&self, path: &str) {
         let mut state = self.state.lock().await;
-        Self::remove_path_candidates(&mut state.entries, path);
+        state.remove_path_candidates(path);
     }
 
     /// Preserve a newer mapping if the file was recreated during the lookup.
     pub async fn invalidate_file_if_matches(&self, path: &str, id: &str) {
         let mut state = self.state.lock().await;
-        if Self::lookup_cached_id(&state.entries, path).as_deref() == Some(id) {
-            Self::remove_path_candidates(&mut state.entries, path);
+        if state.peek_cached_id(path) == Some(id) {
+            state.remove_path_candidates(path);
         }
     }
 
@@ -236,11 +351,7 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
         let dir_path = Self::canonical_dir_path(path);
 
         let mut state = self.state.lock().await;
-        let file_path = dir_path.trim_end_matches('/').to_string();
-        state.entries.remove(&file_path);
-        state
-            .entries
-            .retain(|entry_path, _| !entry_path.starts_with(&dir_path));
+        state.remove_subtree(&dir_path);
     }
 
     /// Invalidate the given path plus its ancestor chain before resolving it again.
@@ -249,13 +360,12 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
             return;
         }
 
+        let mut state = self.state.lock().await;
         let mut current = path.to_string();
         while current != "/" && !current.is_empty() {
             let dir_path = Self::canonical_dir_path(&current);
-            let mut state = self.state.lock().await;
-            Self::remove_path_candidates(&mut state.entries, &current);
-            Self::remove_path_candidates(&mut state.entries, &dir_path);
-            drop(state);
+            state.remove_path_candidates(&current);
+            state.remove_path_candidates(&dir_path);
             current = get_parent(&current).to_string();
         }
     }
@@ -284,8 +394,8 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
             let mut parent_id = self.root_id(ctx).await?;
             for parent in &parents {
                 if let Some(value) = {
-                    let state = self.state.lock().await;
-                    Self::lookup_cached_id(&state.entries, parent)
+                    let mut state = self.state.lock().await;
+                    state.lookup_cached_id(parent)
                 } {
                     parent_id = value;
                     continue;
@@ -297,8 +407,8 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
                     .ensure_dirs
                     .try_work((parent_id.clone(), name.to_string()), async || {
                         if let Some(value) = {
-                            let state = self.state.lock().await;
-                            Self::lookup_cached_id(&state.entries, parent)
+                            let mut state = self.state.lock().await;
+                            state.lookup_cached_id(parent)
                         } {
                             return Ok(value);
                         }
@@ -349,6 +459,7 @@ mod tests {
         root_id: String,
         entries: Arc<Mutex<HashMap<(String, String), String>>>,
         stale_parents: Arc<Mutex<HashSet<String>>>,
+        query_count: Arc<AtomicUsize>,
         create_count: Arc<AtomicUsize>,
         create_gate: Option<Arc<Semaphore>>,
     }
@@ -359,6 +470,7 @@ mod tests {
                 root_id: "remote-root".to_string(),
                 entries: Arc::new(Mutex::new(HashMap::new())),
                 stale_parents: Arc::new(Mutex::new(HashSet::new())),
+                query_count: Arc::new(AtomicUsize::new(0)),
                 create_count: Arc::new(AtomicUsize::new(0)),
                 create_gate: None,
             }
@@ -390,6 +502,7 @@ mod tests {
             parent_id: &str,
             name: &str,
         ) -> Result<Option<String>> {
+            self.query_count.fetch_add(1, Ordering::SeqCst);
             if self.stale_parents.lock().await.contains(parent_id) {
                 return Err(Error::new(ErrorKind::NotFound, "stale parent"));
             }
@@ -598,5 +711,149 @@ mod tests {
             index.get(&ctx, "root/dir").await.unwrap().as_deref(),
             Some("root-new:dir/")
         );
+    }
+
+    async fn assert_state_invariants<Q: GdrivePathQueryer>(index: &GdrivePathIndex<Q>) {
+        let state = index.state.lock().await;
+        assert_eq!(state.entries.len(), state.by_seq.len());
+        assert!(state.entries.len() <= state.max_entries);
+    }
+
+    #[tokio::test]
+    async fn test_evicts_least_recently_used_and_stays_bounded() {
+        let query = TestQuery::new();
+        query.insert("remote-root", "root/", "svc-root").await;
+        query.insert("svc-root", "a", "id-a-remote").await;
+        query.insert("svc-root", "b", "id-b-remote").await;
+
+        let index = GdrivePathIndex::with_max_entries(query.clone(), 2);
+        let ctx = OperationContext::new();
+
+        index.upsert_file("root/a", "id-a").await;
+        index.upsert_file("root/b", "id-b").await;
+        assert_eq!(index.len().await, 2);
+        assert_state_invariants(&index).await;
+
+        // Cache hit touches `root/a` so `root/b` becomes the LRU entry.
+        assert_eq!(
+            index.get(&ctx, "root/a").await.unwrap().as_deref(),
+            Some("id-a")
+        );
+        assert_eq!(query.query_count.load(Ordering::SeqCst), 0);
+
+        // Inserting `root/c` evicts `root/b` while keeping `root/a` and `root/c`.
+        index.upsert_file("root/c", "id-c").await;
+        assert_eq!(index.len().await, 2);
+        assert!(index.contains_cached("root/a").await);
+        assert!(!index.contains_cached("root/b").await);
+        assert!(index.contains_cached("root/c").await);
+        assert_state_invariants(&index).await;
+
+        // Updating an existing entry at capacity does not evict an unrelated entry.
+        index.upsert_file("root/c", "id-c-v2").await;
+        assert_eq!(index.len().await, 2);
+        assert!(index.contains_cached("root/a").await);
+        assert_eq!(
+            index.get(&ctx, "root/c").await.unwrap().as_deref(),
+            Some("id-c-v2")
+        );
+        assert_eq!(query.query_count.load(Ordering::SeqCst), 0);
+        assert_state_invariants(&index).await;
+
+        // Evicted `root/b` re-resolves from remote and stays bounded.
+        assert_eq!(
+            index.get(&ctx, "root/b").await.unwrap().as_deref(),
+            Some("id-b-remote")
+        );
+        assert!(query.query_count.load(Ordering::SeqCst) >= 2);
+        assert_eq!(index.len().await, 2);
+        assert!(index.contains_cached("root/b").await);
+        assert_state_invariants(&index).await;
+
+        // Subtree invalidation removes both entries and sequence index records cleanly.
+        index.invalidate_dir("root/").await;
+        assert_eq!(index.len().await, 0);
+        assert_state_invariants(&index).await;
+
+        // Default constructor enforces DEFAULT_MAX_ENTRIES.
+        let default_index = GdrivePathIndex::new(TestQuery::new());
+        for i in 0..(DEFAULT_MAX_ENTRIES + 64) {
+            default_index
+                .upsert_file(&format!("dir/file-{i}"), &format!("id-{i}"))
+                .await;
+        }
+        assert_eq!(default_index.len().await, DEFAULT_MAX_ENTRIES);
+        assert!(!default_index.contains_cached("dir/file-0").await);
+        assert!(
+            default_index
+                .contains_cached(&format!("dir/file-{}", DEFAULT_MAX_ENTRIES + 63))
+                .await
+        );
+        assert_state_invariants(&default_index).await;
+    }
+
+    #[tokio::test]
+    async fn test_ensure_dir_concurrent_shares_single_creation_under_eviction() {
+        let gate = Arc::new(Semaphore::new(0));
+        let mut query = TestQuery::new();
+        query.create_gate = Some(gate.clone());
+        query.insert("remote-root", "root/", "svc-root").await;
+
+        let index = GdrivePathIndex::with_max_entries(query.clone(), 1);
+        index.upsert_dir("root/", "svc-root").await;
+        let ctx = OperationContext::new();
+
+        let mut first = Box::pin(index.ensure_dir(&ctx, "root/dir"));
+        let mut second = Box::pin(index.ensure_dir(&ctx, "root/dir"));
+        let mut cx = Context::from_waker(Waker::noop());
+
+        assert!(first.as_mut().poll(&mut cx).is_pending());
+        assert!(second.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(query.create_count.load(Ordering::SeqCst), 1);
+
+        // Evict the cached ancestor while creation is in flight.
+        index.upsert_file("other/evictor", "evictor-id").await;
+        assert!(!index.contains_cached("root/").await);
+        assert_eq!(index.len().await, 1);
+
+        // A third concurrent caller re-resolves `root/` and still joins the
+        // single in-flight creation of `root/dir/`.
+        let mut third = Box::pin(index.ensure_dir(&ctx, "root/dir"));
+        assert!(third.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(query.create_count.load(Ordering::SeqCst), 1);
+
+        gate.release(1);
+        let (first, second, third) = tokio::join!(first, second, third);
+        assert_eq!(first.unwrap(), "svc-root:dir/");
+        assert_eq!(second.unwrap(), "svc-root:dir/");
+        assert_eq!(third.unwrap(), "svc-root:dir/");
+        assert_eq!(query.create_count.load(Ordering::SeqCst), 1);
+        assert_state_invariants(&index).await;
+
+        // Evict `root/dir/` and ensure concurrent callers reuse the remote dir
+        // without creating a duplicate.
+        index.upsert_file("other/evictor-2", "evictor-id-2").await;
+        assert!(!index.contains_cached("root/dir/").await);
+        let (fourth, fifth) = tokio::join!(
+            index.ensure_dir(&ctx, "root/dir"),
+            index.ensure_dir(&ctx, "root/dir"),
+        );
+        assert_eq!(fourth.unwrap(), "svc-root:dir/");
+        assert_eq!(fifth.unwrap(), "svc-root:dir/");
+        assert_eq!(query.create_count.load(Ordering::SeqCst), 1);
+        assert_state_invariants(&index).await;
+
+        // Deep nested concurrent ensure_dir with capacity smaller than depth
+        // still creates each segment once and respects the bound.
+        let deep_query = TestQuery::new();
+        let deep_index = GdrivePathIndex::with_max_entries(deep_query.clone(), 1);
+        let (a, b) = tokio::join!(
+            deep_index.ensure_dir(&ctx, "nested/level1/level2"),
+            deep_index.ensure_dir(&ctx, "nested/level1/level2"),
+        );
+        assert_eq!(a.unwrap(), "remote-root:nested/:level1/:level2/");
+        assert_eq!(b.unwrap(), "remote-root:nested/:level1/:level2/");
+        assert_eq!(deep_query.create_count.load(Ordering::SeqCst), 3);
+        assert_state_invariants(&deep_index).await;
     }
 }

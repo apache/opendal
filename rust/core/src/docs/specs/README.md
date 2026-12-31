@@ -29,7 +29,13 @@ documentation, and specification updates land together in the same pull request.
 - [Conditional operations](https://opendal.apache.org/docs/specifications/conditional-operations/)
   define portable predicate, error, and atomicity semantics, including the
   behavior when the file does not exist.
+- [List resumption](https://opendal.apache.org/docs/specifications/list-resumption/)
+  defines checkpoint lifetime, progress, and replay under concurrent changes.
+- [Write resumption](https://opendal.apache.org/docs/specifications/write-resumption/)
+  defines binary checkpoints, confirmed offsets and replay after interruption.
 - [Metadata](https://opendal.apache.org/docs/specifications/metadata/) defines
   owned metadata, compact construction limits, and result completion semantics.
 - [Operator configuration](https://opendal.apache.org/docs/specifications/operator-configuration/)
   defines how URI and map options select and compose services, context providers, and layers.
+- [Paths and directories](https://opendal.apache.org/docs/specifications/paths-and-directories/)
+  define portable path normalization, directory creation, prefix listing, and recursive deletion semantics.

@@ -20,6 +20,8 @@
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
 use std::sync::Arc;
+use std::task::Context;
+use std::task::Poll;
 use std::time::Duration;
 
 use opendal_core::raw::*;
@@ -105,15 +107,42 @@ struct OtelTraceHttpTransport {
 
 impl HttpTransport for OtelTraceHttpTransport {
     async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch(req)).await
+    }
+    async fn fetch_stream(&self, req: http::Request<HttpBody>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch_stream(req)).await
+    }
+}
+impl OtelTraceHttpTransport {
+    async fn observe<B, F: std::future::Future<Output = Result<http::Response<HttpBody>>>>(
+        &self,
+        req: http::Request<B>,
+        send: impl FnOnce(http::Request<B>) -> F,
+    ) -> Result<http::Response<HttpBody>> {
         let tracer = global::tracer("opendal");
         let span = tracer
             .span_builder("http::fetch")
             .with_kind(SpanKind::Client)
             .start(&tracer);
         let cx = TraceContext::current_with_span(span);
-        let response = self.inner.fetch(req).with_context(cx.clone()).await?;
+        let response = send(req).with_context(cx.clone()).await?;
 
-        Ok(response.map(|body| body.map_inner(|stream| Box::new(stream.with_context(cx)))))
+        Ok(
+            response
+                .map(|body| body.map_inner(|inner| Box::new(OtelTraceHttpStream { inner, cx }))),
+        )
+    }
+}
+
+struct OtelTraceHttpStream {
+    inner: Box<dyn HttpBodyStream>,
+    cx: TraceContext,
+}
+
+impl HttpBodyStream for OtelTraceHttpStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        let _guard = self.cx.clone().attach();
+        self.inner.poll_next(cx)
     }
 }
 
@@ -367,6 +396,21 @@ impl<R: oio::Write> oio::Write for OtelTraceWrapper<R> {
         self.inner.write(bs).with_context(self.cx.clone()).await
     }
 
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        self.inner.resume_token()
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        self.inner
+            .write_source(reader, range)
+            .with_context(self.cx.clone())
+            .await
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         self.inner
             .copy_from(path, args, range)
@@ -384,6 +428,10 @@ impl<R: oio::Write> oio::Write for OtelTraceWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for OtelTraceWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.inner.next().with_context(self.cx.clone()).await
     }

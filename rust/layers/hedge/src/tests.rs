@@ -15,17 +15,21 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::pin::pin;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::task::Poll;
+use std::task::{Context, Waker};
 
-use futures::poll;
 use opendal_core::options::ReaderOptions;
 use opendal_core::raw::oio::{Read, ReadStream};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::advance;
 
 use super::*;
+
+fn poll_once<F: Future>(future: std::pin::Pin<&mut F>) -> Poll<F::Output> {
+    future.poll(&mut Context::from_waker(Waker::noop()))
+}
 
 const DEFAULT_DELAY: Duration = Duration::from_secs(5);
 
@@ -201,17 +205,22 @@ fn temporary(message: &'static str) -> Error {
 }
 
 #[tokio::test(start_paused = true)]
-async fn primary_completion_before_delay_returns_directly() {
+async fn primary_completion_by_the_deadline_returns_directly() {
     let (op, mut attempts, _) = setup(HedgeLayer::new());
-    for result in [Ok("primary"), Err(temporary("primary unavailable"))] {
+    for (elapsed, result) in [
+        (Duration::ZERO, Ok("primary")),
+        (Duration::ZERO, Err(temporary("primary unavailable"))),
+        (DEFAULT_DELAY, Err(temporary("primary unavailable"))),
+    ] {
         let mut stat = pin!(op.stat("object"));
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         let attempt = attempts.try_recv().unwrap();
         assert_eq!(attempt.request, Request::Stat);
         let success = result.is_ok();
+        advance(elapsed).await;
         attempt.reply.send(result).unwrap();
 
-        let Poll::Ready(result) = poll!(&mut stat) else {
+        let Poll::Ready(result) = poll_once(stat.as_mut()) else {
             panic!("the primary result must be returned immediately");
         };
         if success {
@@ -230,21 +239,21 @@ async fn stat_hedge_can_win_with_success_or_permanent_error() {
     let (op, mut attempts, _) = setup(HedgeLayer::new());
     for result in [Ok("hedge"), Err(Error::new(ErrorKind::NotFound, "missing"))] {
         let mut stat = pin!(op.stat("object"));
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         let primary = attempts.try_recv().unwrap();
         advance(DEFAULT_DELAY - Duration::from_secs(1)).await;
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         assert!(attempts.try_recv().is_err());
         advance(Duration::from_secs(1)).await;
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         let hedge = attempts.try_recv().unwrap();
         advance(DEFAULT_DELAY * 2).await;
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         assert!(attempts.try_recv().is_err());
 
         let success = result.is_ok();
         hedge.reply.send(result).unwrap();
-        let Poll::Ready(result) = poll!(&mut stat) else {
+        let Poll::Ready(result) = poll_once(stat.as_mut()) else {
             panic!("the hedge result must be returned immediately");
         };
         if success {
@@ -262,23 +271,23 @@ async fn temporary_error_waits_for_in_flight_attempts_and_stops_new_attempts() {
     let (op, mut attempts, _) = setup(HedgeLayer::new().with_max_hedges(3));
     for result in [Ok("primary"), Err(temporary("primary unavailable"))] {
         let mut stat = pin!(op.stat("object"));
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         let primary = attempts.try_recv().unwrap();
         advance(DEFAULT_DELAY).await;
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         let hedge = attempts.try_recv().unwrap();
         hedge
             .reply
             .send(Err(temporary("hedge unavailable")))
             .unwrap();
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
 
         advance(DEFAULT_DELAY * 3).await;
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         assert!(attempts.try_recv().is_err());
         let success = result.is_ok();
         primary.reply.send(result).unwrap();
-        let Poll::Ready(result) = poll!(&mut stat) else {
+        let Poll::Ready(result) = poll_once(stat.as_mut()) else {
             panic!("the remaining attempt has completed");
         };
         if success {
@@ -298,20 +307,20 @@ async fn hedges_are_capped_and_spaced_after_a_stall_and_cancel_with_the_caller()
     let (op, mut attempts, _) = setup(HedgeLayer::new().with_max_hedges(2).with_delay(delay));
     let (primary, first_hedge, second_hedge) = {
         let mut stat = pin!(op.stat("object"));
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         let primary = attempts.try_recv().unwrap();
         advance(delay * 10).await;
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         let first_hedge = attempts.try_recv().unwrap();
         assert!(attempts.try_recv().is_err());
         advance(delay / 2).await;
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         assert!(attempts.try_recv().is_err());
         advance(delay / 2).await;
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         let second_hedge = attempts.try_recv().unwrap();
         advance(delay * 10).await;
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         assert!(attempts.try_recv().is_err());
         (primary, first_hedge, second_hedge)
     };
@@ -329,11 +338,11 @@ async fn stat_hedge_uses_its_delay_override_on_the_context_executor() {
     let context = op.context().with_executor(Executor::with(executor.clone()));
     let op = op.with_context(context);
     let mut stat = pin!(op.stat("object"));
-    assert!(poll!(&mut stat).is_pending());
+    assert!(poll_once(stat.as_mut()).is_pending());
     assert_eq!(*executor.0.lock().unwrap(), [delay]);
     let primary = attempts.try_recv().unwrap();
     advance(delay).await;
-    assert!(poll!(&mut stat).is_pending());
+    assert!(poll_once(stat.as_mut()).is_pending());
     attempts
         .try_recv()
         .unwrap()
@@ -352,10 +361,10 @@ async fn hedging_can_be_disabled_globally_or_per_operation() {
     ] {
         let (op, mut attempts, _) = setup(layer);
         let mut stat = pin!(op.stat("object"));
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         let primary = attempts.try_recv().unwrap();
         advance(DEFAULT_DELAY * 2).await;
-        assert!(poll!(&mut stat).is_pending());
+        assert!(poll_once(stat.as_mut()).is_pending());
         assert!(attempts.try_recv().is_err());
         primary.reply.send(Ok("primary")).unwrap();
         assert_eq!(stat.await.unwrap().content_length(), 7);
@@ -369,13 +378,13 @@ async fn hedging_can_be_disabled_globally_or_per_operation() {
     let range = BytesRange::from(7..10);
     let mut open = pin!(reader.open(range));
     let mut read = pin!(reader.read(range));
-    assert!(poll!(&mut open).is_pending());
-    assert!(poll!(&mut read).is_pending());
+    assert!(poll_once(open.as_mut()).is_pending());
+    assert!(poll_once(read.as_mut()).is_pending());
     let primary_open = attempts.try_recv().unwrap();
     let primary_read = attempts.try_recv().unwrap();
     advance(DEFAULT_DELAY * 2).await;
-    assert!(poll!(&mut open).is_pending());
-    assert!(poll!(&mut read).is_pending());
+    assert!(poll_once(open.as_mut()).is_pending());
+    assert!(poll_once(read.as_mut()).is_pending());
     assert!(attempts.try_recv().is_err());
     primary_open.reply.send(Ok("abc")).unwrap();
     primary_read.reply.send(Ok("abc")).unwrap();
@@ -390,25 +399,23 @@ async fn read_hedges_preserve_options_and_return_the_winning_stream_intact() {
     let executor = RecordingExecutor::default();
     let context = op.context().with_executor(Executor::with(executor.clone()));
     let op = op.with_context(context);
-    let (args, _) = ReaderOptions {
-        version: Some("version-1".to_string()),
-        if_match: Some("etag-1".to_string()),
-        ..Default::default()
-    }
-    .into();
+    let mut options = ReaderOptions::default();
+    options.version = Some("version-1".to_string());
+    options.if_match = Some("etag-1".to_string());
+    let (args, _) = options.into();
     let reader = op.service().read(op.context(), "object", args).unwrap();
     drop(op);
     let range = BytesRange::from(7..10);
     let mut open = pin!(reader.open(range));
     let mut read = pin!(reader.read(range));
-    assert!(poll!(&mut open).is_pending());
-    assert!(poll!(&mut read).is_pending());
+    assert!(poll_once(open.as_mut()).is_pending());
+    assert!(poll_once(read.as_mut()).is_pending());
     let primary_open = attempts.try_recv().unwrap();
     let primary_read = attempts.try_recv().unwrap();
     assert_eq!(*executor.0.lock().unwrap(), [delay, delay]);
     advance(delay).await;
-    assert!(poll!(&mut open).is_pending());
-    assert!(poll!(&mut read).is_pending());
+    assert!(poll_once(open.as_mut()).is_pending());
+    assert!(poll_once(read.as_mut()).is_pending());
     let hedge_open = attempts.try_recv().unwrap();
     let hedge_read = attempts.try_recv().unwrap();
     for attempt in [&primary_open, &hedge_open] {

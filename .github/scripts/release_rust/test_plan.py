@@ -73,10 +73,22 @@ class ReleaseRustPlanTest(unittest.TestCase):
                 [dependencies]
                 opendal-core = { path = "../core", version = "0.1.0" }
                 opendal-layer-retry = { path = "../layers/retry", version = "0.1.0" }
+                opendal-blocking = { path = "../blocking", version = "0.1.0", optional = true }
                 opendal-testkit = { path = "../testkit", version = "0.1.0", optional = true }
 
                 [target.'cfg(unix)'.build-dependencies]
                 opendal-service-fs = { path = "../services/fs", version = "0.1.0" }
+                """,
+            )
+            write_manifest(
+                root / "rust" / "blocking" / "Cargo.toml",
+                """
+                [package]
+                name = "opendal-blocking"
+                version = "0.1.0"
+
+                [dependencies]
+                opendal-core = { path = "../core", version = "0.1.0" }
                 """,
             )
             write_manifest(
@@ -91,17 +103,6 @@ class ReleaseRustPlanTest(unittest.TestCase):
                 """,
             )
             write_manifest(
-                root / "integrations" / "object_store" / "Cargo.toml",
-                """
-                [package]
-                name = "object_store_opendal"
-                version = "0.1.0"
-
-                [dependencies]
-                opendal = { path = "../../rust/opendal", version = "0.1.0" }
-                """,
-            )
-            write_manifest(
                 root / "rust" / "services" / "private" / "Cargo.toml",
                 """
                 [package]
@@ -111,16 +112,26 @@ class ReleaseRustPlanTest(unittest.TestCase):
                 """,
             )
 
+            # A checkout may still contain an old integration directory.
+            write_manifest(
+                root / "integrations" / "leftover" / "Cargo.toml",
+                """
+                [package]
+                name = "leftover"
+                version = "0.1.0"
+                """,
+            )
+
             result = plan(root)
             self.assertEqual(
                 result,
                 [
                     "rust/core",
+                    "rust/blocking",
                     "rust/layers/retry",
                     "rust/services/fs",
                     "rust/testkit",
                     "rust/opendal",
-                    "integrations/object_store",
                 ],
             )
 
@@ -143,10 +154,12 @@ class ReleaseRustPlanTest(unittest.TestCase):
         self.assertLess(result.index("rust/http-transports/reqwest"), result.index("rust/opendal"))
         self.assertLess(result.index("rust/core"), result.index("rust/layers/cache"))
         self.assertLess(result.index("rust/layers/cache"), result.index("rust/opendal"))
+        self.assertLess(result.index("rust/core"), result.index("rust/blocking"))
+        self.assertLess(result.index("rust/blocking"), result.index("rust/opendal"))
+        self.assertLess(result.index("rust/core"), result.index("rust/reqsign"))
+        self.assertLess(result.index("rust/reqsign"), result.index("rust/services/s3"))
+        self.assertLess(result.index("rust/services/s3"), result.index("rust/opendal"))
         self.assertLess(result.index("rust/testkit"), result.index("rust/opendal"))
-        self.assertLess(result.index("rust/opendal"), result.index("integrations/object_store"))
-        self.assertLess(result.index("rust/opendal"), result.index("integrations/parquet"))
-        self.assertLess(result.index("rust/opendal"), result.index("integrations/unftp-sbe"))
 
 
 if __name__ == "__main__":

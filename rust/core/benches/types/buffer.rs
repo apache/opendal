@@ -169,3 +169,44 @@ mod cursor {
         });
     }
 }
+
+mod to_vec {
+    use super::*;
+
+    /// Build the multi-part input outside the timed loop: `Buffer::from(Vec<u8>)`
+    /// is contiguous, so a `Vec<Bytes>` of nonempty parts is required here.
+    #[divan::bench(args = [10, 1_000, 10_000])]
+    fn non_contiguous(bencher: Bencher, parts: usize) {
+        let parts: Vec<Bytes> = (0..parts)
+            .map(|i| Bytes::from(vec![(i % 251) as u8; 16]))
+            .collect();
+        let buffer = Buffer::from(parts);
+
+        bencher.bench(|| black_box(buffer.to_vec()));
+    }
+}
+
+mod to_vec_views {
+    use super::*;
+
+    fn multi_part(parts_n: usize) -> Buffer {
+        let parts: Vec<Bytes> = (0..parts_n)
+            .map(|i| Bytes::from(vec![(i % 251) as u8; 16]))
+            .collect();
+        Buffer::from(parts)
+    }
+
+    #[divan::bench(args = [1_000, 10_000])]
+    fn sliced_and_advanced(bencher: Bencher, parts_n: usize) {
+        // Large idx with a nonzero offset: the copy starts inside a part.
+        let mut buffer = multi_part(parts_n);
+        buffer.advance(parts_n / 2 * 16 + 5);
+        bencher.bench(|| black_box(buffer.to_vec()));
+    }
+
+    #[divan::bench(args = [16, 16 * 1024, 16 * 10_000])]
+    fn contiguous(bencher: Bencher, len: usize) {
+        let buffer = Buffer::from(vec![7u8; len]);
+        bencher.bench(|| black_box(buffer.to_vec()));
+    }
+}

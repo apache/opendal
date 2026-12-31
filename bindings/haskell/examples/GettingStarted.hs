@@ -16,18 +16,24 @@
 -- under the License.
 
 -- The Getting Started example for the Haskell binding, embedded into the
--- website guide. It runs against the in-memory service with no credentials,
--- so CI can execute it directly. The region between the ANCHOR markers is
--- what the docs show — keep it copy-pasteable.
+-- website guide. With no arguments it runs offline in CI.
 
 -- ANCHOR: quickstart
-import OpenDAL
+{-# LANGUAGE OverloadedStrings #-}
+
 import qualified Data.ByteString as BS
+import Data.String (fromString)
+import OpenDAL
+import System.Environment (getArgs)
 
 main :: IO ()
 main = do
-  -- newOperator accepts any IsString value; "memory" needs no credentials.
-  Right op <- newOperator "memory"
+  args <- getArgs
+  config <- case args of
+    [] -> pure "memory:///"
+    [uri] -> pure (fromString uri)
+    _ -> fail "Usage: getting-started [storage-uri]"
+  op <- newOperatorFromUri config >>= either (fail . show) pure
 
   -- The same verbs work on every service.
   Right () <- writeOpRaw op "hello.txt" "Hello, World!"

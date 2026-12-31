@@ -69,6 +69,9 @@ impl FsBuilder {
     }
 
     /// Bypass the page cache for file reads and writes on Linux. Defaults to `false`.
+    ///
+    /// `copy` still uses reflink or buffered copying. With `direct_io` enabled,
+    /// append and writes from reader ranges return [`ErrorKind::Unsupported`].
     pub fn direct_io(mut self, enabled: bool) -> Self {
         self.config.direct_io = enabled;
         self
@@ -240,6 +243,12 @@ impl Service for FsBackend {
                 "append is not supported with direct_io",
             ));
         }
+        if self.core.direct_io && op.source().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "streaming write is not supported with direct_io",
+            ));
+        }
 
         Ok(FsLazyWriter::new(
             self.core.clone(),
@@ -257,6 +266,8 @@ impl Service for FsBackend {
         FsLister::new(self.core.clone(), path, args)
     }
 
+    /// Single-file copy only (rejects directories, non-regular files, and
+    /// same-file aliases); preserves permissions and supported Unix user metadata.
     fn copy(
         &self,
         _ctx: &OperationContext,
@@ -308,4 +319,119 @@ pub(crate) fn read_at(f: &File, buf: &mut [u8], offset: u64) -> Result<usize> {
 pub(crate) fn read_at(f: &File, buf: &mut [u8], offset: u64) -> Result<usize> {
     use std::os::unix::fs::FileExt;
     f.read_at(buf, offset).map_err(new_std_io_error)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    // Only Operator can set the source on OpWrite. Check the factory result
+    // here so a rejection deferred to the lazy writer cannot pass the test.
+    #[derive(Debug)]
+    struct CheckDirectWrite<S>(S);
+
+    impl<S: Service> Service for CheckDirectWrite<S> {
+        type Reader = ();
+        type Writer = S::Writer;
+        type Lister = ();
+        type Deleter = ();
+        type Copier = ();
+        type Composer = ();
+
+        fn info(&self) -> ServiceInfo {
+            self.0.info()
+        }
+
+        fn capability(&self) -> Capability {
+            self.0.capability()
+        }
+
+        fn hints(&self) -> Hints {
+            self.0.hints()
+        }
+
+        fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
+            assert!(args.source().is_some());
+            let result = Service::write(&self.0, ctx, path, args);
+            assert!(
+                result.is_err(),
+                "direct_io must reject reader input during writer construction"
+            );
+            result
+        }
+
+        async fn create_dir(
+            &self,
+            _: &OperationContext,
+            _: &str,
+            _: OpCreateDir,
+        ) -> Result<RpCreateDir> {
+            unreachable!()
+        }
+
+        async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {
+            unreachable!()
+        }
+
+        fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<()> {
+            unreachable!()
+        }
+
+        fn delete(&self, _: &OperationContext) -> Result<()> {
+            unreachable!()
+        }
+
+        fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<()> {
+            unreachable!()
+        }
+
+        fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<()> {
+            unreachable!()
+        }
+
+        async fn rename(
+            &self,
+            _: &OperationContext,
+            _: &str,
+            _: &str,
+            _: OpRename,
+        ) -> Result<RpRename> {
+            unreachable!()
+        }
+
+        async fn presign(&self, _: &OperationContext, _: &str, _: OpPresign) -> Result<RpPresign> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn direct_io_rejects_reader_before_open() -> Result<()> {
+        use oio::Write;
+
+        let root = tempfile::tempdir().unwrap();
+        let fs = FsBuilder::default()
+            .root(root.path().to_str().unwrap())
+            .direct_io(true)
+            .build()?;
+        let source = Operator::new(services::Memory::default())?;
+        source.write("input", "abc").await?;
+        let reader = source.reader("input").await?;
+        let ctx = OperationContext::new();
+
+        let mut writer = Service::write(&fs, &ctx, "parent/file", OpWrite::new())?;
+        let err = writer.write_source(reader.clone(), 0..3).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        assert!(!root.path().join("parent").exists());
+
+        let op = Operator::from_parts(ctx, Arc::new(CheckDirectWrite(fs)));
+        for range in [0..3, 0..0] {
+            let err = op
+                .write("parent/file", (reader.clone(), range))
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+            assert!(!root.path().join("parent").exists());
+        }
+        Ok(())
+    }
 }

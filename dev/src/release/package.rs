@@ -27,7 +27,6 @@ pub struct Package {
     path: PathBuf,
     version: Version,
     dependencies: Vec<Package>,
-    public_compat_dependencies: &'static [&'static str],
 }
 
 impl Package {
@@ -39,28 +38,8 @@ impl Package {
         &self.name
     }
 
-    pub(super) fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub(super) fn version(&self) -> &Version {
         &self.version
-    }
-
-    pub(super) fn public_compat_dependencies(&self) -> &'static [&'static str] {
-        self.public_compat_dependencies
-    }
-
-    pub(super) fn release_dependency_version(&self, crate_name: &str) -> Option<&Version> {
-        self.dependencies
-            .iter()
-            .find(|dependency| dependency.crate_names().contains(&crate_name))
-            .map(|dependency| &dependency.version)
-    }
-
-    fn with_public_compat_dependencies(mut self, dependencies: &'static [&'static str]) -> Self {
-        self.public_compat_dependencies = dependencies;
-        self
     }
 
     pub fn make_prefix(&self) -> String {
@@ -81,24 +60,12 @@ fn make_package(path: &str, version: &str, dependencies: Vec<Package>) -> Packag
         path,
         version,
         dependencies,
-        public_compat_dependencies: &[],
     }
 }
 
 /// List all packages that are ready for release.
 pub fn all_packages() -> Vec<Package> {
     let rust = make_package("rust", "0.61.0", vec![]);
-
-    // Integrations
-    let dav_server = make_package("integrations/dav-server", "0.8.0", vec![rust.clone()])
-        .with_public_compat_dependencies(&["opendal-core", "dav-server"]);
-    let object_store = make_package("integrations/object_store", "0.61.0", vec![rust.clone()])
-        .with_public_compat_dependencies(&["opendal", "object_store"]);
-    let parquet = make_package("integrations/parquet", "0.11.0", vec![rust.clone()])
-        .with_public_compat_dependencies(&["opendal", "parquet"]);
-    let unftp_sbe = make_package("integrations/unftp-sbe", "0.5.0", vec![rust.clone()]);
-
-    // Binaries moved to separate repositories; no longer released from this repo
 
     // Bindings
     let c = make_package("bindings/c", "0.48.0", vec![rust.clone()]);
@@ -110,21 +77,7 @@ pub fn all_packages() -> Vec<Package> {
     let dotnet = make_package("bindings/dotnet", "0.4.0", vec![rust.clone()]);
     let go = make_package("bindings/go", "0.2.0", vec![rust.clone(), c.clone()]);
 
-    vec![
-        rust,
-        dav_server,
-        object_store,
-        parquet,
-        unftp_sbe,
-        c,
-        cpp,
-        java,
-        nodejs,
-        python,
-        ruby,
-        dotnet,
-        go,
-    ]
+    vec![rust, c, cpp, java, nodejs, python, ruby, dotnet, go]
 }
 
 // Historical inventories and breaking declarations use the former source directory.
@@ -152,7 +105,7 @@ pub(super) fn inventory_versions(
     Ok(versions)
 }
 
-/// Prepare inventory and dependency versions together before compatibility validation.
+/// Prepare inventory and dependency versions together.
 pub(super) fn prepare_versions(
     packages: &mut [Package],
     baseline: &str,
@@ -196,10 +149,7 @@ pub(super) fn prepare_versions(
     Ok(())
 }
 
-pub(super) fn apply_versions(
-    packages: &mut [Package],
-    targets: &std::collections::BTreeMap<String, Version>,
-) {
+fn apply_versions(packages: &mut [Package], targets: &std::collections::BTreeMap<String, Version>) {
     for package in packages {
         if let Some(version) = targets.get(package.name()) {
             package.version = version.clone();
@@ -225,19 +175,6 @@ pub(super) fn render_inventory(packages: &[Package]) -> anyhow::Result<String> {
 pub fn update_package_version(package: &Package, sync: bool) -> bool {
     let updated = match package.name.as_str() {
         "rust" => update_cargo_version(&package.path, &package.version, package.dependencies()),
-        "integrations/dav-server" => {
-            update_cargo_version(&package.path, &package.version, package.dependencies())
-        }
-        "integrations/object_store" => {
-            update_cargo_version(&package.path, &package.version, package.dependencies())
-        }
-        "integrations/parquet" => {
-            update_cargo_version(&package.path, &package.version, package.dependencies())
-        }
-        "integrations/unftp-sbe" => {
-            update_cargo_version(&package.path, &package.version, package.dependencies())
-        }
-
         "bindings/c" => false,   // C bindings has no version to update
         "bindings/cpp" => false, // C++ bindings has no version to update
 
@@ -596,15 +533,6 @@ fn lexical_normalize(path: &Path) -> PathBuf {
     normalized
 }
 
-impl Package {
-    fn crate_names(&self) -> &'static [&'static str] {
-        match self.name.as_str() {
-            "rust" => &["opendal", "opendal-core"],
-            _ => &[],
-        }
-    }
-}
-
 fn update_go_version(path: &Path, core_version: &Version) -> bool {
     let manifest_path = path.join("go.mod");
     let previous = std::fs::read_to_string(&manifest_path)
@@ -822,14 +750,14 @@ mod tests {
         let baseline = include_str!("package.rs");
         let breaking = vec!["rust".to_string(), "bindings/java".to_string()];
         let old = inventory_versions(baseline).unwrap();
-        let reviewed = Version::new(packages[1].version.major + 1, 0, 0);
-        packages[1].version = reviewed.clone();
+        let c = packages
+            .iter_mut()
+            .find(|p| p.name == "bindings/c")
+            .unwrap();
+        let reviewed = Version::new(c.version.major + 1, 0, 0);
+        c.version = reviewed.clone();
         for _ in 0..2 {
             prepare_versions(&mut packages, baseline, true, &breaking).unwrap();
-            assert_eq!(
-                packages[1].release_dependency_version("opendal-core"),
-                Some(packages[0].version())
-            );
             for package in &packages {
                 let previous = &old[package.name()];
                 let expected = if breaking.iter().any(|name| name == package.name()) {
@@ -838,7 +766,7 @@ mod tests {
                     } else {
                         Version::new(previous.major + 1, 0, 0)
                     }
-                } else if package.name() == "integrations/dav-server" {
+                } else if package.name() == "bindings/c" {
                     reviewed.clone()
                 } else {
                     Version::new(previous.major, previous.minor, previous.patch + 1)
@@ -1067,39 +995,6 @@ mod tests {
     }
 
     #[test]
-    fn parquet_release_version_matches_manifest() {
-        let parquet = release_package("integrations/parquet");
-
-        assert_eq!(parquet.version, cargo_manifest_version(&parquet));
-    }
-
-    #[test]
-    fn integrations_track_public_compatibility_dependencies() {
-        let rust = release_package("rust");
-        let dav = release_package("integrations/dav-server");
-        let object_store = release_package("integrations/object_store");
-        let parquet = release_package("integrations/parquet");
-
-        assert_eq!(
-            dav.public_compat_dependencies(),
-            ["opendal-core", "dav-server"]
-        );
-        assert_eq!(
-            object_store.public_compat_dependencies(),
-            ["opendal", "object_store"]
-        );
-        assert_eq!(parquet.public_compat_dependencies(), ["opendal", "parquet"]);
-        assert_eq!(
-            object_store.release_dependency_version("opendal"),
-            Some(rust.version())
-        );
-        assert_eq!(
-            parquet.release_dependency_version("opendal"),
-            Some(rust.version())
-        );
-    }
-
-    #[test]
     fn ruby_release_version_matches_manifest() {
         let ruby = release_package("bindings/ruby");
 
@@ -1193,7 +1088,6 @@ opendal = { version = "0.55.0", path = "../rust" }
             path: dir.join("../../rust"),
             version: Version::parse("0.56.0").unwrap(),
             dependencies: vec![],
-            public_compat_dependencies: &[],
         };
         assert!(path_points_into(
             dir.as_path(),

@@ -39,7 +39,7 @@ from opendal.config import (
 )
 
 
-def run_client(operator_kind: str, endpoint: str) -> None:
+def run_client(operator_kind: str, endpoint: str, retry_source: str) -> None:
     service = HttpConfig(scheme="http", endpoint=endpoint)
     context = ContextConfig(
         http=HttpContextConfig(
@@ -60,7 +60,12 @@ def run_client(operator_kind: str, endpoint: str) -> None:
     )
 
     factory = opendal.Operator if operator_kind == "sync" else opendal.AsyncOperator
-    operator = factory.from_config(service, context=context, layers=layers)
+    if retry_source == "dynamic":
+        operator = factory.from_config(
+            service, context=context, layers=layers[:-1]
+        ).layer(opendal.layers.RetryLayer(max_times=1, min_delay=0, max_delay=0))
+    else:
+        operator = factory.from_config(service, context=context, layers=layers)
     # The operator owns its configuration after construction.
     del context["http"]
     retry["max_times"] = 0
@@ -79,7 +84,8 @@ def run_client(operator_kind: str, endpoint: str) -> None:
 
 
 @pytest.mark.parametrize("operator_kind", ["sync", "async"])
-def test_from_config_pickle_preserves_proxy_and_layers(operator_kind):
+@pytest.mark.parametrize("retry_source", ["declared", "dynamic"])
+def test_from_config_pickle_preserves_proxy_and_layers(operator_kind, retry_source):
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -107,7 +113,7 @@ def test_from_config_pickle_preserves_proxy_and_layers(operator_kind):
         thread.start()
         try:
             subprocess.run(
-                [sys.executable, __file__, operator_kind, endpoint],
+                [sys.executable, __file__, operator_kind, endpoint, retry_source],
                 env=env,
                 check=True,
                 timeout=20,

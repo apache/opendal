@@ -149,24 +149,24 @@ impl TryFrom<StatOptions> for opendal::options::StatOptions {
     type Error = napi::Error;
 
     fn try_from(value: StatOptions) -> napi::Result<Self> {
-        Ok(Self {
-            version: value.version,
-            if_match: value.if_match,
-            if_none_match: value.if_none_match,
-            if_version_match: value.if_version_match,
-            if_version_not_match: value.if_version_not_match,
-            if_modified_since: value
-                .if_modified_since
-                .map(|v| super::parse_timestamp(&v, "ifModifiedSince"))
-                .transpose()?,
-            if_unmodified_since: value
-                .if_unmodified_since
-                .map(|v| super::parse_timestamp(&v, "ifUnmodifiedSince"))
-                .transpose()?,
-            override_content_type: value.override_content_type,
-            override_cache_control: value.override_cache_control,
-            override_content_disposition: value.override_content_disposition,
-            checksum: value.checksum.unwrap_or_default(),
-        })
+        let mut options = Self::default();
+        options.version = value.version;
+        options.if_match = value.if_match;
+        options.if_none_match = value.if_none_match;
+        options.if_version_match = value.if_version_match;
+        options.if_version_not_match = value.if_version_not_match;
+        options.if_modified_since = value
+            .if_modified_since
+            .map(|v| super::parse_timestamp(&v, "ifModifiedSince"))
+            .transpose()?;
+        options.if_unmodified_since = value
+            .if_unmodified_since
+            .map(|v| super::parse_timestamp(&v, "ifUnmodifiedSince"))
+            .transpose()?;
+        options.override_content_type = value.override_content_type;
+        options.override_cache_control = value.override_cache_control;
+        options.override_content_disposition = value.override_content_disposition;
+        options.checksum = value.checksum.unwrap_or_default();
+        Ok(options)
     }
 }

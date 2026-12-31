@@ -183,3 +183,48 @@ func TestFSContext(t *testing.T) {
 		t.Fatalf("Open after cancellation = %v", err)
 	}
 }
+
+func TestFSErrorMapping(t *testing.T) {
+	if err := fsError("open", "a", nil); err != nil {
+		t.Fatalf("fsError(nil) = %v, want nil", err)
+	}
+	if err := fsError("read", "a", io.EOF); err != io.EOF {
+		t.Fatalf("fsError(io.EOF) = %v, want io.EOF", err)
+	}
+
+	cases := []struct {
+		name string
+		err  error
+		want error
+	}{
+		{"not found", &Error{code: CodeNotFound, message: "missing"}, fs.ErrNotExist},
+		{"permission denied", &Error{code: CodePermissioDenied, message: "denied"}, fs.ErrPermission},
+		{"is a directory", &Error{code: CodeIsADirectory, message: "is dir"}, fs.ErrInvalid},
+		{"not a directory", &Error{code: CodeNotADirectory, message: "not dir"}, fs.ErrInvalid},
+		{"already exists", &Error{code: CodeAlreadyExists, message: "exists"}, fs.ErrExist},
+		{"unsupported", &Error{code: CodeUnsupported, message: "unsupported"}, errors.ErrUnsupported},
+		{"operator closed", ErrOperatorClosed, fs.ErrClosed},
+		{"reader closed", ErrReaderClosed, fs.ErrClosed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := fsError("stat", "sub/file", tc.err)
+			var pe *fs.PathError
+			if !errors.As(got, &pe) || pe.Op != "stat" || pe.Path != "sub/file" {
+				t.Fatalf("fsError = %#v, want *fs.PathError{Op: stat, Path: sub/file}", got)
+			}
+			if !errors.Is(got, tc.want) {
+				t.Fatalf("errors.Is(%v, %v) = false", got, tc.want)
+			}
+			if !errors.Is(got, tc.err) {
+				t.Fatalf("errors.Is(%v, %v) = false (original error lost)", got, tc.err)
+			}
+		})
+	}
+
+	unmapped := &Error{code: CodeRateLimited, message: "slow down"}
+	got := fsError("open", "file", unmapped)
+	if !errors.Is(got, unmapped) {
+		t.Fatalf("unmapped fsError = %v, want wrapped %v", got, unmapped)
+	}
+}

@@ -81,23 +81,23 @@ impl TryFrom<ComposeOptions> for opendal::options::ComposeOptions {
     type Error = napi::Error;
 
     fn try_from(value: ComposeOptions) -> napi::Result<Self> {
-        Ok(Self {
-            cache_control: value.cache_control,
-            content_type: value.content_type,
-            content_disposition: value.content_disposition,
-            content_encoding: value.content_encoding,
-            user_metadata: value.user_metadata,
-            if_match: value.if_match,
-            if_none_match: value.if_none_match,
-            if_version_match: value.if_version_match,
-            if_version_not_match: value.if_version_not_match,
-            if_not_exists: value.if_not_exists.unwrap_or_default(),
-            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),
-            concurrent: value
-                .concurrent
-                .map(|v| crate::validate::parse_count(v, "concurrent", 0))
-                .transpose()?
-                .unwrap_or_default(),
-        })
+        let mut options = Self::default();
+        options.cache_control = value.cache_control;
+        options.content_type = value.content_type;
+        options.content_disposition = value.content_disposition;
+        options.content_encoding = value.content_encoding;
+        options.user_metadata = value.user_metadata;
+        options.if_match = value.if_match;
+        options.if_none_match = value.if_none_match;
+        options.if_version_match = value.if_version_match;
+        options.if_version_not_match = value.if_version_not_match;
+        options.if_not_exists = value.if_not_exists.unwrap_or_default();
+        options.if_not_changed = value.if_not_changed.map(super::MetadataArg::into_inner);
+        options.concurrent = value
+            .concurrent
+            .map(|v| crate::validate::parse_count(v, "concurrent", 0))
+            .transpose()?
+            .unwrap_or_default();
+        Ok(options)
     }
 }

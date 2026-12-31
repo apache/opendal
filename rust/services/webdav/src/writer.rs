@@ -66,11 +66,49 @@ impl oio::OneShotWrite for WebdavWriter {
                 .await?;
         }
 
-        let resp = self
-            .core
-            .webdav_put(&self.ctx, &self.path, &self.op, bs)
-            .await?;
-
+        let req = self.core.put_request(
+            self.core.put_uri(&self.path)?,
+            true,
+            &self.op,
+            bs.len() as u64,
+            bs,
+        )?;
+        let resp = self.ctx.http_transport().send(req).await?;
+        self.finish(resp).await
+    }
+    async fn write_once_source(
+        &self,
+        reader: Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<Metadata> {
+        let uri = self.core.put_uri(&self.path)?;
+        let size = range.end - range.start;
+        if !self.core.disable_create_dir {
+            self.core
+                .webdav_mkcol(&self.ctx, get_parent(&self.path))
+                .await?;
+        }
+        let resp = send_write_source(
+            self.ctx.http_transport(),
+            reader,
+            range,
+            uri,
+            |uri, credentials| async move {
+                self.core
+                    .put_request(uri, credentials, &self.op, size, Buffer::new())
+            },
+        )
+        .await?;
+        if resp.status().is_success() {
+            // Retrying close after a committed PUT would overwrite a concurrent replacement.
+            self.finish(resp).await.map_err(Error::set_persistent)
+        } else {
+            self.finish(resp).await
+        }
+    }
+}
+impl WebdavWriter {
+    async fn finish(&self, resp: http::Response<Buffer>) -> Result<Metadata> {
         let status = resp.status();
 
         match status {

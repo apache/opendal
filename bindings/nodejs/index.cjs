@@ -176,11 +176,45 @@ const {
   RetryLayer,
   ThrottleLayer,
   TimeoutLayer,
+  BlockingLister,
+  Lister,
   BlockingReader,
   Reader,
   BlockingWriter,
   Writer,
 } = generated
+
+// Registering a missing well-known symbol in napi-rs would fail module loading
+// on older runtimes. Expose the native method only under the supported symbol.
+function installDisposer(prototype, symbol) {
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, 'dispose')
+  if (!descriptor) return
+  if (typeof symbol === 'symbol') {
+    Object.defineProperty(prototype, symbol, descriptor)
+  }
+  delete prototype.dispose
+}
+
+for (const handle of [BlockingReader, BlockingWriter, BlockingLister]) {
+  installDisposer(handle.prototype, Symbol.dispose)
+}
+for (const handle of [Reader, Writer, Lister]) {
+  installDisposer(handle.prototype, Symbol.asyncDispose)
+}
+
+BlockingLister.prototype[Symbol.iterator] = function* () {
+  let entry
+  while ((entry = this.next()) !== null) {
+    yield entry
+  }
+}
+
+Lister.prototype[Symbol.asyncIterator] = async function* () {
+  let entry
+  while ((entry = await this.next()) !== null) {
+    yield entry
+  }
+}
 
 BlockingReader.prototype.createReadStream = function (options) {
   return new BlockingReadStream(this, options)
@@ -190,12 +224,75 @@ Reader.prototype.createReadStream = function (options) {
   return new ReadStream(this, options)
 }
 
+Reader.prototype.createReadableStream = function () {
+  const { ReadableStream } = require('node:stream/web')
+  let reader = this
+  return new ReadableStream(
+    {
+      async pull(controller) {
+        const chunk = await reader.readChunk(64 * 1024)
+        // Cancellation can finish while the native read is still in flight.
+        if (!reader) return
+        if (chunk === null) {
+          controller.close()
+        } else {
+          controller.enqueue(chunk)
+        }
+      },
+      cancel() {
+        reader = null
+      },
+    },
+    { highWaterMark: 0 },
+  )
+}
+
 BlockingWriter.prototype.createWriteStream = function (options) {
   return new BlockingWriteStream(this, options)
 }
 
 Writer.prototype.createWriteStream = function (options) {
   return new WriteStream(this, options)
+}
+
+Writer.prototype.createWritableStream = function () {
+  const { WritableStream } = require('node:stream/web')
+  const { isUint8Array } = require('node:util').types
+  const writer = this
+  let aborting
+
+  // An explicit abort can race with cleanup after a failed write.
+  function abort() {
+    if (!aborting) aborting = writer.abort()
+    return aborting
+  }
+
+  async function abortOnError(operation) {
+    try {
+      await operation()
+    } catch (error) {
+      // Web Streams do not invoke the sink's abort hook on write or close failure.
+      try {
+        await abort()
+      } catch {
+        // Preserve the original failure, including any OpenDAL error metadata.
+      }
+      throw error
+    }
+  }
+
+  return new WritableStream({
+    write(chunk) {
+      return abortOnError(() => {
+        if (!isUint8Array(chunk)) throw new TypeError('Expected a Uint8Array')
+        return writer.write(chunk)
+      })
+    },
+    close() {
+      return abortOnError(() => writer.close())
+    },
+    abort,
+  })
 }
 
 module.exports = { ...generated, isOpenDALError: require('./errors.cjs') }

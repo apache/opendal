@@ -142,15 +142,11 @@ pub fn cleanup_path_versions(op: &Operator, path: &str) -> AnyhowResult<()> {
     let mut first_err: Option<anyhow::Error> = None;
 
     if cap.list_with_versions() && cap.delete_with_version() {
-        let entries = op.0.list_options(
-            &normalized,
-            od::options::ListOptions {
-                recursive: cap.list_with_recursive(),
-                versions: true,
-                deleted: cap.list_with_deleted(),
-                ..Default::default()
-            },
-        )?;
+        let mut options = od::options::ListOptions::default();
+        options.recursive = cap.list_with_recursive();
+        options.versions = true;
+        options.deleted = cap.list_with_deleted();
+        let entries = op.0.list_options(&normalized, options)?;
         for entry in entries {
             if entry.path() != normalized {
                 continue;
@@ -163,13 +159,11 @@ pub fn cleanup_path_versions(op: &Operator, path: &str) -> AnyhowResult<()> {
                 }
                 continue;
             };
-            if let Err(err) = op.0.delete_options(
-                &normalized,
-                od::options::DeleteOptions {
-                    version: Some(version.to_owned()),
-                    ..Default::default()
-                },
-            ) && err.kind() != ErrorKind::NotFound
+            if let Err(err) = op.0.delete_options(&normalized, {
+                let mut options = od::options::DeleteOptions::default();
+                options.version = Some(version.to_owned());
+                options
+            }) && err.kind() != ErrorKind::NotFound
                 && first_err.is_none()
             {
                 first_err = Some(err.into());
@@ -203,14 +197,11 @@ pub fn new_content_language_operator(
     content_language: &str,
 ) -> AnyhowResult<*mut Operator> {
     let op = crate::into_blocking_operator(od::Operator::new(od::services::Memory::default())?)?;
-    op.0.write_options(
-        path,
-        Buffer::new(),
-        od::options::WriteOptions {
-            content_language: Some(content_language.to_string()),
-            ..Default::default()
-        },
-    )?;
+    op.0.write_options(path, Buffer::new(), {
+        let mut options = od::options::WriteOptions::default();
+        options.content_language = Some(content_language.to_string());
+        options
+    })?;
     Ok(Box::into_raw(Box::new(op)))
 }
 
@@ -847,5 +838,417 @@ impl Service for MockRestoreService {
             ErrorKind::Unsupported,
             "operation is not supported",
         ))
+    }
+}
+
+#[derive(Debug, Clone)]
+struct RecordedComposeSource {
+    path: String,
+    version: Option<String>,
+    if_match: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct MockComposeState {
+    call_count: u64,
+    last_target: String,
+    last_cache_control: Option<String>,
+    last_content_type: Option<String>,
+    last_content_disposition: Option<String>,
+    last_content_encoding: Option<String>,
+    last_user_metadata: Option<Vec<(String, String)>>,
+    last_if_match: Option<String>,
+    last_if_none_match: Option<String>,
+    last_if_version_match: Option<String>,
+    last_if_version_not_match: Option<String>,
+    last_if_not_exists: bool,
+    last_concurrent: usize,
+    last_sources: Vec<RecordedComposeSource>,
+    error: Option<(ErrorKind, String)>,
+    response_content_length: u64,
+    response_etag: Option<String>,
+    response_version: Option<String>,
+}
+
+pub struct MockComposeFixture {
+    state: Arc<Mutex<MockComposeState>>,
+    operator: Option<Operator>,
+}
+
+impl MockComposeFixture {
+    pub fn take_operator(&mut self) -> AnyhowResult<*mut Operator> {
+        let op = self
+            .operator
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("mock compose operator already taken"))?;
+        Ok(Box::into_raw(Box::new(op)))
+    }
+
+    pub fn set_error(&self, kind: &str, message: &str) -> AnyhowResult<()> {
+        let kind = match kind {
+            "ConditionNotMatch" => ErrorKind::ConditionNotMatch,
+            "NotFound" => ErrorKind::NotFound,
+            "Conflict" => ErrorKind::Conflict,
+            "Unsupported" => ErrorKind::Unsupported,
+            other => anyhow::bail!("unsupported mock compose error kind: {other}"),
+        };
+        self.state.lock().unwrap().error = Some((kind, message.to_owned()));
+        Ok(())
+    }
+
+    pub fn clear_error(&self) {
+        self.state.lock().unwrap().error = None;
+    }
+
+    pub fn set_response_metadata(&self, content_length: u64, etag: &str, version: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.response_content_length = content_length;
+        state.response_etag = (!etag.is_empty()).then(|| etag.to_owned());
+        state.response_version = (!version.is_empty()).then(|| version.to_owned());
+    }
+
+    pub fn call_count(&self) -> u64 {
+        self.state.lock().unwrap().call_count
+    }
+
+    pub fn last_target(&self) -> String {
+        self.state.lock().unwrap().last_target.clone()
+    }
+
+    pub fn last_has_option(&self, field: &str) -> bool {
+        let state = self.state.lock().unwrap();
+        match field {
+            "cache_control" => state.last_cache_control.is_some(),
+            "content_type" => state.last_content_type.is_some(),
+            "content_disposition" => state.last_content_disposition.is_some(),
+            "content_encoding" => state.last_content_encoding.is_some(),
+            "user_metadata" => state.last_user_metadata.is_some(),
+            "if_match" => state.last_if_match.is_some(),
+            "if_none_match" => state.last_if_none_match.is_some(),
+            "if_version_match" => state.last_if_version_match.is_some(),
+            "if_version_not_match" => state.last_if_version_not_match.is_some(),
+            _ => false,
+        }
+    }
+
+    pub fn last_option(&self, field: &str) -> String {
+        let state = self.state.lock().unwrap();
+        let value = match field {
+            "cache_control" => state.last_cache_control.as_deref(),
+            "content_type" => state.last_content_type.as_deref(),
+            "content_disposition" => state.last_content_disposition.as_deref(),
+            "content_encoding" => state.last_content_encoding.as_deref(),
+            "if_match" => state.last_if_match.as_deref(),
+            "if_none_match" => state.last_if_none_match.as_deref(),
+            "if_version_match" => state.last_if_version_match.as_deref(),
+            "if_version_not_match" => state.last_if_version_not_match.as_deref(),
+            _ => None,
+        };
+        value.unwrap_or_default().to_owned()
+    }
+
+    pub fn last_user_metadata(&self) -> Vec<crate::ffi::HashMapValue> {
+        self.state
+            .lock()
+            .unwrap()
+            .last_user_metadata
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(key, value)| crate::ffi::HashMapValue { key, value })
+            .collect()
+    }
+
+    pub fn last_if_not_exists(&self) -> bool {
+        self.state.lock().unwrap().last_if_not_exists
+    }
+
+    pub fn last_concurrent(&self) -> usize {
+        self.state.lock().unwrap().last_concurrent
+    }
+
+    pub fn last_source_count(&self) -> usize {
+        self.state.lock().unwrap().last_sources.len()
+    }
+
+    pub fn last_source_path(&self, index: usize) -> String {
+        self.state
+            .lock()
+            .unwrap()
+            .last_sources
+            .get(index)
+            .map(|source| source.path.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn last_source_has_version(&self, index: usize) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .last_sources
+            .get(index)
+            .is_some_and(|source| source.version.is_some())
+    }
+
+    pub fn last_source_version(&self, index: usize) -> String {
+        self.state
+            .lock()
+            .unwrap()
+            .last_sources
+            .get(index)
+            .and_then(|source| source.version.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn last_source_has_if_match(&self, index: usize) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .last_sources
+            .get(index)
+            .is_some_and(|source| source.if_match.is_some())
+    }
+
+    pub fn last_source_if_match(&self, index: usize) -> String {
+        self.state
+            .lock()
+            .unwrap()
+            .last_sources
+            .get(index)
+            .and_then(|source| source.if_match.clone())
+            .unwrap_or_default()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn new_compose_fixture(
+    cap_compose: bool,
+    cap_user_metadata: bool,
+    cap_if_match: bool,
+    cap_if_none_match: bool,
+    cap_if_version_match: bool,
+    cap_if_version_not_match: bool,
+    cap_if_not_exists: bool,
+    cap_source_version: bool,
+    cap_source_if_match: bool,
+) -> AnyhowResult<Box<MockComposeFixture>> {
+    od::install_default();
+    let state = Arc::new(Mutex::new(MockComposeState::default()));
+    let service = MockComposeService {
+        capability: Capability::new()
+            .with_compose(cap_compose)
+            .with_compose_with_user_metadata(cap_user_metadata)
+            .with_compose_with_if_match(cap_if_match)
+            .with_compose_with_if_none_match(cap_if_none_match)
+            .with_compose_with_if_version_match(cap_if_version_match)
+            .with_compose_with_if_version_not_match(cap_if_version_not_match)
+            .with_compose_with_if_not_exists(cap_if_not_exists)
+            .with_compose_with_source_version(cap_source_version)
+            .with_compose_with_source_if_match(cap_source_if_match),
+        state: state.clone(),
+    };
+    let op = od::Operator::from_parts(OperationContext::default(), Arc::new(service));
+    let op = crate::into_blocking_operator(op)?;
+    Ok(Box::new(MockComposeFixture {
+        state,
+        operator: Some(op),
+    }))
+}
+
+#[derive(Debug, Clone)]
+struct MockComposeService {
+    capability: Capability,
+    state: Arc<Mutex<MockComposeState>>,
+}
+
+impl Service for MockComposeService {
+    type Reader = ();
+    type Writer = ();
+    type Lister = ();
+    type Deleter = ();
+    type Copier = ();
+    type Composer = MockComposer;
+
+    fn info(&self) -> ServiceInfo {
+        ServiceInfo::with_scheme("mock-compose")
+    }
+
+    fn capability(&self) -> Capability {
+        self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
+    }
+
+    async fn create_dir(
+        &self,
+        _: &OperationContext,
+        _: &str,
+        _: OpCreateDir,
+    ) -> Result<RpCreateDir> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<Self::Copier> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    fn compose(&self, _: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
+        let mut state = self.state.lock().unwrap();
+        state.call_count += 1;
+        state.last_target = to.to_owned();
+        state.last_cache_control = args.cache_control().map(str::to_owned);
+        state.last_content_type = args.content_type().map(str::to_owned);
+        state.last_content_disposition = args.content_disposition().map(str::to_owned);
+        state.last_content_encoding = args.content_encoding().map(str::to_owned);
+        state.last_user_metadata = args.user_metadata().map(|meta| {
+            meta.into_iter()
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect()
+        });
+        state.last_if_match = args.if_match().map(str::to_owned);
+        state.last_if_none_match = args.if_none_match().map(str::to_owned);
+        state.last_if_version_match = args.if_version_match().map(str::to_owned);
+        state.last_if_version_not_match = args.if_version_not_match().map(str::to_owned);
+        state.last_if_not_exists = args.if_not_exists();
+        state.last_concurrent = args.concurrent();
+        state.last_sources.clear();
+
+        Ok(MockComposer {
+            state: self.state.clone(),
+            sources: Vec::new(),
+            cache_control: args.cache_control().map(str::to_owned),
+            content_type: args.content_type().map(str::to_owned),
+            content_disposition: args.content_disposition().map(str::to_owned),
+            content_encoding: args.content_encoding().map(str::to_owned),
+            user_metadata: args.user_metadata().map(|meta| {
+                meta.into_iter()
+                    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                    .collect()
+            }),
+        })
+    }
+
+    async fn rename(
+        &self,
+        _: &OperationContext,
+        _: &str,
+        _: &str,
+        _: OpRename,
+    ) -> Result<RpRename> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    async fn presign(&self, _: &OperationContext, _: &str, _: OpPresign) -> Result<RpPresign> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+}
+
+struct MockComposer {
+    state: Arc<Mutex<MockComposeState>>,
+    sources: Vec<RecordedComposeSource>,
+    cache_control: Option<String>,
+    content_type: Option<String>,
+    content_disposition: Option<String>,
+    content_encoding: Option<String>,
+    user_metadata: Option<HashMap<String, String>>,
+}
+
+impl oio::Compose for MockComposer {
+    async fn compose(&mut self, path: &str, args: OpRead) -> Result<()> {
+        let entry = RecordedComposeSource {
+            path: path.to_owned(),
+            version: args.version().map(str::to_owned),
+            if_match: args.if_match().map(str::to_owned),
+        };
+        self.sources.push(entry.clone());
+        self.state.lock().unwrap().last_sources.push(entry);
+        Ok(())
+    }
+
+    async fn close(&mut self) -> Result<od::Metadata> {
+        if self.sources.is_empty() {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "compose requires at least one source",
+            ));
+        }
+
+        let state = self.state.lock().unwrap();
+        if let Some((kind, message)) = state.error.clone() {
+            return Err(Error::new(kind, message));
+        }
+
+        let mut builder = MetadataBuilder::file(state.response_content_length);
+        if let Some(etag) = state.response_etag.clone() {
+            builder.etag(etag);
+        }
+        if let Some(version) = state.response_version.clone() {
+            builder.version(version);
+        }
+        if let Some(cache_control) = self.cache_control.clone() {
+            builder.cache_control(cache_control);
+        }
+        if let Some(content_type) = self.content_type.clone() {
+            builder.content_type(content_type);
+        }
+        if let Some(content_disposition) = self.content_disposition.clone() {
+            builder.content_disposition(content_disposition);
+        }
+        if let Some(content_encoding) = self.content_encoding.clone() {
+            builder.content_encoding(content_encoding);
+        }
+        if let Some(user_metadata) = self.user_metadata.clone() {
+            builder.user_metadata(user_metadata);
+        }
+        Ok(builder.build())
     }
 }

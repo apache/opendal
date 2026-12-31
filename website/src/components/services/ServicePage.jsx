@@ -17,23 +17,17 @@
  * under the License.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import Layout from "@theme/Layout";
+import CatalogArticle from "../ui/CatalogArticle";
 import Heading from "@theme/Heading";
 import Link from "@docusaurus/Link";
 import CodeBlock from "@theme/CodeBlock";
-import { useLocation } from "@docusaurus/router";
-import Breadcrumb from "../ui/Breadcrumb";
-import Tabs from "../ui/Tabs";
+import languages from "@site/data/bindings";
+import CatalogBreadcrumb from "../ui/CatalogBreadcrumb";
+import BindingExamples from "../ui/BindingExamples";
 import { resolveCapabilityCell } from "./CapabilitiesPage";
 import styles from "./styles.module.css";
-
-const LANGUAGE_ALIASES = {
-  "c++": "cpp",
-  cplusplus: "cpp",
-  cpp: "cpp",
-  cxx: "cpp",
-};
 
 function cx(...classNames) {
   return classNames.filter(Boolean).join(" ");
@@ -128,6 +122,124 @@ function ConfigTable({ rows }) {
   );
 }
 
+function CompatibleProvidersSection({ providers }) {
+  return (
+    <section className={styles.section}>
+      <Heading as="h2" id="compatible-providers">
+        Compatible providers
+      </Heading>
+      <p className={styles.hint}>
+        The <code>provider</code> option on <code>s3</code> requires the upcoming
+        Rust 0.61 release or a binding built with it. Earlier versions can ignore
+        this option and send requests to AWS. Set the store’s <code>endpoint</code>{" "}
+        and signing <code>region</code> explicitly on those versions.
+      </p>
+      <p className={styles.hint}>
+        Named providers derive regional endpoints or select
+        verified protocol behavior, and use direct keys, environment keys, and
+        shared profile keys only without AWS endpoint, region, or compute
+        metadata discovery. Set <code>provider=custom</code> with an explicit{" "}
+        <code>endpoint</code> and <code>region</code> for other S3-compatible
+        gateways.
+      </p>
+      <p className={styles.hint}>
+        Cloudflare R2, Oracle Cloud Infrastructure, and Supabase Storage use
+        dedicated schemes included with <code>services-s3</code> in Rust 0.61:{" "}
+        {providers.preset_schemes.map((scheme, i) => (
+          <React.Fragment key={scheme}>
+            {i > 0 && ", "}
+            <Link to={`/services/${scheme}`}>
+              <code>{scheme}</code>
+            </Link>
+          </React.Fragment>
+        ))}
+        .
+      </p>
+
+      <details className={styles.group} open>
+        <summary className={styles.groupSummary}>
+          Regional endpoints
+          <span className={styles.groupCount}>{providers.regional.length}</span>
+        </summary>
+        <div className={styles.tableWrap}>
+          <table className={styles.table}>
+            <thead className={styles.tableHead}>
+              <tr className={styles.tableHeaderRow}>
+                <th className={styles.tableHeaderCell} scope="col">
+                  Provider
+                </th>
+                <th className={styles.tableHeaderCell} scope="col">
+                  Default host
+                </th>
+                <th className={styles.tableHeaderCell} scope="col">
+                  Addressing
+                </th>
+              </tr>
+            </thead>
+            <tbody className={styles.tableBody}>
+              {providers.regional.map((row) => (
+                <tr key={row.provider} className={styles.tableRow}>
+                  <td className={cx(styles.tableCell, styles.tableKeyCell)}>
+                    <code className={styles.configKey}>{row.provider}</code>
+                  </td>
+                  <td className={styles.tableCell} data-label="Default host">
+                    {renderComment(row.default_host)}
+                  </td>
+                  <td className={cx(styles.tableCell, styles.desc)} data-label="Addressing">
+                    {renderComment(row.addressing)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+
+      <details className={styles.group} open>
+        <summary className={styles.groupSummary}>
+          Providers with protocol differences
+          <span className={styles.groupCount}>{providers.protocol.length}</span>
+        </summary>
+        <div className={styles.tableWrap}>
+          <table className={styles.table}>
+            <thead className={styles.tableHead}>
+              <tr className={styles.tableHeaderRow}>
+                <th className={styles.tableHeaderCell} scope="col">
+                  Provider
+                </th>
+                <th className={styles.tableHeaderCell} scope="col">
+                  Signing region
+                </th>
+                <th className={styles.tableHeaderCell} scope="col">
+                  Write verification
+                </th>
+              </tr>
+            </thead>
+            <tbody className={styles.tableBody}>
+              {providers.protocol.map((row) => (
+                <tr key={row.provider} className={styles.tableRow}>
+                  <td className={cx(styles.tableCell, styles.tableKeyCell)}>
+                    <code className={styles.configKey}>{row.provider}</code>
+                  </td>
+                  <td className={styles.tableCell} data-label="Signing region">
+                    {renderComment(row.signing_region)}
+                  </td>
+                  <td
+                    className={cx(styles.tableCell, styles.desc)}
+                    data-label="Write verification"
+                  >
+                    {renderComment(row.write_verification)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+  );
+}
+
 function CapabilityTable({ rows }) {
   return (
     <div className={styles.tableWrap}>
@@ -199,62 +311,6 @@ function CapabilityTable({ rows }) {
   );
 }
 
-// The deep-link routes (`/services/<scheme>/<binding>`) share this component
-// with the bare service page; the trailing segment, when it names one of the
-// available bindings, selects the initial tab.
-function bindingFromPath(pathname, scheme, available) {
-  const segments = pathname.split("/").filter(Boolean);
-  const idx = segments.lastIndexOf(scheme);
-  const tail = idx >= 0 ? segments[idx + 1] : undefined;
-  return tail && available.includes(tail) ? tail : undefined;
-}
-
-function normalizeLanguage(value) {
-  const normalized = value.trim().toLowerCase();
-  return LANGUAGE_ALIASES[normalized] || normalized;
-}
-
-function safeDecodeURIComponent(value) {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return undefined;
-  }
-}
-
-// Keep raw `+` characters intact so links like `?language=c++` select C++.
-// URLSearchParams decodes `+` as a space because it follows form encoding.
-function languageFromSearch(search) {
-  const query = search.startsWith("?") ? search.slice(1) : search;
-  for (const part of query.split("&")) {
-    const separator = part.indexOf("=");
-    const rawKey = separator === -1 ? part : part.slice(0, separator);
-    const rawValue = separator === -1 ? "" : part.slice(separator + 1);
-    const key = safeDecodeURIComponent(rawKey);
-    if (key !== "language") {
-      continue;
-    }
-
-    return safeDecodeURIComponent(rawValue);
-  }
-
-  return undefined;
-}
-
-function bindingFromSearch(search, examples) {
-  const language = languageFromSearch(search);
-  if (!language) {
-    return undefined;
-  }
-
-  const normalized = normalizeLanguage(language);
-  return examples.find(
-    (example) =>
-      normalizeLanguage(example.binding) === normalized ||
-      normalizeLanguage(example.language) === normalized
-  )?.binding;
-}
-
 export default function ServicePage({ data }) {
   const {
     bindings,
@@ -263,24 +319,9 @@ export default function ServicePage({ data }) {
     capabilityGroups = [],
     capabilityFields = [],
   } = data;
-  const location = useLocation();
-
   const labelOf = Object.fromEntries(bindings.map((b) => [b.id, b.label]));
   const available = service.examples.map((e) => e.binding);
-  const initial =
-    bindingFromSearch(location.search, service.examples) ||
-    bindingFromPath(location.pathname, service.scheme, available) ||
-    available[0];
-
-  const [active, setActive] = useState(initial);
   const [showUnsupported, setShowUnsupported] = useState(false);
-
-  useEffect(() => {
-    setActive(initial);
-    // Re-sync when navigating between deep-link pages or URL-selected tabs.
-  }, [location.pathname, location.search]);
-
-  const example = service.examples.find((e) => e.binding === active);
 
   const visibleCapabilityGroups = capability
     ? capabilityGroups
@@ -302,54 +343,46 @@ export default function ServicePage({ data }) {
 
   return (
     <Layout title={title} description={description}>
-      <div className={styles.page}>
-        <Breadcrumb
-          aria-label="Breadcrumb"
-          rootLabel="Services"
-          rootHref="/services"
-          items={[{ label: service.scheme }]}
-        />
+      <CatalogArticle className={styles.page}>
+        <CatalogBreadcrumb section="Services" rootHref="/services/" slug={service.scheme} />
 
         <header className={styles.header}>
           <h1 className={styles.title}>{service.scheme}</h1>
           <p className={styles.subtitle}>
-            {service.configs.length} configuration option
-            {service.configs.length === 1 ? "" : "s"} · available in{" "}
+            {service.title} · {service.configs.length} configuration option
+            {service.configs.length === 1 ? "" : "s"} · Examples in{" "}
             {available.map((id) => labelOf[id] || id).join(", ")}
           </p>
         </header>
 
-        {example && (
+        {service.versionNote && (
+          <p className={styles.hint}>{renderComment(service.versionNote)}</p>
+        )}
+
+        {available.length > 0 && (
           <section className={styles.section}>
-            <Tabs
-              items={service.examples}
-              activeId={active}
-              onChange={(e) => setActive(e.binding)}
-              getId={(e) => e.binding}
-              getLabel={(e) => labelOf[e.binding] || e.binding}
-              aria-label="Choose a binding"
-              controlsId="service-example-panel"
-              id="service-example-tabs"
-            />
-
-            <div
-              role="tabpanel"
-              id="service-example-panel"
-              aria-labelledby={`service-example-tabs-tab-${active}`}
+            <BindingExamples
+              slug={service.scheme}
+              examples={service.examples}
+              labels={labelOf}
+              id="service-example"
             >
-              <CodeBlock language={example.language} title="Quick start">
-                {example.minimal}
-              </CodeBlock>
-            </div>
-
-            <details className={styles.details}>
-              <summary className={styles.detailsSummary}>
-                All configuration options (copy &amp; trim)
-              </summary>
-              <CodeBlock language={example.language} title="Full reference">
-                {example.full}
-              </CodeBlock>
-            </details>
+              {(example) => (
+                <>
+                  <Link to={languages[example.binding].guide} className={styles.sectionActionLink}>
+                    {labelOf[example.binding]} guide
+                  </Link>
+                  <details className={styles.details}>
+                    <summary className={styles.detailsSummary}>
+                      All configuration options (copy &amp; trim)
+                    </summary>
+                    <CodeBlock language={example.language} title="Full reference">
+                      {example.full}
+                    </CodeBlock>
+                  </details>
+                </>
+              )}
+            </BindingExamples>
 
             <p className={styles.hint}>
               Every option is passed as a string key; OpenDAL parses it into the
@@ -359,6 +392,17 @@ export default function ServicePage({ data }) {
               building the binding with the
               matching <code>services-*</code> feature enabled.
             </p>
+          </section>
+        )}
+
+        {service.scheme === "s3" && (
+          <section className={styles.section}>
+            <Heading as="h2" id="amazon-s3-guides">Amazon S3 guides</Heading>
+            <ul>
+              <li><Link to="/docs/s3/choosing-a-client/">Choose between OpenDAL and the AWS SDK for S3</Link></li>
+              <li><Link to="/docs/s3/range-reads/">Read byte ranges from S3</Link></li>
+              <li><Link to="/docs/s3/streaming-uploads/">Stream large uploads to S3</Link></li>
+            </ul>
           </section>
         )}
 
@@ -394,6 +438,10 @@ export default function ServicePage({ data }) {
             )
           )}
         </section>
+
+        {service.providers && (
+          <CompatibleProvidersSection providers={service.providers} />
+        )}
 
         {capability && (
           <section className={styles.section}>
@@ -446,7 +494,7 @@ export default function ServicePage({ data }) {
             )}
           </section>
         )}
-      </div>
+      </CatalogArticle>
     </Layout>
   );
 }

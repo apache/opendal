@@ -21,16 +21,8 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "rust/Cargo.toml"
-      - "rust/opendal/Cargo.toml"
-      - "rust/Cargo.lock"
-      - "rust/opendal/src/**"
-      - "rust/core/Cargo.toml"
-      - "rust/core/src/**"
-      - "!rust/core/src/docs/**"
-      - "rust/http-transports/**"
-      - "rust/layers/mime-guess/**"
       - "dev/src/generate/**"
       - "bindings/python/**"
       - ".github/actions/setup/**"
@@ -44,6 +36,7 @@ concurrency:
 
 jobs:
   lint:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -56,7 +49,7 @@ jobs:
         with:
           working-directory: "bindings/python"
 
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: just
 
@@ -74,6 +67,7 @@ jobs:
         run: cargo check --features abi3
 
   stubs:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -86,17 +80,17 @@ jobs:
         with:
           working-directory: "bindings/python"
 
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: just
 
       - name: Setup taplo
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: taplo-cli
 
       - name: Install Hawkeye
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: hawkeye@7.2.0
 
@@ -112,6 +106,7 @@ jobs:
         run: just test-typing
 
   examples:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -127,7 +122,7 @@ jobs:
         with:
           working-directory: bindings/python
 
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: just
 

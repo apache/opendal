@@ -319,7 +319,9 @@ pub struct WriteOptions {
     /// `stat()` or `statSync()`. Another value fails the operation.
     pub if_not_changed: Option<super::MetadataArg>,
 
-    #[napi(ts_type = "'any' | Checksum['algorithm'] | Checksum")]
+    #[napi(
+        ts_type = "'any' | Checksum['algorithm'] | (Omit<Checksum, 'value'> & { value: Uint8Array })"
+    )]
     /// Request native checksum verification for this write.
     ///
     /// `'any'` allows verification at the part or block level. An algorithm
@@ -353,37 +355,37 @@ impl TryFrom<WriteOptions> for opendal::options::WriteOptions {
     type Error = napi::Error;
 
     fn try_from(value: WriteOptions) -> napi::Result<Self> {
-        Ok(Self {
-            append: value.append.unwrap_or_default(),
-            cache_control: value.cache_control,
-            content_type: value.content_type,
-            content_disposition: value.content_disposition,
-            content_encoding: value.content_encoding,
-            content_language: value.content_language,
-            user_metadata: value.user_metadata,
-            expires: value
-                .expires
-                .map(crate::validate::parse_expires_secs)
-                .transpose()?,
-            if_match: value.if_match,
-            if_none_match: value.if_none_match,
-            if_version_match: value.if_version_match,
-            if_version_not_match: value.if_version_not_match,
-            if_not_exists: value.if_not_exists.unwrap_or_default(),
-            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),
-            concurrent: value
-                .concurrent
-                .map(|v| crate::validate::parse_count(v, "concurrent", 0))
-                .transpose()?
-                .unwrap_or_default(),
-            chunk: value
-                .chunk
-                .map(|v| super::bigint_to_usize(&v, "chunk"))
-                .transpose()?,
-            checksum: value
-                .checksum
-                .map(crate::checksum::write_checksum)
-                .transpose()?,
-        })
+        let mut options = Self::default();
+        options.append = value.append.unwrap_or_default();
+        options.cache_control = value.cache_control;
+        options.content_type = value.content_type;
+        options.content_disposition = value.content_disposition;
+        options.content_encoding = value.content_encoding;
+        options.content_language = value.content_language;
+        options.user_metadata = value.user_metadata;
+        options.expires = value
+            .expires
+            .map(crate::validate::parse_expires_secs)
+            .transpose()?;
+        options.if_match = value.if_match;
+        options.if_none_match = value.if_none_match;
+        options.if_version_match = value.if_version_match;
+        options.if_version_not_match = value.if_version_not_match;
+        options.if_not_exists = value.if_not_exists.unwrap_or_default();
+        options.if_not_changed = value.if_not_changed.map(super::MetadataArg::into_inner);
+        options.concurrent = value
+            .concurrent
+            .map(|v| crate::validate::parse_count(v, "concurrent", 0))
+            .transpose()?
+            .unwrap_or_default();
+        options.chunk = value
+            .chunk
+            .map(|v| super::bigint_to_usize(&v, "chunk"))
+            .transpose()?;
+        options.checksum = value
+            .checksum
+            .map(crate::checksum::write_checksum)
+            .transpose()?;
+        Ok(options)
     }
 }

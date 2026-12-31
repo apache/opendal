@@ -17,7 +17,7 @@
 
 from typing import Final, final
 
-from _typeshed import Incomplete
+from _typeshed import Incomplete, SupportsGetItem
 
 from . import (
     capability as capability,
@@ -40,6 +40,7 @@ from . import (
 from . import (
     types as types,
 )
+from .layers import Layer
 from .operator import AsyncOperator, Operator
 
 __version__: Final[str]
@@ -147,14 +148,19 @@ class WriteOptions:
     for the complete cross-operation contract.
     """
 
-def _reconstruct_async_operator(scheme: str, map: dict[str, str]) -> AsyncOperator:
+def _reconstruct_async_operator(
+    scheme: str, map: dict[str, str], layers: SupportsGetItem[int, Layer] = ...
+) -> AsyncOperator:
     """
-    Rebuild an [`AsyncOperator`] while unpickling.
+    Rebuild an `AsyncOperator` from its configuration and dynamic layers.
 
-    See [`_reconstruct_operator`] for why a dedicated reconstructor is used.
+    Older pickles supply only the scheme and map. Apply dynamic layers after
+    the declared layers, preserving repeated instances and their order.
     """
 
-def _reconstruct_operator(scheme: str, map: dict[str, str]) -> Operator:
+def _reconstruct_operator(
+    scheme: str, map: dict[str, str], layers: SupportsGetItem[int, Layer] = ...
+) -> Operator:
     """
     Rebuild a blocking [`Operator`] while unpickling.
 

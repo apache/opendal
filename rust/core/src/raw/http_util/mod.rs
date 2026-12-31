@@ -23,6 +23,7 @@
 //! it easier to develop services and layers outside opendal.
 
 mod header;
+mod md5;
 pub use header::build_header_value;
 pub use header::format_authorization_by_basic;
 pub use header::format_authorization_by_bearer;
@@ -50,11 +51,7 @@ pub use uri::percent_decode_path;
 pub use uri::percent_encode_path;
 
 mod error;
-#[cfg(feature = "reqsign")]
-pub use error::new_crypto_provider_missing_error;
 pub use error::new_request_build_error;
-pub use error::new_request_credential_error;
-pub use error::new_request_sign_error;
 pub use error::with_error_response_context;
 
 mod bytes_content_range;
@@ -66,3 +63,6 @@ pub use multipart::MixedPart;
 pub use multipart::Multipart;
 pub use multipart::Part;
 pub use multipart::RelatedPart;
+
+mod upload;
+pub use upload::{map_upload_stream, send_write_source};

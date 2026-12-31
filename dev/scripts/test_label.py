@@ -212,7 +212,7 @@ class LabelTests(unittest.TestCase):
             result["pull_request"] = {}
         return result
 
-    def test_catalog_covers_services_bindings_and_integrations(self):
+    def test_catalog_covers_services_and_bindings(self):
         catalog = label.catalog()
         for name in (
             "services/goosefs",
@@ -221,7 +221,6 @@ class LabelTests(unittest.TestCase):
             "services/cloudflare_kv",
             "bindings/zig",
             "bindings/moonbit",
-            "integrations/parquet",
             "ci/nightly",
             "ci/live-service",
             "ci/deploy-docs",

@@ -32,6 +32,7 @@ use serde_json::json;
 use self::constants::*;
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::new_request_sign_error;
 
 pub(super) mod constants {
     // https://github.com/vercel/storage/blob/main/packages/blob/src/put.ts#L16
@@ -410,7 +411,7 @@ pub fn parse_blob(blob: &Blob) -> Result<Metadata> {
     if let Some(content_type) = blob.content_type.clone() {
         md.content_type(&content_type);
     }
-    md.last_modified(blob.uploaded_at.parse::<Timestamp>()?);
+    md.last_modified(parse_timestamp(&blob.uploaded_at)?);
     md.content_disposition(&blob.content_disposition);
     Ok(md.build())
 }
@@ -463,8 +464,6 @@ pub struct UploadPartResponse {
     pub etag: String,
 }
 
-use quick_xml::de;
-
 /// VercelBlobError is the error returned by VercelBlob service.
 #[derive(Default, Debug, Deserialize)]
 #[serde(default)]
@@ -503,9 +502,13 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         _ => (ErrorKind::Unexpected, false),
     };
 
-    let (message, _vercel_blob_err) = de::from_reader::<_, VercelBlobError>(bs.clone().reader())
-        .map(|vercel_blob_err| (format!("{vercel_blob_err:?}"), Some(vercel_blob_err)))
-        .unwrap_or_else(|_| (String::from_utf8_lossy(&bs).into_owned(), None));
+    let message = match serde_json::from_slice::<VercelBlobError>(&bs) {
+        Ok(err) if !err.error.code.is_empty() => match err.error.message {
+            Some(message) => format!("{}: {message}", err.error.code),
+            None => err.error.code,
+        },
+        _ => String::from_utf8_lossy(&bs).into_owned(),
+    };
 
     let mut err = Error::new(kind, message);
 
@@ -545,6 +548,21 @@ mod tests {
             let err = parse_error(ErrorContext::new(ServiceOperation("Test")), resp);
 
             assert_eq!(err.kind(), res.1);
+            assert_eq!(err.message(), "forbidden: Invalid token");
+        }
+
+        for (body, expected) in [
+            (r#"{"error":{"code":"unavailable"}}"#, "unavailable"),
+            (r#"{"detail":"Proxy error"}"#, r#"{"detail":"Proxy error"}"#),
+            ("Bad gateway", "Bad gateway"),
+        ] {
+            let resp = Response::builder()
+                .status(StatusCode::BAD_GATEWAY)
+                .body(Buffer::from(body))
+                .unwrap();
+            let err = parse_error(ErrorContext::new(ServiceOperation("Test")), resp);
+            assert_eq!(err.message(), expected);
+            assert!(err.is_temporary());
         }
 
         let bs = bytes::Bytes::from(

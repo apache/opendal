@@ -18,7 +18,6 @@
 use std::sync::Arc;
 
 use asyncband::once::OnceCell;
-use futures::Future;
 
 use crate::raw::*;
 use crate::*;

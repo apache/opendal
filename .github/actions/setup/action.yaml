@@ -143,19 +143,19 @@ runs:
 
     - name: Install cargo-nextest
       if: inputs.need-nextest == 'true'
-      uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
       with:
         tool: cargo-nextest@0.9.72
 
     - name: Install cargo-deny
       if: inputs.need-deny == 'true'
-      uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
       with:
         tool: cargo-deny@0.20.2
 
     - name: Install cargo-semver-checks
       if: inputs.need-semver-checks == 'true'
-      uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
       with:
         tool: cargo-semver-checks@0.52.0
 

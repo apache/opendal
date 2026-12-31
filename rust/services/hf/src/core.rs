@@ -222,16 +222,6 @@ impl XetTokenScope {
     }
 }
 
-#[derive(serde::Deserialize, Debug)]
-pub(super) struct CommitResponse {
-    #[allow(dead_code)]
-    #[serde(rename = "commitOid")]
-    pub commit_oid: Option<String>,
-    #[allow(dead_code)]
-    #[serde(rename = "commitUrl")]
-    pub commit_url: Option<String>,
-}
-
 #[derive(Deserialize, Eq, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PathInfo {
@@ -269,7 +259,7 @@ impl PathInfo {
         };
 
         if let Some(commit_info) = self.last_commit.as_ref() {
-            meta.last_modified(commit_info.date.parse::<Timestamp>()?);
+            meta.last_modified(parse_timestamp(&commit_info.date)?);
         }
 
         if mode == EntryMode::FILE {
@@ -343,9 +333,41 @@ enum ResolvedFile {
     Bypass,
 }
 
-struct HttpDownload {
+pub(super) struct HttpDownload {
     redirect: HttpRedirect,
     valid_until: Instant,
+}
+
+#[derive(Default)]
+pub(super) enum HttpDownloadSlot {
+    #[default]
+    Empty,
+    Cached(Arc<HttpDownload>),
+    // First resolve succeeded without a reusable HttpRedirect; bypass the slot
+    // lock so subsequent ranges resolve concurrently without serializing.
+    Bypass,
+}
+
+impl HttpDownloadSlot {
+    pub(super) fn from_response(resp: &Response<HttpBody>) -> Self {
+        match HttpDownload::from_response(resp) {
+            Some(download) => Self::Cached(Arc::new(download)),
+            None => Self::Bypass,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn expire_now(&mut self) {
+        if let Self::Cached(current) = self {
+            let expired = Instant::now()
+                .checked_sub(Duration::from_secs(1))
+                .unwrap_or_else(Instant::now);
+            *self = Self::Cached(Arc::new(HttpDownload {
+                redirect: current.redirect.clone(),
+                valid_until: expired,
+            }));
+        }
+    }
 }
 
 impl ResolvedFiles {
@@ -786,6 +808,83 @@ impl HfCore {
             return HfReadResponse::from_response(resp, self.download_mode).await;
         };
 
+        self.read_with_entry(ctx, path, range, &entry).await
+    }
+
+    pub(super) async fn read_http(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        range: BytesRange,
+        slot: &Mutex<HttpDownloadSlot>,
+    ) -> Result<Response<HttpBody>> {
+        debug_assert_eq!(self.download_mode, HfDownloadMode::Http);
+        if self.enable_resolve_cache
+            && let Some(entry) = self.resolved_files.entry(path)
+        {
+            return match self.read_with_entry(ctx, path, range, &entry).await? {
+                HfReadResponse::Http(resp) => Ok(resp),
+                HfReadResponse::Xet(_) => {
+                    unreachable!("HTTP download mode never produces XET metadata")
+                }
+            };
+        }
+
+        self.read_http_with_slot(ctx, path, range, slot).await
+    }
+
+    pub(super) async fn read_http_with_slot(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        range: BytesRange,
+        slot: &Mutex<HttpDownloadSlot>,
+    ) -> Result<Response<HttpBody>> {
+        let mut rejected: Option<Arc<HttpDownload>> = None;
+        loop {
+            let destination = {
+                let mut state = slot.lock().await;
+                match &*state {
+                    HttpDownloadSlot::Bypass => {
+                        drop(state);
+                        return self.resolve(ctx, path, range, HfDownloadMode::Http).await;
+                    }
+                    HttpDownloadSlot::Cached(current)
+                        if current.valid_until > Instant::now()
+                            && !rejected
+                                .as_ref()
+                                .is_some_and(|old| Arc::ptr_eq(old, current)) =>
+                    {
+                        current.clone()
+                    }
+                    _ => {
+                        // Serialize initial resolution and refresh. Clear any
+                        // expired or rejected entry first so a failed refresh
+                        // leaves the slot retryable rather than stale.
+                        *state = HttpDownloadSlot::Empty;
+                        let resp = self.resolve(ctx, path, range, HfDownloadMode::Http).await?;
+                        *state = HttpDownloadSlot::from_response(&resp);
+                        return Ok(resp);
+                    }
+                }
+            };
+
+            if let Some(resp) = self
+                .try_http_download(ctx, path, range, destination, &mut rejected)
+                .await?
+            {
+                return Ok(resp);
+            }
+        }
+    }
+
+    async fn read_with_entry(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        range: BytesRange,
+        entry: &Mutex<ResolvedFile>,
+    ) -> Result<HfReadResponse> {
         let mut rejected: Option<Arc<HttpDownload>> = None;
         loop {
             let destination = {
@@ -855,38 +954,54 @@ impl HfCore {
                 }
             };
 
-            let url = self
-                .repo
-                .uri(&self.root, path)
-                .resolve_url(&self.endpoint, self.repo.revision());
-            let mut req = self
-                .request(http::Method::GET, &url, Operation::Read, "Download")?
-                .extension(destination.redirect.clone());
-            if !range.is_full() {
-                req = req.header(header::RANGE, range.to_header());
-            }
-            let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
-            let resp = ctx.http_transport().fetch(req).await?;
-            if resp.status().is_success() {
+            if let Some(resp) = self
+                .try_http_download(ctx, path, range, destination, &mut rejected)
+                .await?
+            {
                 return Ok(HfReadResponse::Http(resp));
             }
-            if rejected.is_none()
-                && matches!(
-                    resp.status(),
-                    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-                )
-            {
-                // A late rejection must not discard another caller's refreshed
-                // destination. The next iteration compares the Arc generation.
-                rejected = Some(destination);
-                continue;
-            }
-            let (parts, _) = resp.into_parts();
-            return Err(parse_error(
-                ErrorContext::new(ServiceOperation("Download")),
-                parts,
-            ));
         }
+    }
+
+    async fn try_http_download(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        range: BytesRange,
+        destination: Arc<HttpDownload>,
+        rejected: &mut Option<Arc<HttpDownload>>,
+    ) -> Result<Option<Response<HttpBody>>> {
+        let url = self
+            .repo
+            .uri(&self.root, path)
+            .resolve_url(&self.endpoint, self.repo.revision());
+        let mut req = self
+            .request(http::Method::GET, &url, Operation::Read, "Download")?
+            .extension(destination.redirect.clone());
+        if !range.is_full() {
+            req = req.header(header::RANGE, range.to_header());
+        }
+        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        let resp = ctx.http_transport().fetch(req).await?;
+        if resp.status().is_success() {
+            return Ok(Some(resp));
+        }
+        if rejected.is_none()
+            && matches!(
+                resp.status(),
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+            )
+        {
+            // A late rejection must not discard another caller's refreshed
+            // destination. The next iteration compares the Arc generation.
+            *rejected = Some(destination);
+            return Ok(None);
+        }
+        let (parts, _) = resp.into_parts();
+        Err(parse_error(
+            ErrorContext::new(ServiceOperation("Download")),
+            parts,
+        ))
     }
 
     /// Send `GET /resolve` and return the raw streaming response.
@@ -945,7 +1060,7 @@ impl HfCore {
         lfs_files: Vec<LfsFile>,
         deleted_files: Vec<DeletedFile>,
         deleted_folders: Vec<DeletedFolder>,
-    ) -> Result<CommitResponse> {
+    ) -> Result<()> {
         let url = self.repo.git_commit_url(&self.endpoint);
 
         let payload = MixedCommitPayload {
@@ -968,14 +1083,24 @@ impl HfCore {
         let resp = self.send(ctx, req).await?;
         if !resp.status().is_success() {
             let (parts, _) = resp.into_parts();
+            // Repository and revision errors also return 404.
+            if parts.status == StatusCode::NOT_FOUND
+                && parts
+                    .headers
+                    .get("x-error-code")
+                    .is_some_and(|code| code == "EntryNotFound")
+                && payload.files.is_empty()
+                && payload.lfs_files.is_empty()
+                && payload.deleted_files.len() + payload.deleted_folders.len() == 1
+            {
+                return Ok(());
+            }
             return Err(parse_error(
                 ErrorContext::new(ServiceOperation("CommitGit")),
                 parts,
             ));
         }
-        let (_, mut body) = resp.into_parts();
-        let buffer = body.to_buffer().await?;
-        serde_json::from_reader(buffer.reader()).map_err(new_json_deserialize_error)
+        Ok(())
     }
 
     /// Commit file changes to a bucket repo via the NDJSON batch API.
@@ -1102,7 +1227,7 @@ pub(crate) mod test_utils {
 
     impl HttpTransport for MockHttpTransport {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
-            // Yield once so concurrent callers (`futures::join!` in the
+            // Yield once so concurrent callers (`tokio::join!` in the
             // single-flight tests) actually interleave instead of running to
             // completion one at a time -- without this, a fully synchronous
             // mock never gives the executor a chance to poll a second caller
@@ -1119,7 +1244,7 @@ pub(crate) mod test_utils {
                     return Ok(Response::builder()
                         .status(StatusCode::INTERNAL_SERVER_ERROR)
                         .header("x-error-message", "mock injected failure")
-                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .body(HttpBody::empty())
                         .unwrap());
                 }
             }
@@ -1149,56 +1274,28 @@ pub(crate) mod test_utils {
                     .status(StatusCode::OK)
                     .header(header::CONTENT_LENGTH, size)
                     .header("x-xet-hash", info.hash)
-                    .body(HttpBody::new(
-                        futures::stream::iter(vec![Ok(buffer)]),
-                        Some(size),
-                    ))
+                    .body(HttpBody::from_buffer(buffer))
                     .unwrap());
             }
 
             // Return a minimal valid JSON response for API requests
-            let (body, content_length) = if url.contains("/paths-info/") || url.contains("/tree/") {
-                let data =
-                    Bytes::from(r#"[{"type":"file","oid":"abc123","size":100,"path":"test.txt"}]"#);
-                let size = data.len() as u64;
-                let buffer = Buffer::from(data);
-                (
-                    HttpBody::new(futures::stream::iter(vec![Ok(buffer)]), Some(size)),
-                    size,
-                )
+            let data = if url.contains("/paths-info/") || url.contains("/tree/") {
+                Bytes::from(r#"[{"type":"file","oid":"abc123","size":100,"path":"test.txt"}]"#)
             } else if url.contains("/commit/") {
-                let data = Bytes::from(r#"{}"#);
-                let size = data.len() as u64;
-                let buffer = Buffer::from(data);
-                (
-                    HttpBody::new(futures::stream::iter(vec![Ok(buffer)]), Some(size)),
-                    size,
-                )
+                Bytes::from("{}")
             } else if url.contains("xet-read-token") || url.contains("xet-write-token") {
                 let exp = *self.xet_token_expires_at.lock().unwrap();
-                let data = Bytes::from(format!(
+                Bytes::from(format!(
                     r#"{{"casUrl":"https://cas.example.com","exp":{exp},"accessToken":"mock-token"}}"#
-                ));
-                let size = data.len() as u64;
-                let buffer = Buffer::from(data);
-                (
-                    HttpBody::new(futures::stream::iter(vec![Ok(buffer)]), Some(size)),
-                    size,
-                )
+                ))
             } else {
-                let data = Bytes::from_static(b"hello");
-                let size = data.len() as u64;
-                let buffer = Buffer::from(data);
-                (
-                    HttpBody::new(futures::stream::iter(vec![Ok(buffer)]), Some(size)),
-                    size,
-                )
+                Bytes::from_static(b"hello")
             };
 
             Ok(Response::builder()
                 .status(StatusCode::OK)
-                .header(header::CONTENT_LENGTH, content_length)
-                .body(body)
+                .header(header::CONTENT_LENGTH, data.len())
+                .body(HttpBody::from_buffer(Buffer::from(data)))
                 .unwrap())
         }
     }
@@ -1383,18 +1480,13 @@ mod tests {
                         .status(self.status)
                         .header(header::LOCATION, self.location)
                         .header(header::CONTENT_LENGTH, 0)
-                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .body(HttpBody::empty())
                 }
                 "https://huggingface.co/api/models/test-user/Uppercase-Repo/commit/main" => {
                     Response::builder()
                         .status(StatusCode::OK)
                         .header(header::CONTENT_LENGTH, 2)
-                        .body(HttpBody::new(
-                            futures::stream::iter(vec![Ok(Buffer::from(Bytes::from_static(
-                                b"{}",
-                            )))]),
-                            Some(2),
-                        ))
+                        .body(HttpBody::from_buffer(Buffer::from("{}")))
                 }
                 other => panic!("unexpected request to {other}"),
             };
@@ -1797,7 +1889,7 @@ mod tests {
         );
         mock_client.set_xet_token_expires_at(u64::MAX);
 
-        let (r1, r2, r3) = futures::join!(
+        let (r1, r2, r3) = tokio::join!(
             core.cached_xet_token(&ctx, XetTokenScope::Read),
             core.cached_xet_token(&ctx, XetTokenScope::Read),
             core.cached_xet_token(&ctx, XetTokenScope::Read),

@@ -129,7 +129,7 @@ impl oio::PageList for SwiftLister {
                     if !last_modified.ends_with('Z') {
                         last_modified.push('Z');
                     }
-                    meta.last_modified(last_modified.parse::<Timestamp>()?);
+                    meta.last_modified(parse_timestamp(&last_modified)?);
 
                     if let Some(content_type) = content_type {
                         meta.content_type(content_type.as_str());
@@ -149,7 +149,6 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
-    use futures::stream;
     use http::Response;
     use http::StatusCode;
 
@@ -180,11 +179,10 @@ mod tests {
                 .pop_front()
                 .unwrap_or_else(|| "[]".to_string());
             let body = Buffer::from(body_str);
-            let size = body.len() as u64;
             Response::builder()
                 .status(StatusCode::OK)
                 .header(http::header::CONTENT_TYPE, "application/json")
-                .body(HttpBody::new(stream::iter([Ok(body)]), Some(size)))
+                .body(HttpBody::from_buffer(body))
                 .map_err(new_request_build_error)
         }
     }

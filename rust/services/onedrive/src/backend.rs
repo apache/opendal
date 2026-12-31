@@ -107,15 +107,6 @@ impl OnedriveBuilder {
         self.config.client_secret = Some(client_secret.to_string());
         self
     }
-
-    /// Deprecated: OneDrive supports version listing without this option.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OneDrive supports version listing without this option."
-    )]
-    pub fn enable_versioning(self, _enabled: bool) -> Self {
-        self
-    }
 }
 
 impl Builder for OnedriveBuilder {
@@ -134,7 +125,6 @@ impl Builder for OnedriveBuilder {
             .with_write_with_if_match(true)
             // Read more at https://support.microsoft.com/en-us/office/restrictions-and-limitations-in-onedrive-and-sharepoint-64883a5d-228e-48f5-b3d2-eb39e07630fa#individualfilesize
             .with_write_total_max_size(Some(250 * 1024 * 1024 * 1024)) // 250GB
-            .with_copy(true)
             .with_rename(true)
             .with_stat(true)
             .with_stat_with_if_none_match(true)
@@ -210,7 +200,7 @@ impl Service for OnedriveBackend {
     type Writer = oio::OneShotWriter<OneDriveWriter>;
     type Lister = oio::PageLister<OneDriveLister>;
     type Deleter = oio::OneShotDeleter<OneDriveDeleter>;
-    type Copier = oio::OneShotCopier;
+    type Copier = ();
     type Composer = ();
 
     fn info(&self) -> ServiceInfo {
@@ -278,32 +268,15 @@ impl Service for OnedriveBackend {
 
     fn copy(
         &self,
-        ctx: &OperationContext,
-        from: &str,
-        to: &str,
-        args: OpCopy,
+        _ctx: &OperationContext,
+        _from: &str,
+        _to: &str,
+        _args: OpCopy,
     ) -> Result<Self::Copier> {
-        let backend = self.clone();
-        let core = self.core.clone();
-        let ctx = ctx.clone();
-        let from = from.to_string();
-        let to = to.to_string();
-        let source_content_length_hint = args.source_content_length_hint();
-
-        Ok(oio::OneShotCopier::new(async move {
-            let source_size = match source_content_length_hint {
-                Some(size) => size,
-                None => backend
-                    .stat(&ctx, &from, OpStat::default())
-                    .await?
-                    .into_metadata()
-                    .content_length(),
-            };
-
-            let monitor_url = core.initialize_copy(&ctx, &from, &to).await?;
-            core.wait_until_complete(&ctx, monitor_url).await?;
-            Ok(MetadataBuilder::file(source_size).build())
-        }))
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
     }
 
     async fn rename(

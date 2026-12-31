@@ -38,6 +38,8 @@ use reqsign_core::{Context, ProvideCredentialDyn, Signer};
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 
 const X_MS_RENAME_SOURCE: &str = "x-ms-rename-source";
 const X_MS_VERSION: &str = "x-ms-version";
@@ -78,7 +80,9 @@ impl AzdlsCore {
     fn signer(&self, ctx: &OperationContext) -> Signer<Credential> {
         self.signers.get_or_init(ctx.http_transport(), |transport| {
             Signer::new(
-                self.sign_ctx.clone().with_http_send(transport),
+                self.sign_ctx
+                    .clone()
+                    .with_http_send(WeakHttpSendAdapter(transport)),
                 self.credential_provider.clone(),
                 self.request_signer.clone(),
             )
@@ -156,10 +160,10 @@ impl AzdlsCore {
             req = req.header(IF_NONE_MATCH, if_none_match);
         }
         if let Some(if_modified_since) = args.if_modified_since() {
-            req = req.header(IF_MODIFIED_SINCE, if_modified_since.format_http_date());
+            req = req.header(IF_MODIFIED_SINCE, format_http_date(if_modified_since));
         }
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
-            req = req.header(IF_UNMODIFIED_SINCE, if_unmodified_since.format_http_date());
+            req = req.header(IF_UNMODIFIED_SINCE, format_http_date(if_unmodified_since));
         }
 
         let req = req
@@ -215,11 +219,7 @@ impl AzdlsCore {
         if let Some(user_metadata) = args.user_metadata()
             && !user_metadata.is_empty()
         {
-            let user_metadata = user_metadata
-                .into_iter()
-                .map(|(key, value)| (key.to_owned(), value.to_owned()))
-                .collect();
-            req = req.header(X_MS_PROPERTIES, encode_user_metadata(&user_metadata));
+            req = req.header(X_MS_PROPERTIES, encode_user_metadata(user_metadata));
         }
 
         let operation = if resource == DIRECTORY {
@@ -252,8 +252,10 @@ impl AzdlsCore {
         let source = build_absolute_path(&self.root, from);
         let target = build_absolute_path(&self.root, to);
 
+        // POSIX mode moves the source inside an existing destination directory.
+        // Legacy mode rejects that case while still replacing existing files.
         let url = format!(
-            "{}/{}/{}",
+            "{}/{}/{}?mode=legacy",
             self.endpoint,
             self.filesystem,
             percent_encode_path(&target)
@@ -268,11 +270,14 @@ impl AzdlsCore {
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
-        let had_query = req.uri().query().is_some();
         let mut req = self.sign(ctx, req).await?;
-        // Header-mode signing adds a query only for SAS. Use the same token
-        // for the source to avoid resolving credentials twice for one rename.
-        if !had_query && let Some(sas) = req.uri().query() {
+        // Signing appends the SAS after the destination-only rename mode.
+        // Reuse that token without resolving credentials a second time.
+        if let Some(sas) = req
+            .uri()
+            .query()
+            .and_then(|q| q.strip_prefix("mode=legacy&"))
+        {
             let mut rename_source = build_header_value(&format!("{source_path}?{sas}"))?;
             rename_source.set_sensitive(true);
             req.headers_mut()
@@ -395,10 +400,10 @@ impl AzdlsCore {
             req = req.header(IF_NONE_MATCH, if_none_match);
         }
         if let Some(if_modified_since) = args.if_modified_since() {
-            req = req.header(IF_MODIFIED_SINCE, if_modified_since.format_http_date());
+            req = req.header(IF_MODIFIED_SINCE, format_http_date(if_modified_since));
         }
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
-            req = req.header(IF_UNMODIFIED_SINCE, if_unmodified_since.format_http_date());
+            req = req.header(IF_UNMODIFIED_SINCE, format_http_date(if_unmodified_since));
         }
 
         let req = req
@@ -650,9 +655,9 @@ impl AzdlsCore {
     }
 }
 
-fn encode_user_metadata(metadata: &HashMap<String, String>) -> String {
+fn encode_user_metadata(metadata: UserMetadata<'_>) -> String {
     metadata
-        .iter()
+        .into_iter()
         .map(|(k, v)| format!("{k}={}", BASE64_STANDARD.encode(v)))
         .collect::<Vec<_>>()
         .join(",")
@@ -890,7 +895,7 @@ mod tests {
                 root: "/".to_string(),
                 endpoint: "https://acc.dfs.core.windows.net".to_string(),
                 enable_hns: false,
-                sign_ctx: reqsign_context(),
+                sign_ctx: opendal_reqsign::context(),
                 credential_provider: Arc::new(credential),
                 request_signer: Arc::new(RequestSigner::new()),
                 signers: HttpTransportCache::new(),
@@ -969,7 +974,10 @@ mod tests {
         let uri: http::Uri = request.uri.parse().unwrap();
         let source = &request.headers[X_MS_RENAME_SOURCE];
         assert_eq!(loads.load(Ordering::SeqCst), 1);
-        assert!(uri.query() == Some(SAS), "destination must use the SAS");
+        assert!(
+            uri.query() == Some(format!("mode=legacy&{SAS}").as_str()),
+            "destination must use legacy mode and the SAS"
+        );
         assert!(source == &format!("/test/source%20file?{SAS}"));
         assert!(source.is_sensitive());
         assert!(!request.headers.contains_key(http::header::AUTHORIZATION));
@@ -995,7 +1003,9 @@ mod tests {
             ("greeting".to_string(), "你好".to_string()),
         ]);
 
-        let encoded = encode_user_metadata(&metadata);
+        let mut builder = MetadataBuilder::file(0);
+        builder.user_metadata(metadata.clone());
+        let encoded = encode_user_metadata(builder.build().user_metadata().unwrap());
         let mut entries: Vec<_> = encoded.split(',').collect();
         entries.sort_unstable();
         assert_eq!(

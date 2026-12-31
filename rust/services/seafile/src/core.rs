@@ -35,6 +35,8 @@ use serde::Deserialize;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 
 /// Core of [seafile](https://www.seafile.com) services support.
 pub struct SeafileCore {
@@ -76,8 +78,9 @@ impl SeafileCore {
         let auth_info = auth_cell
             .get_or_try_init(async || {
                 // A failed or cancelled lookup must discard the signer's cached token.
-                let transport = WeakHttpTransporter::downgrade(ctx.http_transport());
-                let sign_ctx = reqsign_context();
+                let transport =
+                    WeakHttpSendAdapter(WeakHttpTransporter::downgrade(ctx.http_transport()));
+                let sign_ctx = opendal_reqsign::context();
                 let signer = match &self.credential_provider {
                     SeafileCredentialProvider::Account(provider) => Signer::new(
                         sign_ctx.with_http_send(AccountTokenTransport(transport)),
@@ -191,13 +194,12 @@ impl SeafileCore {
             (filename, build_absolute_path(&self.root, relative_path))
         };
 
+        let disposition = format!("form-data; name=\"file\"; filename=\"{filename}\"");
+        // Multipart filenames can contain UTF-8 bytes outside the ASCII header string grammar.
+        let disposition = header::HeaderValue::from_bytes(disposition.as_bytes())
+            .map_err(|err| new_request_build_error(err.into()))?;
         let file_part = FormDataPart::new("file")
-            .header(
-                header::CONTENT_DISPOSITION,
-                format!("form-data; name=\"file\"; filename=\"{filename}\"")
-                    .parse()
-                    .unwrap(),
-            )
+            .header(header::CONTENT_DISPOSITION, disposition)
             .content(body);
 
         let multipart = Multipart::new()
@@ -375,19 +377,19 @@ impl SeafileCore {
     /// delete file or dir
     pub async fn delete(&self, ctx: &OperationContext, path: &str) -> Result<()> {
         let path = build_absolute_path(&self.root, path);
-        let path = percent_encode_path(&path);
+        let encoded_path = percent_encode_path(&path);
 
         let auth_info = self.get_auth_info(ctx).await?;
 
         let url = if path.ends_with('/') {
             format!(
                 "{}/api2/repos/{}/dir/?p={}",
-                self.endpoint, auth_info.repo_id, path
+                self.endpoint, auth_info.repo_id, encoded_path
             )
         } else {
             format!(
                 "{}/api2/repos/{}/file/?p={}",
-                self.endpoint, auth_info.repo_id, path
+                self.endpoint, auth_info.repo_id, encoded_path
             )
         };
 
@@ -401,15 +403,7 @@ impl SeafileCore {
 
         let resp = send_api(ctx, &auth_info.signer, req).await?;
 
-        let status = resp.status();
-
-        match status {
-            StatusCode::OK => Ok(()),
-            _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("Delete")),
-                resp,
-            )),
-        }
+        parse_delete_response(&path, resp)
     }
 
     pub async fn list(&self, ctx: &OperationContext, path: &str) -> Result<ListResponse> {
@@ -471,14 +465,14 @@ pub struct DirDetail {
 pub fn parse_dir_detail(dir_detail: DirDetail) -> Result<Metadata> {
     let mut md = MetadataBuilder::dir();
 
-    md.last_modified(dir_detail.mtime.parse::<Timestamp>()?);
+    md.last_modified(parse_timestamp(&dir_detail.mtime)?);
 
     Ok(md.build())
 }
 
 pub fn parse_file_detail(file_detail: FileDetail) -> Result<Metadata> {
     let mut md = MetadataBuilder::file(file_detail.size);
-    md.last_modified(file_detail.last_modified.parse::<Timestamp>()?);
+    md.last_modified(parse_timestamp(&file_detail.last_modified)?);
 
     Ok(md.build())
 }
@@ -505,7 +499,6 @@ pub struct ListResponse {
 
 /// the error response of seafile
 #[derive(Default, Debug, Deserialize)]
-#[allow(dead_code)]
 struct SeafileError {
     error_msg: String,
 }
@@ -526,7 +519,7 @@ impl ErrorContext {
 // Reqsign's provider does not expose non-200 responses to the caller. Parse
 // them here so the signer's error retains OpenDAL's account exchange diagnostics.
 #[derive(Debug)]
-struct AccountTokenTransport(WeakHttpTransporter);
+struct AccountTokenTransport(WeakHttpSendAdapter);
 
 impl HttpSend for AccountTokenTransport {
     async fn http_send(&self, req: Request<Bytes>) -> reqsign_core::Result<Response<Bytes>> {
@@ -558,6 +551,26 @@ fn map_sign_error(err: reqsign_core::Error) -> Error {
         .with_temporary(err.is_retryable())
         .with_persistent(source.is_some_and(Error::is_persistent))
         .set_source(err)
+}
+
+fn parse_delete_response(path: &str, resp: Response<Buffer>) -> Result<()> {
+    if resp.status() == StatusCode::OK {
+        return Ok(());
+    }
+
+    // Seafile also returns 404 for a missing library. Only the requested folder may be absent.
+    if resp.status() == StatusCode::NOT_FOUND
+        && path.ends_with('/')
+        && let Ok(error) = serde_json::from_slice::<SeafileError>(&resp.body().to_bytes())
+        && error.error_msg == format!("Folder {path} not found.")
+    {
+        return Ok(());
+    }
+
+    Err(parse_error(
+        ErrorContext::new(ServiceOperation("Delete")),
+        resp,
+    ))
 }
 
 /// Parse an error response using its service request context.
@@ -637,6 +650,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn delete_only_accepts_a_missing_target_directory() {
+        let missing = |body| {
+            Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(Buffer::from(body))
+                .unwrap()
+        };
+        let folder = r#"{"error_msg":"Folder root/a b/ not found."}"#;
+        parse_delete_response("root/a b/", missing(folder)).unwrap();
+
+        for (path, body) in [
+            ("root/other/", folder),
+            ("root/a b/", r#"{"error_msg":"Library repo-id not found."}"#),
+            ("root/a b", r#"{"error_msg":"Folder root/a b not found."}"#),
+        ] {
+            let err = parse_delete_response(path, missing(body)).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotFound);
+        }
+    }
+
+    #[test]
     fn test_parse_error_range_not_satisfiable() {
         let resp = Response::builder()
             .status(StatusCode::RANGE_NOT_SATISFIABLE)
@@ -683,10 +717,9 @@ mod tests {
             }
             let mut response = Response::builder()
                 .status(self.status)
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(Bytes::from_static(body.as_bytes())))]),
-                    Some(body.len() as u64),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(Bytes::from_static(
+                    body.as_bytes(),
+                ))))
                 .unwrap();
             response.headers_mut().clone_from(&self.headers);
             Ok(response)
@@ -735,6 +768,46 @@ mod tests {
         let error = op.stat("file.txt").await.unwrap_err();
         assert!(error.is_temporary());
         assert!(error.to_string().contains("custom provider failed"));
+    }
+
+    #[tokio::test]
+    async fn test_upload_filename_header() {
+        let upload_link = (
+            "/api2/repos/repo-id/upload-link/",
+            Some("Token first"),
+            r#""http://example.com/upload""#,
+        );
+        let transport = AuthTransport::new(&[
+            ("/api2/auth-token/", None, r#"{"token":"first"}"#),
+            (
+                "/api2/repos",
+                Some("Token first"),
+                r#"[{"name":"test","id":"repo-id"}]"#,
+            ),
+            upload_link,
+            upload_link,
+            ("/upload", None, ""),
+        ]);
+        transport.repositories.release(1);
+        let core = auth_core();
+        let ctx = transport.context();
+        let err = core
+            .upload_file(&ctx, "private\nname", Buffer::new())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(!err.is_temporary());
+        assert!(!format!("{err:?}").contains("private"));
+        let source = std::error::Error::source(&err)
+            .unwrap()
+            .downcast_ref::<http::Error>()
+            .unwrap();
+        assert!(source.is::<header::InvalidHeaderValue>());
+
+        core.upload_file(&ctx, "中文.txt", Buffer::new())
+            .await
+            .unwrap();
+        assert!(transport.responses.lock().await.is_empty());
     }
 
     #[tokio::test]

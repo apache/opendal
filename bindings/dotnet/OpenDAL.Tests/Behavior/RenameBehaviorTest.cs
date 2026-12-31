@@ -34,10 +34,7 @@ public sealed class RenameBehaviorTest : BehaviorTestBase
     [Fact]
     public void RenameBehavior_MovesContentToTargetPath()
     {
-        if (!Supports(c => c.Rename && c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Rename && c.Read && c.Write);
 
         var sourcePath = NewPath("rename-source");
         var targetPath = NewPath("rename-target");
@@ -48,16 +45,13 @@ public sealed class RenameBehaviorTest : BehaviorTestBase
 
         Assert.Equal(content, Op.Read(targetPath));
         var ex = Assert.Throws<OpenDALException>(() => Op.Read(sourcePath));
-        Assert.True(IsMissingError(ex));
+        Assert.Equal(ErrorCode.NotFound, ex.Code);
     }
 
     [Fact]
     public async Task RenameBehavior_MovesContentToTargetPathAsync()
     {
-        if (!Supports(c => c.Rename && c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Rename && c.Read && c.Write);
 
         var sourcePath = NewPath("rename-source-async");
         var targetPath = NewPath("rename-target-async");
@@ -68,16 +62,13 @@ public sealed class RenameBehaviorTest : BehaviorTestBase
 
         Assert.Equal(content, await Op.ReadAsync(targetPath, cancellationToken: CT));
         var ex = await Assert.ThrowsAsync<OpenDALException>(() => Op.ReadAsync(sourcePath, cancellationToken: CT));
-        Assert.True(IsMissingError(ex));
+        Assert.Equal(ErrorCode.NotFound, ex.Code);
     }
 
     [Fact]
     public void RenameBehavior_IfNotExists_MovesToNewPath()
     {
-        if (!Supports(c => c.Rename && c.Read && c.Write && c.RenameWithIfNotExists))
-        {
-            return;
-        }
+        Require(c => c.Rename && c.Read && c.Write && c.RenameWithIfNotExists);
 
         var sourcePath = NewPath("rename-if-not-exists-source");
         var targetPath = NewPath("rename-if-not-exists-target");
@@ -88,16 +79,13 @@ public sealed class RenameBehaviorTest : BehaviorTestBase
 
         Assert.Equal(content, Op.Read(targetPath));
         var ex = Assert.Throws<OpenDALException>(() => Op.Read(sourcePath));
-        Assert.True(IsMissingError(ex));
+        Assert.Equal(ErrorCode.NotFound, ex.Code);
     }
 
     [Fact]
     public async Task RenameBehavior_IfNotExists_RejectsExistingTargetAsync()
     {
-        if (!Supports(c => c.Rename && c.Read && c.Write && c.RenameWithIfNotExists))
-        {
-            return;
-        }
+        Require(c => c.Rename && c.Read && c.Write && c.RenameWithIfNotExists);
 
         var sourcePath = NewPath("rename-if-not-exists-existing-source");
         var targetPath = NewPath("rename-if-not-exists-existing-target");

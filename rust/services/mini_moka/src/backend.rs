@@ -332,8 +332,8 @@ mod tests {
     }
 
     /// Write a file through the raw service so tests exercise `Service::list`
-    /// directly instead of `Operator` (which composes `SimulateLayer` under
-    /// `--all-features` and would mask prefix filtering regressions).
+    /// directly instead of `Operator` (which composes `CompleteLayer` and
+    /// fallbacks that would mask prefix filtering regressions).
     async fn write_file<S>(service: &S, ctx: &OperationContext, path: &str) -> Result<()>
     where
         S: Service,
@@ -355,11 +355,9 @@ mod tests {
         S: Service,
         S::Lister: oio::List,
     {
-        let args: OpList = options::ListOptions {
-            recursive,
-            ..Default::default()
-        }
-        .into();
+        let mut options = options::ListOptions::default();
+        options.recursive = recursive;
+        let args: OpList = options.into();
         let mut lister = service.list(ctx, path, args)?;
 
         let mut paths = Vec::new();
@@ -446,7 +444,7 @@ mod tests {
             } else {
                 MiniMokaBuilder::default().root(root)
             };
-            let op = Operator::new(builder)?.layer(layers::SimulateLayer::default());
+            let op = Operator::new(builder)?;
 
             op.create_dir("/").await?;
 

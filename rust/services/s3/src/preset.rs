@@ -153,10 +153,132 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
-    pub(crate) fn build(self, mut config: S3Config, scheme: &'static str) -> Result<S3Backend> {
+    pub(crate) fn for_provider(provider: &str, config: &S3Config) -> Result<Self> {
+        let service = crate::S3_SCHEME;
+        let (default_region, virtual_host_style) = match provider {
+            "minio" => ("auto", false),
+            "ceph-rgw" | "rustfs" | "seaweedfs" | "swift" => ("us-east-1", false),
+            "cos" | "obs" | "oss" | "ovhcloud" | "hetzner" | "spaces" => ("", true),
+            "b2" | "exoscale" | "ionos" | "qingstor" | "scaleway" | "wasabi" | "garage"
+            | "custom" => ("", false),
+            _ => return Err(config_error(service, "unknown S3 provider")),
+        };
+        if config.role_arn.is_some()
+            || config.profile.is_some()
+            || config.default_region.is_some()
+            || config.external_id.is_some()
+            || config.role_session_name.is_some()
+            || config.assume_role_duration_seconds.is_some()
+            || config.assume_role_session_tags.is_some()
+            || config.container_credentials_relative_uri.is_some()
+            || config.container_credentials_endpoint.is_some()
+            || config.container_authorization_token.is_some()
+            || config.container_authorization_token_file.is_some()
+            || config.container_metadata_uri_override.is_some()
+        {
+            return Err(config_error(
+                service,
+                "AWS profile, default_region, role_arn and container options cannot be used with an S3 provider",
+            ));
+        }
+        if config.skip_signature
+            && (config.access_key_id.is_some()
+                || config.secret_access_key.is_some()
+                || config.session_token.is_some())
+        {
+            return Err(config_error(
+                service,
+                "skip_signature cannot be combined with direct credentials",
+            ));
+        }
+        if provider == "cos"
+            && !config.bucket.rsplit_once('-').is_some_and(|(name, appid)| {
+                !name.is_empty()
+                    && !appid.is_empty()
+                    && appid.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        {
+            return Err(config_error(
+                service,
+                "bucket must include its numeric APPID suffix",
+            ));
+        }
+        let region = config.region.as_deref().unwrap_or(default_region);
+        validate_required(region, service, "region must not be empty")?;
+        let endpoint = if let Some(endpoint) = &config.endpoint {
+            endpoint.clone()
+        } else {
+            let region = dns_label(region, service, "region")?;
+            match provider {
+                "b2" => format!("https://s3.{region}.backblazeb2.com"),
+                "cos" => format!("https://cos.{region}.myqcloud.com"),
+                "exoscale" => format!("https://sos-{region}.exo.io"),
+                "hetzner" => format!("https://{region}.your-objectstorage.com"),
+                "ionos" => {
+                    let location = match region {
+                        "de" => "eu-central-1",
+                        "eu-central-2" | "eu-central-3" | "eu-central-4" | "eu-south-2"
+                        | "us-central-1" => region,
+                        _ => {
+                            return Err(config_error(
+                                service,
+                                "region has no documented default endpoint; set endpoint explicitly",
+                            ));
+                        }
+                    };
+                    format!("https://s3.{location}.ionoscloud.com")
+                }
+                "obs" => format!("https://obs.{region}.myhuaweicloud.com"),
+                "oss" => format!("https://s3.oss-{region}.aliyuncs.com"),
+                "ovhcloud" => format!("https://s3.{region}.io.cloud.ovh.net"),
+                "qingstor" => format!("https://s3.{region}.qsstor.com"),
+                "scaleway" => format!("https://s3.{region}.scw.cloud"),
+                "spaces" => format!("https://{region}.digitaloceanspaces.com"),
+                "wasabi" => match region {
+                    "us-east-1" | "us-east-2" | "us-central-1" | "us-west-1" | "us-west-2"
+                    | "ca-central-1" | "eu-central-1" | "eu-central-2" | "eu-west-1"
+                    | "eu-west-2" | "eu-west-3" | "eu-south-1" | "ap-northeast-1"
+                    | "ap-northeast-2" | "ap-southeast-1" | "ap-southeast-2" => {
+                        format!("https://s3.{region}.wasabisys.com")
+                    }
+                    _ => {
+                        return Err(config_error(
+                            service,
+                            "region has no documented default endpoint; set endpoint explicitly",
+                        ));
+                    }
+                },
+                _ => {
+                    return Err(config_error(
+                        service,
+                        "endpoint is required for this provider",
+                    ));
+                }
+            }
+        };
+        Ok(Self {
+            endpoint,
+            // Spaces signs requests to a derived datacenter endpoint in us-east-1.
+            region: if provider == "spaces" && config.endpoint.is_none() {
+                "us-east-1"
+            } else {
+                region
+            }
+            .to_owned(),
+            virtual_host_style: config
+                .enable_virtual_host_style
+                .unwrap_or(virtual_host_style),
+        })
+    }
+
+    pub(crate) fn build(self, mut builder: S3Builder, scheme: &'static str) -> Result<S3Backend> {
+        let config = &mut builder.config;
         validate_required(&config.bucket, scheme, "bucket must not be empty")?;
         validate_required(&self.region, scheme, "region must not be empty")?;
-        let credential_providers = credential_chain(&config, scheme)?;
+        if builder.credential_provider.is_none() {
+            builder.credential_provider =
+                Some(std::sync::Arc::new(credential_chain(config, scheme)?));
+        }
 
         let invalid_endpoint = || {
             config_error(
@@ -192,11 +314,10 @@ impl Connection {
         }
 
         config.region = Some(self.region);
-        config.enable_virtual_host_style = self.virtual_host_style;
-        config.disable_ec2_metadata = true;
-        S3Builder::from_provider_config(config, credential_providers).build_with_resolved_endpoint(
+        config.enable_virtual_host_style = Some(self.virtual_host_style);
+        builder.build_backend(
             scheme,
-            endpoint.as_str().trim_end_matches('/').to_owned(),
+            Some(endpoint.as_str().trim_end_matches('/').to_owned()),
         )
     }
 }
@@ -271,7 +392,7 @@ macro_rules! provider_preset {
                     disable_config_load: self.config.disable_config_load,
                     ..Default::default()
                 };
-                connection.build(config, $scheme)
+                connection.build(opendal_core::Configurator::into_builder(config), $scheme)
             }
         }
 
@@ -326,7 +447,7 @@ mod tests {
 
     #[tokio::test]
     async fn direct_credentials_take_priority_over_environment() {
-        let context = opendal_core::raw::reqsign_context().with_env(StaticEnv {
+        let context = opendal_reqsign::context().with_env(StaticEnv {
             home_dir: None,
             envs: HashMap::from([
                 ("AWS_ACCESS_KEY_ID".to_string(), "env-access".to_string()),
@@ -350,7 +471,7 @@ mod tests {
 
     #[tokio::test]
     async fn loads_credentials_from_standard_environment() {
-        let context = opendal_core::raw::reqsign_context().with_env(StaticEnv {
+        let context = opendal_reqsign::context().with_env(StaticEnv {
             home_dir: None,
             envs: HashMap::from([
                 ("AWS_ACCESS_KEY_ID".to_string(), "env-access".to_string()),
@@ -400,7 +521,7 @@ mod tests {
                 envs.insert("AWS_ACCESS_KEY_ID".to_owned(), "env-access".to_owned());
                 envs.insert("AWS_SECRET_ACCESS_KEY".to_owned(), "env-secret".to_owned());
             }
-            let context = opendal_core::raw::reqsign_context()
+            let context = opendal_reqsign::context()
                 .with_env(StaticEnv {
                     home_dir: None,
                     envs,

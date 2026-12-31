@@ -16,11 +16,9 @@
 // under the License.
 
 use std::future;
-use std::iter;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use futures::stream;
 use opendal_service_http::Http;
 use opentelemetry::trace::TracerProvider;
 use opentelemetry_sdk::trace::InMemorySpanExporter;
@@ -48,6 +46,19 @@ fn collect_spans<T>(test: impl Future<Output = T>) -> (T, Vec<SpanData>) {
     (result, spans)
 }
 
+struct RecordingBody(Option<Buffer>);
+
+impl HttpBodyStream for RecordingBody {
+    fn poll_next(&mut self, _: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        Poll::Ready(self.0.take().map(|chunk| {
+            TraceContext::current()
+                .span()
+                .add_event("body polled", vec![]);
+            Ok(chunk)
+        }))
+    }
+}
+
 struct RecordingTransport;
 
 impl HttpTransport for RecordingTransport {
@@ -58,12 +69,7 @@ impl HttpTransport for RecordingTransport {
             .span()
             .add_event("request fetched", vec![]);
 
-        let body = stream::iter(iter::once_with(|| {
-            TraceContext::current()
-                .span()
-                .add_event("body polled", vec![]);
-            Ok(Buffer::from("data"))
-        }));
+        let body = RecordingBody(Some(Buffer::from("data")));
         Ok(http::Response::new(HttpBody::new(body, Some(4))))
     }
 }

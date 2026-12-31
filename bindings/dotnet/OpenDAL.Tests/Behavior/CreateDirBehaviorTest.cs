@@ -32,10 +32,8 @@ public sealed class CreateDirBehaviorTest : BehaviorTestBase
     [Fact]
     public void CreateDirBehavior_CreatesDirectoryEntry()
     {
-        if (!Supports(c => c.CreateDir && c.Stat))
-        {
-            return;
-        }
+        Require(c => c.CreateDir && c.Stat);
+        Assert.SkipUnless(Op.Info.Hints.DirStat, "Requires directory stat");
 
         var dirPath = NewPath("mkdir") + "/";
 
@@ -48,10 +46,8 @@ public sealed class CreateDirBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task CreateDirBehavior_CreatesDirectoryEntryAsync()
     {
-        if (!Supports(c => c.CreateDir && c.Stat))
-        {
-            return;
-        }
+        Require(c => c.CreateDir && c.Stat);
+        Assert.SkipUnless(Op.Info.Hints.DirStat, "Requires directory stat");
 
         var dirPath = NewPath("mkdir-async") + "/";
 

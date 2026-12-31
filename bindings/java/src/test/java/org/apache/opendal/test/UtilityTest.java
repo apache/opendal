@@ -31,7 +31,9 @@ public class UtilityTest {
     @Test
     public void testLoadEnabledServices() {
         final Collection<String> enabledServices = OpenDAL.enabledServices();
-        assertThat(enabledServices).contains("memory", "fs", "gcs-grpc", "goosefs", "minio", "r2");
+        assertThat(enabledServices)
+                .contains("memory", "fs", "gcs-grpc", "goosefs", "s3", "r2")
+                .doesNotContain("minio");
         if (!System.getProperty("os.name").startsWith("Windows")) {
             assertThat(enabledServices).contains("sftp");
         }
@@ -51,7 +53,9 @@ public class UtilityTest {
         public static void main(String[] args) {
             System.out.println("Calling OpenDAL.enabledServices()");
             final Collection<String> enabledServices = OpenDAL.enabledServices();
-            assertThat(enabledServices).contains("memory", "gcs-grpc", "goosefs", "minio", "r2");
+            assertThat(enabledServices)
+                    .contains("memory", "gcs-grpc", "goosefs", "s3", "r2")
+                    .doesNotContain("minio");
             System.out.println(ENABLED_SERVICES_LOADED);
         }
     }

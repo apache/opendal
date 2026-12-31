@@ -28,6 +28,7 @@ use serde::Deserialize;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::new_request_sign_error;
 
 #[derive(Clone)]
 pub struct YandexDiskCore {
@@ -351,7 +352,7 @@ pub(super) fn parse_info(mf: MetainformationResponse) -> Result<Metadata> {
         MetadataBuilder::dir()
     };
 
-    m.last_modified(mf.modified.parse::<Timestamp>()?);
+    m.last_modified(parse_timestamp(&mf.modified)?);
 
     if let Some(md5) = mf.md5 {
         m.content_md5(&md5);
@@ -388,11 +389,8 @@ pub struct Embedded {
     pub items: Vec<MetainformationResponse>,
 }
 
-use quick_xml::de;
-
 /// YandexDiskError is the error returned by YandexDisk service.
 #[derive(Default, Debug, Deserialize)]
-#[allow(unused)]
 struct YandexDiskError {
     message: String,
     description: String,
@@ -426,9 +424,10 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         _ => (ErrorKind::Unexpected, false),
     };
 
-    let (message, _yandex_disk_err) = de::from_reader::<_, YandexDiskError>(bs.clone().reader())
-        .map(|yandex_disk_err| (format!("{yandex_disk_err:?}"), Some(yandex_disk_err)))
-        .unwrap_or_else(|_| (String::from_utf8_lossy(&bs).into_owned(), None));
+    let message = match serde_json::from_slice::<YandexDiskError>(&bs) {
+        Ok(err) => format!("{}: {} ({})", err.error, err.message, err.description),
+        Err(_) => String::from_utf8_lossy(&bs).into_owned(),
+    };
 
     let mut err = Error::new(kind, message);
 
@@ -459,6 +458,7 @@ mod tests {
                 }"#,
                 ErrorKind::NotFound,
                 StatusCode::NOT_FOUND,
+                "DiskNotFoundError: Не удалось найти запрошенный ресурс. (Resource not found.)",
             ),
             (
                 r#"{
@@ -468,6 +468,7 @@ mod tests {
                 }"#,
                 ErrorKind::PermissionDenied,
                 StatusCode::FORBIDDEN,
+                "UnauthorizedError: Не авторизован. (Unauthorized)",
             ),
         ];
 
@@ -479,6 +480,15 @@ mod tests {
             let err = parse_error(ErrorContext::new(ServiceOperation("Test")), resp);
 
             assert_eq!(err.kind(), res.1);
+            assert_eq!(err.message(), res.3);
         }
+
+        let resp = Response::builder()
+            .status(StatusCode::SERVICE_UNAVAILABLE)
+            .body(Buffer::from("Service unavailable"))
+            .unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("Test")), resp);
+        assert_eq!(err.message(), "Service unavailable");
+        assert!(err.is_temporary());
     }
 }

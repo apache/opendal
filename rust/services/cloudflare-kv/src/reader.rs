@@ -157,7 +157,6 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use futures::stream;
     use http::Response;
     use opendal_core::raw::oio::StreamRead;
 
@@ -191,10 +190,9 @@ mod tests {
                 .pop_front()
                 .expect("unexpected extra HTTP request");
             let body = Buffer::from(body_str);
-            let len = body.len() as u64;
             Response::builder()
                 .status(status)
-                .body(HttpBody::new(stream::iter([Ok(body)]), Some(len)))
+                .body(HttpBody::from_buffer(body))
                 .map_err(new_request_build_error)
         }
     }
@@ -216,10 +214,9 @@ mod tests {
     async fn conditional_read_handles_error_or_missing_metadata_without_panic() {
         tokio::time::timeout(Duration::from_secs(5), async {
             let backend = test_backend();
-            let (_, args, _) = <(BytesRange, OpRead, OpReader)>::from(options::ReadOptions {
-                if_match: Some("etag-1".to_string()),
-                ..Default::default()
-            });
+            let mut options = options::ReadOptions::default();
+            options.if_match = Some("etag-1".to_string());
+            let (_, args, _) = <(BytesRange, OpRead, OpReader)>::from(options);
 
             // success: false with result: null must return Err instead of panicking.
             let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(

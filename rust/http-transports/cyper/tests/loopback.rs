@@ -15,16 +15,18 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::future::{IntoFuture, poll_fn};
 use std::io::BufRead;
 use std::io::BufReader;
 use std::io::Read;
 use std::io::Write;
 use std::net::TcpListener;
 use std::net::TcpStream;
+use std::pin::pin;
 use std::thread;
 use std::time::Duration;
 
-use futures::channel::oneshot;
+use asyncband::oneshot;
 use http::Request;
 use opendal_core::Buffer;
 use opendal_core::Error;
@@ -57,6 +59,37 @@ fn operator_read_on_compio() {
         .expect("operator read timed out")
         .unwrap();
     assert_eq!(body.to_bytes(), b"hello Cyper"[..]);
+    server.join().unwrap();
+}
+
+#[test]
+fn drop_request_before_headers() {
+    let (received, wait_for_request) = oneshot::channel();
+    let (disconnected, wait_for_disconnect) = oneshot::channel();
+    let (endpoint, server) = serve("/object", move |connection| {
+        received.send(()).unwrap();
+        assert_eq!(connection.read(&mut [0]).unwrap(), 0);
+        disconnected.send(()).unwrap();
+    });
+    let transport = HttpTransporter::new(CyperTransport::new());
+    let runtime = compio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        compio::time::timeout(TEST_TIMEOUT, async {
+            {
+                let mut fetch = pin!(transport.fetch(request(&format!("{endpoint}/object"))));
+                let mut received = pin!(wait_for_request.into_future());
+                poll_fn(|cx| {
+                    assert!(fetch.as_mut().poll(cx).is_pending());
+                    received.as_mut().poll(cx)
+                })
+                .await
+                .unwrap();
+            }
+            wait_for_disconnect.await.unwrap();
+        })
+        .await
+        .expect("transport did not cancel the request before headers");
+    });
     server.join().unwrap();
 }
 

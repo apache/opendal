@@ -17,7 +17,7 @@
 
 use std::sync::Arc;
 
-use super::core::HdfsNativeCore;
+use super::core::{HdfsNativeCore, parse_hdfs_error};
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -33,6 +33,31 @@ impl HdfsNativeDeleter {
 
 impl oio::OneShotDelete for HdfsNativeDeleter {
     async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
+        if path == "/" {
+            if !args.recursive() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "cannot delete the configured root",
+                ));
+            }
+            let children = match self.core.client.list_status(&self.core.root, false).await {
+                Ok(children) => children,
+                Err(hdfs_native::HdfsError::FileNotFound(_)) => return Ok(()),
+                Err(err) => return Err(parse_hdfs_error(err)),
+            };
+            for child in children {
+                // Hadoop lists a file as its own sole entry.
+                if child.path.trim_end_matches('/') == self.core.root.trim_end_matches('/') {
+                    continue;
+                }
+                self.core
+                    .client
+                    .delete(&child.path, true)
+                    .await
+                    .map_err(parse_hdfs_error)?;
+            }
+            return Ok(());
+        }
         self.core.hdfs_delete(&path, args.recursive()).await
     }
 }

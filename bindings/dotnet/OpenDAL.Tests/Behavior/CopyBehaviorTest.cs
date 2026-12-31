@@ -34,10 +34,7 @@ public sealed class CopyBehaviorTest : BehaviorTestBase
     [Fact]
     public void CopyBehavior_CreatesTargetWithSameContent()
     {
-        if (!Supports(c => c.Copy && c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Copy && c.Read && c.Write);
 
         var sourcePath = NewPath("copy-source");
         var targetPath = NewPath("copy-target");
@@ -57,10 +54,7 @@ public sealed class CopyBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task CopyBehavior_CreatesTargetWithSameContentAsync()
     {
-        if (!Supports(c => c.Copy && c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Copy && c.Read && c.Write);
 
         var sourcePath = NewPath("copy-source-async");
         var targetPath = NewPath("copy-target-async");
@@ -80,10 +74,7 @@ public sealed class CopyBehaviorTest : BehaviorTestBase
     [Fact]
     public void CopyBehavior_IfNotExists_CopiesToNewPath()
     {
-        if (!Supports(c => c.Copy && c.Read && c.Write && c.CopyWithIfNotExists))
-        {
-            return;
-        }
+        Require(c => c.Copy && c.Read && c.Write && c.CopyWithIfNotExists);
 
         var sourcePath = NewPath("copy-if-not-exists-source");
         var targetPath = NewPath("copy-if-not-exists-target");
@@ -98,10 +89,7 @@ public sealed class CopyBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task CopyBehavior_IfNotExists_RejectsExistingTargetAsync()
     {
-        if (!Supports(c => c.Copy && c.Read && c.Write && c.CopyWithIfNotExists))
-        {
-            return;
-        }
+        Require(c => c.Copy && c.Read && c.Write && c.CopyWithIfNotExists);
 
         var sourcePath = NewPath("copy-if-not-exists-existing-source");
         var targetPath = NewPath("copy-if-not-exists-existing-target");
@@ -117,12 +105,29 @@ public sealed class CopyBehaviorTest : BehaviorTestBase
     }
 
     [Fact]
+    public void CopyBehavior_PresentationHeadersRequireReplaceMetadata()
+    {
+        Require(c => c.Copy);
+
+        var path = NewPath("copy-presentation-headers");
+        foreach (var options in new[]
+        {
+            new CopyOptions { ContentDisposition = "attachment" },
+            new CopyOptions { ContentEncoding = "gzip" },
+            new CopyOptions { CacheControl = "no-store" },
+        })
+        {
+            var ex = Assert.Throws<OpenDALException>(() => Op.Copy(path, path, options));
+            Assert.Equal(ErrorCode.ConfigInvalid, ex.Code);
+            Assert.Contains("replace_metadata", ex.Message);
+        }
+    }
+
+    [Fact]
     public async Task CopyBehavior_ReplacesMetadataInPlaceWithOptIn()
     {
-        if (!Supports(c => c.CopyWithReplaceMetadata && c.WriteWithUserMetadata && c.Read && c.Stat))
-        {
-            return;
-        }
+        Require(c => c.Copy && c.CopyWithReplaceMetadata && c.Write && c.WriteWithUserMetadata
+            && c.Read && c.Stat);
 
         var path = NewPath("copy-replace-metadata");
         var content = RandomBytes(256);
@@ -146,10 +151,7 @@ public sealed class CopyBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task CopyBehavior_IfNotChanged_RejectsStaleTargetMetadataAsync()
     {
-        if (!Supports(c => c.Copy && c.Write && c.Stat && (c.CopyWithIfMatch || c.CopyWithIfVersionMatch)))
-        {
-            return;
-        }
+        Require(c => c.Copy && c.Write && c.Stat && (c.CopyWithIfMatch || c.CopyWithIfVersionMatch));
 
         var sourcePath = NewPath("copy-if-not-changed-source");
         var targetPath = NewPath("copy-if-not-changed-target");

@@ -17,6 +17,8 @@
 
 supported_targets = "native"
 
+pkgtype(kind: "library")
+
 options(
   "native-stub": [ "opendal_stub.c" ],
   link: { "native": { "cc-link-flags": "-lopendal_moonbit" } },

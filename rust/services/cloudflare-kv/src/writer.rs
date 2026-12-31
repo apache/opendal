@@ -57,7 +57,7 @@ impl oio::OneShotWrite for CloudflareWriter {
             StatusCode::OK => {
                 let mut metadata = MetadataBuilder::unknown();
                 metadata.etag(&cf_kv_metadata.etag);
-                metadata.last_modified(cf_kv_metadata.last_modified.parse::<Timestamp>()?);
+                metadata.last_modified(parse_timestamp(&cf_kv_metadata.last_modified)?);
                 metadata.set_file(cf_kv_metadata.content_length as u64);
 
                 Ok(metadata.build())

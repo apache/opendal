@@ -32,10 +32,7 @@ public sealed class StatBehaviorTest : BehaviorTestBase
     [Fact]
     public void StatBehavior_ReturnsFileMetadata()
     {
-        if (!Supports(c => c.Stat && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Stat && c.Write);
 
         var path = NewPath("stat-file");
         var content = RandomBytes(333);
@@ -50,10 +47,7 @@ public sealed class StatBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task StatBehavior_ReturnsFileMetadataAsync()
     {
-        if (!Supports(c => c.Stat && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Stat && c.Write);
 
         var path = NewPath("stat-file-async");
         var content = RandomBytes(333);
@@ -68,36 +62,27 @@ public sealed class StatBehaviorTest : BehaviorTestBase
     [Fact]
     public void StatBehavior_MissingPath_ReturnsNotFound()
     {
-        if (!Supports(c => c.Stat))
-        {
-            return;
-        }
+        Require(c => c.Stat);
 
         var ex = Assert.Throws<OpenDALException>(() => Op.Stat(NewPath("stat-missing")));
 
-        Assert.True(IsMissingError(ex));
+        Assert.Equal(ErrorCode.NotFound, ex.Code);
     }
 
     [Fact]
     public async Task StatBehavior_MissingPath_ReturnsNotFoundAsync()
     {
-        if (!Supports(c => c.Stat))
-        {
-            return;
-        }
+        Require(c => c.Stat);
 
         var ex = await Assert.ThrowsAsync<OpenDALException>(() => Op.StatAsync(NewPath("stat-missing-async"), null, cancellationToken: CT));
 
-        Assert.True(IsMissingError(ex));
+        Assert.Equal(ErrorCode.NotFound, ex.Code);
     }
 
     [Fact]
     public void StatBehavior_Exists_ReportsPresence()
     {
-        if (!Supports(c => c.Stat && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Stat && c.Write);
 
         var path = NewPath("exists");
 
@@ -111,10 +96,7 @@ public sealed class StatBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task StatBehavior_Exists_ReportsPresenceAsync()
     {
-        if (!Supports(c => c.Stat && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Stat && c.Write);
 
         var path = NewPath("exists-async");
 
@@ -128,10 +110,7 @@ public sealed class StatBehaviorTest : BehaviorTestBase
     [Fact]
     public void StatBehavior_WithIfModifiedSince_AppliesCondition()
     {
-        if (!Supports(c => c.Stat && c.Write && c.StatWithIfModifiedSince))
-        {
-            return;
-        }
+        Require(c => c.Stat && c.Write && c.StatWithIfModifiedSince);
 
         var content = RandomBytes(10);
         var path = NewPath("stat-if-modified-since");

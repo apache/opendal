@@ -74,6 +74,63 @@ Common codes include `NotFound`, `PermissionDenied`, `AlreadyExists`,
 `ConditionNotMatch`, `RateLimited`, and `Unsupported`. Unknown native codes are
 normalized to `ErrorCode.Unexpected`.
 
+### Native panics {#native-panics}
+
+A native panic that reaches the binding throws `OpenDALPanicException`. It usually
+indicates a bug instead of a storage error, so it derives from `Exception`, not from
+`OpenDALException`, and has no `Code`. A handler for `OpenDALException` does not catch
+it, so handle the two separately:
+
+```csharp
+try
+{
+    await using var reader = op.OpenReadStream("source.bin");
+    await using var writer = op.OpenWriteStream("copy.bin", abortOnDispose: true);
+    await reader.CopyToAsync(writer);
+    await writer.CompleteAsync();
+}
+catch (OpenDALException)
+{
+    // Handle or retry the storage error. Check copy.bin first, since the failed copy
+    // may have left it partial or complete.
+}
+catch (OpenDALPanicException)
+{
+    // Log it and do not retry. Standard error names the location of the panic.
+}
+```
+
+Open the streams inside the `try` block, so that .NET disposes them before a `catch`
+block runs. With `abortOnDispose: true`, disposal tries to abort the unfinished write
+after any failure and ignores errors from the abort. Put other cleanup in a `finally`
+block.
+
+NuGet 0.4.0 commits on disposal and has neither `abortOnDispose` nor
+`OpenDALPanicException`. With that version, open the write stream before the `try`
+block, and call `AbortAsync` (or `Abort`) when the copy fails or is canceled.
+
+After a panic:
+
+- Check the state of storage, since the failed operation may have already made
+  changes.
+- Create a new operator with `new Operator(...)`, since `WithLayer` and `Duplicate()`
+  share the service that panicked. Dispose the old operator after its other
+  operations complete. An embedded database, such as `redb`, locks its file, so
+  dispose every old operator and stream first. A new operator for an in-process
+  service, such as `memory`, starts empty.
+- Abort a write stream that panicked, so that the service can remove what it already
+  received. Without `abortOnDispose: true`, call `Abort` or `AbortAsync` before you
+  dispose the stream. Both throw `OpenDALException` with `ErrorCode.Unsupported` if the
+  service cannot abort a write. Data that the service wrote in place, such as an
+  append, remains.
+
+Some native failures do not throw this exception:
+
+- Disposal discards every panic.
+- A panic in a background thread or task of a service can surface as an ordinary
+  `OpenDALException`.
+- A failed memory allocation or a second panic during cleanup terminates the process.
+
 ## Capability checks {#capability-checks}
 
 Not every service supports every operation. Query what a backend can do through
@@ -97,7 +154,9 @@ requirement for safety. `Info` also exposes the operator's `Scheme`, `Root`, and
 
 The binding wraps native handles, so deterministic disposal matters:
 
-- Prefer `using` for `Operator`, `Executor`, and stream instances.
+- Prefer `using` for `Operator`, `Executor`, and stream instances. The end of a
+  `using` block does not commit a write stream, so
+  [complete it](./04-tasks.md#stream-a-large-upload) inside the block.
 - An operator binds its executor at construction and keeps the runtime alive on
   the native side. Disposing an `Executor` never affects operators already
   bound to it — it only makes constructing new operators with it throw
@@ -108,7 +167,7 @@ The binding wraps native handles, so deterministic disposal matters:
 - Layered operators (`WithLayer`) and `Duplicate()` handles inherit the base
   operator's executor.
 
-See [Getting started — Executors](./02-getting-started.md#executors) for how to
+See [Executors](./01-overview.md#executors) for how to
 create and bind one.
 
 ## Path conventions

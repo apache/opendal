@@ -96,6 +96,9 @@ impl ServiceInfo {
 /// and layers must implement every operation in this trait and declare their
 /// capabilities. This allows callers to detect unsupported operations.
 ///
+/// Backend services report the appropriate [`ErrorKind`] and leave retries to
+/// layers. Use [`Error::set_temporary`] only for transient failures safe to retry.
+///
 /// # Operations
 ///
 /// - An operator normalizes paths before passing them to a `Service`. Relative to
@@ -213,6 +216,8 @@ pub trait Service: Send + Sync + Debug + Unpin + 'static {
     ///
     /// - The returned deleter handles one or more delete requests.
     /// - Deleting a missing path should succeed unless a condition requires a live target.
+    /// - Native recursive deleters must clear `/` in place or return
+    ///   [`ErrorKind::Unsupported`] without deleting the configured root.
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter>;
 
     /// Invoke the `list` operation on the specified path.

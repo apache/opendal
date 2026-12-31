@@ -137,9 +137,7 @@ def test_sync_rename_if_not_exists(operator):
 
 
 @pytest.mark.need_capability("read", "write", "delete")
-def test_sync_rename_if_not_exists_unsupported(service_name, operator):
-    if service_name not in {"memory", "fs"}:
-        pytest.skip("test requires memory or fs")
+def test_sync_rename_if_not_exists_unsupported(operator):
     if operator.capability().rename_with_if_not_exists:
         pytest.skip("service supports conditional rename")
 

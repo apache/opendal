@@ -167,15 +167,6 @@ impl ObsBuilder {
         self.config.skip_signature = true;
         self
     }
-
-    /// Deprecated: OBS versioning capability is not controlled by service config.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OBS versioning capability is not controlled by this option and this option is no longer needed."
-    )]
-    pub fn enable_versioning(self, _enabled: bool) -> Self {
-        self
-    }
 }
 
 impl Builder for ObsBuilder {
@@ -221,7 +212,7 @@ impl Builder for ObsBuilder {
             endpoint, is_obs_default
         );
 
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
 
@@ -599,7 +590,7 @@ mod tests {
     ];
 
     fn ambient_context() -> Context {
-        opendal_core::raw::reqsign_context().with_env(StaticEnv {
+        opendal_reqsign::context().with_env(StaticEnv {
             home_dir: None,
             envs: AMBIENT_ENVS
                 .into_iter()

@@ -18,7 +18,9 @@ Inspect the effective capability set with [`opendal_core::Operator::info`] and
 Presigning requires `skip_signature` to be disabled. A pre-generated
 `sas_token` or SharedKey credentials (`account_name` and `account_key`)
 with a host-style endpoint support `presign_stat`, `presign_read`, and
-`presign_write`. Path-style endpoints such as Azurite
+`presign_write`. With Shared Key, presigned reads and stats honor
+`override_content_type` and `override_cache_control` without changing the
+stored blob metadata. Path-style endpoints such as Azurite
 (`http://127.0.0.1:10000/<account>`) require a supplied `sas_token`.
 
 With explicit `tenant_id`, `client_id`, and `client_secret`, `presign_read` can
@@ -50,6 +52,23 @@ When blob versioning is enabled, deleting a blob by name leaves its current
 version available as a previous version. Azure lists previous versions and
 snapshots through separate list options.
 [Azure Blob soft-delete behavior](https://learn.microsoft.com/en-us/azure/storage/blobs/soft-delete-blob-overview)
+
+### Resuming block uploads
+
+Save updated checkpoints as the writer confirms contiguous staged blocks.
+Reopen the same blob with matching options and replay the unchanged source
+from `token.offset()`. The writer restores block IDs and sizes locally
+without reading the block list. The resumed commit selects only uncommitted
+blocks from the checkpoint and the new suffix. Other staged blocks are
+ignored. A checkpoint for an already committed upload fails at commit.
+
+Azure checks write conditions when committing the block list. Keep the
+combined prefix and suffix within the 50,000-block limit. Append writes
+cannot resume.
+
+Aborting clears the local checkpoint. Azure has no per-session abort operation
+and garbage collects uncommitted blocks after a week without a successful
+Put Block or Put Block List on the blob.
 
 ### Write checksums
 

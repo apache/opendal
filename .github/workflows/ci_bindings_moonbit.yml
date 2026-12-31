@@ -24,6 +24,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "bindings/moonbit/**"
       - ".github/actions/setup/**"
@@ -39,10 +40,11 @@ permissions:
   contents: read
 
 env:
-  MOONBIT_VERSION: 0.10.14+7d59c7ec9
+  MOONBIT_VERSION: 1.0.0-rc3+59b6157b9
 
 jobs:
   test:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

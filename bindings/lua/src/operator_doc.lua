@@ -19,7 +19,7 @@
 
 --- OpenDAL operator.
 -- Operations block until completion and raise Lua errors on failure.
--- Use pcall to catch errors, including those raised by opendal.operator.new.
+-- Use pcall to catch errors, including those raised by either constructor.
 -- @classmod opendal.operator
 -- @pragma nostrip
 
@@ -32,6 +32,14 @@ local _M = {}
 -- @treturn table The operator.
 -- @static
 -- @function new
+
+--- Create an operator from a trusted storage URI.
+-- @tparam string uri Storage URI, such as "s3://my-bucket/prefix/".
+-- @tparam[opt] table options Trusted string options that override matching
+-- query keys. Other query options still apply.
+-- @treturn table The operator.
+-- @static
+-- @function from_uri
 
 --- Write raw bytes to a file.
 -- @tparam string path File path to write to.
@@ -53,7 +61,7 @@ local _M = {}
 -- @function rename
 
 --- Create a directory.
--- @tparam string path Directory path ending in a slash.
+-- @tparam string path Directory path with an optional trailing slash.
 -- @function create_dir
 
 --- Check whether a path exists.

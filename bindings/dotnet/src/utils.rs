@@ -113,12 +113,9 @@ pub fn optional_bool(value: Option<bool>) -> (u8, u8) {
 
 /// Flatten `Option<Timestamp>` into a presence byte, Unix seconds and
 /// nanoseconds.
-pub fn optional_timestamp(value: Option<opendal::raw::Timestamp>) -> (u8, i64, i32) {
+pub fn optional_timestamp(value: Option<opendal::Timestamp>) -> (u8, i64, i32) {
     match value {
-        Some(value) => {
-            let value = value.into_inner();
-            (1, value.as_second(), value.subsec_nanosecond())
-        }
+        Some(value) => (1, value.as_second(), value.subsec_nanosecond()),
         None => (0, 0, 0),
     }
 }
@@ -201,14 +198,23 @@ pub fn borrowed_timestamp(
     has_value: u8,
     second: i64,
     nanosecond: i32,
-) -> Result<Option<opendal::raw::Timestamp>, OpenDALError> {
+) -> Result<Option<opendal::Timestamp>, OpenDALError> {
     if has_value == 0 {
         return Ok(None);
     }
 
-    opendal::raw::Timestamp::new(second, nanosecond)
+    opendal::Timestamp::new(second, nanosecond)
         .map(Some)
-        .map_err(OpenDALError::from_opendal_error)
+        .map_err(|err| {
+            let error = opendal::Error::new(
+                opendal::ErrorKind::Unexpected,
+                format!(
+                    "create timestamp from '{second}' seconds and '{nanosecond}' nanoseconds failed"
+                ),
+            )
+            .set_source(err);
+            OpenDALError::from_opendal_error(error)
+        })
 }
 
 /// Copy borrowed parallel arrays of `len` key and value C strings into a map.

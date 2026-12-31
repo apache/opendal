@@ -29,24 +29,6 @@ namespace OpenDAL.ServiceConfig
     public sealed class SftpServiceConfig : IServiceConfig
     {
         /// <summary>
-        /// Time limit for waiting for an SFTP connection pool slot. Defaults to 10 seconds. Zero disables the limit.
-        /// </summary>
-        public string? AcquireTimeout { get; init; }
-        /// <summary>
-        /// Time limit for each SFTP connection setup stage and each pooled connection health check. Defaults to 10 seconds. Zero disables the limit.
-        /// </summary>
-        public string? ConnectTimeout { get; init; }
-        /// <summary>
-        /// Deprecated: the SSH client no longer uses a control socket.
-        /// </summary>
-        [System.Obsolete("The SSH client no longer uses a control socket, so this option has no effect.")]
-        public string? ControlDirectory { get; init; }
-        /// <summary>
-        /// Deprecated: SFTP copy capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("SFTP copy capability is enabled by default and this option is no longer needed.")]
-        public bool? EnableCopy { get; init; }
-        /// <summary>
         /// endpoint of this backend
         /// </summary>
         public string? Endpoint { get; init; }
@@ -76,26 +58,6 @@ namespace OpenDAL.ServiceConfig
         public IReadOnlyDictionary<string, string> ToOptions()
         {
             var map = new Dictionary<string, string>();
-            if (AcquireTimeout is not null)
-            {
-                map["acquire_timeout"] = Utilities.ToOptionString(AcquireTimeout);
-            }
-            if (ConnectTimeout is not null)
-            {
-                map["connect_timeout"] = Utilities.ToOptionString(ConnectTimeout);
-            }
-#pragma warning disable CS0618
-            if (ControlDirectory is not null)
-            {
-                map["control_directory"] = Utilities.ToOptionString(ControlDirectory);
-            }
-#pragma warning restore CS0618
-#pragma warning disable CS0618
-            if (EnableCopy is not null)
-            {
-                map["enable_copy"] = Utilities.ToOptionString(EnableCopy);
-            }
-#pragma warning restore CS0618
             if (Endpoint is not null)
             {
                 map["endpoint"] = Utilities.ToOptionString(Endpoint);

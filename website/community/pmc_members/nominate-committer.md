@@ -5,6 +5,8 @@ sidebar_position: 2
 
 This document mainly introduces how a PMC member nominates a new committer.
 
+When nominating a committer, weigh sustained trust, technical judgment, and real-world impact over pull request volume.
+
 ## Start vote about the candidate
 
 Start a vote about the candidate via sending email to: <private@opendal.apache.org>:
@@ -34,6 +36,7 @@ ${candidate_name}'s great contributions can be found:
 - GitHub Account: https://github.com/${candidate_github_id}
 - GitHub Pull Requests: https://github.com/apache/opendal/pulls?q=is%3Apr+author%3A${candidate_github_id}
 - GitHub Issues: https://github.com/apache/opendal/issues?q=is%3Aissue+involves%3A${candidate_github_id}
+- GitHub Discussions: https://github.com/apache/opendal/discussions?discussions_q=involves%3A${candidate_github_id}
 
 Please make your valuable evaluation on whether we could invite ${candidate_name} as a
 committer:

@@ -30,6 +30,7 @@ use opendal_core::{Error, ErrorKind, Result};
 
 /// Configuration parsed from Azure storage connection string.
 #[derive(Default, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AzureStorageConfig {
     /// Storage account name.
     pub account_name: Option<String>,
@@ -172,7 +173,7 @@ fn parse_connection_string(conn_str: &str) -> Result<HashMap<String, String>> {
                 ErrorKind::ConfigInvalid,
                 "Invalid connection string, expected '=' in field",
             ))?;
-            Ok((key.to_string(), value.to_string()))
+            Ok((key.trim().to_string(), value.trim().to_string()))
         })
         .collect()
 }
@@ -211,7 +212,11 @@ fn collect_blob_development_config(
         .unwrap_or(AZURITE_DEFAULT_BLOB_URI.to_string());
 
     Some(DevelopmentStorageConfig {
-        endpoint: format!("{development_proxy_uri}/{account_name}"),
+        endpoint: format!(
+            "{}/{}",
+            development_proxy_uri.trim_end_matches('/'),
+            account_name
+        ),
         account_name,
         account_key,
     })
@@ -316,7 +321,7 @@ fn censor_sas_uri(uri: &Uri) -> String {
         // There is a large set of query parameters specified for SAS URIs.
         // Some of them may be useful to an attacker, but the most important part is the signature.
         // Without a signature, an attacker will not be able to replay the request.
-        // For now, just remove the signature.
+        // For now, just remove `sig` query keys case-insensitively and omit a trailing `?` when empty.
         //
         // https://learn.microsoft.com/en-us/rest/api/storageservices/create-account-sas
         // https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas
@@ -325,11 +330,20 @@ fn censor_sas_uri(uri: &Uri) -> String {
         let path = uri.path();
         let new_query: String = query
             .split("&")
-            .filter(|p| !p.starts_with("sig="))
+            .filter(|p| {
+                p.split_once('=')
+                    .map(|(k, _)| !k.eq_ignore_ascii_case("sig"))
+                    .unwrap_or(true)
+            })
             .collect::<Vec<_>>()
             .join("&");
         let mut parts = uri.clone().into_parts();
-        parts.path_and_query = Some(format!("{path}?{new_query}").try_into().unwrap());
+        let path_and_query = if new_query.is_empty() {
+            path.to_string()
+        } else {
+            format!("{path}?{new_query}")
+        };
+        parts.path_and_query = Some(path_and_query.try_into().unwrap());
         Uri::from_parts(parts).unwrap().to_string()
     } else {
         uri.to_string()
@@ -366,7 +380,6 @@ mod tests {
 
     #[test]
     fn test_azure_config_from_connection_string() {
-        #[allow(unused_mut)]
         let mut test_cases = vec![
             ("minimal fields",
                 (AzureStorageService::Blob, "BlobEndpoint=https://testaccount.blob.core.windows.net/"),
@@ -490,6 +503,15 @@ mod tests {
                     ..Default::default()
                 }),
             ),
+            ("development storage with custom uri trailing slash",
+                (AzureStorageService::Blob, "UseDevelopmentStorage=true;DevelopmentStorageProxyUri=http://127.0.0.1:12345/"),
+                Some(AzureStorageConfig {
+                    endpoint: Some("http://127.0.0.1:12345/devstoreaccount1".to_string()),
+                    account_name: Some("devstoreaccount1".to_string()),
+                    account_key: Some("Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==".to_string()),
+                    ..Default::default()
+                }),
+            ),
             ("unknown key is ignored",
                 (AzureStorageService::Blob, "SomeUnknownKey=123;BlobEndpoint=https://testaccount.blob.core.windows.net/"),
                 Some(AzureStorageConfig{
@@ -514,6 +536,14 @@ mod tests {
                     account_name: Some("testaccount".to_string()),
                     account_key: Some("testkey".to_string()),
                     endpoint: Some("https://testaccount.blob.core.windows.net".to_string()),
+                    ..Default::default()
+                }),
+            ),
+            ("spaces around equals",
+                (AzureStorageService::Blob, "AccountName = testaccount; AccountKey = testkey"),
+                Some(AzureStorageConfig {
+                    account_name: Some("testaccount".to_string()),
+                    account_key: Some("testkey".to_string()),
                     ..Default::default()
                 }),
             ),
@@ -574,7 +604,7 @@ mod tests {
             let actual = azure_config_from_connection_string(conn_str, storage);
 
             if let Some(expected) = expected {
-                assert_azure_storage_config_eq(&actual.expect(name), &expected, name);
+                assert_eq!(actual.expect(name), expected, "{name}");
             } else {
                 assert!(actual.is_err(), "Expected error for case: {name}");
             }
@@ -618,27 +648,19 @@ mod tests {
         assert_eq!(censor_sas_uri(&uri), expected);
     }
 
-    /// Helper function to compare AzureStorageConfig fields manually.
-    fn assert_azure_storage_config_eq(
-        actual: &AzureStorageConfig,
-        expected: &AzureStorageConfig,
-        name: &str,
-    ) {
-        assert_eq!(
-            actual.account_name, expected.account_name,
-            "account_name mismatch: {name}"
-        );
-        assert_eq!(
-            actual.account_key, expected.account_key,
-            "account_key mismatch: {name}"
-        );
-        assert_eq!(
-            actual.endpoint, expected.endpoint,
-            "endpoint mismatch: {name}"
-        );
-        assert_eq!(
-            actual.sas_token, expected.sas_token,
-            "sas_token mismatch: {name}"
-        );
+    #[test]
+    fn test_azure_uri_context_removes_case_insensitive_sig() {
+        let uri: Uri = "https://foo.bar/path?SIG=SENSITIVE&foo=foo"
+            .parse()
+            .unwrap();
+        let expected = "https://foo.bar/path?foo=foo";
+        assert_eq!(censor_sas_uri(&uri), expected);
+    }
+
+    #[test]
+    fn test_azure_uri_context_drops_empty_query() {
+        let uri: Uri = "https://foo.bar/path?sig=SENSITIVE".parse().unwrap();
+        let expected = "https://foo.bar/path";
+        assert_eq!(censor_sas_uri(&uri), expected);
     }
 }

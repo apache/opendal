@@ -21,7 +21,6 @@ from pathlib import Path
 from plan import (
     BINDING_PR_SMOKE_SETUPS,
     CORE_PR_SMOKE_SETUPS,
-    INTEGRATIONS,
     LANGUAGE_BINDING,
     _filter_binding_cases,
     plan,
@@ -53,7 +52,6 @@ class BehaviorTestPlan(unittest.TestCase):
         # Shared core changes do not fan out to all 8 bindings on PR.
         for language in LANGUAGE_BINDING:
             self.assertFalse(result["components"][f"binding_{language}"], language)
-        self.assertFalse(result["components"]["integration_object_store"])
 
     def test_virtual_workspace_paths(self):
         self.assertEqual(plan(["rust/opendal/src/lib.rs"])["core"], plan(["rust/Cargo.toml"])["core"])
@@ -69,7 +67,6 @@ class BehaviorTestPlan(unittest.TestCase):
         self.assertEqual(cases, ["fs"])
         for language in LANGUAGE_BINDING:
             self.assertFalse(result["components"][f"binding_{language}"], language)
-        self.assertFalse(result["components"]["integration_object_store"])
 
     def test_azure_common_expands_to_dependent_services(self):
         result = plan(["rust/services/azure-common/src/lib.rs"])
@@ -109,12 +106,14 @@ class BehaviorTestPlan(unittest.TestCase):
         }
         self.assertEqual(
             core_cases,
-            {("s3", "services-s3"), ("minio", "services-minio")},
+            {("s3", "services-s3")},
         )
+        setups = {setup for target in result["core"] for case in target["cases"] for setup in case["setups"]}
+        self.assertTrue({"minio_s3", "minio_s3_with_anonymous", "0_silo_s3"} <= setups)
         for language in LANGUAGE_BINDING:
             self.assertFalse(result["components"][f"binding_{language}"], language)
 
-    def test_nightly_presets_keep_independent_features_and_binding_support(self):
+    def test_nightly_presets_keep_binding_support(self):
         provider_cases = set()
         ruby_services = set()
         go_services = set()
@@ -124,11 +123,11 @@ class BehaviorTestPlan(unittest.TestCase):
                 (case["service"], case["feature"])
                 for target in result["core"]
                 for case in target["cases"]
-                if case["service"] in {"s3", "minio", "r2"}
+                if case["service"] in {"s3", "r2"}
             )
             for language, services in (("ruby", ruby_services), ("go", go_services)):
                 services.update(
-                    case["service"]
+                    case["setup"] if case["service"] == "s3" else case["service"]
                     for target in result[f"binding_{language}"]
                     for case in target["cases"]
                 )
@@ -136,12 +135,11 @@ class BehaviorTestPlan(unittest.TestCase):
             provider_cases,
             {
                 ("s3", "services-s3"),
-                ("minio", "services-minio"),
             },
         )
-        self.assertTrue({"minio", "tos"}.issubset(go_services))
+        self.assertTrue({"minio_s3", "0_silo_s3", "tos"}.issubset(go_services))
         self.assertNotIn("r2", go_services)
-        self.assertIn("minio", ruby_services)
+        self.assertIn("minio_s3", ruby_services)
         self.assertNotIn("r2", ruby_services)
 
     def test_hf3fs_uses_ubuntu_22(self):
@@ -262,14 +260,6 @@ class BehaviorTestPlan(unittest.TestCase):
         self.assertTrue(result["components"]["binding_python"])
         self.assertFalse(result["components"]["binding_java"])
 
-    def test_integration_object_store(self):
-        result = plan(["integrations/object_store/Cargo.toml"])
-        self.assertTrue(result["components"]["integration_object_store"])
-        services = {
-            v["service"] for v in result["integration_object_store"][0]["cases"]
-        }
-        self.assertEqual(services, {"fs", "s3"})
-
     def test_nightly_local_and_live_partition_all_setups(self):
         service_dir = Path(__file__).parents[2] / "services"
         all_setups = {
@@ -293,10 +283,6 @@ class BehaviorTestPlan(unittest.TestCase):
         self.assertTrue(result["components"]["core"])
         for language in LANGUAGE_BINDING:
             self.assertTrue(result["components"][f"binding_{language}"], language)
-        for integration in INTEGRATIONS:
-            self.assertTrue(
-                result["components"][f"integration_{integration}"], integration
-            )
 
         core_setups = {
             (case["service"], setup)
@@ -308,13 +294,6 @@ class BehaviorTestPlan(unittest.TestCase):
         self.assertIn(("fs", "local_fs"), core_setups)
         self.assertNotIn(("github", "read_only"), core_setups)
         self.assertNotIn(("s3", "aws_s3"), core_setups)
-
-        obj_services = {
-            case["service"]
-            for target in result["integration_object_store"]
-            for case in target["cases"]
-        }
-        self.assertEqual(obj_services, {"fs", "s3"})
 
         go_oses = {target["os"] for target in result["binding_go"]}
         self.assertEqual(go_oses, {"ubuntu-latest", "windows-latest", "macos-latest"})
@@ -372,7 +351,6 @@ class BehaviorTestPlan(unittest.TestCase):
     def test_nightly_live_ignores_empty_diff_and_excludes_local_setups(self):
         result = plan([], mode="nightly-live")
         self.assertTrue(result["components"]["core"])
-        self.assertTrue(result["components"]["integration_object_store"])
 
         core_cases = result["core"][0]["cases"]
         # Each live setup runs as an independent core job for per-setup reporting.

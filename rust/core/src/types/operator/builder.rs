@@ -25,9 +25,9 @@ impl Operator {
     /// Create a new operator with input builder.
     ///
     /// OpenDAL calls [`Builder::build`] internally and returns a ready-to-use
-    /// [`Operator`]. The default `auto-simulate` Cargo feature installs
-    /// [`SimulateLayer`](crate::layers::SimulateLayer) automatically. With that
-    /// feature disabled, use [`Operator::layer`] to apply it explicitly.
+    /// [`Operator`] with [`Fallbacks::default`] enabled. Use
+    /// [`Operator::with_fallbacks`] to disable specific client-side fallbacks
+    /// or pass [`Fallbacks::none`] to disable all of them.
     ///
     /// # Examples
     ///
@@ -46,6 +46,7 @@ impl Operator {
         Ok(Operator::assemble(
             service,
             OperationContext::default(),
+            Fallbacks::default(),
             Vec::new(),
         ))
     }
@@ -76,7 +77,8 @@ impl Operator {
     ///
     /// The service builder type is selected statically by `B`, while config
     /// values are parsed from the provided key-value iterator. To configure
-    /// context and layers alongside service options, use [`Operator::via_iter`].
+    /// context, fallbacks, and layers alongside service options, use
+    /// [`Operator::via_iter`].
     ///
     /// # Examples
     ///
@@ -106,8 +108,9 @@ impl Operator {
     /// The URI scheme selects a service in the global [`OperatorRegistry`]. The
     /// registry passes service options and URI components to the service,
     /// applies `context.<name>.<field>` options to the base context in name
-    /// order, and adds the comma-separated `layers` from inner to outer. Use
-    /// `layer.<name>.<field>` to configure a listed layer.
+    /// order, configures client-side [`Fallbacks`] via `fallbacks` and
+    /// `fallbacks.<name>`, and adds the comma-separated `layers` from inner to
+    /// outer. Use `layer.<name>.<field>` to configure a listed layer.
     ///
     /// Pass `(uri, extra_options)` to override query options. OpenDAL decodes
     /// query keys and values and lowercases ASCII letters in all option keys.
@@ -146,10 +149,12 @@ impl Operator {
     ///
     /// Like [`Operator::from_uri`], this method uses the global
     /// [`OperatorRegistry`]. The iterator can supply service options,
-    /// `context.<name>.<field>` options for the base context, an inner-to-outer
-    /// `layers` list, and `layer.<name>.<field>` options for listed layers.
-    /// OpenDAL uses the strings as supplied, with ASCII letters in keys
-    /// lowercased. For each normalized key, the last iterator entry wins.
+    /// `context.<name>.<field>` options for the base context, `fallbacks` and
+    /// `fallbacks.<name>` options for client-side [`Fallbacks`], an
+    /// inner-to-outer `layers` list, and `layer.<name>.<field>` options for
+    /// listed layers. OpenDAL uses the strings as supplied, with ASCII letters
+    /// in keys lowercased. For each normalized key, the last iterator entry
+    /// wins.
     ///
     /// # Errors
     ///
@@ -180,7 +185,7 @@ impl Operator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layers::{CapabilityOverrideLayer, SimulateLayer};
+    use crate::layers::CapabilityOverrideLayer;
     use crate::services;
 
     #[test]
@@ -202,69 +207,118 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn automatic_simulation_provides_directory_stat_and_listing() -> Result<()> {
+    async fn default_fallbacks_provide_directory_stat_and_listing() -> Result<()> {
         let op = Operator::new(DirectoryMarkerService)?;
-        let simulate = cfg!(feature = "auto-simulate");
 
-        assert_eq!(op.info().hints().dir_stat(), simulate);
-        assert_eq!(op.info().capability().list_with_recursive(), simulate);
-        assert_eq!(op.info().capability().list_with_glob(), simulate);
+        assert!(op.info().hints().dir_stat());
+        assert!(op.info().capability().list_with_recursive());
+        assert!(op.info().capability().list_with_glob());
         assert!(!op.info().capability().create_dir());
-        for path in ["/", "dir/"] {
+        for path in ["/", "a/b", "a/b/"] {
             assert_eq!(
                 op.create_dir(path).await.unwrap_err().kind(),
                 ErrorKind::Unsupported
             );
         }
-        let result = op.stat("implicit/").await;
-        if simulate {
-            assert!(result?.is_dir());
-        } else {
-            assert_eq!(result.unwrap_err().kind(), ErrorKind::NotFound);
+        assert!(op.stat("implicit/").await?.is_dir());
+
+        let strict = op.with_fallbacks(Fallbacks::none());
+        assert!(!strict.info().hints().dir_stat());
+        assert!(!strict.info().capability().list_with_recursive());
+        assert!(!strict.info().capability().list_with_glob());
+        assert_eq!(strict.stat("").await?.mode(), EntryMode::DIR);
+        assert_eq!(strict.stat("/").await?.mode(), EntryMode::DIR);
+        assert_eq!(
+            strict
+                .stat_with("/")
+                .if_match(MARKER_ETAG)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(
+            strict.stat("implicit/").await.unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+        assert!(!strict.exists("implicit/").await?);
+        assert_eq!(
+            strict.stat("file/").await.unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn create_dir_respects_disabled_capability() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?.layer(CapabilityOverrideLayer::new(
+            |cap| cap.with_create_dir(false),
+        ));
+        for path in ["/", "a/b", "a/b/"] {
+            assert_eq!(
+                op.create_dir(path).await.unwrap_err().kind(),
+                ErrorKind::Unsupported
+            );
         }
         Ok(())
     }
 
     #[tokio::test]
-    async fn explicit_directory_stat_simulation_uses_inner_properties() -> Result<()> {
-        let base = Operator::from_parts(
-            OperationContext::default(),
-            Arc::new(DirectoryMarkerService),
-        );
-        let simulated = base.clone().layer(SimulateLayer::default());
-        let stacked = simulated.clone().layer(SimulateLayer::default());
-        for op in [simulated, stacked] {
-            assert!(op.info().hints().dir_stat());
-            assert!(op.stat("implicit/").await?.is_dir());
-            assert_eq!(
-                op.stat("missing/").await.unwrap_err().kind(),
-                ErrorKind::NotFound
-            );
-        }
+    async fn root_stat_without_native_stat() -> Result<()> {
+        let op = Operator::new(())?;
+        assert_eq!(op.stat("/").await?.mode(), EntryMode::DIR);
+        let strict = op.with_fallbacks(Fallbacks::none());
+        assert_eq!(strict.stat("/").await?.mode(), EntryMode::DIR);
+        Ok(())
+    }
 
-        for op in [
-            base.clone()
-                .layer(SimulateLayer::default().with_stat_dir(false)),
-            base.clone()
-                .layer(CapabilityOverrideLayer::new(Capability::without_stat))
-                .layer(SimulateLayer::default()),
-            base.clone()
-                .layer(CapabilityOverrideLayer::new(Capability::without_list))
-                .layer(SimulateLayer::default()),
+    #[tokio::test]
+    async fn directory_stat_fallback_uses_inner_properties() -> Result<()> {
+        let base = Operator::new(DirectoryMarkerService)?;
+        assert!(base.info().hints().dir_stat());
+        assert!(base.stat("implicit/").await?.is_dir());
+        assert_eq!(
+            base.stat("missing/").await.unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+
+        let disabled = base
+            .clone()
+            .with_fallbacks(Fallbacks::default().with_dir_stat(false));
+        assert!(!disabled.info().hints().dir_stat());
+        assert_eq!(
+            disabled.stat("implicit/").await.unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+
+        for cap_override in [
+            CapabilityOverrideLayer::new(Capability::without_stat),
+            CapabilityOverrideLayer::new(Capability::without_list),
         ] {
+            let srv = cap_override.apply_service(Arc::new(DirectoryMarkerService));
+            let op = Operator::assemble(
+                srv,
+                OperationContext::default(),
+                Fallbacks::default(),
+                vec![],
+            );
             assert!(!op.info().hints().dir_stat());
             assert_eq!(
                 op.stat("implicit/").await.unwrap_err().kind(),
                 ErrorKind::NotFound
             );
+            assert_eq!(op.stat("/").await?.mode(), EntryMode::DIR);
         }
 
-        let native = base
-            .layer(
-                CapabilityOverrideLayer::new(|capability| capability)
-                    .with_hints(|hints| hints.with_dir_stat(true)),
-            )
-            .layer(SimulateLayer::default());
+        let native_srv = CapabilityOverrideLayer::new(|capability| capability)
+            .with_hints(|hints| hints.with_dir_stat(true))
+            .apply_service(Arc::new(DirectoryMarkerService));
+        let native = Operator::assemble(
+            native_srv,
+            OperationContext::default(),
+            Fallbacks::default(),
+            vec![],
+        );
         assert!(native.info().hints().dir_stat());
         assert_eq!(native.stat("dir/").await?.etag(), Some(MARKER_ETAG));
         assert_eq!(
@@ -276,11 +330,7 @@ mod tests {
 
     #[tokio::test]
     async fn conditional_stat_checks_exact_directory_marker() -> Result<()> {
-        let op = Operator::from_parts(
-            OperationContext::default(),
-            Arc::new(DirectoryMarkerService),
-        )
-        .layer(SimulateLayer::default());
+        let op = Operator::new(DirectoryMarkerService)?;
 
         assert!(op.stat("/").await?.is_dir());
         let error = op.stat_with("/").if_match(MARKER_ETAG).await.unwrap_err();
@@ -305,6 +355,40 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::NotFound);
+        Ok(())
+    }
+
+    #[test]
+    fn with_fallbacks_preserves_stack_ordering() -> Result<()> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        #[derive(Clone, Debug, Default)]
+        struct ObserverLayer(Arc<AtomicBool>);
+
+        impl Layer for ObserverLayer {
+            fn apply_service(&self, inner: Servicer) -> Servicer {
+                self.0
+                    .store(inner.capability().list_with_recursive(), Ordering::Relaxed);
+                inner
+            }
+        }
+
+        let policy = Fallbacks::none().with_recursive_list(true);
+        let before = ObserverLayer::default();
+        let after = ObserverLayer::default();
+
+        let _ = Operator::new(DirectoryMarkerService)?
+            .with_fallbacks(policy)
+            .layer(before.clone());
+        let op = Operator::new(DirectoryMarkerService)?
+            .layer(after.clone())
+            .with_fallbacks(policy);
+
+        assert!(before.0.load(Ordering::Relaxed));
+        assert!(after.0.load(Ordering::Relaxed));
+
+        let _ = op.with_fallbacks(Fallbacks::none());
+        assert!(!after.0.load(Ordering::Relaxed));
         Ok(())
     }
 

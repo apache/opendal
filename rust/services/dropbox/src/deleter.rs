@@ -37,6 +37,13 @@ impl DropboxDeleter {
 
 impl oio::OneShotDelete for DropboxDeleter {
     async fn delete_once(&self, path: String, _: OpDelete) -> Result<()> {
+        if path == "/" {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "Dropbox cannot delete the configured root",
+            ));
+        }
+
         let resp = self.core.dropbox_delete(&self.ctx, &path).await?;
 
         let status = resp.status();

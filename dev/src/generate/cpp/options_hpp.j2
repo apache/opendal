@@ -28,6 +28,10 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "metadata.hpp"
 
 namespace opendal {
 
@@ -61,6 +65,40 @@ struct ReadRange {
 
   static ReadRange Suffix(std::uint64_t size) {
     return {Type::SUFFIX, 0, size};
+  }
+};
+
+/// Native checksum verification for one write.
+struct WriteChecksum {
+  enum class Type : std::uint8_t {
+    ANY = {{ intents.any.tag }},
+    ALGORITHM = {{ intents.algorithm.tag }},
+    EXPECTED = {{ intents.expected.tag }},
+  };
+
+  Type type{Type::ANY};
+  /// Algorithm name ({{ algorithms | map(attribute=0) | join(", ") }}).
+  std::string algorithm;
+  /// Raw digest bytes in algorithm order (big-endian for CRCs).
+  std::vector<std::uint8_t> digest;
+
+  /// Let the service choose a native checksum, preferring CRCs.
+  static WriteChecksum Any() { return {}; }
+
+  /// Compute and verify a full-file checksum before commit.
+  static WriteChecksum Algorithm(std::string algorithm) {
+    return {Type::ALGORITHM, std::move(algorithm), {}};
+  }
+
+  /// Verify the full file against the supplied digest before commit.
+  static WriteChecksum Expected(std::string algorithm,
+                                std::vector<std::uint8_t> digest) {
+    return {Type::EXPECTED, std::move(algorithm), std::move(digest)};
+  }
+
+  /// Verify the full file against a checksum from metadata.
+  static WriteChecksum Expected(const Checksum& checksum) {
+    return Expected(checksum.algorithm, checksum.digest);
   }
 };
 {%- for s in options %}

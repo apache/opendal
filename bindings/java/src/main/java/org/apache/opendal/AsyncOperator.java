@@ -442,6 +442,94 @@ public class AsyncOperator extends NativeObject {
         return AsyncRegistry.take(requestId);
     }
 
+    /**
+     * Copies a file with the supplied options.
+     *
+     * @param sourcePath the path of the source file
+     * @param targetPath the path of the destination file
+     * @param options the copy options
+     * @return a future that completes exceptionally with an {@link OpenDALException}
+     *     if core validation or the copy fails, including unsupported options and failed conditions
+     * @throws OpenDALException synchronously if JNI cannot convert an invalid numeric option
+     *     or a user metadata entry with a null or non-string key or value
+     * @see CopyOptions
+     */
+    public CompletableFuture<Void> copy(String sourcePath, String targetPath, CopyOptions options) {
+        Objects.requireNonNull(options, "options");
+        final long requestId =
+                withOperatorAndExecutor((op, exec) -> copyWithOptions(op, exec, sourcePath, targetPath, options));
+        return AsyncRegistry.take(requestId);
+    }
+
+    /**
+     * Composes complete source objects into a single destination object with default options.
+     *
+     * @param sources ordered source object paths
+     * @param target destination object path
+     * @return a future that completes with metadata of the composed destination object
+     * @see #compose(List, String, ComposeOptions)
+     */
+    public CompletableFuture<Metadata> compose(List<String> sources, String target) {
+        return compose(sources, target, ComposeOptions.builder().build());
+    }
+
+    /**
+     * Composes complete source objects into a single destination object with the supplied options.
+     *
+     * @param sources ordered source object paths
+     * @param target destination object path
+     * @param options destination metadata, condition, and execution options
+     * @return a future that completes with metadata of the composed destination object, or
+     *     completes exceptionally with an {@link OpenDALException} if core validation or composition fails
+     * @throws OpenDALException synchronously if JNI cannot convert an invalid numeric option
+     *     or a user metadata entry with a null or non-string key or value
+     * @see ComposeOptions
+     */
+    public CompletableFuture<Metadata> compose(List<String> sources, String target, ComposeOptions options) {
+        final String[] sourcePaths = ComposeSource.copySourcePaths(sources);
+        Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(options, "options");
+        final long requestId = withOperatorAndExecutor((op, exec) -> compose(op, exec, sourcePaths, target, options));
+        return AsyncRegistry.take(requestId);
+    }
+
+    /**
+     * Composes complete source objects with per-source options into a single destination object
+     * using default destination options.
+     *
+     * @param sources ordered compose sources
+     * @param target destination object path
+     * @return a future that completes with metadata of the composed destination object
+     * @see #composeSources(List, String, ComposeOptions)
+     */
+    public CompletableFuture<Metadata> composeSources(List<ComposeSource> sources, String target) {
+        return composeSources(sources, target, ComposeOptions.builder().build());
+    }
+
+    /**
+     * Composes complete source objects with per-source options into a single destination object
+     * with the supplied destination options.
+     *
+     * @param sources ordered compose sources
+     * @param target destination object path
+     * @param options destination metadata, condition, and execution options
+     * @return a future that completes with metadata of the composed destination object, or
+     *     completes exceptionally with an {@link OpenDALException} if core validation or composition fails
+     * @throws OpenDALException synchronously if JNI cannot convert an invalid numeric option
+     *     or a user metadata entry with a null or non-string key or value
+     * @see ComposeSource
+     * @see ComposeOptions
+     */
+    public CompletableFuture<Metadata> composeSources(
+            List<ComposeSource> sources, String target, ComposeOptions options) {
+        final ComposeSource[] composeSources = ComposeSource.copyComposeSources(sources);
+        Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(options, "options");
+        final long requestId =
+                withOperatorAndExecutor((op, exec) -> composeSources(op, exec, composeSources, target, options));
+        return AsyncRegistry.take(requestId);
+    }
+
     public CompletableFuture<Void> rename(String sourcePath, String targetPath) {
         final long requestId = withOperatorAndExecutor((op, exec) -> rename(op, exec, sourcePath, targetPath));
         return AsyncRegistry.take(requestId);
@@ -456,11 +544,6 @@ public class AsyncOperator extends NativeObject {
         Objects.requireNonNull(options, "options");
         final long requestId =
                 withOperatorAndExecutor((op, exec) -> renameWithOptions(op, exec, sourcePath, targetPath, options));
-        return AsyncRegistry.take(requestId);
-    }
-
-    public CompletableFuture<Void> removeAll(String path) {
-        final long requestId = withOperatorAndExecutor((op, exec) -> removeAll(op, exec, path));
         return AsyncRegistry.take(requestId);
     }
 
@@ -517,12 +600,19 @@ public class AsyncOperator extends NativeObject {
 
     private static native long copy(long nativeHandle, long executorHandle, String sourcePath, String targetPath);
 
+    private static native long copyWithOptions(
+            long nativeHandle, long executorHandle, String sourcePath, String targetPath, CopyOptions options);
+
+    private static native long compose(
+            long nativeHandle, long executorHandle, String[] sources, String target, ComposeOptions options);
+
+    private static native long composeSources(
+            long nativeHandle, long executorHandle, ComposeSource[] sources, String target, ComposeOptions options);
+
     private static native long rename(long nativeHandle, long executorHandle, String sourcePath, String targetPath);
 
     private static native long renameWithOptions(
             long nativeHandle, long executorHandle, String sourcePath, String targetPath, RenameOptions options);
-
-    private static native long removeAll(long nativeHandle, long executorHandle, String path);
 
     private static native long list(long nativeHandle, long executorHandle, String path, ListOptions options);
 }

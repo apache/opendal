@@ -34,4 +34,12 @@ runs:
     - name: Add extra settings
       shell: bash
       run: |
+        if [ "${TEST_HARNESS:-rust}" = rust ]; then
+          # COS listings can lag behind writes and recursive deletes https://github.com/apache/opendal/issues/7502
+          echo "OPENDAL_TEST_SKIP=test_list_rich_dir,test_list_empty_hidden_dir,test_list_empty_dir,test_list_sub_dir,test_list_nested_dir,test_list_dir_with_recursive,test_list_dir_with_recursive_no_trailing_slash,test_delete_recursive_removes_nested_files,test_list_with_versions_and_limit,test_list_non_ascii_prefix,test_delete_recursive_preserves_sibling_prefixes" >> "$GITHUB_ENV"
+        fi
         echo "OPENDAL_TEST_CAPABILITY_OVERRIDES=write_with_if_not_exists=false,copy_with_if_not_exists=false" >> $GITHUB_ENV
+        if [ "${TEST_HARNESS:-rust}" = cpp ]; then
+          # Listings can lag behind writes and directory deletions https://github.com/apache/opendal/issues/7502
+          echo "OPENDAL_TEST_SKIP=EmptyDirectory,ListAndIterateDirectory,ConcurrentLists,DeleteNestedStructure" >> "$GITHUB_ENV"
+        fi

@@ -25,6 +25,13 @@ pub mod checksum {}
 #[doc = include_str!("conditional-operations.md")]
 pub mod conditional_operations {}
 
+/// The portable contract for resuming a listing.
+#[doc = include_str!("list-resumption.md")]
+pub mod list_resumption {}
+
+#[doc = include_str!("write-resumption.md")]
+pub mod write_resumption {}
+
 /// The portable contract for owned metadata and result completion.
 #[doc = include_str!("metadata.md")]
 pub mod metadata {}
@@ -32,3 +39,7 @@ pub mod metadata {}
 /// The portable contract for registry-based operator configuration.
 #[doc = include_str!("operator-configuration.md")]
 pub mod operator_configuration {}
+
+/// The portable contract for path normalization and directory semantics.
+#[doc = include_str!("paths-and-directories.md")]
+pub mod paths_and_directories {}

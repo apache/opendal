@@ -18,6 +18,7 @@
  */
 
 #include "../framework/test_framework.hpp"
+#include <gmock/gmock.h>
 #include <set>
 #include <thread>
 #include <atomic>
@@ -104,6 +105,42 @@ OPENDAL_TEST_F(ListBehaviorTest, ListDirectoryWithFiles) {
         EXPECT_EQ(entries.size(), 4); // directory + 3 files
     } else {
         EXPECT_EQ(entries.size(), 3); // only 3 files
+    }
+}
+
+OPENDAL_TEST_F(ListBehaviorTest, ListWithGlob) {
+    OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+    OPENDAL_SKIP_IF_UNSUPPORTED_LIST();
+    if (!capability_.list_with_glob) {
+        GTEST_SKIP() << "List with glob not supported";
+    }
+
+    const auto dir_path = random_dir_path();
+    const auto first = dir_path + "a.txt";
+    const auto second = dir_path + "b.txt";
+    const auto log = dir_path + "c.log";
+    op_.Write(first, "a");
+    op_.Write(second, "b");
+    op_.Write(log, "c");
+
+    opendal::ListOptions options;
+    options.glob = "*.txt";
+    std::vector<std::string> paths;
+    for (const auto& entry : op_.List(dir_path, options)) {
+        paths.push_back(entry.path);
+    }
+    EXPECT_THAT(paths, ::testing::UnorderedElementsAre(first, second));
+
+    paths.clear();
+    for (const auto& entry : op_.GetLister(dir_path, options)) {
+        paths.push_back(entry.path);
+    }
+    EXPECT_THAT(paths, ::testing::UnorderedElementsAre(first, second));
+
+    if (supports_delete()) {
+        op_.Remove(first);
+        op_.Remove(second);
+        op_.Remove(log);
     }
 }
 
@@ -271,8 +308,7 @@ OPENDAL_TEST_F(ListBehaviorTest, ListerIterator) {
     OPENDAL_SKIP_IF_UNSUPPORTED_CREATE_DIR();
     OPENDAL_SKIP_IF_UNSUPPORTED_LIST();
     if (!capability_.stat) {
-        GTEST_SKIP() << "Stat operations not supported by service: "
-                     << TestConfig::instance().service_name();
+        GTEST_SKIP() << "Stat operations not supported";
     }
     auto dir_path = random_dir_path();
     auto file1_path = dir_path + "file1.txt";

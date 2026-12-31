@@ -25,9 +25,7 @@ if (NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(TEST_ENABLE_ASAN "Enable AddressSanitizer for tests" OFF)
-set(FEATURES "opendal/services-fs" CACHE STRING "opendal features")
-
-set(CARGO_FEATURES_FLAG "--features=${FEATURES}")
+set(FEATURES "default,opendal/services-fs" CACHE STRING "Cargo features for opendal-c")
 
 # force the compiler to support these standards
 set(CMAKE_C_STANDARD 11)
@@ -62,7 +60,8 @@ message(NOTICE "-- OpenDAL C shared lib: ${OPENDAL_SHARED_LIB}")
 
 # custom target for cargo build
 add_custom_target(cargo_build
-    COMMAND sh -c "cargo build ${CARGO_BUILD_TYPE} ${CARGO_FEATURES_FLAG}"
+    COMMAND cargo build ${CARGO_BUILD_TYPE} --no-default-features "--features=${FEATURES}"
+    VERBATIM
     BYPRODUCTS  ${OPENDAL_STATIC_LIB} ${OPENDAL_SHARED_LIB}
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
 )

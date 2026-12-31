@@ -335,9 +335,10 @@ impl Service for WebhdfsBackend {
                     FileStatusType::Directory => MetadataBuilder::dir().build(),
                     FileStatusType::File => {
                         let mut metadata = MetadataBuilder::file(file_status.length);
-                        metadata.last_modified(Timestamp::from_millisecond(
-                            file_status.modification_time,
-                        )?);
+                        metadata.last_modified(
+                            Timestamp::from_millisecond(file_status.modification_time)
+                                .map_err(new_timestamp_error)?,
+                        );
                         metadata.build()
                     }
                     FileStatusType::Symlink => MetadataBuilder::unknown().build(),
@@ -562,10 +563,9 @@ mod tests {
                 r#"{"FileStatus":{"length":0,"modificationTime":1700000000000,"pathSuffix":"link","type":"SYMLINK"}}"#
             };
             let body = Buffer::from(body);
-            let size = body.len() as u64;
             Ok(Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(size)))
+                .body(HttpBody::from_buffer(body))
                 .unwrap())
         }
     }

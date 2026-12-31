@@ -156,10 +156,6 @@ impl PcloudCore {
                     if result != 0 {
                         return Err(Error::new(ErrorKind::Unexpected, format!("{resp:?}")));
                     }
-
-                    if result != 0 {
-                        return Err(Error::new(ErrorKind::Unexpected, format!("{resp:?}")));
-                    }
                 }
                 _ => {
                     return Err(parse_error(
@@ -472,7 +468,7 @@ pub(super) fn parse_stat_metadata(content: StatMetadata) -> Result<Metadata> {
         })?)
     };
 
-    md.last_modified(Timestamp::parse_rfc2822(&content.modified)?);
+    md.last_modified(parse_rfc2822(&content.modified)?);
 
     Ok(md.build())
 }
@@ -489,7 +485,7 @@ pub(super) fn parse_list_metadata(content: ListMetadata) -> Result<Metadata> {
         })?)
     };
 
-    md.last_modified(Timestamp::parse_rfc2822(&content.modified)?);
+    md.last_modified(parse_rfc2822(&content.modified)?);
 
     Ok(md.build())
 }

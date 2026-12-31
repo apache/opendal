@@ -61,10 +61,28 @@ impl<ONE: oio::ReadStream, TWO: oio::ReadStream> oio::ReadStream for TwoWays<ONE
 }
 
 impl<ONE: oio::Write, TWO: oio::Write> oio::Write for TwoWays<ONE, TWO> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        match self {
+            Self::One(v) => v.resume_token(),
+            Self::Two(v) => v.resume_token(),
+        }
+    }
+
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         match self {
             Self::One(v) => v.write(bs).await,
             Self::Two(v) => v.write(bs).await,
+        }
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        match self {
+            Self::One(v) => v.write_source(reader, range).await,
+            Self::Two(v) => v.write_source(reader, range).await,
         }
     }
 
@@ -114,6 +132,13 @@ impl<ONE: oio::Copy, TWO: oio::Copy> oio::Copy for TwoWays<ONE, TWO> {
 }
 
 impl<ONE: oio::List, TWO: oio::List> oio::List for TwoWays<ONE, TWO> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        match self {
+            Self::One(v) => v.resume_token(),
+            Self::Two(v) => v.resume_token(),
+        }
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         match self {
             Self::One(v) => v.next().await,
@@ -149,11 +174,31 @@ impl<ONE: oio::ReadStream, TWO: oio::ReadStream, THREE: oio::ReadStream> oio::Re
 impl<ONE: oio::Write, TWO: oio::Write, THREE: oio::Write> oio::Write
     for ThreeWays<ONE, TWO, THREE>
 {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        match self {
+            Self::One(v) => v.resume_token(),
+            Self::Two(v) => v.resume_token(),
+            Self::Three(v) => v.resume_token(),
+        }
+    }
+
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         match self {
             Self::One(v) => v.write(bs).await,
             Self::Two(v) => v.write(bs).await,
             Self::Three(v) => v.write(bs).await,
+        }
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        match self {
+            Self::One(v) => v.write_source(reader, range).await,
+            Self::Two(v) => v.write_source(reader, range).await,
+            Self::Three(v) => v.write_source(reader, range).await,
         }
     }
 
@@ -175,59 +220,19 @@ impl<ONE: oio::Write, TWO: oio::Write, THREE: oio::Write> oio::Write
 }
 
 impl<ONE: oio::List, TWO: oio::List, THREE: oio::List> oio::List for ThreeWays<ONE, TWO, THREE> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        match self {
+            Self::One(v) => v.resume_token(),
+            Self::Two(v) => v.resume_token(),
+            Self::Three(v) => v.resume_token(),
+        }
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         match self {
             Self::One(v) => v.next().await,
             Self::Two(v) => v.next().await,
             Self::Three(v) => v.next().await,
-        }
-    }
-}
-
-/// FourWays is used to implement traits that based on four ways.
-///
-/// Users can wrap four different trait types together.
-pub enum FourWays<ONE, TWO, THREE, FOUR> {
-    /// The first type for the [`FourWays`].
-    One(ONE),
-    /// The second type for the [`FourWays`].
-    Two(TWO),
-    /// The third type for the [`FourWays`].
-    Three(THREE),
-    /// The fourth type for the [`FourWays`].
-    Four(FOUR),
-}
-
-impl<ONE, TWO, THREE, FOUR> oio::ReadStream for FourWays<ONE, TWO, THREE, FOUR>
-where
-    ONE: oio::ReadStream,
-    TWO: oio::ReadStream,
-    THREE: oio::ReadStream,
-    FOUR: oio::ReadStream,
-{
-    async fn read(&mut self) -> Result<Buffer> {
-        match self {
-            FourWays::One(v) => v.read().await,
-            FourWays::Two(v) => v.read().await,
-            FourWays::Three(v) => v.read().await,
-            FourWays::Four(v) => v.read().await,
-        }
-    }
-}
-
-impl<ONE, TWO, THREE, FOUR> oio::List for FourWays<ONE, TWO, THREE, FOUR>
-where
-    ONE: oio::List,
-    TWO: oio::List,
-    THREE: oio::List,
-    FOUR: oio::List,
-{
-    async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        match self {
-            Self::One(v) => v.next().await,
-            Self::Two(v) => v.next().await,
-            Self::Three(v) => v.next().await,
-            Self::Four(v) => v.next().await,
         }
     }
 }

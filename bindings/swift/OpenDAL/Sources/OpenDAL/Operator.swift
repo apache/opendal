@@ -51,6 +51,20 @@ public class Operator {
         opendal_operator_free(nativeOp)
     }
 
+    /// Creates an operator from a trusted storage URI and trusted options.
+    /// Options override matching query keys. Other query settings still apply.
+    /// Throws `OperatorError` if construction fails or the URI, an option key,
+    /// or an option value contains a NUL character (U+0000).
+    public convenience init(uri: String, options: [String: String] = [:]) throws {
+        if uri.utf8.contains(0) || options.contains(where: { $0.key.utf8.contains(0) || $0.value.utf8.contains(0) }) {
+            throw OperatorError(
+                code: OPENDAL_UNEXPECTED,
+                message: "URI or option contains a NUL character (U+0000)."
+            )
+        }
+        try self.init(scheme: uri, options: options)
+    }
+
     public init(scheme: String, options: [String: String] = [:]) throws {
         let nativeOptions = opendal_operator_options_new()
         defer {
@@ -108,9 +122,13 @@ public class Operator {
 
     /// Signs a metadata request for a service that supports `presignStat`.
     /// Throws `OperatorError` if signing fails or the path contains a NUL character.
-    public func blockingPresignStat(_ path: String, expiresInSeconds: UInt64) throws -> PresignedRequest {
-        try presign(path) { path, request in
-            opendal_operator_presign_stat(nativeOp, path, expiresInSeconds, &request)
+    public func blockingPresignStat(
+        _ path: String, expiresInSeconds: UInt64, options: StatOptions = .init()
+    ) throws -> PresignedRequest {
+        try options.withNativeOptions { nativeOptions in
+            try presign(path) { path, request in
+                opendal_operator_presign_stat_with(nativeOp, path, expiresInSeconds, nativeOptions, &request)
+            }
         }
     }
 
@@ -241,17 +259,19 @@ public class Operator {
     /// Use a trailing slash for a named directory. The service must support stat.
     /// Throws `OperatorError` on failure, including a missing path or a path
     /// containing a NUL character (U+0000).
-    public func blockingStat(_ path: String) throws -> Metadata {
+    public func blockingStat(_ path: String, options: StatOptions = .init()) throws -> Metadata {
         try Self.validatePath(path)
 
-        var result: UnsafeMutablePointer<opendal_metadata>? = nil
-        if let err = opendal_operator_stat(nativeOp, path, &result) {
-            throw OperatorError(consuming: err)
+        return try options.withNativeOptions { nativeOptions in
+            var result: UnsafeMutablePointer<opendal_metadata>? = nil
+            if let err = opendal_operator_stat_with(nativeOp, path, nativeOptions, &result) {
+                throw OperatorError(consuming: err)
+            }
+            guard let metadata = result else {
+                throw OperatorError(code: OPENDAL_UNEXPECTED, message: "Stat returned no metadata.")
+            }
+            return Metadata(consuming: metadata)
         }
-        guard let metadata = result else {
-            throw OperatorError(code: OPENDAL_UNEXPECTED, message: "Stat returned no metadata.")
-        }
-        return Metadata(consuming: metadata)
     }
 
     /// Opens a listing, nonrecursive by default. Use a trailing slash to list a named directory.
@@ -388,7 +408,7 @@ public class Operator {
     }
 
     /// Creates the directory and any missing parents. Succeeds if the directory already exists.
-    /// Use a trailing slash for a named directory (for example, `logs/archive/`).
+    /// Both `logs/archive` and `logs/archive/` create `logs/archive/`.
     /// The service must support directory creation. Throws `OperatorError` on failure or
     /// if the path contains a NUL character (U+0000).
     public func blockingCreateDirectory(_ path: String) throws {

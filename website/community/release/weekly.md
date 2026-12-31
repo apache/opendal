@@ -49,8 +49,7 @@ plan increments the minor version for `0.x` packages and the major version for
 stable `1.x` and later packages. Packages at `0.0.x` follow Cargo's patch
 compatibility boundary. Multiple breaking PRs increment a package only once.
 Higher configured versions and new package versions are preserved.
-Public dependency compatibility changes also raise affected integration versions;
-a core breaking change does not automatically require an incompatible binding
+A core breaking change does not automatically require an incompatible binding
 version. Existing manifest and dependency update code applies the resulting plan.
 
 The candidate commits `.release/plan.json`, containing the baseline, source SHA,
@@ -79,13 +78,21 @@ Migration:
 - Replace `old_api()` with `new_api()`.
 ```
 
-Use comma-separated package names from `dev/src/release/package.rs`. You can also
-declare `bindings/ocaml` and `bindings/zig` for migration instructions in the
-candidate discussion and final release notes. These bindings have no standalone
-source archives. A declaration limited to these bindings keeps the normal patch
-policy for released packages. The first Go release in ATR uses the configured
-Go version `0.2.0`. Subsequent Go versions follow the same patch and breaking
-increments as the other release packages.
+Use comma-separated package names from `dev/src/release/package.rs`. A PR can
+name packages in either its base or its proposed inventory. When removing a
+package, include its migration instructions in that PR. Later PRs cannot name
+it once it is absent from both inventories.
+
+Weekly preparation accepts names from the current inventory and the previous
+release's inventory so earlier declarations survive a removal. Only current
+packages receive version bumps. Removed packages and the bindings
+`bindings/haskell`, `bindings/ocaml`, and `bindings/zig` have no standalone
+source archives. Their migration instructions appear in the candidate discussion
+and final release notes without changing other packages' versions.
+
+The first Go release in ATR uses the configured Go version `0.2.0`. Subsequent
+Go versions follow the same patch and breaking increments as the other release
+packages.
 
 Include bindings whose public behavior changes even when their source files do
 not. Explain the migration or the available alternatives for removed

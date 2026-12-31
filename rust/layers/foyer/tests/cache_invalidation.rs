@@ -18,7 +18,6 @@
 #![allow(deprecated)]
 
 use foyer::{HybridCache, HybridCacheBuilder, RecoverMode};
-use futures::StreamExt;
 use opendal_core::raw::oio::Delete as _;
 use opendal_core::raw::oio::ReadStream as _;
 use opendal_core::raw::{
@@ -33,10 +32,16 @@ use opendal_core::{
 use opendal_layer_foyer::{FoyerKey, FoyerLayer, FoyerValue};
 use opendal_service_fs::Fs;
 use std::ops::Range;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 use tokio::sync::Notify;
+
+fn poll_once<F: Future>(future: F) -> Poll<F::Output> {
+    pin!(future).poll(&mut Context::from_waker(Waker::noop()))
+}
 
 async fn cached_fs(dir: &tempfile::TempDir) -> (Operator, HybridCache<FoyerKey, FoyerValue>) {
     cached_fs_with_limit(dir, 0..usize::MAX).await
@@ -151,13 +156,7 @@ async fn copier_stream_invalidates_destination_at_end_of_stream() {
 
     let mut copier = op.copier("source", &destination.path).await.unwrap();
     assert!(cache.contains(&destination));
-    assert!(
-        StreamExt::next(&mut copier)
-            .await
-            .transpose()
-            .unwrap()
-            .is_none()
-    );
+    assert!(copier.next().await.unwrap().is_none());
 
     assert_eq!(
         op.read(&destination.path).await.unwrap().to_vec(),
@@ -422,6 +421,7 @@ struct CloseFaultBuilder {
     fs_root: Option<String>,
     fail_next_close: bool,
     pending_next_close: bool,
+    stall_after_commit: bool,
     recursive_delete: Option<Arc<RecursiveDeleteState>>,
     buffered_delete: Option<Arc<RecursiveDeleteState>>,
     stat_gate: Option<(String, Arc<Notify>, Arc<Notify>)>,
@@ -439,6 +439,7 @@ impl Builder for CloseFaultBuilder {
         Ok(CloseFaultService {
             inner,
             fail_next_close: Arc::new(AtomicBool::new(self.fail_next_close)),
+            stall_after_commit: self.stall_after_commit,
             pending_next_close: Arc::new(AtomicBool::new(self.pending_next_close)),
             recursive_delete: self.recursive_delete,
             buffered_delete: self.buffered_delete,
@@ -453,6 +454,7 @@ struct CloseFaultService {
     inner: Servicer,
     fail_next_close: Arc<AtomicBool>,
     pending_next_close: Arc<AtomicBool>,
+    stall_after_commit: bool,
     recursive_delete: Option<Arc<RecursiveDeleteState>>,
     buffered_delete: Option<Arc<RecursiveDeleteState>>,
     stat_gate: Option<(String, Arc<Notify>, Arc<Notify>)>,
@@ -463,6 +465,7 @@ struct CloseFaultWriter {
     inner: oio::Writer,
     fail_next_close: Arc<AtomicBool>,
     pending_next_close: Arc<AtomicBool>,
+    stall_after_commit: bool,
 }
 
 impl oio::Write for CloseFaultWriter {
@@ -477,7 +480,11 @@ impl oio::Write for CloseFaultWriter {
         if self.fail_next_close.swap(false, Ordering::SeqCst) {
             return Err(Error::new(ErrorKind::Unexpected, "injected close failure").set_temporary());
         }
-        self.inner.close().await
+        let metadata = self.inner.close().await?;
+        if self.stall_after_commit {
+            std::future::pending::<()>().await;
+        }
+        Ok(metadata)
     }
 
     async fn abort(&mut self) -> Result<()> {
@@ -581,6 +588,7 @@ impl Service for CloseFaultService {
             inner: self.inner.write(ctx, path, args)?,
             fail_next_close: self.fail_next_close.clone(),
             pending_next_close: self.pending_next_close.clone(),
+            stall_after_commit: self.stall_after_commit,
         })
     }
 
@@ -673,11 +681,7 @@ async fn cancelled_close_preserves_buffered_write_for_retry() {
 
     let mut writer = op.writer("key").await.unwrap();
     writer.write("hello").await.unwrap();
-    {
-        let close = writer.close();
-        futures::pin_mut!(close);
-        assert!(futures::poll!(&mut close).is_pending());
-    }
+    assert!(poll_once(writer.close()).is_pending());
     writer.close().await.unwrap();
 
     assert!(cache.contains(&key));
@@ -872,9 +876,8 @@ async fn cancelled_buffered_delete_close_reinvalidates_and_preserves_retry() {
     deleter.delete("target").await.unwrap();
 
     {
-        let close = deleter.close();
-        futures::pin_mut!(close);
-        assert!(futures::poll!(&mut close).is_pending());
+        let mut close = pin!(deleter.close());
+        assert!(poll_once(close.as_mut()).is_pending());
         // Mid-close write repopulates cache before `close` is cancelled.
         op.write("target", "v2").await.unwrap();
         assert!(cache.contains(&key));
@@ -1066,11 +1069,7 @@ async fn cancelled_coalesced_waiter_does_not_deadlock_on_store() {
 
     // Second reader joins Foyer's inflight entry, placing its fetch future (and
     // `ReadGuard`) inside Foyer's `InflightManager`, and is then cancelled.
-    {
-        let waiter = op.read("target");
-        futures::pin_mut!(waiter);
-        assert!(futures::poll!(&mut waiter).is_pending());
-    }
+    assert!(poll_once(op.read("target")).is_pending());
 
     // `store()` calls `cache.insert()`, which drops the cancelled waiter's stored
     // fetch future while holding Foyer's shard and inflight locks; this must not deadlock.
@@ -1490,6 +1489,23 @@ async fn aborted_append_write_evicts_cached_entry() {
 
     assert!(!cache2.contains(&key));
     assert_eq!(op2.read("log.txt").await.unwrap().to_vec(), b"hello world");
+}
+
+#[tokio::test]
+async fn cancelled_close_after_commit_evicts_cached_entry() -> Result<()> {
+    let (op, cache) = fault_operator(CloseFaultBuilder {
+        stall_after_commit: true,
+        ..Default::default()
+    })
+    .await;
+    let key = unversioned_key("object");
+    cache.insert(key.clone(), FoyerValue(Buffer::from("old")));
+    assert_eq!(op.read("object").await?.to_vec(), b"old");
+    let mut writer = op.writer("object").await?;
+    writer.write("new").await?;
+    assert!(poll_once(writer.close()).is_pending());
+    assert_eq!(op.read("object").await?.to_vec(), b"new");
+    Ok(())
 }
 
 #[tokio::test]

@@ -91,7 +91,7 @@ impl CloudflareKvLister {
             let mut result = MetadataBuilder::file(metadata.content_length as u64);
             result
                 .etag(&metadata.etag)
-                .last_modified(metadata.last_modified.parse::<Timestamp>()?);
+                .last_modified(parse_timestamp(&metadata.last_modified)?);
             result.build()
         };
 
@@ -107,8 +107,10 @@ impl CloudflareKvLister {
         if let Some(item) = result.iter().find(|item| item.name == self.path) {
             let entry = self.build_entry_for_item(item, root)?;
             ctx.entries.push_back(entry);
-            ctx.done = true;
-            return Ok(());
+            if item.metadata.is_dir {
+                ctx.done = true;
+                return Ok(());
+            }
         }
 
         let dir_prefix = format!("{}/", self.path);
@@ -120,9 +122,11 @@ impl CloudflareKvLister {
                 metadata.build()
             });
             ctx.entries.push_back(entry);
+            // Cloudflare KV lists `a` before `a/` and `a/child`.
+            // No subsequent page can contain the exact key.
+            ctx.done = true;
         }
 
-        ctx.done = true;
         Ok(())
     }
 }
@@ -210,7 +214,6 @@ mod tests {
     use std::sync::Mutex;
     use std::time::Duration;
 
-    use futures::stream;
     use http::{Response, StatusCode};
     use opendal_core::raw::oio::{List, PageLister};
 
@@ -245,10 +248,9 @@ mod tests {
                 .pop_front()
                 .expect("unexpected extra list request");
             let body = Buffer::from(body_str);
-            let len = body.len() as u64;
             Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(stream::iter([Ok(body)]), Some(len)))
+                .body(HttpBody::from_buffer(body))
                 .map_err(new_request_build_error)
         }
     }
@@ -353,6 +355,63 @@ mod tests {
 
             let entries = collect_entries(lister).await;
             assert!(entries.is_empty(), "expected no entries, got {entries:?}");
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn non_recursive_file_list_keeps_coexisting_directory() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let page = r#"{
+                "success": true,
+                "result_info": {"cursor": ""},
+                "result": [
+                    {"name": "a", "metadata": {"etag": "e1", "last_modified": "2026-01-01T00:00:00Z", "content_length": 1, "is_dir": false}},
+                    {"name": "a/child", "metadata": {"etag": "e2", "last_modified": "2026-01-01T00:00:00Z", "content_length": 1, "is_dir": false}}
+                ]
+            }"#;
+            let (transport, _uris) = ListTransport::new(vec![page]);
+            let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(transport));
+            let lister = CloudflareKvLister::new(test_core("/"), ctx, "a", false, Some(10));
+
+            let entries = collect_entries(lister).await;
+            assert_eq!(
+                entries,
+                vec![
+                    ("a".to_string(), EntryMode::FILE),
+                    ("a/".to_string(), EntryMode::DIR),
+                ]
+            );
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn non_recursive_file_list_follows_cursor_past_siblings() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let first = r#"{
+                "success": true,
+                "result_info": {"cursor": "next"},
+                "result": [
+                    {"name": "b-0", "metadata": {"etag": "e1", "last_modified": "2026-01-01T00:00:00Z", "content_length": 1, "is_dir": false}}
+                ]
+            }"#;
+            let second = r#"{
+                "success": true,
+                "result_info": {"cursor": "more"},
+                "result": [
+                    {"name": "b/child", "metadata": {"etag": "e2", "last_modified": "2026-01-01T00:00:00Z", "content_length": 1, "is_dir": false}}
+                ]
+            }"#;
+            let (transport, uris) = ListTransport::new(vec![first, second]);
+            let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(transport));
+            let lister = CloudflareKvLister::new(test_core("/"), ctx, "b", false, Some(10));
+
+            let entries = collect_entries(lister).await;
+            assert_eq!(entries, vec![("b/".to_string(), EntryMode::DIR)]);
+            assert!(uris.lock().unwrap()[1].contains("cursor=next"));
         })
         .await
         .unwrap();

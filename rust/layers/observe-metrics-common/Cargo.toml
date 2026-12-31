@@ -32,9 +32,15 @@ version = { workspace = true }
 all-features = true
 
 [dependencies]
-futures = { workspace = true }
 http = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+web-time = "1.1.0"
+
 [dev-dependencies]
+futures-io = { workspace = true, features = ["std"] }
+opendal-core = { path = "../../core", version = "0.60.0", features = [
+  "futures",
+] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

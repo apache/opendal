@@ -11,7 +11,7 @@ only. There is no scheduled scan or historical backfill.
 | --- | --- | --- | --- |
 | `bug`, `enhancement`, `documentation`, `research`, `release` | Yes | No | AI chooses one type; it may abstain when none applies. |
 | `releases-note/feat`, `releases-note/fix`, `releases-note/refactor`, `releases-note/docs`, `releases-note/ci`, `releases-note/build`, `releases-note/chore` | No | Yes | AI chooses one release-note category. |
-| `core`, `website`, `services/*`, `bindings/*`, `integrations/*` | Yes | Yes | AI proposes directly affected components; the script applies only catalogued names. |
+| `core`, `website`, `services/*`, `bindings/*` | Yes | Yes | AI proposes directly affected components; the script applies only catalogued names. |
 | `breaking-changes` | No | Yes | AI may add it for an explicit incompatible API or behavior change. |
 | `size:*` | No | Yes | The script calculates changed lines. |
 
@@ -44,8 +44,8 @@ Dependabot/manual workflow and are preserved.
 ## Component catalog
 
 `dev/scripts/label.py` derives services from the generated service inventory in
-`website/data/services.json`, and bindings/integrations from their repository
-directories. Layers and HTTP transports use `core`.
+`website/data/services.json`, and bindings from `bindings/`. Layers and HTTP
+transports use `core`.
 
 Existing naming conventions are retained: service names use underscores in
 labels, and the `hf` service uses `services/huggingface`. New component labels

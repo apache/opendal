@@ -25,9 +25,6 @@ final class BlockingCopierTests: XCTestCase {
     func testOpenErrors() throws {
         let op = try Operator(scheme: "memory")
 
-        XCTAssertThrowsError(try op.blockingCopier("source", to: "destination")) { error in
-            XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNSUPPORTED.rawValue)
-        }
         XCTAssertThrowsError(try op.blockingCopier("source", to: "/./source")) { error in
             XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_IS_SAME_FILE.rawValue)
         }

@@ -18,7 +18,8 @@
 use std::time::Duration;
 
 use bytes::BufMut;
-use opendal_core::raw::{Timestamp, metadata_with_checksum};
+use opendal_core::Timestamp;
+use opendal_core::raw::metadata_with_checksum;
 use opendal_core::{Buffer, Checksum, ChecksumAlgo, EntryMode, Metadata, MetadataBuilder};
 
 use crate::key::{Identity, Tier, is_immutable_version};
@@ -78,12 +79,8 @@ impl Pointer {
         ttl == Duration::MAX
             || version.is_some_and(is_immutable_version)
             || (ttl != Duration::ZERO
-                && Duration::try_from(
-                    Timestamp::now()
-                        .into_inner()
-                        .duration_since(self.observed_at.into_inner()),
-                )
-                .is_ok_and(|age| age < ttl))
+                && Duration::try_from(Timestamp::now().duration_since(self.observed_at))
+                    .is_ok_and(|age| age < ttl))
     }
 
     pub(crate) fn encode(&self) -> Buffer {
@@ -263,7 +260,6 @@ fn checksum_algo_from_tag(tag: u8) -> Option<ChecksumAlgo> {
 }
 
 fn write_timestamp(output: &mut Vec<u8>, time: Timestamp) {
-    let time = time.into_inner();
     output.put_i64(time.as_second());
     output.put_i32(time.subsec_nanosecond());
 }

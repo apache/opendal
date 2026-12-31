@@ -15,19 +15,32 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::fmt::Debug;
+
 use asyncband::once::OnceCell;
 use sqlx::PgPool;
 use sqlx::postgres::PgConnectOptions;
 
 use opendal_core::*;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct PostgresqlCore {
     pool: OnceCell<PgPool>,
     config: PgConnectOptions,
     table: String,
     key_field: String,
     value_field: String,
+}
+
+// sqlx prints the password in the `Debug` output of its connect options.
+impl Debug for PostgresqlCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PostgresqlCore")
+            .field("table", &self.table)
+            .field("key_field", &self.key_field)
+            .field("value_field", &self.value_field)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PostgresqlCore {
@@ -129,27 +142,103 @@ impl PostgresqlCore {
         Ok(())
     }
 
-    pub async fn copy(&self, from: &str, to: &str) -> Result<Metadata> {
+    pub async fn copy(&self, from: &str, to: &str, if_not_exists: bool) -> Result<Metadata> {
         let pool = self.get_client().await?;
+        let mut tx = if if_not_exists {
+            // A fresh snapshot must see a competing destination that committed
+            // after the copy statement started.
+            Some(
+                pool.begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+                    .await
+                    .map_err(parse_postgres_error)?,
+            )
+        } else {
+            None
+        };
 
         let table = &self.table;
         let key_field = &self.key_field;
         let value_field = &self.value_field;
-        let length: Option<i32> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO {table} AS destination ({key_field}, {value_field})
-                SELECT $2, {value_field} FROM {table} WHERE {key_field} = $1
-                ON CONFLICT ({key_field})
-                    DO UPDATE SET {value_field} = EXCLUDED.{value_field}
-                RETURNING OCTET_LENGTH({value_field})",
+        let query = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "WITH source AS (
+                SELECT {value_field} FROM {table} WHERE {key_field} = $1
+            ), written AS (
+                INSERT INTO {table} AS destination ({key_field}, {value_field})
+                    SELECT $2, {value_field} FROM source WHERE {value_field} IS NOT NULL
+                    ON CONFLICT ({key_field})
+                        DO UPDATE SET {value_field} = EXCLUDED.{value_field}
+                        WHERE NOT $3
+                    RETURNING OCTET_LENGTH({value_field}) AS length
+            )
+            SELECT EXISTS (SELECT 1 FROM source),
+                   EXISTS (SELECT 1 FROM written),
+                   (SELECT length FROM written)",
         )))
         .bind(from)
         .bind(to)
-        .fetch_optional(pool)
-        .await
-        .map_err(parse_postgres_error)?;
+        .bind(if_not_exists);
 
-        let length =
-            length.ok_or_else(|| Error::new(ErrorKind::NotFound, "kv not found in postgresql"))?;
+        let parse_copy_error = |err: sqlx::Error| {
+            // ON CONFLICT handles the destination key. Other unique constraints
+            // can fail during the statement or at commit if deferred.
+            if err
+                .as_database_error()
+                .is_some_and(|e| e.is_unique_violation())
+            {
+                Error::new(
+                    ErrorKind::Conflict,
+                    "postgresql copy violated a unique constraint",
+                )
+                .set_source(err)
+            } else {
+                parse_postgres_error(err)
+            }
+        };
+        let (source_exists, written_exists, written_length): (bool, bool, Option<i32>) =
+            match tx.as_deref_mut() {
+                Some(conn) => query.fetch_one(conn).await,
+                None => query.fetch_one(pool).await,
+            }
+            .map_err(parse_copy_error)?;
+
+        if !source_exists {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                "kv not found in postgresql",
+            ));
+        }
+        if !written_exists {
+            if let Some(conn) = tx.as_deref_mut() {
+                // ON CONFLICT locks an existing destination even when it skips
+                // the update. A NULL source or a trigger can also skip the insert.
+                let destination_exists: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                    "SELECT EXISTS (SELECT 1 FROM {table} WHERE {key_field} = $1)",
+                )))
+                .bind(to)
+                .fetch_one(conn)
+                .await
+                .map_err(parse_postgres_error)?;
+                if destination_exists {
+                    return Err(Error::new(
+                        ErrorKind::ConditionNotMatch,
+                        "postgresql destination already exists",
+                    ));
+                }
+            }
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "postgresql copy did not write the destination",
+            ));
+        }
+        let Some(length) = written_length else {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "postgresql copy returned a null destination length",
+            ));
+        };
+        if let Some(tx) = tx {
+            tx.commit().await.map_err(parse_copy_error)?;
+        }
         Ok(MetadataBuilder::file(length as u64).build())
     }
 

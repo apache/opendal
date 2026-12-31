@@ -137,11 +137,9 @@ impl oio::MultipartCopy for S3Copier {
             return Ok(metadata.clone());
         }
 
-        let args = options::StatOptions {
-            version: self.args.source_version().map(str::to_owned),
-            ..Default::default()
-        }
-        .into();
+        let mut options = options::StatOptions::default();
+        options.version = self.args.source_version().map(str::to_owned);
+        let args = options.into();
 
         let resp = self
             .core
@@ -188,8 +186,9 @@ impl oio::MultipartCopy for S3Copier {
                     .map(str::to_string);
 
                 let result: CopyObjectResult =
-                    quick_xml::de::from_reader(resp.body().clone().reader())
-                        .map_err(new_xml_deserialize_error)?;
+                    quick_xml::de::from_reader(resp.body().clone().reader()).map_err(|e| {
+                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
+                    })?;
 
                 // S3 may return 200 OK with an <Error> body for CopyObject.
                 if result.etag.is_empty() {
@@ -217,7 +216,7 @@ impl oio::MultipartCopy for S3Copier {
                 };
                 meta.etag(&result.etag);
                 if !result.last_modified.is_empty() {
-                    meta.last_modified(result.last_modified.parse()?);
+                    meta.last_modified(parse_timestamp(&result.last_modified)?);
                 }
                 if let Some(version) = version {
                     meta.version(&version);
@@ -252,8 +251,10 @@ impl oio::MultipartCopy for S3Copier {
             StatusCode::OK => {
                 let bs = resp.into_body();
 
-                let result: InitiateMultipartUploadResult =
-                    quick_xml::de::from_reader(bs.reader()).map_err(new_xml_deserialize_error)?;
+                let result: InitiateMultipartUploadResult = quick_xml::de::from_reader(bs.reader())
+                    .map_err(|e| {
+                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
+                    })?;
 
                 Ok(result.upload_id)
             }
@@ -295,8 +296,9 @@ impl oio::MultipartCopy for S3Copier {
         match resp.status() {
             StatusCode::OK => {
                 let result: CopyObjectResult =
-                    quick_xml::de::from_reader(resp.body().clone().reader())
-                        .map_err(new_xml_deserialize_error)?;
+                    quick_xml::de::from_reader(resp.body().clone().reader()).map_err(|e| {
+                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
+                    })?;
 
                 // S3 may return 200 OK with an <Error> body for UploadPartCopy.
                 if result.etag.is_empty() {
@@ -353,8 +355,9 @@ impl oio::MultipartCopy for S3Copier {
                     .map(str::to_string);
 
                 let ret: CompleteMultipartUploadResult =
-                    quick_xml::de::from_reader(resp.body().clone().reader())
-                        .map_err(new_xml_deserialize_error)?;
+                    quick_xml::de::from_reader(resp.body().clone().reader()).map_err(|e| {
+                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
+                    })?;
                 // S3 may return 200 OK with an <Error> body for CompleteMultipartUpload.
                 if ret.etag.is_empty() {
                     let err = parse_error(

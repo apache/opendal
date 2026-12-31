@@ -22,8 +22,6 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::Weak;
 
-#[cfg(feature = "reqsign")]
-use bytes::Bytes;
 use http::Request;
 use http::Response;
 
@@ -36,6 +34,7 @@ use crate::types::Result;
 
 mod body;
 pub use body::HttpBody;
+pub use body::HttpBodyStream;
 
 mod uri;
 pub use uri::{HttpRedirect, HttpUri};
@@ -54,6 +53,19 @@ static DEFAULT_HTTP_TRANSPORTER: OnceLock<HttpTransporter> = OnceLock::new();
 ///
 /// [Customize request headers]: crate::docs::performance::http_optimization#customize-request-headers
 pub trait HttpTransport: Send + Sync + Unpin + 'static {
+    /// Send one exact-length request without following redirects. The service
+    /// owns replay and signing. Unsupported transports must not poll the body.
+    fn fetch_stream(
+        &self,
+        _req: Request<HttpBody>,
+    ) -> impl Future<Output = Result<Response<HttpBody>>> + crate::raw::MaybeSend {
+        async {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                "transport does not support streaming request bodies",
+            ))
+        }
+    }
     /// Fetch a request and return a streamable [`HttpBody`].
     #[cfg(not(target_arch = "wasm32"))]
     fn fetch(
@@ -70,11 +82,21 @@ pub trait HttpTransport: Send + Sync + Unpin + 'static {
 pub(crate) trait HttpTransportDyn: Send + Sync + Unpin + 'static {
     /// Fetch a request through a boxed future.
     fn fetch_dyn(&self, req: Request<Buffer>) -> BoxedFuture<'_, Result<Response<HttpBody>>>;
+    fn fetch_stream_dyn(
+        &self,
+        req: Request<HttpBody>,
+    ) -> BoxedFuture<'_, Result<Response<HttpBody>>>;
 }
 
 impl<T: HttpTransport + ?Sized> HttpTransportDyn for T {
     fn fetch_dyn(&self, req: Request<Buffer>) -> BoxedFuture<'_, Result<Response<HttpBody>>> {
         Box::pin(self.fetch(req))
+    }
+    fn fetch_stream_dyn(
+        &self,
+        req: Request<HttpBody>,
+    ) -> BoxedFuture<'_, Result<Response<HttpBody>>> {
+        Box::pin(self.fetch_stream(req))
     }
 }
 
@@ -141,6 +163,23 @@ impl HttpTransporter {
     /// Mark credential headers as sensitive for diagnostics without changing
     /// their values.
     pub async fn fetch(&self, mut req: Request<Buffer>) -> Result<Response<HttpBody>> {
+        Self::mark_sensitive(&mut req);
+        Self::prepare_response(self.inner.fetch_dyn(req).await?)
+    }
+
+    /// Send one streaming request and return its response stream.
+    pub async fn fetch_stream(&self, mut req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+        Self::mark_sensitive(&mut req);
+        Self::prepare_response(self.inner.fetch_stream_dyn(req).await?)
+    }
+
+    /// Send one streaming request and collect only the response body.
+    pub async fn send_stream(&self, req: Request<HttpBody>) -> Result<Response<Buffer>> {
+        let (parts, mut body) = self.fetch_stream(req).await?.into_parts();
+        Ok(Response::from_parts(parts, body.read_all().await?))
+    }
+
+    fn mark_sensitive<T>(req: &mut Request<T>) {
         // Mark credentials at the shared boundary before any transport wrapper
         // formats the request. Values on the wire remain unchanged.
         for (name, value) in req.headers_mut() {
@@ -151,7 +190,8 @@ impl HttpTransporter {
                 value.set_sensitive(true);
             }
         }
-        let mut resp = self.inner.fetch_dyn(req).await?;
+    }
+    fn prepare_response(mut resp: Response<HttpBody>) -> Result<Response<HttpBody>> {
         for (name, value) in resp.headers_mut() {
             if matches!(
                 name.as_str(),
@@ -167,6 +207,9 @@ impl HttpTransporter {
 }
 
 impl HttpTransport for HttpTransporter {
+    async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+        HttpTransporter::fetch_stream(self, req).await
+    }
     #[cfg(not(target_arch = "wasm32"))]
     async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
         HttpTransporter::fetch(self, req).await
@@ -178,36 +221,22 @@ impl HttpTransport for HttpTransporter {
     }
 }
 
-#[cfg(feature = "reqsign")]
-impl reqsign_core::HttpSend for HttpTransporter {
-    async fn http_send(&self, req: Request<Bytes>) -> reqsign_core::Result<Response<Bytes>> {
-        let mut req = req.map(Buffer::from);
-        // reqsign parses credential responses (tokens, metadata) as plain
-        // bytes and never looks at `Content-Encoding`. A user transport may
-        // send `Accept-Encoding: gzip` by default without decoding the reply,
-        // so ask for an uncompressed body unless reqsign chose an encoding.
-        if !req.headers().contains_key(http::header::ACCEPT_ENCODING) {
-            req.headers_mut().insert(
-                http::header::ACCEPT_ENCODING,
-                http::HeaderValue::from_static("identity"),
-            );
-        }
-        let resp = self.send(req).await.map_err(|err| {
-            let retryable = err.is_temporary();
-            reqsign_core::Error::unexpected("send request via OpenDAL HttpTransporter")
-                .with_source(err)
-                .set_retryable(retryable)
-        })?;
-
-        let (parts, body) = resp.into_parts();
-        Ok(Response::from_parts(parts, body.to_bytes()))
-    }
-}
-
 #[derive(Debug)]
 struct DefaultHttpTransport;
 
 impl HttpTransport for DefaultHttpTransport {
+    async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+        DEFAULT_HTTP_TRANSPORTER
+            .get()
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "default HTTP transport is not installed",
+                )
+            })?
+            .fetch_stream(req)
+            .await
+    }
     #[cfg(not(target_arch = "wasm32"))]
     async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
         fetch_with_default_transport(req).await
@@ -231,70 +260,5 @@ async fn fetch_with_default_transport(req: Request<Buffer>) -> Result<Response<H
             "advice",
             "call HttpTransporter::install_default before using HTTP services",
         )),
-    }
-}
-
-#[cfg(all(test, feature = "reqsign", not(target_arch = "wasm32")))]
-mod tests {
-    use std::sync::Mutex;
-
-    use http::header::ACCEPT_ENCODING;
-    use reqsign_core::HttpSend;
-
-    use super::*;
-
-    /// Records the `Accept-Encoding` header of each request it receives.
-    #[derive(Clone, Default)]
-    struct RecordingTransport {
-        accept_encoding: Arc<Mutex<Vec<Option<String>>>>,
-    }
-
-    impl HttpTransport for RecordingTransport {
-        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
-            let value = req
-                .headers()
-                .get(ACCEPT_ENCODING)
-                .map(|v| v.to_str().unwrap().to_string());
-            self.accept_encoding.lock().unwrap().push(value);
-
-            let body = Buffer::from("{}");
-            let size = body.len() as u64;
-            let stream = futures::stream::iter(vec![Ok(body)]);
-            Ok(Response::new(HttpBody::new(stream, Some(size))))
-        }
-    }
-
-    #[tokio::test]
-    async fn test_http_send_requests_identity_encoding() {
-        let transport = RecordingTransport::default();
-        let transporter = HttpTransporter::new(transport.clone());
-
-        let req = Request::get("http://127.0.0.1/token")
-            .body(Bytes::new())
-            .unwrap();
-        let resp = transporter.http_send(req).await.unwrap();
-        assert_eq!(resp.body().as_ref(), b"{}");
-
-        assert_eq!(
-            *transport.accept_encoding.lock().unwrap(),
-            vec![Some("identity".to_string())]
-        );
-    }
-
-    #[tokio::test]
-    async fn test_http_send_keeps_explicit_accept_encoding() {
-        let transport = RecordingTransport::default();
-        let transporter = HttpTransporter::new(transport.clone());
-
-        let req = Request::get("http://127.0.0.1/token")
-            .header(ACCEPT_ENCODING, "br")
-            .body(Bytes::new())
-            .unwrap();
-        transporter.http_send(req).await.unwrap();
-
-        assert_eq!(
-            *transport.accept_encoding.lock().unwrap(),
-            vec![Some("br".to_string())]
-        );
     }
 }

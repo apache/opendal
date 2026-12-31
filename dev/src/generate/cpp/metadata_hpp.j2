@@ -27,6 +27,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace opendal {
 
@@ -38,6 +39,14 @@ enum class EntryMode : int {
   FILE = 1,
   DIR = 2,
   UNKNOWN = 0,
+};
+
+/// A full-file checksum reported by the service.
+struct Checksum {
+  /// Algorithm name ({{ algorithms | map(attribute=0) | join(", ") }}).
+  std::string algorithm;
+  /// Raw digest bytes in algorithm order (big-endian for CRCs).
+  std::vector<std::uint8_t> digest;
 };
 
 /**

@@ -44,6 +44,8 @@ runs:
           steps:
           - name: Setup Fuzz Test
             uses: ./.github/services/${{ inputs.service }}/${{ inputs.setup }}
+            env:
+              TEST_HARNESS: fuzz
           - name: Run Fuzz Test
             shell: bash
             working-directory: rust/fuzz

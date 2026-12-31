@@ -39,17 +39,11 @@ impl oio::StreamRead for RedbReader {
         let backend = &self.backend;
         let path = self.path.as_str();
         let p = build_absolute_path(&backend.root, path);
-        let bs = match backend.core.get(&p)? {
-            Some(bs) => bs,
-            None => {
-                return Err(Error::new(ErrorKind::NotFound, "kv not found in redb"));
-            }
-        };
-        let content = bs.slice(range.to_content_range(bs.len())?);
-        let metadata = {
-            let metadata = MetadataBuilder::file(bs.len() as u64);
-            metadata.build()
-        };
+        let guard = backend.core.get(&p)?;
+        let value = guard.value();
+        let range = range.to_content_range(value.len())?;
+        let content = Buffer::from(value[range].to_vec());
+        let metadata = MetadataBuilder::file(value.len() as u64).build();
         Ok((
             RpRead::new(metadata),
             Box::new(content) as Box<dyn oio::ReadStreamDyn>,

@@ -19,6 +19,22 @@
 
 module OpenDal
   class Operator
+    # Creates an operator from a storage URI.
+    #
+    # Use only trusted URIs and options. Options override query parameters
+    # with matching keys, ignoring ASCII case. Other query parameters still
+    # apply and can configure the service, runtime context, and layers.
+    #
+    # @example
+    #   OpenDal::Operator.from_uri("s3://example-bucket/data?region=us-east-1")
+    # @param uri [String] Storage URI.
+    # @param options [Hash{String => String}] Additional operator configuration.
+    # @return [Operator]
+    # @raise [RuntimeError] if OpenDAL cannot parse the URI or build the operator.
+    def self.from_uri(uri, options = {})
+      new(uri, options)
+    end
+
     # Applies a middleware to the operator.
     # @param middleware [Middleware]
     # @return [Operator]

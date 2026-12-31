@@ -41,4 +41,13 @@ class Entry {
   std::string path;
 };
 
+/**
+ * @struct ComposeSource
+ * @brief One complete source object and its per-source compose options.
+ */
+struct ComposeSource {
+  std::string path;
+  ComposeSourceOptions options{};
+};
+
 }  // namespace opendal

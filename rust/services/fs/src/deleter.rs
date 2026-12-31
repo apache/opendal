@@ -248,6 +248,10 @@ mod tests {
 
         let op = Operator::new(crate::Fs::default().root(root.to_str().unwrap())).unwrap();
         std::os::unix::fs::symlink(&external, root.join("link")).unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        for i in 0..8 {
+            std::os::unix::fs::symlink("dir", root.join(format!("link{i}"))).unwrap();
+        }
         op.write("file.txt", "hello").await.unwrap();
 
         op.delete_with("/").recursive(true).await.unwrap();

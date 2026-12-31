@@ -15,59 +15,77 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::future::poll_fn;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use bytes::Buf;
-use futures::AsyncWriteExt;
+use futures_io::AsyncWrite;
 
 use opendal_core::raw::*;
 use opendal_core::*;
 
-pub struct HdfsWriter<F> {
+struct Staging {
+    path: String,
+    phase: Phase,
+}
+
+enum Phase {
+    Create,
+    Overwrite,
+    Deleting,
+    Renaming,
+    Aborted,
+}
+
+pub struct HdfsWriter {
     target_path: String,
-    tmp_path: Option<String>,
-    f: Option<F>,
+    staging: Option<Staging>,
+    file: hdrs::AsyncFile,
     client: Arc<hdrs::Client>,
-    target_path_exists: bool,
     size: u64,
 }
 
-/// # Safety
-///
-/// We will only take `&mut Self` reference for HdfsWriter.
-unsafe impl<F> Sync for HdfsWriter<F> {}
-
-impl<F> HdfsWriter<F> {
+impl HdfsWriter {
     pub fn new(
         target_path: String,
         tmp_path: Option<String>,
-        f: F,
+        file: hdrs::AsyncFile,
         client: Arc<hdrs::Client>,
         target_path_exists: bool,
         initial_size: u64,
     ) -> Self {
         Self {
             target_path,
-            tmp_path,
-            f: Some(f),
+            staging: tmp_path.map(|path| Staging {
+                path,
+                phase: if target_path_exists {
+                    Phase::Overwrite
+                } else {
+                    Phase::Create
+                },
+            }),
+            file,
             client,
-            target_path_exists,
             size: initial_size,
         }
     }
 }
 
-impl oio::Write for HdfsWriter<hdrs::AsyncFile> {
+impl oio::Write for HdfsWriter {
     async fn write(&mut self, mut bs: Buffer) -> Result<()> {
         let len = bs.len() as u64;
-        let f = self.f.as_mut().expect("HdfsWriter must be initialized");
 
         while bs.has_remaining() {
-            let n = f.write(bs.chunk()).await.map_err(new_std_io_error)?;
+            let n = poll_fn(|cx| Pin::new(&mut self.file).poll_write(cx, bs.chunk()))
+                .await
+                .map_err(new_std_io_error)?;
             bs.advance(n);
 
             if n == 0 {
-                f.flush().await.map_err(new_std_io_error)?;
+                poll_fn(|cx| Pin::new(&mut self.file).poll_flush(cx))
+                    .await
+                    .map_err(new_std_io_error)?;
             }
         }
 
@@ -76,19 +94,23 @@ impl oio::Write for HdfsWriter<hdrs::AsyncFile> {
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        let f = self.f.as_mut().expect("HdfsWriter must be initialized");
-        f.close().await.map_err(new_std_io_error)?;
+        poll_fn(|cx| Pin::new(&mut self.file).poll_close(cx))
+            .await
+            .map_err(new_std_io_error)?;
 
         // TODO: we need to make rename async.
-        if let Some(tmp_path) = &self.tmp_path {
-            // we must delete the target_path, otherwise the rename_file operation will fail
-            if self.target_path_exists {
+        if let Some(stage) = &mut self.staging {
+            if matches!(stage.phase, Phase::Overwrite | Phase::Deleting) {
+                // Even a failed delete may have left the staged file as the only copy.
+                stage.phase = Phase::Deleting;
                 self.client
                     .remove_file(&self.target_path)
                     .map_err(new_std_io_error)?;
+                // A close retry must not delete a new target created after this point.
+                stage.phase = Phase::Renaming;
             }
             self.client
-                .rename_file(tmp_path, &self.target_path)
+                .rename_file(&stage.path, &self.target_path)
                 .map_err(new_std_io_error)?
         }
 
@@ -100,9 +122,25 @@ impl oio::Write for HdfsWriter<hdrs::AsyncFile> {
     }
 
     async fn abort(&mut self) -> Result<()> {
+        if let Some(stage) = &mut self.staging {
+            match stage.phase {
+                Phase::Create | Phase::Overwrite => {
+                    poll_fn(|cx| Pin::new(&mut self.file).poll_close(cx))
+                        .await
+                        .map_err(new_std_io_error)?;
+                    self.client
+                        .remove_file(&stage.path)
+                        .map_err(new_std_io_error)?;
+                    stage.phase = Phase::Aborted;
+                    return Ok(());
+                }
+                Phase::Aborted => return Ok(()),
+                Phase::Deleting | Phase::Renaming => {}
+            }
+        }
         Err(Error::new(
             ErrorKind::Unsupported,
-            "HdfsWriter doesn't support abort",
+            "cannot abort a direct HDFS write or an overwrite after deletion starts",
         ))
     }
 }

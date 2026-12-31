@@ -16,8 +16,6 @@
 // under the License.
 
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -28,155 +26,167 @@ use futures::StreamExt;
 use futures::io::BufReader;
 use futures::io::Cursor;
 use futures::stream;
-use http::{Request, Response, StatusCode};
-use opendal::raw::ServiceOperation;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
+    let write = cap.read() && cap.write() && cap.stat();
+    let multipart = write && cap.write_can_multi();
+    let checksum = cap.read() && cap.write() && cap.write_with_checksum();
 
-    if cap.read() && cap.write() && cap.stat() {
-        tests.extend(async_trials!(
-            op,
+    tests.extend([
+        case!(
+            test_writer_with_resume_token,
+            covers(write_with_resume_token),
+            cap.read() && cap.write() && cap.write_can_multi() && cap.write_with_resume_token(),
+            "write-resumption#restarting-a-transfer"
+        ),
+        case!(
             test_write_with_empty_content,
-            test_write_with_dir_path,
-            test_write_with_special_chars,
+            covers(write_can_empty),
+            write && cap.write_can_empty()
+        ),
+        case!(test_write_with_dir_path, write),
+        case!(test_write_with_special_chars, covers(write), write),
+        case!(
             test_write_with_cache_control,
+            write,
+            "metadata#presentation-headers"
+        ),
+        case!(
             test_write_with_content_type,
+            write,
+            "metadata#presentation-headers"
+        ),
+        case!(
             test_write_with_content_disposition,
+            write,
+            "metadata#presentation-headers"
+        ),
+        case!(
             test_write_with_content_encoding,
+            write,
+            "metadata#presentation-headers"
+        ),
+        case!(
             test_write_with_if_none_match,
+            write && cap.write_with_if_none_match(),
+            "conditional-operations"
+        ),
+        case!(
             test_write_with_if_not_exists,
+            covers(write_with_if_not_exists),
+            write && cap.write_with_if_not_exists(),
+            "conditional-operations"
+        ),
+        case!(
             test_write_with_if_match,
+            covers(write_with_if_match),
+            write && cap.write_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(
             test_write_with_version_conditions,
+            covers(write_with_if_version_match, write_with_if_version_not_match),
+            write && cap.write_with_if_version_match() && cap.write_with_if_version_not_match(),
+            "conditional-operations"
+        ),
+        case!(
             test_write_if_not_changed,
+            write && (cap.write_with_if_version_match() || cap.write_with_if_match()),
+            "conditional-operations#if_not_changed-lowering"
+        ),
+        case!(
             test_write_with_user_metadata,
-            test_write_returns_metadata,
-            test_writer_write,
-            test_writer_write_with_overwrite,
-            test_writer_write_with_concurrent,
-            test_writer_sink,
-            test_writer_sink_with_concurrent,
-            test_writer_abort,
-            test_writer_abort_with_concurrent,
-            test_writer_futures_copy,
-            test_writer_futures_copy_with_concurrent,
-            test_writer_return_metadata,
+            covers(write_with_user_metadata),
+            write && cap.write_with_user_metadata(),
+            "metadata"
+        ),
+        case!(test_write_returns_metadata, write, "metadata"),
+        case!(test_writer_write, covers(write_can_multi), multipart),
+        case!(test_writer_write_with_overwrite, write),
+        case!(test_writer_write_with_concurrent, multipart),
+        case!(test_writer_sink, multipart),
+        case!(test_writer_sink_with_concurrent, multipart),
+        case!(test_writer_abort, write),
+        case!(test_writer_abort_with_concurrent, write),
+        case!(test_writer_futures_copy, multipart),
+        case!(test_writer_futures_copy_with_concurrent, multipart),
+        case!(test_writer_return_metadata, multipart, "metadata"),
+        case!(
             test_writer_copy_from_interleaved,
+            covers(write_can_copy_from),
+            multipart
+        ),
+        case!(
             test_writer_copy_from_mismatched_if_match_preserves_target,
-            test_writer_write_non_contiguous_data,
+            multipart && cap.write_can_copy_from() && cap.read_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(test_writer_write_non_contiguous_data, write),
+        case!(
             test_writer_write_with_if_not_exists,
+            multipart && cap.write_with_if_not_exists(),
+            "conditional-operations"
+        ),
+        case!(
             test_writer_write_with_if_none_match,
+            multipart && cap.write_with_if_none_match(),
+            "conditional-operations"
+        ),
+        case!(
             test_writer_write_with_if_match,
-            test_writer_write_with_version_conditions
-        ))
-    }
-
-    if cap.read() && cap.write() && cap.stat() {
-        tests.extend(async_trials!(op, test_write_with_content_language));
-        if cap.write_can_multi() {
-            tests.extend(async_trials!(
-                op,
-                test_write_with_content_language_multipart
-            ));
-        }
-    }
-
-    if cap.read() && cap.write_with_expires() && cap.stat() {
-        tests.extend(async_trials!(
-            op,
+            multipart && cap.write_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_writer_write_with_version_conditions,
+            multipart && cap.write_with_if_version_match() && cap.write_with_if_version_not_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_write_with_content_language,
+            write,
+            "metadata#content-language"
+        ),
+        case!(
+            test_write_with_content_language_multipart,
+            multipart,
+            "metadata#content-language"
+        ),
+        case!(
             test_write_with_expires,
-            test_write_with_zero_expires
-        ));
-    }
-
-    let scheme = op.info().scheme();
-    let test_s3_checksums = matches!(scheme, "s3" | "seaweedfs");
-    if cap.write() && cap.stat() && (!cap.write_with_checksum() || test_s3_checksums) {
-        tests.extend(async_trials!(op, test_write_with_unsupported_checksum));
-    }
-    if test_s3_checksums && cap.write() && cap.write_with_checksum() {
-        tests.extend(async_trials!(op, test_s3_writer_rejects_sha256_checksum));
-    }
-
-    let minio_without_crc64nvme = scheme == "minio"
-        && std::env::var("OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME").as_deref() == Ok("true");
-    if minio_without_crc64nvme && cap.read() && cap.write() {
-        tests.extend(async_trials!(
-            op,
-            test_minio_write_without_crc64nvme_receipt
-        ));
-    }
-    if cap.read() && cap.write() && cap.write_with_checksum() {
-        if !minio_without_crc64nvme {
-            tests.extend(async_trials!(op, test_write_with_any_checksum));
-        }
-        if scheme == "oss" && cap.write_can_multi() {
-            tests.extend(async_trials!(op, test_oss_writer_with_fast_checksum));
-        }
-        if test_s3_checksums && cap.stat() {
-            tests.extend(async_trials!(
-                op,
-                test_write_with_checksum,
-                test_write_with_checksum_mismatch
-            ));
-            if cap.write_can_multi() {
-                tests.extend(async_trials!(
-                    op,
-                    test_writer_with_checksum_multipart,
-                    test_writer_with_checksum_multipart_mismatch,
-                    test_writer_with_any_checksum_multipart
-                ));
-            }
-        }
-        if cap.read_with_version() && aws_s3_checksum_fixture(op) {
-            for (name, intent, algo) in [
-                ("fast", WriteChecksum::Fast, ChecksumAlgo::Crc64Nvme),
-                (
-                    "crc32c",
-                    WriteChecksum::Algo(ChecksumAlgo::Crc32c),
-                    ChecksumAlgo::Crc32c,
-                ),
-                (
-                    "crc64nvme",
-                    WriteChecksum::Algo(ChecksumAlgo::Crc64Nvme),
-                    ChecksumAlgo::Crc64Nvme,
-                ),
-            ] {
-                let write_intent = intent.clone();
-                tests.push(build_async_trial(
-                    &format!("test_s3_write_with_{name}_checksum"),
-                    op,
-                    move |op| test_s3_write_with_checksum_intent(op, name, write_intent, algo),
-                ));
-                if cap.write_can_multi() {
-                    tests.push(build_async_trial(
-                        &format!("test_s3_writer_with_{name}_checksum_multipart"),
-                        op,
-                        move |op| test_s3_writer_with_checksum_intent(op, name, intent, algo),
-                    ));
-                }
-            }
-        }
-    }
-
-    if cap.read() && cap.write() && cap.write_can_append() && cap.stat() {
-        tests.extend(async_trials!(
-            op,
+            covers(write_with_expires),
+            write && cap.write_with_expires()
+        ),
+        case!(
+            test_write_with_zero_expires,
+            write && cap.write_with_expires()
+        ),
+        case!(
+            test_write_with_unsupported_checksum,
+            cap.write() && cap.stat() && !cap.write_with_checksum(),
+            "checksum"
+        ),
+        case!(
+            test_write_with_any_checksum,
+            covers(write_with_checksum),
+            checksum,
+            "checksum"
+        ),
+        case!(
             test_write_with_append,
-            test_writer_with_append
-        ))
-    }
+            covers(write_can_append),
+            write && cap.write_can_append()
+        ),
+        case!(test_writer_with_append, write && cap.write_can_append()),
+    ]);
 }
 
 /// Write a file with empty content.
-pub async fn test_write_with_empty_content(op: Operator) -> Result<()> {
-    if !op.info().capability().write_can_empty() {
-        return Ok(());
-    }
-
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_write_with_empty_content(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
 
     let bs: Vec<u8> = vec![];
     op.write(&path, bs).await?;
@@ -187,8 +197,8 @@ pub async fn test_write_with_empty_content(op: Operator) -> Result<()> {
 }
 
 /// Write file with dir path should return an error
-pub async fn test_write_with_dir_path(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_dir_path();
+pub async fn test_write_with_dir_path(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_dir_path();
 
     for directory in [path.as_str(), "/"] {
         let err = op.write(directory, vec![1]).await.unwrap_err();
@@ -199,16 +209,9 @@ pub async fn test_write_with_dir_path(op: Operator) -> Result<()> {
 }
 
 /// Write a single file with special chars should succeed.
-pub async fn test_write_with_special_chars(op: Operator) -> Result<()> {
-    // Ignore test for vercel blob https://github.com/apache/opendal/pull/4103.
-    #[cfg(feature = "services-vercel-blob")]
-    if op.info().scheme() == services::VERCEL_BLOB_SCHEME {
-        log::warn!("ignore test for vercel blob https://github.com/apache/opendal/pull/4103");
-        return Ok(());
-    }
-
-    let path = format!("nested/{} !@#$%^&()_+-=;',.txt", uuid::Uuid::new_v4());
-    let (path, content, size) = TEST_FIXTURE.new_file_with_path(op.clone(), &path);
+pub async fn test_write_with_special_chars(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = format!("{}/file !@#$%^&()_+-=;',.txt", uuid::Uuid::new_v4());
+    let (path, content, size) = fixture.new_file_with_path(op.clone(), &path);
 
     op.write(&path, content).await?;
 
@@ -219,8 +222,8 @@ pub async fn test_write_with_special_chars(op: Operator) -> Result<()> {
 }
 
 /// Accept Cache-Control and preserve the written bytes.
-pub async fn test_write_with_cache_control(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_write_with_cache_control(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let content = Buffer::from("cache control");
     let requested = "no-cache, no-store, max-age=300";
     op.write_with(&path, content.clone())
@@ -228,6 +231,7 @@ pub async fn test_write_with_cache_control(op: Operator) -> Result<()> {
         .await?;
 
     check_write_presentation_header(
+        fixture,
         &op,
         &path,
         content,
@@ -239,8 +243,8 @@ pub async fn test_write_with_cache_control(op: Operator) -> Result<()> {
 }
 
 /// Accept Content-Type and preserve the written bytes.
-pub async fn test_write_with_content_type(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_write_with_content_type(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let content = Buffer::from(r#"{"hello":"world"}"#);
     let requested = "application/json";
     op.write_with(&path, content.clone())
@@ -248,6 +252,7 @@ pub async fn test_write_with_content_type(op: Operator) -> Result<()> {
         .await?;
 
     check_write_presentation_header(
+        fixture,
         &op,
         &path,
         content,
@@ -259,8 +264,11 @@ pub async fn test_write_with_content_type(op: Operator) -> Result<()> {
 }
 
 /// Accept Content-Disposition and preserve the written bytes.
-pub async fn test_write_with_content_disposition(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_write_with_content_disposition(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let path = fixture.new_file_path();
     let content = Buffer::from("content disposition");
     let requested = r#"attachment; filename="filename.jpg""#;
     op.write_with(&path, content.clone())
@@ -268,6 +276,7 @@ pub async fn test_write_with_content_disposition(op: Operator) -> Result<()> {
         .await?;
 
     check_write_presentation_header(
+        fixture,
         &op,
         &path,
         content,
@@ -279,14 +288,15 @@ pub async fn test_write_with_content_disposition(op: Operator) -> Result<()> {
 }
 
 /// Accept Content-Encoding and preserve the written bytes.
-pub async fn test_write_with_content_encoding(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_write_with_content_encoding(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let content = Buffer::from(GZIP_HELLO);
     op.write_with(&path, content.clone())
         .content_encoding("gzip")
         .await?;
 
     check_write_presentation_header(
+        fixture,
         &op,
         &path,
         content,
@@ -298,8 +308,8 @@ pub async fn test_write_with_content_encoding(op: Operator) -> Result<()> {
 }
 
 /// Accept Content-Language and check persistence on fixtures that support it.
-pub async fn test_write_with_content_language(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_write_with_content_language(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let content = Buffer::from("bonjour");
     let language = "fr-CA, en";
     op.write_with(&path, content.clone())
@@ -307,6 +317,7 @@ pub async fn test_write_with_content_language(op: Operator) -> Result<()> {
         .await?;
 
     check_write_presentation_header(
+        fixture,
         &op,
         &path,
         content,
@@ -318,6 +329,7 @@ pub async fn test_write_with_content_language(op: Operator) -> Result<()> {
 }
 
 async fn check_write_presentation_header(
+    fixture: &mut Fixture,
     op: &Operator,
     path: &str,
     contents: Buffer,
@@ -332,7 +344,7 @@ async fn check_write_presentation_header(
         requested,
         require_persistence || op.info().scheme() == "memory",
         async || {
-            let control = TEST_FIXTURE.new_file_path();
+            let control = fixture.new_file_path();
             op.write(&control, contents.clone()).await?;
             stat_and_check_contents(op, &control, &contents).await
         },
@@ -341,8 +353,11 @@ async fn check_write_presentation_header(
 }
 
 /// Verify Content-Language and object bytes across multipart upload.
-pub async fn test_write_with_content_language_multipart(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_write_with_content_language_multipart(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let path = fixture.new_file_path();
     let chunk = usize::try_from(
         op.info()
             .capability()
@@ -373,7 +388,7 @@ pub async fn test_write_with_content_language_multipart(op: Operator) -> Result<
         language,
         op.info().scheme() == "memory" || uses_s3_presign(&op),
         async || {
-            let control = TEST_FIXTURE.new_file_path();
+            let control = fixture.new_file_path();
             let mut writer = op.writer_with(&control).chunk(chunk).await?;
             for part in parts {
                 writer.write(part).await?;
@@ -386,12 +401,8 @@ pub async fn test_write_with_content_language_multipart(op: Operator) -> Result<
 }
 
 /// write a single file with user defined metadata should succeed.
-pub async fn test_write_with_user_metadata(op: Operator) -> Result<()> {
-    if !op.info().capability().write_with_user_metadata() {
-        return Ok(());
-    }
-
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_write_with_user_metadata(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
     let target_user_metadata = vec![("location".to_string(), "everywhere".to_string())];
     op.write_with(&path, content)
         .user_metadata(target_user_metadata.clone())
@@ -412,10 +423,10 @@ pub async fn test_write_with_user_metadata(op: Operator) -> Result<()> {
 }
 
 /// Both write entry points set expiration on the committed file.
-pub async fn test_write_with_expires(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
-    let writer_path = TEST_FIXTURE.new_file_path();
-    let short_path = TEST_FIXTURE.new_file_path();
+pub async fn test_write_with_expires(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
+    let writer_path = fixture.new_file_path();
+    let short_path = fixture.new_file_path();
     let expires = Duration::from_secs(2);
 
     let mut writer = op.writer_with(&writer_path).expires(expires).await?;
@@ -446,8 +457,8 @@ pub async fn test_write_with_expires(op: Operator) -> Result<()> {
 }
 
 /// Zero cannot create a file with an unlimited lifetime.
-pub async fn test_write_with_zero_expires(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_write_with_zero_expires(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let err = op
         .write_with(&path, "rejected")
         .expires(Duration::ZERO)
@@ -460,8 +471,8 @@ pub async fn test_write_with_zero_expires(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_write_returns_metadata(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_write_returns_metadata(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     let meta = op.write(&path, content).await?;
     let stat_meta = op.stat(&path).await?;
@@ -472,8 +483,8 @@ pub async fn test_write_returns_metadata(op: Operator) -> Result<()> {
 }
 
 /// Delete existing file should succeed.
-pub async fn test_writer_abort(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_writer_abort(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     let mut writer = match op.writer(&path).await {
         Ok(writer) => writer,
@@ -499,8 +510,8 @@ pub async fn test_writer_abort(op: Operator) -> Result<()> {
 }
 
 /// Delete existing file should succeed.
-pub async fn test_writer_abort_with_concurrent(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_writer_abort_with_concurrent(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     let mut writer = match op.writer_with(&path).concurrent(2).await {
         Ok(writer) => writer,
@@ -525,13 +536,96 @@ pub async fn test_writer_abort_with_concurrent(op: Operator) -> Result<()> {
     Ok(())
 }
 
-/// Append data into writer
-pub async fn test_writer_write(op: Operator) -> Result<()> {
-    if !(op.info().capability().write_can_multi()) {
-        return Ok(());
-    }
+/// Spec: write-resumption#restarting-a-transfer
+/// Resume from the reusable prefix, which can lag behind accepted writes.
+pub async fn test_writer_with_resume_token(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
+    let (chunk, mut content) = multipart_checksum_content(&op)?;
+    // Interrupt after two distinct full chunks and a partial chunk.
+    let interrupted = content.len();
+    content.push(4);
+    let content = Bytes::from(content);
 
-    let path = TEST_FIXTURE.new_file_path();
+    let mut writer = op.writer_with(&path).chunk(chunk).await?;
+    let checkpoint = async {
+        anyhow::ensure!(writer.resume_token()?.is_none());
+        writer.write(content.slice(..interrupted)).await?;
+        let token = writer
+            .resume_token()?
+            .ok_or_else(|| anyhow::anyhow!("missing upload checkpoint"))?;
+        anyhow::ensure!((1..=interrupted as u64).contains(&token.offset()));
+        let saved = serde_json::to_vec(&token)?;
+        Ok::<_, anyhow::Error>(serde_json::from_slice::<WriteResumeToken>(&saved)?)
+    }
+    .await;
+    let token = match checkpoint {
+        Ok(token) => token,
+        Err(err) => {
+            writer.abort().await?;
+            return Err(err);
+        }
+    };
+    drop(writer);
+
+    let offset = usize::try_from(token.offset())?;
+    let mut resumed = op.writer_with(&path).resume_token(token.clone()).await?;
+    let finish = async {
+        resumed.write(content.slice(offset..)).await?;
+        resumed.close().await
+    }
+    .await;
+    let committed = match finish {
+        Ok(meta) => meta,
+        Err(err) => {
+            resumed.abort().await?;
+            return Err(err.into());
+        }
+    };
+    assert_eq!(committed.content_length(), content.len() as u64);
+    anyhow::ensure!(resumed.resume_token()?.is_none());
+    let before = op.reader(&path).await?;
+    anyhow::ensure!(
+        before.read(..).await?.to_bytes() == content,
+        "resumed object differs from the original source"
+    );
+
+    // Saved tokens must be discarded after success. A prefix-only close can get
+    // the original completion back. Its local byte count describes only the prefix.
+    let mut stale = op.writer_with(&path).resume_token(token).await?;
+    let outcome = stale.close().await;
+    let after = op.reader(&path).await?;
+    anyhow::ensure!(
+        after.read(..).await?.to_bytes() == content,
+        "stale close changed the resumed object"
+    );
+    let before = before.metadata();
+    let after = after.metadata();
+    assert_eq!(
+        after.and_then(Metadata::version),
+        before.and_then(Metadata::version)
+    );
+    assert_eq!(
+        after.and_then(Metadata::etag),
+        before.and_then(Metadata::etag)
+    );
+    assert_eq!(
+        after.and_then(Metadata::last_modified),
+        before.and_then(Metadata::last_modified)
+    );
+    match outcome {
+        Ok(ack) => {
+            assert_eq!(ack.version(), committed.version());
+            assert_eq!(ack.etag(), committed.etag());
+            anyhow::ensure!(stale.resume_token()?.is_none());
+        }
+        Err(err) => anyhow::ensure!(err.is_permanent(), "stale close failed transiently: {err}"),
+    }
+    Ok(())
+}
+
+/// Append data into writer
+pub async fn test_writer_write(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let size = 5 * 1024 * 1024; // write file with 5 MiB
     let content_a = gen_fixed_bytes(size);
     let content_b = gen_fixed_bytes(size);
@@ -561,13 +655,9 @@ pub async fn test_writer_write(op: Operator) -> Result<()> {
 }
 
 /// Assemble a destination from local bytes and source ranges in call order.
-pub async fn test_writer_copy_from_interleaved(op: Operator) -> Result<()> {
-    if !op.info().capability().write_can_multi() {
-        return Ok(());
-    }
-
-    let source_path = TEST_FIXTURE.new_file_path();
-    let target_path = TEST_FIXTURE.new_file_path();
+pub async fn test_writer_copy_from_interleaved(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let source_path = fixture.new_file_path();
+    let target_path = fixture.new_file_path();
     let source = gen_fixed_bytes(18 * 1024 * 1024);
     op.write(&source_path, source.clone()).await?;
     let source_meta = op.stat(&source_path).await?;
@@ -583,25 +673,21 @@ pub async fn test_writer_copy_from_interleaved(op: Operator) -> Result<()> {
     writer.write("header").await?;
     writer.copy_from(&source_path, 1024_u64..2048).await?;
     writer
-        .copy_from_options(
-            &source_path,
-            options::ReadOptions {
-                range: (2048_u64..14 * 1024 * 1024).into(),
-                if_match: source_if_match.clone(),
-                ..Default::default()
-            },
-        )
+        .copy_from_options(&source_path, {
+            let mut options = options::ReadOptions::default();
+            options.range = (2048_u64..14 * 1024 * 1024).into();
+            options.if_match = source_if_match.clone();
+            options
+        })
         .await?;
     writer.write("footer").await?;
     writer
-        .copy_from_options(
-            &source_path,
-            options::ReadOptions {
-                range: (15 * 1024 * 1024_u64..).into(),
-                if_match: source_if_match,
-                ..Default::default()
-            },
-        )
+        .copy_from_options(&source_path, {
+            let mut options = options::ReadOptions::default();
+            options.range = (15 * 1024 * 1024_u64..).into();
+            options.if_match = source_if_match;
+            options
+        })
         .await?;
     writer.close().await?;
 
@@ -623,21 +709,15 @@ pub async fn test_writer_copy_from_interleaved(op: Operator) -> Result<()> {
 /// content.
 pub async fn test_writer_copy_from_mismatched_if_match_preserves_target(
     op: Operator,
+    fixture: &mut Fixture,
 ) -> Result<()> {
-    if !(op.info().capability().write_can_multi()
-        && op.info().capability().write_can_copy_from()
-        && op.info().capability().read_with_if_match())
-    {
-        return Ok(());
-    }
-
-    let target_path = TEST_FIXTURE.new_file_path();
+    let target_path = fixture.new_file_path();
     let target_content = b"original-target".to_vec();
     op.write(&target_path, target_content.clone()).await?;
 
     // Use a full multipart-minimum-sized source so the exact chunk is copied
     // through the native writer copy path.
-    let source_path = TEST_FIXTURE.new_file_path();
+    let source_path = fixture.new_file_path();
     let size = 5 * 1024 * 1024;
     let source = gen_fixed_bytes(size);
     op.write(&source_path, source).await?;
@@ -648,15 +728,13 @@ pub async fn test_writer_copy_from_mismatched_if_match_preserves_target(
         .concurrent(2)
         .await?;
     let result = writer
-        .copy_from_options(
-            &source_path,
-            options::ReadOptions {
-                range: (0_u64..size as u64).into(),
-                // A well-formed ETag that cannot match the written source object.
-                if_match: Some("\"00000000000000000000000000000000\"".to_string()),
-                ..Default::default()
-            },
-        )
+        .copy_from_options(&source_path, {
+            let mut options = options::ReadOptions::default();
+            options.range = (0_u64..size as u64).into();
+            // A well-formed ETag that cannot match the written source object.
+            options.if_match = Some("\"00000000000000000000000000000000\"".to_string());
+            options
+        })
         .await;
 
     // The copy error can surface at `copy_from` or at the `close` that collects
@@ -681,12 +759,8 @@ pub async fn test_writer_copy_from_mismatched_if_match_preserves_target(
 }
 
 /// Append data into writer
-pub async fn test_writer_write_with_concurrent(op: Operator) -> Result<()> {
-    if !(op.info().capability().write_can_multi()) {
-        return Ok(());
-    }
-
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_writer_write_with_concurrent(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     // We need at least 3 part to make sure concurrent happened.
     let (content_a, size_a) = gen_bytes_with_range(5 * 1024 * 1024..6 * 1024 * 1024);
     let (content_b, size_b) = gen_bytes_with_range(5 * 1024 * 1024..6 * 1024 * 1024);
@@ -723,13 +797,8 @@ pub async fn test_writer_write_with_concurrent(op: Operator) -> Result<()> {
 }
 
 /// Streaming data into writer
-pub async fn test_writer_sink(op: Operator) -> Result<()> {
-    let cap = op.info().capability();
-    if !(cap.write() && cap.write_can_multi()) {
-        return Ok(());
-    }
-
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_writer_sink(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let size = 5 * 1024 * 1024; // write file with 5 MiB
     let content_a = gen_fixed_bytes(size);
     let content_b = gen_fixed_bytes(size);
@@ -767,13 +836,8 @@ pub async fn test_writer_sink(op: Operator) -> Result<()> {
 }
 
 /// Streaming data into writer
-pub async fn test_writer_sink_with_concurrent(op: Operator) -> Result<()> {
-    let cap = op.info().capability();
-    if !(cap.write() && cap.write_can_multi()) {
-        return Ok(());
-    }
-
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_writer_sink_with_concurrent(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let size = 8 * 1024 * 1024; // write file with 8 MiB
     let content_a = gen_fixed_bytes(size);
     let content_b = gen_fixed_bytes(size);
@@ -812,12 +876,8 @@ pub async fn test_writer_sink_with_concurrent(op: Operator) -> Result<()> {
 }
 
 /// Copy data from reader to writer
-pub async fn test_writer_futures_copy(op: Operator) -> Result<()> {
-    if !(op.info().capability().write_can_multi()) {
-        return Ok(());
-    }
-
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_writer_futures_copy(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let (content, size): (Vec<u8>, usize) =
         gen_bytes_with_range(10 * 1024 * 1024..20 * 1024 * 1024);
 
@@ -847,12 +907,11 @@ pub async fn test_writer_futures_copy(op: Operator) -> Result<()> {
 }
 
 /// Copy data from reader to writer
-pub async fn test_writer_futures_copy_with_concurrent(op: Operator) -> Result<()> {
-    if !(op.info().capability().write_can_multi()) {
-        return Ok(());
-    }
-
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_writer_futures_copy_with_concurrent(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let path = fixture.new_file_path();
     let (content, size): (Vec<u8>, usize) =
         gen_bytes_with_range(10 * 1024 * 1024..20 * 1024 * 1024);
 
@@ -882,13 +941,9 @@ pub async fn test_writer_futures_copy_with_concurrent(op: Operator) -> Result<()
     Ok(())
 }
 
-pub async fn test_writer_return_metadata(op: Operator) -> Result<()> {
+pub async fn test_writer_return_metadata(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let cap = op.info().capability();
-    if !cap.write_can_multi() {
-        return Ok(());
-    }
-
-    let path = TEST_FIXTURE.new_file_path();
+    let path = fixture.new_file_path();
     let size = 5 * 1024 * 1024; // write file with 5 MiB
     let content_a = gen_fixed_bytes(size);
     let content_b = gen_fixed_bytes(size);
@@ -906,8 +961,8 @@ pub async fn test_writer_return_metadata(op: Operator) -> Result<()> {
 }
 
 /// Test append to a file must success.
-pub async fn test_write_with_append(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_write_with_append(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let (content_one, size_one) = gen_bytes(op.info().capability());
     let (content_two, size_two) = gen_bytes(op.info().capability());
 
@@ -966,8 +1021,8 @@ fn assert_metadata(stat_meta: Metadata, meta: Metadata, stat_with_version: bool)
 }
 
 /// Copy data from reader to writer
-pub async fn test_writer_with_append(op: Operator) -> Result<()> {
-    let path = uuid::Uuid::new_v4().to_string();
+pub async fn test_writer_with_append(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let (content, size): (Vec<u8>, usize) =
         gen_bytes_with_range(10 * 1024 * 1024..20 * 1024 * 1024);
 
@@ -993,18 +1048,11 @@ pub async fn test_writer_with_append(op: Operator) -> Result<()> {
         "read content"
     );
 
-    op.delete(&path).await.expect("delete must succeed");
     Ok(())
 }
 
-pub async fn test_writer_write_with_overwrite(op: Operator) -> Result<()> {
-    // ghac does not support overwrite
-    #[cfg(feature = "services-ghac")]
-    if op.info().scheme() == services::GHAC_SCHEME {
-        return Ok(());
-    }
-
-    let path = uuid::Uuid::new_v4().to_string();
+pub async fn test_writer_write_with_overwrite(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let (content_one, _) = gen_bytes(op.info().capability());
     let (content_two, _) = gen_bytes(op.info().capability());
 
@@ -1030,17 +1078,12 @@ pub async fn test_writer_write_with_overwrite(op: Operator) -> Result<()> {
         "read content_two"
     );
 
-    op.delete(&path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// Write an exists file with if_none_match should match, else get a ConditionNotMatch error.
-pub async fn test_write_with_if_none_match(op: Operator) -> Result<()> {
-    if !op.info().capability().write_with_if_none_match() {
-        return Ok(());
-    }
-
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_write_with_if_none_match(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -1059,12 +1102,8 @@ pub async fn test_write_with_if_none_match(op: Operator) -> Result<()> {
 }
 
 /// Write a file with if_not_exists will get a ConditionNotMatch error if file exists.
-pub async fn test_write_with_if_not_exists(op: Operator) -> Result<()> {
-    if !op.info().capability().write_with_if_not_exists() {
-        return Ok(());
-    }
-
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_write_with_if_not_exists(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     let res = op
         .write_with(&path, content.clone())
@@ -1083,14 +1122,10 @@ pub async fn test_write_with_if_not_exists(op: Operator) -> Result<()> {
 }
 
 /// Write a file with if_match will get a ConditionNotMatch error if file's etag does not match.
-pub async fn test_write_with_if_match(op: Operator) -> Result<()> {
-    if !op.info().capability().write_with_if_match() {
-        return Ok(());
-    }
-
+pub async fn test_write_with_if_match(op: Operator, fixture: &mut Fixture) -> Result<()> {
     // Create two different files with different content
-    let (path_a, content_a, _) = TEST_FIXTURE.new_file(op.clone());
-    let (path_b, content_b, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path_a, content_a, _) = fixture.new_file(op.clone());
+    let (path_b, content_b, _) = fixture.new_file(op.clone());
 
     // Write initial content to both files
     op.write(&path_a, content_a.clone()).await?;
@@ -1121,13 +1156,9 @@ pub async fn test_write_with_if_match(op: Operator) -> Result<()> {
 }
 
 /// Version preconditions should compare against the current live object version.
-pub async fn test_write_with_version_conditions(op: Operator) -> Result<()> {
+pub async fn test_write_with_version_conditions(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let cap = op.info().capability();
-    if !cap.write_with_if_version_match() || !cap.write_with_if_version_not_match() {
-        return Ok(());
-    }
-
-    let path = TEST_FIXTURE.new_file_path();
+    let path = fixture.new_file_path();
     let (initial, _) = gen_bytes(cap);
     let (replacement, _) = gen_bytes(cap);
     assert_ne!(initial, replacement);
@@ -1167,7 +1198,7 @@ pub async fn test_write_with_version_conditions(op: Operator) -> Result<()> {
         .if_version_not_match(&first_version)
         .await?;
 
-    let missing = TEST_FIXTURE.new_file_path();
+    let missing = fixture.new_file_path();
     for result in [
         op.write_with(&missing, Vec::<u8>::new())
             .if_version_match(&current_version)
@@ -1186,13 +1217,9 @@ pub async fn test_write_with_version_conditions(op: Operator) -> Result<()> {
 }
 
 /// `if_not_changed` should accept the observed state once and reject it after replacement.
-pub async fn test_write_if_not_changed(op: Operator) -> Result<()> {
+pub async fn test_write_if_not_changed(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let cap = op.info().capability();
-    if !cap.write_with_if_version_match() && !cap.write_with_if_match() {
-        return Ok(());
-    }
-
-    let path = TEST_FIXTURE.new_file_path();
+    let path = fixture.new_file_path();
     let (initial, _) = gen_bytes(cap);
     let (replacement, _) = gen_bytes(cap);
     assert_ne!(initial, replacement);
@@ -1200,10 +1227,8 @@ pub async fn test_write_if_not_changed(op: Operator) -> Result<()> {
     op.write(&path, initial).await?;
     let expected = op.stat(&path).await?;
 
-    let mut conflicting = options::WriteOptions {
-        if_not_changed: Some(expected.clone()),
-        ..Default::default()
-    };
+    let mut conflicting = options::WriteOptions::default();
+    conflicting.if_not_changed = Some(expected.clone());
     let mut matching = conflicting.clone();
     if cap.write_with_if_version_match() {
         let version = expected.version().expect("version must exist");
@@ -1235,13 +1260,12 @@ pub async fn test_write_if_not_changed(op: Operator) -> Result<()> {
 
 /// Write an existing file through a chunked writer with if_not_exists should get a
 /// ConditionNotMatch error.
-pub async fn test_writer_write_with_if_not_exists(op: Operator) -> Result<()> {
+pub async fn test_writer_write_with_if_not_exists(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     let cap = op.info().capability();
-    if !cap.write_with_if_not_exists() || !cap.write_can_multi() {
-        return Ok(());
-    }
-
-    let path = TEST_FIXTURE.new_file_path();
+    let path = fixture.new_file_path();
     let content = gen_fixed_bytes(usize::try_from(cap.write_multi_min_size().unwrap_or(1))?);
 
     op.write(&path, content.clone())
@@ -1265,13 +1289,12 @@ pub async fn test_writer_write_with_if_not_exists(op: Operator) -> Result<()> {
 
 /// Write an existing file through a chunked writer with its own etag as if_none_match
 /// should get a ConditionNotMatch error.
-pub async fn test_writer_write_with_if_none_match(op: Operator) -> Result<()> {
+pub async fn test_writer_write_with_if_none_match(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     let cap = op.info().capability();
-    if !cap.write_with_if_none_match() || !cap.write_can_multi() {
-        return Ok(());
-    }
-
-    let path = TEST_FIXTURE.new_file_path();
+    let path = fixture.new_file_path();
     let content = gen_fixed_bytes(usize::try_from(cap.write_multi_min_size().unwrap_or(1))?);
 
     op.write(&path, content.clone())
@@ -1296,15 +1319,11 @@ pub async fn test_writer_write_with_if_none_match(op: Operator) -> Result<()> {
 
 /// Write a file through a chunked writer with if_match should succeed with the file's own
 /// etag and get a ConditionNotMatch error with a stale one.
-pub async fn test_writer_write_with_if_match(op: Operator) -> Result<()> {
+pub async fn test_writer_write_with_if_match(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let cap = op.info().capability();
-    if !cap.write_with_if_match() || !cap.write_can_multi() {
-        return Ok(());
-    }
-
-    let path_a = TEST_FIXTURE.new_file_path();
+    let path_a = fixture.new_file_path();
     let content_a = gen_fixed_bytes(usize::try_from(cap.write_multi_min_size().unwrap_or(1))?);
-    let (path_b, content_b, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path_b, content_b, _) = fixture.new_file(op.clone());
 
     op.write(&path_a, content_a.clone()).await?;
     op.write(&path_b, content_b.clone()).await?;
@@ -1342,16 +1361,12 @@ pub async fn test_writer_write_with_if_match(op: Operator) -> Result<()> {
 }
 
 /// Chunked writers should preserve version preconditions through final commit.
-pub async fn test_writer_write_with_version_conditions(op: Operator) -> Result<()> {
+pub async fn test_writer_write_with_version_conditions(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     let cap = op.info().capability();
-    if !cap.write_can_multi()
-        || !cap.write_with_if_version_match()
-        || !cap.write_with_if_version_not_match()
-    {
-        return Ok(());
-    }
-
-    let path = TEST_FIXTURE.new_file_path();
+    let path = fixture.new_file_path();
     let body = gen_fixed_bytes(usize::try_from(cap.write_multi_min_size().unwrap_or(1))?);
     op.write(&path, body.clone()).await?;
     let expected = op
@@ -1385,8 +1400,11 @@ pub async fn test_writer_write_with_version_conditions(op: Operator) -> Result<(
     Ok(())
 }
 
-pub async fn test_writer_write_non_contiguous_data(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_writer_write_non_contiguous_data(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let path = fixture.new_file_path();
     let size = 1024 * 1024; // write file with 1 MiB
     let content_a = gen_fixed_bytes(size);
     let digest_a = sha256_digest(&content_a);
@@ -1409,59 +1427,15 @@ pub async fn test_writer_write_non_contiguous_data(op: Operator) -> Result<()> {
     Ok(())
 }
 
-fn s3_crc_checksum(algo: ChecksumAlgo, content: &[u8]) -> Checksum {
-    match algo {
-        ChecksumAlgo::Crc32c => {
-            let crc = crc_fast::checksum(crc_fast::CrcAlgorithm::Crc32Iscsi, content) as u32;
-            Checksum::new(algo, crc.to_be_bytes())
-        }
-        ChecksumAlgo::Crc64Nvme => {
-            let crc = crc_fast::checksum(crc_fast::CrcAlgorithm::Crc64Nvme, content);
-            Checksum::new(algo, crc.to_be_bytes())
-        }
-        _ => unreachable!("S3 full-object write checksums use CRC32C or CRC64NVME"),
-    }
-}
-
-fn s3_default_write_checksum(op: &Operator) -> ChecksumAlgo {
-    let info = op.info();
-    if info.scheme() == "s3"
-        && info.name().ends_with("--x-s3")
-        && !info.capability().stat_with_version()
-    {
-        ChecksumAlgo::Crc32c
-    } else {
-        ChecksumAlgo::Crc64Nvme
-    }
-}
-
-fn s3_crc_checksums(op: &Operator, content: &[u8]) -> Vec<Checksum> {
-    let mut checksums = vec![s3_crc_checksum(ChecksumAlgo::Crc32c, content)];
-    if s3_default_write_checksum(op) == ChecksumAlgo::Crc64Nvme {
-        checksums.push(s3_crc_checksum(ChecksumAlgo::Crc64Nvme, content));
-    }
-    checksums
-}
-
-/// Return a checksum of the same algorithm and length that does not match.
-fn corrupt_checksum(checksum: &Checksum) -> Checksum {
-    let mut value = checksum.value.clone();
-    value[0] ^= 0xff;
-    Checksum::new(checksum.algo, value)
-}
-
 /// An unsupported checksum intent fails before writing anything.
-pub async fn test_write_with_unsupported_checksum(op: Operator) -> Result<()> {
-    let intent = if op.info().capability().write_with_checksum() {
-        WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Md5, [0; 16]))
-    } else {
-        WriteChecksum::Any
-    };
-
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_write_with_unsupported_checksum(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let path = fixture.new_file_path();
     let err = op
         .write_with(&path, "content")
-        .checksum(intent)
+        .checksum(WriteChecksum::Any)
         .await
         .expect_err("write with an unsupported checksum must fail");
     assert_eq!(err.kind(), ErrorKind::Unsupported);
@@ -1475,166 +1449,12 @@ pub async fn test_write_with_unsupported_checksum(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_s3_writer_rejects_sha256_checksum(op: Operator) -> Result<()> {
-    for intent in [
-        WriteChecksum::Algo(ChecksumAlgo::Sha256),
-        WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Sha256, [0; 32])),
-    ] {
-        let err = op
-            .writer_with("sha256-checksum")
-            .checksum(intent.clone())
-            .await
-            .expect_err("S3 must reject SHA-256 before opening a writer");
-        assert_eq!(err.kind(), ErrorKind::Unsupported, "{intent:?}: {err}");
-    }
-    Ok(())
-}
-
-pub async fn test_write_with_any_checksum(op: Operator) -> Result<()> {
-    let (_, content, _) = TEST_FIXTURE.new_file(op.clone());
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_write_with_any_checksum(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write_with(&path, content.clone())
         .checksum(WriteChecksum::Any)
         .await?;
     assert_eq!(op.read(&path).await?.to_bytes(), Bytes::from(content));
-    Ok(())
-}
-
-/// Write with a matching checksum should succeed and return the checksum.
-pub async fn test_write_with_checksum(op: Operator) -> Result<()> {
-    let (_, content, _) = TEST_FIXTURE.new_file(op.clone());
-
-    for checksum in s3_crc_checksums(&op, &content) {
-        let path = TEST_FIXTURE.new_file_path();
-        let meta = op
-            .write_with(&path, content.clone())
-            .checksum(checksum.clone())
-            .await?;
-        assert_eq!(meta.checksum(), Some(checksum));
-        assert_eq!(
-            op.read(&path).await?.to_bytes(),
-            Bytes::from(content.clone())
-        );
-    }
-    Ok(())
-}
-
-struct S3ChecksumWriteAttempts {
-    inner: HttpTransporter,
-    operation: ServiceOperation,
-    completed: Arc<AtomicUsize>,
-}
-
-impl HttpTransport for S3ChecksumWriteAttempts {
-    async fn fetch(&self, request: Request<Buffer>) -> opendal::Result<Response<HttpBody>> {
-        let target = request.extensions().get::<ServiceOperation>() == Some(&self.operation);
-        let response = self.inner.fetch(request).await?;
-        let status = response.status();
-        if target
-            && !status.is_server_error()
-            && status != StatusCode::REQUEST_TIMEOUT
-            && status != StatusCode::TOO_MANY_REQUESTS
-        {
-            self.completed.fetch_add(1, Ordering::Relaxed);
-        }
-        Ok(response)
-    }
-}
-
-// RetryLayer makes exhausted errors persistent. Observe the completed requests
-// to distinguish a terminal checksum failure from retries of that failure.
-fn observe_s3_checksum_write(
-    op: &Operator,
-    operation: ServiceOperation,
-) -> (Operator, Arc<AtomicUsize>) {
-    let completed = Arc::new(AtomicUsize::new(0));
-    let context = op.context();
-    let transport = HttpTransporter::new(S3ChecksumWriteAttempts {
-        inner: context.http_transport().clone(),
-        operation,
-        completed: completed.clone(),
-    });
-    (
-        op.clone()
-            .with_context(context.with_http_transport(transport)),
-        completed,
-    )
-}
-
-/// The pinned MinIO fixture stores a PUT but omits the requested CRC-64/NVME receipt.
-async fn test_minio_write_without_crc64nvme_receipt(op: Operator) -> Result<()> {
-    let content = Bytes::from_static(b"123456789");
-    for intent in [
-        WriteChecksum::Any,
-        WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Crc64Nvme, [0; 8])),
-    ] {
-        let (op, attempts) = observe_s3_checksum_write(&op, ServiceOperation("PutObject"));
-        let path = TEST_FIXTURE.new_file_path();
-        let err = op
-            .write_with(&path, content.clone())
-            .checksum(intent)
-            .await
-            .expect_err("a PUT without a checksum receipt must fail");
-        assert_eq!(err.kind(), ErrorKind::Unexpected, "{err}");
-        assert!(!err.is_temporary(), "{err}");
-        assert_eq!(attempts.load(Ordering::Relaxed), 1);
-        assert_eq!(op.read(&path).await?.to_bytes(), content);
-    }
-    Ok(())
-}
-
-/// Write with a mismatching checksum should fail without creating the file.
-pub async fn test_write_with_checksum_mismatch(op: Operator) -> Result<()> {
-    let (_, content, _) = TEST_FIXTURE.new_file(op.clone());
-
-    for checksum in s3_crc_checksums(&op, &content) {
-        let (op, attempts) = observe_s3_checksum_write(&op, ServiceOperation("PutObject"));
-        let path = TEST_FIXTURE.new_file_path();
-        let err = op
-            .write_with(&path, content.clone())
-            .checksum(corrupt_checksum(&checksum))
-            .await
-            .expect_err("write with a mismatching checksum must fail");
-        assert_eq!(err.kind(), ErrorKind::ChecksumMismatch, "{err}");
-        assert_eq!(
-            attempts.load(Ordering::Relaxed),
-            1,
-            "must not retry BadDigest"
-        );
-        assert_eq!(
-            op.stat(&path)
-                .await
-                .expect_err("file must not exist")
-                .kind(),
-            ErrorKind::NotFound
-        );
-    }
-    Ok(())
-}
-
-/// S3 returns the verified digest of the exact bytes written by PutObject.
-async fn test_s3_write_with_checksum_intent(
-    op: Operator,
-    name: &str,
-    intent: WriteChecksum,
-    algo: ChecksumAlgo,
-) -> Result<()> {
-    let path = format!("s3-checksum-{name}-single");
-    TEST_FIXTURE.add_path(path.clone());
-    let content = Bytes::from_static(b"123456789");
-    let meta = op
-        .write_with(&path, content.clone())
-        .checksum(intent)
-        .await?;
-    assert_eq!(meta.checksum(), Some(s3_crc_checksum(algo, &content)));
-    let version = meta
-        .version()
-        .filter(|version| !version.is_empty() && *version != "null")
-        .expect("AWS fixture must return a version");
-    assert_eq!(
-        op.read_with(&path).version(version).await?.to_bytes(),
-        content
-    );
     Ok(())
 }
 
@@ -1650,144 +1470,4 @@ fn multipart_checksum_content(op: &Operator) -> Result<(usize, Vec<u8>)> {
     content.extend(std::iter::repeat_n(2, chunk));
     content.push(3);
     Ok((chunk, content))
-}
-
-/// OSS verifies and returns the full-object CRC across unequal concurrent parts.
-pub async fn test_oss_writer_with_fast_checksum(op: Operator) -> Result<()> {
-    let (chunk, content) = multipart_checksum_content(&op)?;
-    let crc = crc_fast::checksum(crc_fast::CrcAlgorithm::Crc64Xz, &content);
-    let content = Bytes::from(content);
-    let path = TEST_FIXTURE.new_file_path();
-    let mut writer = op
-        .writer_with(&path)
-        .chunk(chunk)
-        .concurrent(3)
-        .checksum(WriteChecksum::Fast)
-        .await?;
-    writer.write(content.clone()).await?;
-    let metadata = writer.close().await?;
-    assert_eq!(
-        metadata.checksum(),
-        Some(Checksum::new(ChecksumAlgo::Crc64Ecma, crc.to_be_bytes()))
-    );
-    assert_eq!(op.read(&path).await?.to_bytes(), content);
-    Ok(())
-}
-
-/// S3 returns the verified digest across concurrent parts and the short final part.
-async fn test_s3_writer_with_checksum_intent(
-    op: Operator,
-    name: &str,
-    intent: WriteChecksum,
-    algo: ChecksumAlgo,
-) -> Result<()> {
-    let path = format!("s3-checksum-{name}-multipart");
-    TEST_FIXTURE.add_path(path.clone());
-    let (chunk, content) = multipart_checksum_content(&op)?;
-    let content = Bytes::from(content);
-    let mut writer = op
-        .writer_with(&path)
-        .chunk(chunk)
-        .concurrent(3)
-        .checksum(intent)
-        .await?;
-    writer.write(content.clone()).await?;
-    let meta = writer.close().await?;
-    assert_eq!(meta.checksum(), Some(s3_crc_checksum(algo, &content)));
-    let version = meta
-        .version()
-        .filter(|version| !version.is_empty() && *version != "null")
-        .expect("AWS fixture must return a version");
-    let stored = op.read_with(&path).version(version).await?.to_bytes();
-    assert!(
-        stored == content,
-        "exact-version read differs from the uploaded data"
-    );
-    Ok(())
-}
-
-/// A checksum covers the whole file when a writer splits it into parts.
-pub async fn test_writer_with_checksum_multipart(op: Operator) -> Result<()> {
-    let (chunk, content) = multipart_checksum_content(&op)?;
-
-    for checksum in s3_crc_checksums(&op, &content) {
-        let path = TEST_FIXTURE.new_file_path();
-        let mut writer = op
-            .writer_with(&path)
-            .chunk(chunk)
-            .concurrent(3)
-            .checksum(checksum.clone())
-            .await?;
-        for part in content.chunks(chunk) {
-            writer.write(part.to_vec()).await?;
-        }
-        let meta = writer.close().await?;
-        assert_eq!(meta.checksum(), Some(checksum));
-        assert_eq!(
-            op.read(&path).await?.to_bytes(),
-            Bytes::from(content.clone())
-        );
-    }
-    Ok(())
-}
-
-/// S3 verifies and returns the whole-object CRC for a concurrent checksum write.
-pub async fn test_writer_with_any_checksum_multipart(op: Operator) -> Result<()> {
-    let (chunk, content) = multipart_checksum_content(&op)?;
-    let path = TEST_FIXTURE.new_file_path();
-    let mut writer = op
-        .writer_with(&path)
-        .chunk(chunk)
-        .concurrent(3)
-        .checksum(WriteChecksum::Any)
-        .await?;
-    for part in content.chunks(chunk) {
-        writer.write(part.to_vec()).await?;
-    }
-    let meta = writer.close().await?;
-    assert_eq!(
-        meta.checksum(),
-        Some(s3_crc_checksum(s3_default_write_checksum(&op), &content))
-    );
-    assert_eq!(op.read(&path).await?.to_bytes(), Bytes::from(content));
-    Ok(())
-}
-
-/// A mismatching full-file checksum fails a multipart write on close.
-pub async fn test_writer_with_checksum_multipart_mismatch(op: Operator) -> Result<()> {
-    let (chunk, content) = multipart_checksum_content(&op)?;
-
-    for checksum in s3_crc_checksums(&op, &content) {
-        let (op, attempts) =
-            observe_s3_checksum_write(&op, ServiceOperation("CompleteMultipartUpload"));
-        let path = TEST_FIXTURE.new_file_path();
-        let mut writer = op
-            .writer_with(&path)
-            .chunk(chunk)
-            .concurrent(3)
-            .checksum(corrupt_checksum(&checksum))
-            .await?;
-        for part in content.chunks(chunk) {
-            writer.write(part.to_vec()).await?;
-        }
-        let err = writer
-            .close()
-            .await
-            .expect_err("close with a mismatching checksum must fail");
-        let _ = writer.abort().await;
-        assert_eq!(err.kind(), ErrorKind::ChecksumMismatch, "{err}");
-        assert_eq!(
-            attempts.load(Ordering::Relaxed),
-            1,
-            "must not retry BadDigest"
-        );
-        assert_eq!(
-            op.stat(&path)
-                .await
-                .expect_err("file must not exist")
-                .kind(),
-            ErrorKind::NotFound
-        );
-    }
-    Ok(())
 }

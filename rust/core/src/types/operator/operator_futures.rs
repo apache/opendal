@@ -24,7 +24,6 @@ use std::future::IntoFuture;
 
 use crate::raw::*;
 use crate::*;
-use futures::Future;
 
 /// [`Operator`] produces this future.
 ///
@@ -157,6 +156,15 @@ pub type FuturePresignStat<F> =
     OperatorFuture<(options::StatOptions, Duration), PresignedRequest, F>;
 
 impl<F: Future<Output = Result<PresignedRequest>>> FuturePresignStat<F> {
+    /// Request full-file checksum metadata in the presigned stat response.
+    ///
+    /// This is a best-effort hint. The service may omit the digest even when
+    /// `checksum` is `true`. See [`options::StatOptions::checksum`].
+    pub fn checksum(mut self, checksum: bool) -> Self {
+        self.args.0.checksum = checksum;
+        self
+    }
+
     /// Refer to [`options::StatOptions::override_content_disposition`] for more details.
     pub fn override_content_disposition(mut self, v: &str) -> Self {
         self.args.0.override_content_disposition = Some(v.to_string());
@@ -190,11 +198,103 @@ impl<F: Future<Output = Result<PresignedRequest>>> FuturePresignStat<F> {
         self.args.0.if_none_match = Some(v.to_string());
         self
     }
+
+    /// Stat only when the file has this exact version.
+    ///
+    /// Refer to [`options::StatOptions::if_version_match`] for the full contract.
+    pub fn if_version_match(mut self, v: &str) -> Self {
+        self.args.0.if_version_match = Some(v.to_string());
+        self
+    }
+
+    /// Stat only when the file does not have this version.
+    ///
+    /// Refer to [`options::StatOptions::if_version_not_match`] for the full contract.
+    pub fn if_version_not_match(mut self, v: &str) -> Self {
+        self.args.0.if_version_not_match = Some(v.to_string());
+        self
+    }
+
+    /// Stat only when the file was modified after this timestamp.
+    ///
+    /// Refer to [`options::StatOptions::if_modified_since`] for the full contract.
+    pub fn if_modified_since(mut self, v: Timestamp) -> Self {
+        self.args.0.if_modified_since = Some(v);
+        self
+    }
+
+    /// Stat only when the file was not modified after this timestamp.
+    ///
+    /// Refer to [`options::StatOptions::if_unmodified_since`] for the full contract.
+    pub fn if_unmodified_since(mut self, v: Timestamp) -> Self {
+        self.args.0.if_unmodified_since = Some(v);
+        self
+    }
+
+    /// Stat the given version of the file instead of the current one.
+    ///
+    /// Refer to [`options::StatOptions::version`] for the full contract.
+    pub fn version(mut self, v: &str) -> Self {
+        self.args.0.version = Some(v.to_string());
+        self
+    }
 }
 
 /// [`Operator::presign_delete_with`] returns this future.
+///
+/// Use its methods to configure the operation before awaiting it.
 pub type FuturePresignDelete<F> =
     OperatorFuture<(options::DeleteOptions, Duration), PresignedRequest, F>;
+
+impl<F: Future<Output = Result<PresignedRequest>>> FuturePresignDelete<F> {
+    /// Delete the given version of the file instead of the current one.
+    ///
+    /// Refer to [`options::DeleteOptions::version`] for the full contract.
+    pub fn version(mut self, v: &str) -> Self {
+        self.args.0.version = Some(v.to_string());
+        self
+    }
+
+    /// Delete only when the file at the delete path has this exact ETag.
+    ///
+    /// Refer to [`options::DeleteOptions::if_match`] for the full contract.
+    pub fn if_match(mut self, etag: &str) -> Self {
+        self.args.0.if_match = Some(etag.to_string());
+        self
+    }
+
+    /// Delete only when the file at the delete path does not have this ETag.
+    ///
+    /// Refer to [`options::DeleteOptions::if_none_match`] for the full contract.
+    pub fn if_none_match(mut self, etag: &str) -> Self {
+        self.args.0.if_none_match = Some(etag.to_string());
+        self
+    }
+
+    /// Delete only when the file at the delete path has this exact version.
+    ///
+    /// Refer to [`options::DeleteOptions::if_version_match`] for the full contract.
+    pub fn if_version_match(mut self, version: &str) -> Self {
+        self.args.0.if_version_match = Some(version.to_string());
+        self
+    }
+
+    /// Delete only when the file at the delete path does not have this version.
+    ///
+    /// Refer to [`options::DeleteOptions::if_version_not_match`] for the full contract.
+    pub fn if_version_not_match(mut self, version: &str) -> Self {
+        self.args.0.if_version_not_match = Some(version.to_string());
+        self
+    }
+
+    /// Delete only when the file still has the identity recorded in `metadata`.
+    ///
+    /// Refer to [`options::DeleteOptions::if_not_changed`] for the full contract.
+    pub fn if_not_changed(mut self, metadata: &Metadata) -> Self {
+        self.args.0.if_not_changed = Some(metadata.clone());
+        self
+    }
+}
 
 /// [`Operator::presign_read_with`] returns this future.
 ///
@@ -364,7 +464,6 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::TryStreamExt;
     /// # async fn test(op: Operator) -> Result<()> {
     /// let bs = op.read_with("path/to/file").range(0..1024).await?;
     /// # Ok(())
@@ -517,7 +616,7 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
     ///
     /// ```
     /// # use opendal_core::Result;
-    /// use jiff::Timestamp;
+    /// use opendal_core::Timestamp;
     /// use opendal_core::Operator;
     /// # async fn test(op: Operator, time: Timestamp) -> Result<()> {
     /// let mut metadata = op.read_with("path/to/file").if_modified_since(time).await?;
@@ -535,7 +634,7 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
     ///
     /// ```
     /// # use opendal_core::Result;
-    /// use jiff::Timestamp;
+    /// use opendal_core::Timestamp;
     /// use opendal_core::Operator;
     /// # async fn test(op: Operator, time: Timestamp) -> Result<()> {
     /// let mut metadata = op
@@ -709,7 +808,7 @@ impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
     ///
     /// ```
     /// # use opendal_core::Result;
-    /// use jiff::Timestamp;
+    /// use opendal_core::Timestamp;
     /// use opendal_core::Operator;
     /// # async fn test(op: Operator, time: Timestamp) -> Result<()> {
     /// let mut r = op
@@ -730,7 +829,7 @@ impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
     ///
     /// ```
     /// # use opendal_core::Result;
-    /// use jiff::Timestamp;
+    /// use opendal_core::Timestamp;
     /// use opendal_core::Operator;
     /// # async fn test(op: Operator, time: Timestamp) -> Result<()> {
     /// let mut r = op
@@ -749,7 +848,7 @@ impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
 /// [`Operator::write_with`] returns this future.
 ///
 /// Use its methods to configure the operation before awaiting it.
-pub type FutureWrite<F> = OperatorFuture<(options::WriteOptions, Buffer), Metadata, F>;
+pub type FutureWrite<F> = OperatorFuture<(options::WriteOptions, WriteInput), Metadata, F>;
 
 impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// Sets append mode for this write request.
@@ -761,8 +860,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -788,8 +885,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -815,8 +910,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -843,8 +936,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -895,8 +986,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -921,8 +1010,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -955,8 +1042,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -981,8 +1066,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1031,8 +1114,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1085,8 +1166,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1123,6 +1202,13 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
 pub type FutureWriter<F> = OperatorFuture<options::WriteOptions, Writer, F>;
 
 impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
+    /// Reopen a writer at the checkpoint's confirmed offset.
+    /// See [`options::WriteOptions::resume_token`] for constraints and errors.
+    pub fn resume_token(mut self, v: WriteResumeToken) -> Self {
+        self.args.resume_token = Some(v);
+        self
+    }
+
     /// Sets append mode for this write request.
     ///
     /// Refer to [`options::WriteOptions::append`] for more details.
@@ -1132,8 +1218,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1159,8 +1243,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1189,8 +1271,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1222,8 +1302,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1280,8 +1358,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1309,8 +1385,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1348,8 +1422,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1377,8 +1449,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1430,8 +1500,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1466,8 +1534,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1593,6 +1659,13 @@ impl<F: Future<Output = Result<Vec<Entry>>>> FutureList<F> {
         self
     }
 
+    /// Continue from a checkpoint. See [`options::ListOptions::resume_token`]
+    /// for matching options, capability requirements and errors.
+    pub fn resume_token(mut self, v: impl Into<String>) -> Self {
+        self.args.resume_token = Some(v.into());
+        self
+    }
+
     /// Start listing after this key, excluding the key itself.
     ///
     /// For glob listings, see [`options::ListOptions::glob`] for how resuming
@@ -1656,6 +1729,13 @@ impl<F: Future<Output = Result<Lister>>> FutureLister<F> {
     /// Users could use this to control the memory usage of list operation.
     pub fn limit(mut self, v: usize) -> Self {
         self.args.limit = Some(v);
+        self
+    }
+
+    /// Continue from a checkpoint. See [`options::ListOptions::resume_token`]
+    /// for matching options, capability requirements and errors.
+    pub fn resume_token(mut self, v: impl Into<String>) -> Self {
+        self.args.resume_token = Some(v.into());
         self
     }
 
@@ -1987,6 +2067,30 @@ impl<F: Future<Output = Result<Metadata>>> FutureCopy<F> {
         self
     }
 
+    /// Request this Content-Disposition when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::content_disposition`] for the full contract.
+    pub fn content_disposition(mut self, v: &str) -> Self {
+        self.args.0.content_disposition = Some(v.to_string());
+        self
+    }
+
+    /// Request this Content-Encoding when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::content_encoding`] for the full contract.
+    pub fn content_encoding(mut self, v: &str) -> Self {
+        self.args.0.content_encoding = Some(v.to_string());
+        self
+    }
+
+    /// Request this Cache-Control when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::cache_control`] for the full contract.
+    pub fn cache_control(mut self, v: &str) -> Self {
+        self.args.0.cache_control = Some(v.to_string());
+        self
+    }
+
     /// Sets concurrent copy operations for this copy.
     ///
     /// Refer to [`options::CopyOptions::concurrent`] for more details.
@@ -2104,6 +2208,30 @@ impl<F: Future<Output = Result<Copier>>> FutureCopier<F> {
     /// Refer to [`options::CopyOptions::content_language`] for the full contract.
     pub fn content_language(mut self, v: &str) -> Self {
         self.args.0.content_language = Some(v.to_string());
+        self
+    }
+
+    /// Request this Content-Disposition when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::content_disposition`] for the full contract.
+    pub fn content_disposition(mut self, v: &str) -> Self {
+        self.args.0.content_disposition = Some(v.to_string());
+        self
+    }
+
+    /// Request this Content-Encoding when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::content_encoding`] for the full contract.
+    pub fn content_encoding(mut self, v: &str) -> Self {
+        self.args.0.content_encoding = Some(v.to_string());
+        self
+    }
+
+    /// Request this Cache-Control when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::cache_control`] for the full contract.
+    pub fn cache_control(mut self, v: &str) -> Self {
+        self.args.0.cache_control = Some(v.to_string());
         self
     }
 

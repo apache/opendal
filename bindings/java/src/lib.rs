@@ -45,8 +45,9 @@ mod utility;
 
 pub(crate) use metadata::make_metadata;
 pub(crate) use options::{
-    make_delete_options, make_list_options, make_read_options, make_reader_options,
-    make_restore_options, make_stat_options, make_write_options,
+    make_compose_options, make_compose_source_options, make_copy_options, make_delete_options,
+    make_list_options, make_read_options, make_reader_options, make_restore_options,
+    make_stat_options, make_write_options,
 };
 
 pub(crate) type Result<T> = std::result::Result<T, error::Error>;

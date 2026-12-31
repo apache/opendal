@@ -18,8 +18,6 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use base64::Engine;
-use base64::engine::general_purpose;
 use http::HeaderMap;
 use http::HeaderName;
 use http::HeaderValue;
@@ -37,7 +35,8 @@ use http::header::LOCATION;
 use http::header::RETRY_AFTER;
 use jiff::ToSpan;
 use jiff::tz::Offset;
-use md5::Digest;
+
+use super::md5::Md5;
 
 use crate::EntryMode;
 use crate::Error;
@@ -45,6 +44,7 @@ use crate::ErrorKind;
 use crate::Metadata;
 use crate::MetadataBuilder;
 use crate::Result;
+use crate::Timestamp;
 use crate::raw::*;
 
 /// Parse redirect location from header map
@@ -111,7 +111,7 @@ pub fn parse_last_modified(headers: &HeaderMap) -> Result<Option<Timestamp>> {
 /// RFC 9110 Section 5.6.7 requires recipients to accept the IMF-fixdate
 /// format as well as the obsolete RFC 850 and asctime formats.
 fn parse_http_date(s: &str) -> Result<Timestamp> {
-    let err = match Timestamp::parse_rfc2822(s) {
+    let err = match parse_rfc2822(s) {
         Ok(ts) => return Ok(ts),
         Err(err) => err,
     };
@@ -123,7 +123,7 @@ fn parse_http_date(s: &str) -> Result<Timestamp> {
             .and_then(|tm| tm.to_datetime())
             .and_then(|dt| jiff::tz::Offset::UTC.to_timestamp(dt))
         {
-            return Ok(ts.into());
+            return Ok(ts);
         }
     }
 
@@ -147,7 +147,6 @@ pub fn parse_retry_after(headers: &HeaderMap, now: Timestamp) -> Option<Duration
     let delay = if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
         Duration::from_secs(value.parse().ok()?)
     } else {
-        let now = now.into_inner();
         let (retry_at, retry_leap_second) = parse_retry_after_date(value, now)?;
         let (response_date, response_leap_second) = single_value(DATE)
             .and_then(|value| parse_retry_after_date(value, now))
@@ -162,7 +161,7 @@ pub fn parse_retry_after(headers: &HeaderMap, now: Timestamp) -> Option<Duration
     (!delay.is_zero()).then_some(delay)
 }
 
-fn parse_retry_after_date(value: &str, now: jiff::Timestamp) -> Option<(jiff::Timestamp, bool)> {
+fn parse_retry_after_date(value: &str, now: Timestamp) -> Option<(Timestamp, bool)> {
     const RFC850: &str = "%A, %d-%b-%y %T GMT";
     let format = match value.find(',') {
         Some(3) => "%a, %d %b %Y %T GMT",
@@ -202,9 +201,24 @@ pub fn parse_etag(headers: &HeaderMap) -> Result<Option<&str>> {
     parse_header_to_str(headers, ETAG)
 }
 
-/// Parse Content-Disposition for header map
+/// Return the complete Content-Disposition value, including UTF-8 filenames.
 pub fn parse_content_disposition(headers: &HeaderMap) -> Result<Option<&str>> {
-    parse_header_to_str(headers, CONTENT_DISPOSITION)
+    let Some(value) = headers.get(CONTENT_DISPOSITION) else {
+        return Ok(None);
+    };
+
+    // Some servers send raw UTF-8 in filename alongside the encoded filename*.
+    std::str::from_utf8(value.as_bytes())
+        .map(Some)
+        .map_err(|e| {
+            Error::new(
+                ErrorKind::Unexpected,
+                "Content-Disposition is not valid UTF-8",
+            )
+            .with_operation("http_util::parse_content_disposition")
+            .with_context("header_name", CONTENT_DISPOSITION.as_str())
+            .set_source(e)
+        })
 }
 
 /// Parse multipart boundary from header map.
@@ -324,12 +338,36 @@ pub fn parse_prefixed_headers(headers: &HeaderMap, prefix: &str) -> HashMap<Stri
         .collect()
 }
 
+fn encode_base64_standard(input: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let digit = |index: u8| ALPHABET[index as usize] as char;
+    let mut encoded = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let mut block = [0; 3];
+        block[..chunk.len()].copy_from_slice(chunk);
+        let [a, b, c] = block;
+        encoded.push(digit(a >> 2));
+        encoded.push(digit((a & 0x03) << 4 | b >> 4));
+        encoded.push(if chunk.len() > 1 {
+            digit((b & 0x0f) << 2 | c >> 6)
+        } else {
+            '='
+        });
+        encoded.push(if chunk.len() > 2 {
+            digit(c & 0x3f)
+        } else {
+            '='
+        });
+    }
+    encoded
+}
+
 /// format content md5 header by given input.
 pub fn format_content_md5(bs: &[u8]) -> String {
-    let mut hasher = md5::Md5::new();
+    let mut hasher = Md5::new();
     hasher.update(bs);
 
-    general_purpose::STANDARD.encode(hasher.finalize())
+    encode_base64_standard(&hasher.finalize())
 }
 
 /// format content md5 header by given iter of bytes.
@@ -338,13 +376,13 @@ where
     I: IntoIterator,
     I::Item: AsRef<[u8]>,
 {
-    let mut hasher = md5::Md5::new();
+    let mut hasher = Md5::new();
 
     for b in bs {
         hasher.update(b.as_ref());
     }
 
-    general_purpose::STANDARD.encode(hasher.finalize())
+    encode_base64_standard(&hasher.finalize())
 }
 
 /// format authorization header by basic auth.
@@ -360,7 +398,7 @@ pub fn format_authorization_by_basic(username: &str, password: &str) -> Result<S
         ));
     }
 
-    let value = general_purpose::STANDARD.encode(format!("{username}:{password}"));
+    let value = encode_base64_standard(format!("{username}:{password}").as_bytes());
 
     Ok(format!("Basic {value}"))
 }
@@ -531,6 +569,23 @@ mod tests {
         assert_eq!(parse_retry_after(&headers, now), None);
     }
 
+    #[test]
+    fn test_encode_base64_standard() {
+        // RFC 4648 test vectors plus the two non-alphanumeric digits.
+        for (input, expected) in [
+            (&b""[..], ""),
+            (b"f", "Zg=="),
+            (&b"foobar"[..2], "Zm8="),
+            (b"foo", "Zm9v"),
+            (b"foob", "Zm9vYg=="),
+            (b"fooba", "Zm9vYmE="),
+            (b"foobar", "Zm9vYmFy"),
+            (b"\xfb\xff\xff", "+///"),
+        ] {
+            assert_eq!(encode_base64_standard(input), expected);
+        }
+    }
+
     /// Test cases is from https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObjects.html
     #[test]
     fn test_format_content_md5() {
@@ -549,7 +604,11 @@ mod tests {
         for (input, expected) in cases {
             let actual = format_content_md5(input.as_bytes());
 
-            assert_eq!(actual, expected)
+            assert_eq!(actual, expected);
+            assert_eq!(
+                format_content_md5_iter(input.as_bytes().chunks(7)),
+                expected
+            );
         }
     }
 
@@ -662,6 +721,27 @@ mod tests {
             let err = parse_content_length(&headers).expect_err("invalid content length must fail");
             assert_eq!(err.kind(), ErrorKind::Unexpected, "value: {value:?}");
         }
+    }
+
+    #[test]
+    fn test_parse_into_metadata_content_disposition() {
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_LENGTH, HeaderValue::from_static("3"));
+        let value = "attachment;filename*=utf-8''%E4%B8%AD;filename=\"中\"";
+        headers.insert(
+            CONTENT_DISPOSITION,
+            HeaderValue::from_bytes(value.as_bytes()).unwrap(),
+        );
+        let meta = parse_into_metadata("file", &headers).unwrap();
+        assert_eq!(meta.content_disposition(), Some(value));
+
+        headers.insert(
+            CONTENT_DISPOSITION,
+            HeaderValue::from_bytes(b"attachment;filename=\"\xff\"").unwrap(),
+        );
+        let err = parse_into_metadata("file", &headers).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(!err.is_temporary());
     }
 
     #[test]

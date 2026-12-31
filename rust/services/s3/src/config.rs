@@ -33,6 +33,19 @@ use crate::backend::S3Builder;
 #[serde(default)]
 #[non_exhaustive]
 pub struct S3Config {
+    /// S3-compatible provider. Omit for AWS, or use `custom` with an explicit endpoint and region.
+    ///
+    /// Regional providers: `b2`, `cos`, `exoscale`, `hetzner`, `ionos`, `obs`, `oss`,
+    /// `ovhcloud`, `qingstor`, `scaleway`, `spaces`, `wasabi`.
+    /// Protocol-specific providers (explicit endpoint required): `minio`, `ceph-rgw`,
+    /// `garage`, `rustfs`, `seaweedfs`, `swift`.
+    /// Provider credentials use direct keys, environment keys and shared profile keys only.
+    /// For Cloudflare R2, Oracle Cloud Infrastructure, and Supabase Storage, use the
+    /// `r2`, `oci`, and `supabase` schemes (included in `services-s3`).
+    ///
+    /// <!-- @group General -->
+    pub provider: Option<String>,
+
     /// root of this backend.
     ///
     /// All operations will happen under this root.
@@ -50,30 +63,9 @@ pub struct S3Config {
     /// <!-- @example my-bucket -->
     #[serde(alias = "aws_bucket", alias = "aws_bucket_name", alias = "bucket_name")]
     pub bucket: String,
-    /// Deprecated: S3 versioning capability is enabled by default.
-    ///
-    /// <!-- @group Deprecated -->
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 versioning capability is enabled by default and this option is no longer needed."
-    )]
-    pub enable_versioning: bool,
-    /// endpoint of this backend.
-    ///
-    /// Endpoint must be full uri, e.g.
-    ///
-    /// - AWS S3: `https://s3.amazonaws.com` or `https://s3.{region}.amazonaws.com`
-    /// - Cloudflare R2: `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`
-    /// - Aliyun OSS: `https://{region}.aliyuncs.com`
-    /// - Tencent COS: `https://cos.{region}.myqcloud.com`
-    /// - Minio: `http://127.0.0.1:9000`
-    ///
-    /// If user inputs endpoint without scheme like "s3.amazonaws.com", we
-    /// will prepend "https://" before it.
-    ///
-    /// - If endpoint is set, we will take user's input first.
-    /// - If not, we will try to load it from environment.
-    /// - If still not set, default to `https://s3.amazonaws.com`.
+    /// HTTP(S) base URL without a bucket, query, credentials or fragment.
+    /// A provider uses this URL or its regional endpoint and ignores AWS endpoint variables.
+    /// Without a provider, a bare host implies HTTPS and AWS endpoint discovery applies.
     ///
     /// <!-- @group General -->
     /// <!-- @default https://s3.amazonaws.com -->
@@ -83,12 +75,8 @@ pub struct S3Config {
         alias = "endpoint_url"
     )]
     pub endpoint: Option<String>,
-    /// Region represent the signing region of this endpoint. This is required
-    /// if you are using the default AWS S3 endpoint.
-    ///
-    /// If using a custom endpoint,
-    /// - If region is set, we will take user's input first.
-    /// - If not, we will try to load it from environment.
+    /// Signing region. Providers ignore AWS region variables. For Spaces without an
+    /// explicit endpoint, this selects the datacenter and requests sign in us-east-1.
     ///
     /// <!-- @group General -->
     /// <!-- @example us-east-1 -->
@@ -310,42 +298,15 @@ pub struct S3Config {
     ///
     /// <!-- @group Behavior -->
     pub default_storage_class: Option<String>,
-    /// Enable virtual host style so that opendal will send API requests
-    /// in virtual host style instead of path style.
-    ///
-    /// - By default, opendal will send API to `https://s3.us-east-1.amazonaws.com/bucket_name`
-    /// - Enabled, opendal will send API to `https://bucket_name.s3.us-east-1.amazonaws.com`
+    /// Use virtual-hosted addressing when true and path-style addressing when false.
+    /// Omit to use the provider default or path style for generic S3.
     ///
     /// <!-- @group Behavior -->
     #[serde(
         alias = "aws_virtual_hosted_style_request",
         alias = "virtual_hosted_style_request"
     )]
-    pub enable_virtual_host_style: bool,
-    /// Deprecated: S3 delete batch capability is enabled by default.
-    ///
-    /// <!-- @group Deprecated -->
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."
-    )]
-    pub batch_max_operations: Option<usize>,
-    /// Deprecated: S3 delete batch capability is enabled by default.
-    ///
-    /// <!-- @group Deprecated -->
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."
-    )]
-    pub delete_max_size: Option<usize>,
-    /// Deprecated: S3 stat override capabilities are enabled by default.
-    ///
-    /// <!-- @group Deprecated -->
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 stat override capabilities are enabled by default. Use CapabilityOverrideLayer to override them for specific endpoints."
-    )]
-    pub disable_stat_with_override: bool,
+    pub enable_virtual_host_style: Option<bool>,
     /// Checksum Algorithm to use when sending checksums in HTTP headers.
     /// This is necessary when writing to AWS S3 Buckets with Object Lock enabled for example.
     ///
@@ -356,24 +317,6 @@ pub struct S3Config {
     /// <!-- @group Behavior -->
     #[serde(alias = "aws_checksum_algorithm")]
     pub checksum_algorithm: Option<String>,
-    /// Deprecated: S3 write with If-Match capability is enabled by default.
-    ///
-    /// <!-- @group Deprecated -->
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 write with If-Match capability is enabled by default and this option is no longer needed."
-    )]
-    pub disable_write_with_if_match: bool,
-
-    /// Deprecated: S3 append capability is enabled by default.
-    ///
-    /// <!-- @group Deprecated -->
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 append capability is enabled by default and this option is no longer needed."
-    )]
-    pub enable_write_with_append: bool,
-
     /// OpenDAL uses List Objects V2 by default to list objects.
     /// However, some legacy services do not yet support V2.
     /// This option allows users to switch back to the older List Objects V1.
@@ -396,10 +339,14 @@ pub struct S3Config {
 
 impl Debug for S3Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("S3Config")
+        let mut debug = f.debug_struct("S3Config");
+        if self.provider.is_none() {
+            debug.field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint));
+        }
+        debug
+            .field("provider", &self.provider)
             .field("root", &self.root)
             .field("bucket", &self.bucket)
-            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field("region", &self.region)
             .finish_non_exhaustive()
     }
@@ -426,6 +373,28 @@ impl Configurator for S3Config {
         Self::from_iter(map)
     }
 
+    fn from_iter(iter: impl IntoIterator<Item = (String, String)>) -> Result<Self> {
+        let map: HashMap<_, _> = iter
+            .into_iter()
+            .map(|(key, value)| (key.to_ascii_lowercase(), value))
+            .collect();
+        // Empty optional strings normally deserialize as None. An explicit provider
+        // must never fall back to AWS discovery.
+        if map.get("provider").is_some_and(String::is_empty) {
+            return Err(crate::preset::config_error(
+                crate::S3_SCHEME,
+                "provider must not be empty",
+            ));
+        }
+        Self::deserialize(opendal_core::raw::ConfigDeserializer::new(map)).map_err(|err| {
+            opendal_core::Error::new(
+                opendal_core::ErrorKind::ConfigInvalid,
+                "failed to deserialize config",
+            )
+            .set_source(err)
+        })
+    }
+
     fn into_builder(self) -> Self::Builder {
         S3Builder {
             config: self,
@@ -441,6 +410,149 @@ mod tests {
     use super::*;
     use opendal_core::Configurator;
     use opendal_core::OperatorUri;
+
+    #[test]
+    fn removed_deprecated_keys_are_ignored_and_replacements_still_apply() {
+        let stale = serde_json::json!({
+            "bucket": "test-bucket",
+            "enable_versioning": true,
+            "batch_max_operations": 7,
+            "delete_max_size": 9,
+            "disable_stat_with_override": true,
+            "disable_write_with_if_match": true,
+            "enable_write_with_append": true,
+            "skip_signature": true
+        });
+        let config: S3Config = serde_json::from_value(stale).unwrap();
+        assert_eq!(config.bucket, "test-bucket");
+        assert!(config.skip_signature);
+        let serialized = serde_json::to_value(&config).unwrap();
+        for key in [
+            "enable_versioning",
+            "batch_max_operations",
+            "delete_max_size",
+            "disable_stat_with_override",
+            "disable_write_with_if_match",
+            "enable_write_with_append",
+        ] {
+            assert!(
+                serialized.get(key).is_none(),
+                "stale key {key} is serialized"
+            );
+        }
+
+        let uri = OperatorUri::new(
+            "s3://test-bucket/path/to/root",
+            vec![("skip_signature".to_string(), "true".to_string())],
+        )
+        .unwrap();
+        let config = S3Config::from_uri(&uri).unwrap();
+        assert_eq!(config.bucket, "test-bucket");
+        assert!(config.skip_signature);
+    }
+
+    #[test]
+    fn removed_deprecated_uri_options_are_ignored() {
+        // Hostile stale-key inputs must still produce a usable config.
+        let uri = OperatorUri::new(
+            "s3://test-bucket/path/to/root",
+            vec![
+                ("enable_versioning".to_string(), "true".to_string()),
+                ("batch_max_operations".to_string(), "7".to_string()),
+                ("delete_max_size".to_string(), "-1".to_string()),
+                ("disable_stat_with_override".to_string(), "true".to_string()),
+                (
+                    "disable_write_with_if_match".to_string(),
+                    "true".to_string(),
+                ),
+                ("enable_write_with_append".to_string(), "true".to_string()),
+                ("skip_signature".to_string(), "true".to_string()),
+            ],
+        )
+        .unwrap();
+        let config = S3Config::from_uri(&uri).unwrap();
+        assert_eq!(config.bucket, "test-bucket");
+        assert!(config.skip_signature);
+        let serialized = serde_json::to_value(&config).unwrap();
+        for key in [
+            "enable_versioning",
+            "batch_max_operations",
+            "delete_max_size",
+            "disable_stat_with_override",
+            "disable_write_with_if_match",
+            "enable_write_with_append",
+        ] {
+            assert!(
+                serialized.get(key).is_none(),
+                "stale key {key} is serialized"
+            );
+        }
+    }
+
+    #[test]
+    fn removed_deprecated_options_are_ignored_by_configurator() {
+        // `Operator::from_iter` delegates to `B::Config::from_iter`; exercise that
+        // entry point with stale keys and hostile values before building anything.
+        let config = S3Config::from_iter(vec![
+            ("bucket".to_string(), "test-bucket".to_string()),
+            ("ENABLE_VERSIONING".to_string(), "true".to_string()),
+            (
+                "batch_max_operations".to_string(),
+                "not-a-number".to_string(),
+            ),
+            ("delete_max_size".to_string(), "-1".to_string()),
+            ("disable_stat_with_override".to_string(), "true".to_string()),
+            (
+                "disable_write_with_if_match".to_string(),
+                "true".to_string(),
+            ),
+            ("enable_write_with_append".to_string(), "true".to_string()),
+            ("skip_signature".to_string(), "true".to_string()),
+        ])
+        .unwrap();
+        assert_eq!(config.bucket, "test-bucket");
+        assert!(config.skip_signature);
+        let serialized = serde_json::to_value(&config).unwrap();
+        for key in [
+            "enable_versioning",
+            "batch_max_operations",
+            "delete_max_size",
+            "disable_stat_with_override",
+            "disable_write_with_if_match",
+            "enable_write_with_append",
+        ] {
+            assert!(
+                serialized.get(key).is_none(),
+                "stale key {key} is serialized"
+            );
+        }
+    }
+
+    #[test]
+    fn removed_options_do_not_change_capabilities() {
+        // `Operator::from_iter` delegates to `B::Config::from_iter`, so this builds
+        // the real backend from a config map that still carries the removed keys.
+        let op = opendal_core::Operator::from_iter::<S3Builder>(vec![
+            ("bucket".to_string(), "test-bucket".to_string()),
+            ("region".to_string(), "us-east-1".to_string()),
+            ("skip_signature".to_string(), "true".to_string()),
+            ("enable_versioning".to_string(), "true".to_string()),
+            ("batch_max_operations".to_string(), "1".to_string()),
+            ("delete_max_size".to_string(), "1".to_string()),
+            ("disable_stat_with_override".to_string(), "true".to_string()),
+            (
+                "disable_write_with_if_match".to_string(),
+                "true".to_string(),
+            ),
+            ("enable_write_with_append".to_string(), "true".to_string()),
+        ])
+        .unwrap();
+        let capability = op.info().capability();
+        assert!(capability.write_can_append());
+        assert!(capability.write_with_if_match());
+        assert!(capability.stat_with_if_match());
+        assert_eq!(capability.delete_max_size(), Some(1000));
+    }
 
     #[test]
     fn test_s3_config_original_field_names() {
@@ -510,7 +622,7 @@ mod tests {
             config.endpoint,
             Some("https://s3.amazonaws.com".to_string())
         );
-        assert!(config.enable_virtual_host_style);
+        assert_eq!(config.enable_virtual_host_style, Some(true));
         assert_eq!(config.checksum_algorithm, Some("crc32c".to_string()));
         assert!(config.enable_request_payer);
     }
@@ -561,7 +673,7 @@ mod tests {
     #[test]
     fn from_uri_extracts_endpoint() {
         let uri = OperatorUri::new(
-            "s3://example-bucket/path/to/root?endpoint=https%3A%2F%2Fcustom-s3-endpoint.com",
+            "s3://example-bucket/path/to/root?provider=minio&enable_virtual_host_style=false&endpoint=https%3A%2F%2Fcustom-s3-endpoint.com",
             iter::empty(),
         )
         .unwrap();
@@ -572,6 +684,8 @@ mod tests {
             cfg.endpoint.as_deref(),
             Some("https://custom-s3-endpoint.com")
         );
+        assert_eq!(cfg.provider.as_deref(), Some("minio"));
+        assert_eq!(cfg.enable_virtual_host_style, Some(false));
     }
 
     fn assert_container_credentials(config: &S3Config) {
@@ -677,6 +791,11 @@ mod tests {
         let config: S3Config = serde_json::from_str(
             r#"{
                 "bucket": "test-bucket",
+                "provider": "minio",
+                "endpoint": "https://private-endpoint.example.test?token=endpoint-token",
+                "access_key_id": "direct-access",
+                "secret_access_key": "direct-secret",
+                "session_token": "direct-token",
                 "container_credentials_endpoint": "http://metadata.example/container-secret-endpoint",
                 "container_authorization_token": "configured-container-token",
                 "container_authorization_token_file": "/run/secrets/container-secret-token"
@@ -687,6 +806,15 @@ mod tests {
         let config_debug = format!("{config:?}");
         let builder_debug = format!("{:?}", config.clone().into_builder());
         for debug in [&config_debug, &builder_debug] {
+            for secret in [
+                "direct-access",
+                "direct-secret",
+                "direct-token",
+                "private-endpoint",
+                "endpoint-token",
+            ] {
+                assert!(!debug.contains(secret));
+            }
             assert!(!debug.contains("container-secret-endpoint"));
             assert!(!debug.contains("configured-container-token"));
             assert!(!debug.contains("container-secret-token"));

@@ -196,6 +196,9 @@ class AsyncOperator:
         user_metadata: dict[str, str] | None = None,
         content_type: str | None = None,
         content_language: str | None = None,
+        content_disposition: str | None = None,
+        content_encoding: str | None = None,
+        cache_control: str | None = None,
         source_content_length_hint: SupportsIndex | None = None,
         concurrent: SupportsIndex | None = None,
         chunk: SupportsIndex | None = None,
@@ -237,6 +240,13 @@ class AsyncOperator:
             The requested Content-Type when replacing metadata (best effort).
         content_language : str, optional
             The requested Content-Language when replacing metadata (best effort).
+        content_disposition : str, optional
+            The requested Content-Disposition when replacing metadata (best effort).
+        content_encoding : str, optional
+            The requested Content-Encoding when replacing metadata (best effort).
+            Copy does not re-encode the bytes.
+        cache_control : str, optional
+            The requested Cache-Control when replacing metadata (best effort).
         source_content_length_hint : int, optional
             The known size of the source file. Set it only when the source
             cannot change, for example with `source_version`.
@@ -258,7 +268,7 @@ class AsyncOperator:
 
         Notes
         -----
-        To indicate that a path is a directory, it must end with a `/`.
+        The trailing `/` is optional.
         This operation is always recursive, like `mkdir -p`.
 
         Parameters
@@ -336,7 +346,7 @@ class AsyncOperator:
         Empty collections do nothing. Paths that do not exist are ignored.
         Storage or path-validation errors can leave some paths deleted; this
         operation is not atomic and does not guarantee a single remote request.
-        Use `remove_all` to recursively delete a path prefix.
+        Use `delete(path, recursive=True)` to delete a path and its descendants.
 
         Parameters
         ----------
@@ -391,7 +401,8 @@ class AsyncOperator:
         mappings, and nested sequences, raise ``Unsupported``.
 
         Construction options are stored when pickling the operator and may
-        include credentials. Reapply layers added via ``.layer()`` after unpickling.
+        include credentials. Pickle and copy restore these options before
+        replaying layers added via ``.layer()`` in order.
 
         Parameters
         ----------
@@ -460,6 +471,11 @@ class AsyncOperator:
         """
         Add a new layer to the operator.
 
+        Pickle and copy preserve the order of all layers, including repeats.
+        A shallow copy shares dynamic concurrency limits with the original.
+        Operators pickled or deep-copied together share fresh limits if they
+        shared them before. Spawned workers have separate counters.
+
         Parameters
         ----------
         layer : Layer
@@ -512,7 +528,13 @@ class AsyncOperator:
             An awaitable that returns an async iterator over the entries.
         """
     def open(
-        self, /, path: str | PathLike[str], mode: str, **kwargs: Unpack[OpenKwargs]
+        self,
+        /,
+        path: str | PathLike[str],
+        mode: str,
+        *,
+        abort_on_error: bool = False,
+        **kwargs: Unpack[OpenKwargs],
     ) -> collections.abc.Awaitable[AsyncFile]:
         """
         Open an async file-like object for the given path.
@@ -530,6 +552,15 @@ class AsyncOperator:
             after the letter. All supported modes are binary; text modes such as
             `"rt"` raise `ValueError`. `AsyncFile` writes bytes, so encode text
             with `str.encode()` and decode reads with `bytes.decode()`.
+        abort_on_error : bool, optional
+            In write, append, or create mode, an exception escaping the
+            `async with` block, including `asyncio.CancelledError`, closes the
+            handle and discards pending buffers. Set `True` to also ask the
+            service to abort the write. Unsupported cleanup is ignored.
+            Other cleanup errors add a note to the original exception. Already
+            visible data may remain. Normal exit commits an unfinished write.
+            Use `await file.close()` to commit or `await file.abort()` to request
+            cleanup explicitly.
         **kwargs : dict
             Additional options for the underlying reader or writer. In write and
             create modes, `checksum` takes a `WriteChecksum`: `"any"`, a
@@ -867,22 +898,6 @@ class AsyncOperator:
         -------
         coroutine
             An awaitable that returns the contents of the file as bytes.
-        """
-    def remove_all(
-        self, /, path: str | PathLike[str]
-    ) -> collections.abc.Awaitable[None]:
-        """
-        Recursively remove all files and directories at the given path.
-
-        Parameters
-        ----------
-        path : str
-            The path to remove.
-
-        Returns
-        -------
-        coroutine
-            An awaitable that completes when the removal is finished.
         """
     def rename(
         self,
@@ -1399,6 +1414,9 @@ class Operator:
         user_metadata: dict[str, str] | None = None,
         content_type: str | None = None,
         content_language: str | None = None,
+        content_disposition: str | None = None,
+        content_encoding: str | None = None,
+        cache_control: str | None = None,
         source_content_length_hint: SupportsIndex | None = None,
         concurrent: SupportsIndex | None = None,
         chunk: SupportsIndex | None = None,
@@ -1440,6 +1458,13 @@ class Operator:
             The requested Content-Type when replacing metadata (best effort).
         content_language : str, optional
             The requested Content-Language when replacing metadata (best effort).
+        content_disposition : str, optional
+            The requested Content-Disposition when replacing metadata (best effort).
+        content_encoding : str, optional
+            The requested Content-Encoding when replacing metadata (best effort).
+            Copy does not re-encode the bytes.
+        cache_control : str, optional
+            The requested Cache-Control when replacing metadata (best effort).
         source_content_length_hint : int, optional
             The known size of the source file. Set it only when the source
             cannot change, for example with `source_version`.
@@ -1454,7 +1479,7 @@ class Operator:
 
         Notes
         -----
-        To indicate that a path is a directory, it must end with a `/`.
+        The trailing `/` is optional.
         This operation is always recursive, like `mkdir -p`.
 
         Parameters
@@ -1522,7 +1547,7 @@ class Operator:
         Empty collections do nothing. Paths that do not exist are ignored.
         Storage or path-validation errors can leave some paths deleted; this
         operation is not atomic and does not guarantee a single remote request.
-        Use `remove_all` to recursively delete a path prefix.
+        Use `delete(path, recursive=True)` to delete a path and its descendants.
 
         Parameters
         ----------
@@ -1572,7 +1597,8 @@ class Operator:
         mappings, and nested sequences, raise ``Unsupported``.
 
         Construction options are stored when pickling the operator and may
-        include credentials. Reapply layers added via ``.layer()`` after unpickling.
+        include credentials. Pickle and copy restore these options before
+        replaying layers added via ``.layer()`` in order.
 
         Parameters
         ----------
@@ -1639,6 +1665,11 @@ class Operator:
         """
         Add a new layer to this operator.
 
+        Pickle and copy preserve the order of all layers, including repeats.
+        A shallow copy shares dynamic concurrency limits with the original.
+        Operators pickled or deep-copied together share fresh limits if they
+        shared them before. Spawned workers have separate counters.
+
         Parameters
         ----------
         layer : Layer
@@ -1691,7 +1722,13 @@ class Operator:
             An iterator over the entries in the directory.
         """
     def open(
-        self, /, path: str | PathLike[str], mode: str, **kwargs: Unpack[OpenKwargs]
+        self,
+        /,
+        path: str | PathLike[str],
+        mode: str,
+        *,
+        abort_on_error: bool = False,
+        **kwargs: Unpack[OpenKwargs],
     ) -> File:
         """
         Open a file-like object for the given path.
@@ -1709,6 +1746,14 @@ class Operator:
             after the letter. All supported modes are binary; text modes such as
             `"rt"` raise `ValueError`. Wrap the returned file with
             `io.TextIOWrapper` to read or write text.
+        abort_on_error : bool, optional
+            In write, append, or create mode, an exception escaping the `with`
+            block closes the handle and discards pending buffers. Set `True`
+            to also ask the service to abort the write.
+            Unsupported cleanup is ignored. Other cleanup errors add a note to
+            the original exception. Already visible data may remain. Normal exit
+            commits an unfinished write. Call `close()` to commit or `abort()`
+            to request cleanup explicitly.
         **kwargs
             Additional options for the underlying reader or writer. In write and
             create modes, `checksum` takes a `WriteChecksum`: `"any"`, a
@@ -2047,15 +2092,6 @@ class Operator:
         -------
         bytes
             The contents of the file as bytes.
-        """
-    def remove_all(self, /, path: str | PathLike[str]) -> None:
-        """
-        Recursively remove all files and directories at the given path.
-
-        Parameters
-        ----------
-        path : str
-            The path to remove.
         """
     def rename(
         self,

@@ -25,44 +25,65 @@ Apache OpenDAL™ is an Open Data Access Layer that enables seamless interaction
 
 ## Installation
 
+In a Cargo binary project, enable S3 and add Tokio for the async runtime.
+
 ```shell
-cargo add opendal
+cargo add opendal --features services-s3
+cargo add tokio --features full
 ```
 
-Each service is a feature flag. The in-memory service is always available; enable
-any other service with its `services-*` feature, e.g. `features = ["services-s3"]`.
+OpenDAL's default features automatically register enabled services.
+Add the `services-*` feature for each additional service you need.
 
 ## Quickstart
 
-Add Tokio with `cargo add tokio --features full`. OpenDAL registers services
-automatically with its default features.
+Use an existing S3 bucket and replace `my-bucket` and `us-west-2` with its
+name and region. OpenDAL automatically loads credentials from
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (also set `AWS_SESSION_TOKEN`
+for temporary credentials) or from an IAM role attached to your EC2 instance.
 
-Each `memory://` operator starts with an empty, private store. Reuse the operator
-within a test to share data without credentials or mocks.
+Choose a prefix where you can write and read objects. The example creates or
+overwrites `reports/hello.txt` and prints `Hello from OpenDAL!`.
 
-```rust
-use opendal::Operator;
-use opendal::Result;
+Save this as `src/main.rs` and run `cargo run`.
+
+```rust,no_run
+use opendal::{Operator, Result};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let op = Operator::from_uri("memory://")?;
-
-    op.write("hello.txt", "Hello, World!").await?;
-
-    let bytes = op.read("hello.txt").await?;
-    println!("read {} bytes", bytes.len());
-
-    let meta = op.stat("hello.txt").await?;
-    println!("size = {} bytes", meta.content_length());
-
-    op.delete("hello.txt").await?;
+    let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?;
+    op.write("hello.txt", "Hello from OpenDAL!").await?;
+    let data = op.read("hello.txt").await?;
+    println!("{}", String::from_utf8_lossy(&data.to_vec()));
     Ok(())
 }
 ```
 
-To use S3, replace `memory://` with a trusted URI such as
-`s3://my-bucket/reports?region=us-west-2` and configure credentials separately.
+For Cloudflare R2, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` to
+your R2 access keys. Unset `AWS_SESSION_TOKEN` if you previously used
+temporary AWS credentials in the same shell.
+With Rust 0.60, run `cargo add opendal@0.60 --features services-r2` first.
+Replace the account ID and bucket name, then call `let op = r2_operator()?;`
+in `main`.
+
+```rust
+use opendal::{Operator, Result};
+
+fn r2_operator() -> Result<Operator> {
+    Operator::from_uri("r2://my-bucket/reports?account_id=ACCOUNT_ID")
+}
+```
+
+For MinIO, use `s3://` with your server's keys, `endpoint` (for example,
+`https://minio.example.com`) and signing `region` (often `us-east-1`).
+The upcoming Rust 0.61 adds the `provider` option and includes the `r2`, `oci`
+and `supabase` schemes in `services-s3`. See
+[Compatible providers](https://opendal.apache.org/services/s3#compatible-providers)
+for the full provider list.
+
+For tests, `Operator::from_uri("memory://")?` needs no extra feature or
+credentials. Reuse the operator to share data within a test.
 
 See [Getting started](https://opendal.apache.org/docs/core/getting-started)
 and [Connecting to your storage](https://opendal.apache.org/docs/core/connecting).
@@ -87,16 +108,20 @@ service's configuration keys.
 
 Wrap an operator with layers to add retry, logging, timeout, metrics, and other
 cross-cutting behavior without touching your storage code. Retry, logging,
-timeout, and concurrency limit are built in:
+timeout, and concurrency limit are enabled by default. If you disable default
+features, enable `layers-retry` to use `RetryLayer`.
 
 ```rust
+# #[cfg(feature = "layers-retry")]
+# {
 use opendal::layers::RetryLayer;
 use opendal::{Operator, Result};
 
 fn build_operator() -> Result<Operator> {
-    let op = Operator::from_uri("memory://")?;
+    let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?;
     Ok(op.layer(RetryLayer::new()))
 }
+# }
 ```
 
 See [Going to production](https://opendal.apache.org/docs/core/production) and the

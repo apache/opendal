@@ -44,3 +44,23 @@ def test_sync_file_pickle(service_name, operator, async_operator):
 
     with operator.open(filename, "rb") as f:
         assert pickle.load(f) == data
+
+
+@pytest.mark.need_capability("read", "write", "delete")
+@pytest.mark.parametrize("as_pickle_buffer", [False, True])
+def test_sync_file_pickle_large_buffer(operator, as_pickle_buffer):
+    # At 64 KiB, CPython passes the buffer directly to write() with protocol 5.
+    payload = bytearray(range(256)) * 256
+    data = payload
+    if as_pickle_buffer:
+        data = pickle.PickleBuffer(memoryview(payload).cast("q", shape=(128, 64)))
+
+    filename = f"pickle_{uuid4()}"
+    try:
+        with operator.open(filename, "wb") as f:
+            pickle.dump(data, f, protocol=5)
+        stored = operator.read(filename)
+        assert stored == pickle.dumps(data, protocol=5)
+        assert pickle.loads(stored) == payload
+    finally:
+        operator.delete(filename)

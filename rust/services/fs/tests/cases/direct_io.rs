@@ -139,10 +139,8 @@ mod linux {
         assert_eq!(err.kind(), ErrorKind::Unsupported);
 
         let service = builder().direct_io(true).build().unwrap();
-        let options = WriteOptions {
-            append: true,
-            ..Default::default()
-        };
+        let mut options = WriteOptions::default();
+        options.append = true;
         let err = OpWrite::from_options(&service.capability(), options.clone()).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unsupported);
 

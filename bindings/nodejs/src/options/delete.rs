@@ -50,11 +50,12 @@ pub struct DeleteOptions {
 
     /// Whether to delete the target recursively.
     ///
-    /// The default, `false`, deletes a single object. With `true`, a trailing
-    /// slash (for example, `"a/"`) scopes deletion to a directory and its
-    /// descendants across services. Prefix matching for paths without a
-    /// trailing slash is service-specific. On prefix-based services such as
-    /// `memory`, `"a"` also matches entries under `"ab/"`.
+    /// The default, `false`, deletes a single object. With `true`, `"a"` removes
+    /// the exact entry and the entire `"a/"` tree. Use `"a/"` to preserve a
+    /// coexisting file `"a"`. Neither form removes siblings such as `"ab/"`.
+    /// Deleting `"/"` recursively clears the root but preserves the root itself.
+    /// Clearing the root requires list access.
+    /// Root cleanup rejects conditions and version selectors as unsupported.
     ///
     /// With `true`, the operation returns an error of kind `Unsupported`
     /// when the service does not advertise
@@ -134,14 +135,14 @@ pub struct DeleteOptions {
 
 impl From<DeleteOptions> for opendal::options::DeleteOptions {
     fn from(value: DeleteOptions) -> Self {
-        Self {
-            version: value.version,
-            recursive: value.recursive.unwrap_or_default(),
-            if_match: value.if_match,
-            if_none_match: value.if_none_match,
-            if_version_match: value.if_version_match,
-            if_version_not_match: value.if_version_not_match,
-            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),
-        }
+        let mut options = Self::default();
+        options.version = value.version;
+        options.recursive = value.recursive.unwrap_or_default();
+        options.if_match = value.if_match;
+        options.if_none_match = value.if_none_match;
+        options.if_version_match = value.if_version_match;
+        options.if_version_not_match = value.if_version_not_match;
+        options.if_not_changed = value.if_not_changed.map(super::MetadataArg::into_inner);
+        options
     }
 }

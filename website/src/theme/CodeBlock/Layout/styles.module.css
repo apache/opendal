@@ -1,0 +1,108 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+.container {
+  overflow: hidden;
+  border: 1px solid var(--odl-code-border);
+  border-radius: var(--odl-radius-md);
+  background: var(--odl-code-bg);
+  box-shadow: none;
+}
+
+.container pre {
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+}
+
+.codeBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 38px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--odl-code-border);
+  background: var(--odl-code-bg);
+}
+
+.codeBarMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.codeLang {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 var(--odl-text-2xs) / 1 var(--odl-font-mono);
+  letter-spacing: var(--odl-tracking-label);
+  text-transform: uppercase;
+  color: var(--odl-fg-muted);
+  white-space: nowrap;
+}
+
+.codeLang::before {
+  content: "";
+  width: 0.6rem;
+  height: 0.32rem;
+  background: var(--odl-accent);
+  flex: none;
+}
+
+.codeTitle {
+  font: 400 var(--odl-text-xs) / 1.4 var(--odl-font-mono);
+  color: var(--odl-fg-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.barButtons {
+  position: static !important;
+  inset: auto !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.barButtons button {
+  opacity: 0.8 !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  color: var(--odl-fg-muted) !important;
+  border-radius: var(--odl-radius-sm) !important;
+  padding: 4px 6px !important;
+}
+
+.barButtons button:hover,
+.barButtons button:focus-visible {
+  opacity: 1 !important;
+  border-color: var(--odl-code-border) !important;
+  background: var(--odl-surface) !important;
+  color: var(--odl-fg-strong) !important;
+}
+
+.codeBlockContent {
+  position: relative;
+  direction: ltr;
+  border-radius: inherit;
+}

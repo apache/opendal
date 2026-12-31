@@ -90,8 +90,8 @@ impl oio::PageList for AzfileLister {
 
         let bs = resp.into_body();
 
-        let results: EnumerationResults =
-            de::from_reader(bs.reader()).map_err(new_xml_deserialize_error)?;
+        let results: EnumerationResults = de::from_reader(bs.reader())
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))?;
 
         // Return self at the first page when listing a directory directly.
         if directory == self.path && ctx.token.is_empty() && !ctx.done {
@@ -121,7 +121,7 @@ impl oio::PageList for AzfileLister {
             })?;
             let mut meta = MetadataBuilder::file(content_length);
             meta.etag(file.properties.etag)
-                .last_modified(Timestamp::parse_rfc2822(&file.properties.last_modified)?);
+                .last_modified(parse_rfc2822(&file.properties.last_modified)?);
             ctx.entries.push_back(oio::Entry::with(path, meta.build()));
         }
 
@@ -132,7 +132,7 @@ impl oio::PageList for AzfileLister {
             }
             let mut meta = MetadataBuilder::dir();
             meta.etag(dir.properties.etag)
-                .last_modified(Timestamp::parse_rfc2822(&dir.properties.last_modified)?);
+                .last_modified(parse_rfc2822(&dir.properties.last_modified)?);
             ctx.entries.push_back(oio::Entry::with(path, meta.build()));
         }
 
@@ -184,14 +184,6 @@ struct Directory {
 struct Properties {
     #[serde(rename = "Content-Length")]
     content_length: Option<u64>,
-    #[serde(rename = "CreationTime")]
-    creation_time: String,
-    #[serde(rename = "LastAccessTime")]
-    last_access_time: String,
-    #[serde(rename = "LastWriteTime")]
-    last_write_time: String,
-    #[serde(rename = "ChangeTime")]
-    change_time: String,
     #[serde(rename = "Last-Modified")]
     last_modified: String,
     #[serde(rename = "Etag")]
@@ -290,13 +282,9 @@ mod tests {
 
     fn http_response(status: StatusCode, body: String) -> Result<http::Response<HttpBody>> {
         let buf = Buffer::from(body);
-        let len = buf.len() as u64;
         Ok(http::Response::builder()
             .status(status)
-            .body(HttpBody::new(
-                futures::stream::iter(vec![Ok(buf)]),
-                Some(len),
-            ))
+            .body(HttpBody::from_buffer(buf))
             .expect("response must build"))
     }
 
@@ -366,7 +354,6 @@ mod tests {
             .with_context(ctx.clone());
         let simulated_op = Operator::new(test_builder())
             .unwrap()
-            .layer(layers::SimulateLayer::default())
             .with_context(ctx.clone());
 
         for (path, expected) in [
@@ -451,7 +438,6 @@ mod tests {
         let srv = test_builder().build().unwrap();
         let simulated_op = Operator::new(test_builder())
             .unwrap()
-            .layer(layers::SimulateLayer::default())
             .with_context(ctx.clone());
 
         for (path, expected) in [

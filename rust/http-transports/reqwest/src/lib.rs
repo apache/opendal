@@ -22,11 +22,13 @@
 
 use std::error::Error as _;
 use std::fmt::{Debug, Formatter};
-use std::future;
 use std::mem;
+use std::pin::Pin;
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::task::{Context, Poll, ready};
 
-use futures::TryStreamExt;
+use bytes::Bytes;
+use futures_core::Stream;
 use http::Request;
 use http::Response;
 use http::StatusCode;
@@ -34,6 +36,7 @@ use opendal_core::Buffer;
 use opendal_core::Error;
 use opendal_core::ErrorKind;
 use opendal_core::HttpBody;
+use opendal_core::HttpBodyStream;
 use opendal_core::HttpRedirect;
 use opendal_core::HttpTransport;
 use opendal_core::HttpTransporter;
@@ -61,6 +64,8 @@ static DEFAULT_CLIENT_INIT: Mutex<()> = Mutex::new(());
 #[derive(Clone, Default)]
 pub struct ReqwestTransport {
     client: Option<reqwest::Client>,
+    #[cfg(not(target_arch = "wasm32"))]
+    stream_client: Option<reqwest::Client>,
 }
 
 impl Debug for ReqwestTransport {
@@ -77,9 +82,15 @@ impl From<reqwest::Client> for ReqwestTransport {
 
 impl ReqwestTransport {
     /// Create a new transport from a [`reqwest::Client`].
+    ///
+    /// A supplied client has an opaque redirect policy, so streaming request
+    /// bodies return [`ErrorKind::Unsupported`]. Use the default transport or
+    /// the HTTP context for single-hop streaming requests.
     pub fn new(client: reqwest::Client) -> Self {
         Self {
             client: Some(client),
+            #[cfg(not(target_arch = "wasm32"))]
+            stream_client: None,
         }
     }
 
@@ -108,6 +119,47 @@ impl HttpTransport for ReqwestTransport {
     async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
         // Uri stores all string alike data in `Bytes` which means
         // the clone here is cheap.
+        let req = req.map(|body| (!body.is_empty()).then(|| reqwest::Body::from(body.to_bytes())));
+        Self::execute(self.client()?, req).await
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+        static STREAM_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+        let client = if let Some(client) = &self.stream_client {
+            client
+        } else if self.client.is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "custom reqwest clients cannot guarantee single-hop uploads",
+            ));
+        } else if let Some(client) = STREAM_CLIENT.get() {
+            client
+        } else {
+            let client = build_client(
+                reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()),
+                "failed to build streaming client",
+            )?;
+            STREAM_CLIENT.get_or_init(|| client)
+        };
+        Self::execute(
+            client,
+            req.map(|body| {
+                Some(reqwest::Body::wrap_stream(UploadStream {
+                    body: body.into_stream(),
+                    current: Buffer::new(),
+                }))
+            }),
+        )
+        .await
+    }
+}
+
+impl ReqwestTransport {
+    async fn execute(
+        client: &reqwest::Client,
+        req: Request<Option<reqwest::Body>>,
+    ) -> Result<Response<HttpBody>> {
         let uri = req.uri().clone();
         let is_head = req.method() == http::Method::HEAD;
 
@@ -148,10 +200,7 @@ impl HttpTransport for ReqwestTransport {
             }
         }
 
-        let mut req_builder = self
-            .client()?
-            .request(parts.method, url)
-            .headers(parts.headers);
+        let mut req_builder = client.request(parts.method, url).headers(parts.headers);
 
         // Client under wasm doesn't support set version.
         #[cfg(not(target_arch = "wasm32"))]
@@ -160,14 +209,8 @@ impl HttpTransport for ReqwestTransport {
         }
 
         // Don't set body if body is empty.
-        if !body.is_empty() {
-            // `Buffer` is already fully buffered in memory, and reqwest can only
-            // replay a `Bytes` body on 307 and 308 redirects. Converting a
-            // contiguous `Buffer` is zero-copy, and only a multi-chunk `Buffer`
-            // is copied, so release the source chunks before sending.
-            let bytes = body.to_bytes();
-            drop(body);
-            req_builder = req_builder.body(reqwest::Body::from(bytes));
+        if let Some(body) = body {
+            req_builder = req_builder.body(body);
         }
 
         let mut resp = req_builder.send().await.map_err(|err| {
@@ -217,21 +260,69 @@ impl HttpTransport for ReqwestTransport {
         mem::swap(hr.headers_mut().unwrap(), resp.headers_mut());
 
         let bs = HttpBody::new(
-            resp.bytes_stream()
-                .try_filter(|v| future::ready(!v.is_empty()))
-                .map_ok(Buffer::from)
-                .map_err(move |err| {
-                    Error::new(ErrorKind::Unexpected, "read data from http response")
-                        .with_operation("reqwest::fetch")
-                        .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
-                        .with_temporary(is_temporary_error(&err))
-                        .set_source(err.without_url())
-                }),
+            ResponseStream {
+                stream: Box::pin(resp.bytes_stream()),
+                uri,
+            },
             content_length,
         );
 
         let resp = hr.body(bs).expect("response must build succeed");
         Ok(resp)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct UploadStream {
+    body: Box<dyn HttpBodyStream>,
+    current: Buffer,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Stream for UploadStream {
+    type Item = Result<Bytes>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        loop {
+            if let Some(chunk) = self.current.next() {
+                return Poll::Ready(Some(Ok(chunk)));
+            }
+            match ready!(self.body.poll_next(cx)) {
+                Some(Ok(buf)) => self.current = buf,
+                Some(Err(err)) => return Poll::Ready(Some(Err(err))),
+                None => return Poll::Ready(None),
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type ByteStream = dyn Stream<Item = reqwest::Result<Bytes>> + Send + Sync;
+#[cfg(target_arch = "wasm32")]
+type ByteStream = dyn Stream<Item = reqwest::Result<Bytes>>;
+
+struct ResponseStream {
+    stream: Pin<Box<ByteStream>>,
+    uri: http::Uri,
+}
+
+impl HttpBodyStream for ResponseStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        loop {
+            match ready!(self.stream.as_mut().poll_next(cx)) {
+                Some(Ok(chunk)) if chunk.is_empty() => continue,
+                Some(Ok(chunk)) => return Poll::Ready(Some(Ok(Buffer::from(chunk)))),
+                Some(Err(err)) => {
+                    let err = Error::new(ErrorKind::Unexpected, "read data from http response")
+                        .with_operation("reqwest::fetch")
+                        .with_context("url", HttpUri::new(self.uri.to_string()).redacted_uri())
+                        .with_temporary(is_temporary_error(&err))
+                        .set_source(err.without_url());
+                    return Poll::Ready(Some(Err(err)));
+                }
+                None => return Poll::Ready(None),
+            }
+        }
     }
 }
 

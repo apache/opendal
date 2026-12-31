@@ -300,7 +300,7 @@ impl WebhdfsCore {
         let base = format!("{}/webhdfs/v1/{}", self.endpoint, percent_encode_path(&p));
         let mut query = QueryPairsWriter::new(&base).push("op", "LISTSTATUS_BATCH");
         if !start_after.is_empty() {
-            query = query.push("startAfter", &percent_encode_path(start_after));
+            query = query.push("startafter", &percent_encode_path(start_after));
         }
         let url = self.push_auth_query(query).finish();
 
@@ -562,11 +562,7 @@ mod tests {
                 .pop_front()
                 .expect("unexpected request in MockTransport");
             let (parts, body) = resp.into_parts();
-            let size = body.len() as u64;
-            Ok(Response::from_parts(
-                parts,
-                HttpBody::new(futures::stream::iter([Ok(body)]), Some(size)),
-            ))
+            Ok(Response::from_parts(parts, HttpBody::from_buffer(body)))
         }
     }
 
@@ -731,6 +727,23 @@ mod tests {
         let err = parse_error(ErrorContext::new(ServiceOperation("Test")), plain_403);
         assert_eq!(err.kind(), ErrorKind::PermissionDenied);
         assert!(!err.is_temporary());
+    }
+
+    #[tokio::test]
+    async fn test_list_status_batch_uses_lowercase_cursor() -> Result<()> {
+        let core = test_core(None, None);
+        let (transport, requests) = MockTransport::new(vec![Response::new(Buffer::new())]);
+        let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(transport));
+
+        core.webhdfs_list_status_batch(&ctx, "dir", "d10").await?;
+
+        let requests = requests.lock().unwrap();
+        assert!(
+            requests[0]
+                .split(['?', '&'])
+                .any(|pair| pair == "startafter=d10")
+        );
+        Ok(())
     }
 
     #[tokio::test]

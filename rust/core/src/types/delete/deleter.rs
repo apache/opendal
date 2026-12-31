@@ -15,10 +15,11 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#[cfg(feature = "futures")]
 use std::pin::pin;
 
-use futures::Stream;
-use futures::StreamExt;
+#[cfg(feature = "futures")]
+use futures_core::Stream;
 
 use super::concurrent::ConcurrentDeleter;
 use crate::raw::oio::Delete;
@@ -49,9 +50,11 @@ use crate::*;
 /// }
 /// ```
 ///
-/// Delete multiple files via a stream:
+/// Delete multiple files via a stream with the `futures` feature.
 ///
 /// ```rust
+/// # #[cfg(feature = "futures")]
+/// # mod example_with_futures {
 /// use futures::stream;
 /// use opendal_core::Operator;
 /// use opendal_core::Result;
@@ -62,13 +65,16 @@ use crate::*;
 ///     d.close().await?;
 ///     Ok(())
 /// }
+/// # }
 /// ```
 ///
-/// ## Using as a Sink
+/// ## Using as a Sink (requires `futures`)
 ///
 /// Deleter can be used as a Sink for file deletion:
 ///
 /// ```rust
+/// # #[cfg(feature = "futures")]
+/// # mod example_with_futures {
 /// use futures::stream;
 /// use futures::Sink;
 /// use futures::SinkExt;
@@ -81,6 +87,7 @@ use crate::*;
 ///     sink.close().await?;
 ///     Ok(())
 /// }
+/// # }
 /// ```
 pub struct Deleter {
     deleter: oio::Deleter,
@@ -124,6 +131,9 @@ impl Deleter {
     /// `(String, DeleteOptions)` when this entry needs version or condition
     /// options.
     ///
+    /// Recursive deletion of the root requires list access and returns
+    /// [`ErrorKind::Unsupported`] for conditions or a version selector.
+    ///
     /// A successful call accepts the entry. Call [`Self::close`] to wait for
     /// all accepted deletions to complete. With concurrency greater than one,
     /// an error leaves the current entry unaccepted. This includes executor
@@ -135,8 +145,10 @@ impl Deleter {
         let path = normalize_path(&path);
         let op = OpDelete::from_options(&self.capability, options)
             .map_err(|err| err.with_context("service", self.scheme))?;
-        self.deleter.delete(&path, op).await?;
-        Ok(())
+        // Validate before a concurrent task can accept the entry.
+        op.check_root(&path, &self.capability)
+            .map_err(|err| err.with_context("service", self.scheme))?;
+        self.deleter.delete(&path, op).await
     }
 
     /// Delete an infallible iterator of paths.
@@ -144,8 +156,8 @@ impl Deleter {
     /// Also see:
     ///
     /// - [`Deleter::delete_try_iter`]: delete a fallible iterator of paths.
-    /// - [`Deleter::delete_stream`]: delete an infallible stream of paths.
-    /// - [`Deleter::delete_try_stream`]: delete a fallible stream of paths.
+    /// - `Deleter::delete_stream` (with `futures`): delete an infallible stream of paths.
+    /// - `Deleter::delete_try_stream` (with `futures`): delete a fallible stream of paths.
     pub async fn delete_iter<I, D>(&mut self, iter: I) -> Result<()>
     where
         I: IntoIterator<Item = D>,
@@ -162,8 +174,8 @@ impl Deleter {
     /// Also see:
     ///
     /// - [`Deleter::delete_iter`]: delete an infallible iterator of paths.
-    /// - [`Deleter::delete_stream`]: delete an infallible stream of paths.
-    /// - [`Deleter::delete_try_stream`]: delete a fallible stream of paths.
+    /// - `Deleter::delete_stream` (with `futures`): delete an infallible stream of paths.
+    /// - `Deleter::delete_try_stream` (with `futures`): delete a fallible stream of paths.
     pub async fn delete_try_iter<I, D>(&mut self, try_iter: I) -> Result<()>
     where
         I: IntoIterator<Item = Result<D>>,
@@ -182,14 +194,15 @@ impl Deleter {
     ///
     /// - [`Deleter::delete_iter`]: delete an infallible iterator of paths.
     /// - [`Deleter::delete_try_iter`]: delete a fallible iterator of paths.
-    /// - [`Deleter::delete_try_stream`]: delete a fallible stream of paths.
+    /// - `Deleter::delete_try_stream` (with `futures`): delete a fallible stream of paths.
+    #[cfg(feature = "futures")]
     pub async fn delete_stream<S, D>(&mut self, stream: S) -> Result<()>
     where
         S: Stream<Item = D>,
         D: IntoDeleteInput,
     {
         let mut stream = pin!(stream);
-        while let Some(entry) = stream.next().await {
+        while let Some(entry) = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
             self.delete(entry).await?;
         }
 
@@ -202,14 +215,18 @@ impl Deleter {
     ///
     /// - [`Deleter::delete_iter`]: delete an infallible iterator of paths.
     /// - [`Deleter::delete_try_iter`]: delete a fallible iterator of paths.
-    /// - [`Deleter::delete_stream`]: delete an infallible stream of paths.
+    /// - `Deleter::delete_stream` (with `futures`): delete an infallible stream of paths.
+    #[cfg(feature = "futures")]
     pub async fn delete_try_stream<S, D>(&mut self, try_stream: S) -> Result<()>
     where
         S: Stream<Item = Result<D>>,
         D: IntoDeleteInput,
     {
         let mut stream = pin!(try_stream);
-        while let Some(entry) = stream.next().await.transpose()? {
+        while let Some(entry) = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx))
+            .await
+            .transpose()?
+        {
             self.delete(entry).await?;
         }
 
@@ -233,13 +250,14 @@ impl Deleter {
     }
 
     /// Convert the deleter into a sink.
+    #[cfg(feature = "futures")]
     pub fn into_sink<T: IntoDeleteInput>(self) -> FuturesDeleteSink<T> {
         FuturesDeleteSink::new(self)
     }
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(all(test, feature = "futures"))]
+mod sink_tests {
     use std::future::poll_fn;
     use std::pin::Pin;
     use std::sync::Arc;
@@ -249,7 +267,6 @@ mod tests {
 
     use futures::Sink;
     use futures::SinkExt;
-    use futures::task::noop_waker;
 
     use super::*;
     use crate::raw::OpDelete;
@@ -385,8 +402,7 @@ mod tests {
         sink.flush().await.expect("closed sink is already flushed");
         sink.close().await.expect("closed sink is already closed");
 
-        let waker = noop_waker();
-        let mut cx = Context::from_waker(&waker);
+        let mut cx = Context::from_waker(std::task::Waker::noop());
         let err = match Pin::new(&mut sink).poll_ready(&mut cx) {
             Poll::Ready(Err(err)) => err,
             result => panic!("closed sink must reject ready, got {result:?}"),
@@ -437,8 +453,7 @@ mod tests {
     #[tokio::test]
     async fn test_sink_ready_and_flush_can_finish_a_pending_close() {
         let op = Operator::new(services::Memory::default()).unwrap();
-        let waker = noop_waker();
-        let mut cx = Context::from_waker(&waker);
+        let mut cx = Context::from_waker(std::task::Waker::noop());
 
         let mut sink = pending_close_sink(&op).await;
         assert!(Pin::new(&mut sink).poll_close(&mut cx).is_pending());
@@ -454,6 +469,99 @@ mod tests {
         assert!(matches!(result, Poll::Ready(Ok(()))));
         let result = Pin::new(&mut sink).poll_ready(&mut cx);
         assert!(matches!(result, Poll::Ready(Err(_))));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn recursive_root_rejects_conditions_and_versions_before_submission() -> Result<()> {
+        use crate::layers::CapabilityOverrideLayer;
+        use crate::options::DeleteOptions;
+
+        // Let each selector reach root validation. Memory would otherwise
+        // reject the option before the root could expand into child deletes.
+        let op = Operator::new(services::Memory::default())?
+            .layer(CapabilityOverrideLayer::new(|cap| {
+                cap.with_delete_with_version(true)
+                    .with_delete_with_if_match(true)
+                    .with_delete_with_if_none_match(true)
+                    .with_delete_with_if_version_match(true)
+                    .with_delete_with_if_version_not_match(true)
+            }))
+            .with_context(OperationContext::default().with_executor(crate::test_executor()));
+        op.write("child", "keep").await?;
+        let mut meta = MetadataBuilder::file(4);
+        meta.etag("etag");
+        let etag = meta.build();
+        let mut meta = MetadataBuilder::file(4);
+        meta.version("v1");
+        let version = meta.build();
+        let err = op
+            .delete_with("/")
+            .recursive(true)
+            .if_not_changed(&etag)
+            .if_match("other")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+        let err = op
+            .delete_with("/")
+            .recursive(true)
+            .if_not_changed(&MetadataBuilder::dir().build())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        for concurrent in [1, 2] {
+            let mut deleter = op.deleter_with().concurrent(concurrent).await?;
+            for mut opts in [
+                DeleteOptions {
+                    version: Some("v1".into()),
+                    ..Default::default()
+                },
+                DeleteOptions {
+                    if_match: Some("etag".into()),
+                    ..Default::default()
+                },
+                DeleteOptions {
+                    if_none_match: Some("etag".into()),
+                    ..Default::default()
+                },
+                DeleteOptions {
+                    if_version_match: Some("v1".into()),
+                    ..Default::default()
+                },
+                DeleteOptions {
+                    if_version_not_match: Some("v1".into()),
+                    ..Default::default()
+                },
+                DeleteOptions {
+                    if_not_changed: Some(etag.clone()),
+                    ..Default::default()
+                },
+                DeleteOptions {
+                    if_not_changed: Some(version.clone()),
+                    ..Default::default()
+                },
+            ] {
+                opts.recursive = true;
+                let args = OpDelete::from_options(&op.info().capability(), opts.clone())?;
+                let mut raw = op.base_service().delete(op.context())?;
+                assert_eq!(
+                    raw.delete("/", args).await.unwrap_err().kind(),
+                    ErrorKind::Unsupported
+                );
+                raw.close().await?;
+                let err = deleter.delete(("./".to_owned(), opts)).await.unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::Unsupported);
+            }
+            deleter.close().await?;
+            assert_eq!(op.read("child").await?.to_bytes(), "keep");
+        }
+        Ok(())
     }
 
     #[tokio::test]

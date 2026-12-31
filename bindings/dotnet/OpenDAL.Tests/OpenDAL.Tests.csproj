@@ -47,4 +47,16 @@
         </PackageReference>
     </ItemGroup>
 
+    <!-- VSTest treats xUnit discovery errors as an empty successful run. Check
+         setup with the native xUnit runner before VSTest applies its filter. -->
+    <Target Name="ValidateBehaviorSelection" BeforeTargets="VSTest"
+            Condition="'$(TargetFramework)' != ''
+                       and $([System.Environment]::GetEnvironmentVariables().Contains('OPENDAL_TEST_SKIP'))">
+        <CallTarget Targets="BuildProject" Condition="'$(VSTestNoBuild)' != 'true'" />
+        <PropertyGroup>
+            <VSTestNoBuild>true</VSTestNoBuild>
+        </PropertyGroup>
+        <Exec Command="dotnet &quot;$(TargetPath)&quot; -list classes -noColor -noLogo" StandardOutputImportance="Low" />
+    </Target>
+
 </Project>

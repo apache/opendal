@@ -101,7 +101,8 @@ public sealed class OptionStringTest
             Assert.Throws<ArgumentException>(() => op.Delete(invalidPath));
             await Assert.ThrowsAsync<ArgumentException>(
                 () => op.DeleteAsync(invalidPath, cancellationToken: TestContext.Current.CancellationToken));
-            Assert.Throws<ArgumentException>(() => op.RemoveAll("data/\0scratch/"));
+            Assert.Throws<ArgumentException>(
+                () => op.Delete("data/\0scratch/", new DeleteOptions { Recursive = true }));
             Assert.Throws<ArgumentException>(() => op.DeleteMany([sourcePath, invalidPath]));
             Assert.Throws<ArgumentException>(() => op.Copy(sourcePath, invalidPath));
 

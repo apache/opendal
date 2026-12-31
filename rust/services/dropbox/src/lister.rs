@@ -236,7 +236,7 @@ impl oio::PageList for DropboxLister {
 
             // The behavior here aligns with Dropbox's stat function.
             if entry_mode == EntryMode::FILE {
-                let date_utc_last_modified = entry.client_modified.parse::<Timestamp>()?;
+                let date_utc_last_modified = parse_timestamp(&entry.client_modified)?;
                 meta.last_modified(date_utc_last_modified);
             }
 
@@ -305,10 +305,7 @@ mod tests {
             Ok(Response::builder()
                 .status(status)
                 .header(CONTENT_LENGTH, body.len())
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body.clone()))]),
-                    Some(body.len() as u64),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .unwrap())
         }
     }

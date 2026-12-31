@@ -46,10 +46,6 @@ public abstract class BehaviorTestBase {
         return behaviorExtension.operator;
     }
 
-    protected String scheme() {
-        return behaviorExtension.scheme;
-    }
-
     /**
      * Generates a byte array of random content.
      */

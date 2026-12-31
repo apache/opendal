@@ -36,7 +36,6 @@ OPENDAL_TEST_F(WriteBehaviorTest, WriteEmptyContent) {
     // Check if the service supports writing empty content
     if (!op_.Info().write_can_empty) {
         GTEST_SKIP() << "Service doesn't support writing empty content";
-        return;
     }
     auto path = random_path();
     std::string empty_content = "";
@@ -61,6 +60,46 @@ OPENDAL_TEST_F(WriteBehaviorTest, WriteSmallContent) {
     EXPECT_TRUE(op_.Exists(path));
     auto result = op_.Read(path);
     EXPECT_EQ(result, content);
+}
+
+OPENDAL_TEST_F(WriteBehaviorTest, WriteWithChecksum) {
+  OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+  if (!capability_.write_with_checksum || !capability_.read) {
+    GTEST_SKIP() << "Requires write checksums and reads";
+  }
+
+  WriteOptions options;
+  options.checksum = WriteChecksum::Any();
+  const auto path = random_path();
+  op_.Write(path, "original", options);
+  ASSERT_EQ(op_.Read(path), "original");
+
+  WriteOptions wrong_expected_options;
+  // CRC32C("updated") is 0x38597a5d.
+  wrong_expected_options.checksum =
+      WriteChecksum::Expected("crc32c", {0x00, 0x00, 0x00, 0x00});
+  EXPECT_THROW(op_.Write(path, "updated", wrong_expected_options),
+               std::exception);
+  EXPECT_EQ(op_.Read(path), "original");
+
+  const auto writer_path = random_path();
+  auto writer = op_.GetWriter(writer_path, options);
+  writer.Write("buffered");
+  writer.Close();
+  EXPECT_EQ(op_.Read(writer_path), "buffered");
+
+  // Only Any() is guaranteed. An unsupported algorithm must leave the file
+  // intact.
+  options.checksum = WriteChecksum::Algorithm("crc32c");
+  std::string expected = "original";
+  try {
+    op_.Write(path, "replacement", options);
+    expected = "replacement";
+  } catch (const std::exception& err) {
+    ASSERT_EQ(std::string_view(err.what()).find("Unsupported"), 0u)
+        << err.what();
+  }
+  EXPECT_EQ(op_.Read(path), expected);
 }
 
 // Test writing large content
@@ -106,21 +145,10 @@ OPENDAL_TEST_F(WriteBehaviorTest, OverwriteExistingFile) {
     auto result1 = op_.Read(path);
     EXPECT_EQ(result1, original_content);
     
-    // Try to overwrite with new content
-    try {
-        op_.Write(path, new_content);
-        auto result2 = op_.Read(path);
-        EXPECT_EQ(result2, new_content);
-        EXPECT_NE(result2, original_content);
-    } catch (const std::exception& e) {
-        // Check if error message indicates AlreadyExists
-        std::string error_msg = e.what();
-        if (error_msg.find("AlreadyExists") != std::string::npos) {
-            GTEST_SKIP() << "Service doesn't support file overwrite: " << error_msg;
-        } else {
-            throw; // Re-throw other errors
-        }
-    }
+    op_.Write(path, new_content);
+    auto result2 = op_.Read(path);
+    EXPECT_EQ(result2, new_content);
+    EXPECT_NE(result2, original_content);
 }
 
 // Test writing to nested path (should create intermediate directories)
@@ -258,21 +286,10 @@ OPENDAL_TEST_F(WriteBehaviorTest, WriteAppendBehavior) {
     auto result1 = op_.Read(path);
     EXPECT_EQ(result1, content1);
     
-    // Try to write second content (should overwrite, not append for normal write)
-    try {
-        op_.Write(path, content2);
-        auto result2 = op_.Read(path);
-        EXPECT_EQ(result2, content2);
-        EXPECT_NE(result2, content1 + content2); // Should not be appended
-    } catch (const std::exception& e) {
-        // Check if error message indicates AlreadyExists
-        std::string error_msg = e.what();
-        if (error_msg.find("AlreadyExists") != std::string::npos) {
-            GTEST_SKIP() << "Service doesn't support file overwrite: " << error_msg;
-        } else {
-            throw; // Re-throw other errors
-        }
-    }
+    op_.Write(path, content2);
+    auto result2 = op_.Read(path);
+    EXPECT_EQ(result2, content2);
+    EXPECT_NE(result2, content1 + content2); // Should not be appended
 }
 
 } // namespace opendal::test 

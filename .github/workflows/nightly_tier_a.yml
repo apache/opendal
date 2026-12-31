@@ -74,22 +74,6 @@ jobs:
       mode: nightly-local
       retry_attempts: 1
 
-  integration_dav_server:
-    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
-    uses: ./.github/workflows/ci_integration_dav_server.yml
-
-  integration_object_store:
-    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
-    uses: ./.github/workflows/ci_integration_object_store.yml
-
-  integration_parquet:
-    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
-    uses: ./.github/workflows/ci_integration_parquet.yml
-
-  integration_unftp_sbe:
-    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
-    uses: ./.github/workflows/ci_integration_unftp_sbe.yml
-
   binding_c:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_bindings_c.yml
@@ -101,6 +85,10 @@ jobs:
     uses: ./.github/workflows/ci_bindings_cpp.yml
     with:
       skip_regeneration: true
+
+  binding_d:
+    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
+    uses: ./.github/workflows/ci_bindings_d.yml
 
   binding_dart:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
@@ -158,6 +146,14 @@ jobs:
     with:
       skip_regeneration: true
 
+  binding_swift:
+    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
+    uses: ./.github/workflows/ci_bindings_swift.yml
+
+  binding_web:
+    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
+    uses: ./.github/workflows/ci_bindings_web.yml
+
   binding_zig:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_bindings_zig.yml
@@ -174,12 +170,9 @@ jobs:
       - website
       - edge_local
       - behavior_local
-      - integration_dav_server
-      - integration_object_store
-      - integration_parquet
-      - integration_unftp_sbe
       - binding_c
       - binding_cpp
+      - binding_d
       - binding_dart
       - binding_dotnet
       - binding_go
@@ -192,6 +185,8 @@ jobs:
       - binding_php
       - binding_python
       - binding_ruby
+      - binding_swift
+      - binding_web
       - binding_zig
     runs-on: ubuntu-slim
     timeout-minutes: 10

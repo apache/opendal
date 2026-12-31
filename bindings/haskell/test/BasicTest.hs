@@ -18,6 +18,7 @@
 module BasicTest (basicTests) where
 
 import Control.Monad.IO.Class (MonadIO, liftIO)
+import qualified Data.HashMap.Strict as HashMap
 import OpenDAL
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -29,9 +30,31 @@ basicTests =
     [ testCase "testBasicOperation" testRawOperation,
       testCase "testMonad" testMonad,
       testCase "testLister" testLister,
-      testCase "testRemoveAll" testRemoveAll,
-      testCase "testOperatorInfo" testOperatorInfo
+      testCase "raw recursive delete" $ testRecursiveDelete deleteOpRaw deleteOpWithRaw,
+      testCase "monadic recursive delete" $
+        testRecursiveDelete
+          (\op path -> runOp op (deleteOp path))
+          (\op path option -> runOp op (deleteOpWith path option)),
+      testCase "testOperatorInfo" testOperatorInfo,
+      testCase "URI options override query keys" testUriOptions,
+      testCase "malformed URI" testInvalidUri
     ]
+
+testUriOptions :: Assertion
+testUriOptions = do
+  let config = "memory:///?layers=retry%2Cretry"
+  newOperatorFromUri config >>= \case
+    Left err -> errorCode err @?= ConfigInvalid
+    Right _ -> assertFailure "Expected duplicate layers to be rejected"
+  Right op <- newOperatorFromUri config {ocConfig = HashMap.singleton "LAYERS" ""}
+  writeOpRaw op "key" "value" ?= Right ()
+  readOpRaw op "key" ?= Right "value"
+
+testInvalidUri :: Assertion
+testInvalidUri =
+  newOperatorFromUri "memory://[" >>= \case
+    Left err -> errorCode err @?= ConfigInvalid
+    Right _ -> assertFailure "Expected invalid URI host to be rejected"
 
 testRawOperation :: Assertion
 testRawOperation = do
@@ -110,25 +133,29 @@ testLister = do
   allFiles <- collectListerItems scanner
   length allFiles @?= 4 -- All files including nested ones
 
-testRemoveAll :: Assertion
-testRemoveAll = do
+testRecursiveDelete ::
+  (Operator -> String -> IO (Either OpenDALError ())) ->
+  (Operator -> String -> DeleteOption -> IO (Either OpenDALError ())) ->
+  Assertion
+testRecursiveDelete delete deleteWith = do
   Right op <- newOperator "memory"
-  -- Create directory structure
   writeOpRaw op "remove-test/file1.txt" "content1" ?= Right ()
   writeOpRaw op "remove-test/subdir/file2.txt" "content2" ?= Right ()
   createDirOpRaw op "remove-test/empty/" ?= Right ()
-  
-  -- Verify structure exists
+  writeOpRaw op "remove-test-other/file.txt" "keep" ?= Right ()
+
+  Left err <- delete op "remove-test/"
+  errorCode err @?= Unexpected
   isExistOpRaw op "remove-test/file1.txt" ?= Right True
   isExistOpRaw op "remove-test/subdir/file2.txt" ?= Right True
-  
-  -- Remove all
-  removeAllOpRaw op "remove-test/" ?= Right ()
-  
-  -- Verify everything is gone
+  isExistOpRaw op "remove-test/empty/" ?= Right True
+
+  deleteWith op "remove-test/" recursiveDeleteOption ?= Right ()
   isExistOpRaw op "remove-test/file1.txt" ?= Right False
   isExistOpRaw op "remove-test/subdir/file2.txt" ?= Right False
+  isExistOpRaw op "remove-test/empty/" ?= Right False
   isExistOpRaw op "remove-test/" ?= Right False
+  readOpRaw op "remove-test-other/file.txt" ?= Right "keep"
 
 testOperatorInfo :: Assertion
 testOperatorInfo = do

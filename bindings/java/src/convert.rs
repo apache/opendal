@@ -22,12 +22,14 @@ use jni::jni_str;
 use jni::objects::JByteArray;
 use jni::objects::JMap;
 use jni::objects::JObject;
+use jni::objects::JObjectArray;
 use jni::objects::JString;
 use jni::objects::JValue;
 use jni::strings::JNIString;
 use jni::sys::jint;
 use jni::sys::jlong;
-use opendal::raw::{Duration, Timestamp};
+use opendal::Timestamp;
+use opendal::raw::Duration;
 use opendal::{BytesRange, EntryMode, Error, ErrorKind, Metadata, MetadataBuilder};
 use std::collections::HashMap;
 use std::ops::Bound;
@@ -142,7 +144,7 @@ pub(crate) fn timestamp_to_jinstant<'a>(
     let Some(timestamp) = timestamp else {
         return Ok(JObject::null());
     };
-    let timestamp = timestamp.into_inner();
+
     Ok(env
         .call_static_method(
             jni_str!("java/time/Instant"),
@@ -187,6 +189,22 @@ pub(crate) fn read_string_field(
     } else {
         let result = env.cast_local::<JString>(result)?;
         Ok(Some(jstring_to_string(env, &result)?))
+    }
+}
+
+pub(crate) fn read_bytes_field(
+    env: &mut Env<'_>,
+    obj: &JObject,
+    field: &str,
+) -> Result<Option<Vec<u8>>> {
+    let result = env
+        .get_field(obj, JNIString::new(field), jni_sig!("[B"))?
+        .l()?;
+    if result.is_null() {
+        Ok(None)
+    } else {
+        let result = env.cast_local::<JByteArray>(result)?;
+        Ok(Some(env.convert_byte_array(result)?))
     }
 }
 
@@ -310,7 +328,7 @@ pub(crate) fn read_instant_field_to_timestamp(
     env: &mut Env<'_>,
     obj: &JObject,
     field: &str,
-) -> Result<Option<opendal::raw::Timestamp>> {
+) -> Result<Option<opendal::Timestamp>> {
     let result = env
         .get_field(obj, JNIString::new(field), jni_sig!("Ljava/time/Instant;"))?
         .l()?;
@@ -324,7 +342,7 @@ pub(crate) fn read_instant_field_to_timestamp(
     let nano = env
         .call_method(&result, jni_str!("getNano"), jni_sig!("()I"), &[])?
         .i()?;
-    match opendal::raw::Timestamp::new(epoch_second, nano) {
+    match opendal::Timestamp::new(epoch_second, nano) {
         Ok(ts) => Ok(Some(ts)),
         Err(err) => Err(Error::new(
             ErrorKind::Unexpected,
@@ -401,4 +419,72 @@ pub(crate) fn bytes_to_jbytearray<'a>(
 
 pub(crate) fn jstring_to_string(env: &mut Env, s: &JString) -> Result<String> {
     Ok(s.mutf8_chars(env)?.into())
+}
+
+pub(crate) fn read_string_array(
+    env: &mut Env<'_>,
+    array: &JObjectArray<'_, JString<'_>>,
+) -> Result<Vec<String>> {
+    let len = array.len(env)?;
+    let mut result = Vec::with_capacity(len);
+    for index in 0..len {
+        // Release per-element local references so large source lists do not
+        // exhaust the JNI local reference table.
+        env.with_local_frame(8, |env| -> Result<()> {
+            let element = array.get_element(env, index)?;
+            if element.is_null() {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    format!("sources[{index}] must not be null"),
+                )
+                .into());
+            }
+            result.push(jstring_to_string(env, &element)?);
+            Ok(())
+        })?;
+    }
+    Ok(result)
+}
+
+pub(crate) fn read_compose_sources(
+    env: &mut Env<'_>,
+    array: &JObjectArray<'_>,
+) -> Result<Vec<(String, opendal::options::ComposeSourceOptions)>> {
+    let len = array.len(env)?;
+    let mut result = Vec::with_capacity(len);
+    for index in 0..len {
+        // Release per-element local references so large source lists do not
+        // exhaust the JNI local reference table.
+        env.with_local_frame(16, |env| -> Result<()> {
+            let source = array.get_element(env, index)?;
+            if source.is_null() {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    format!("sources[{index}] must not be null"),
+                )
+                .into());
+            }
+            let path = read_string_field(env, &source, "path")?.ok_or_else(|| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    format!("sources[{index}].path must not be null"),
+                )
+            })?;
+            let options_obj = env
+                .get_field(
+                    &source,
+                    jni_str!("options"),
+                    jni_sig!("Lorg/apache/opendal/ComposeSourceOptions;"),
+                )?
+                .l()?;
+            let options = if options_obj.is_null() {
+                opendal::options::ComposeSourceOptions::default()
+            } else {
+                crate::make_compose_source_options(env, &options_obj)?
+            };
+            result.push((path, options));
+            Ok(())
+        })?;
+    }
+    Ok(result)
 }

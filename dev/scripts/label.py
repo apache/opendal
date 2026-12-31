@@ -62,10 +62,9 @@ def component_labels(root=ROOT):
         # Preserve established GitHub label names across service renames.
         suffix = "huggingface" if name == "hf" else name.replace("-", "_")
         labels[f"services/{suffix}"] = f"OpenDAL {name} service."
-    for group in ("bindings", "integrations"):
-        for path in sorted((root / group).iterdir()):
-            if path.is_dir() and not path.name.startswith("."):
-                labels[f"{group}/{path.name}"] = f"OpenDAL {path.name} {group[:-1]}."
+    for path in sorted((root / "bindings").iterdir()):
+        if path.is_dir() and not path.name.startswith("."):
+            labels[f"bindings/{path.name}"] = f"OpenDAL {path.name} binding."
     return labels
 
 

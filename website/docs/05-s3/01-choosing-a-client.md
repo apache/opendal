@@ -35,7 +35,7 @@ requests with the cost of downloading the bytes between them.
 
 ## Check what your application must ship
 
-- **Python.** Check for a [native wheel](../20-bindings/python/02-getting-started.md)
+- **Python.** Check for a [native wheel](../20-bindings/python/01-overview.md#installation)
   for your interpreter and platform. After OpenDAL initializes Tokio, use
   `multiprocessing.get_context("spawn")`. A Unix child cannot reuse the
   inherited runtime. If you need `fork`, fork before creating a blocking

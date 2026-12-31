@@ -15,6 +15,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#[cfg(test)]
+mod behavior;
 mod c;
 mod capabilities_docs;
 mod capability;
@@ -48,9 +50,6 @@ pub fn run(language: &str) -> Result<()> {
     if language == "c" || language == "go" {
         return c::generate(&workspace_dir);
     }
-    if language == "nodejs" || language == "node" {
-        return nodejs::generate(&workspace_dir);
-    }
     if language == "ocaml" {
         return ocaml::generate(&workspace_dir);
     }
@@ -67,6 +66,7 @@ pub fn run(language: &str) -> Result<()> {
 
     match language {
         "java" => java::generate(workspace_dir, services),
+        "nodejs" | "node" => nodejs::generate(&workspace_dir, services),
         "python" | "py" => python::generate(workspace_dir, services),
         "dotnet" | "cs" => dotnet::generate(workspace_dir, services),
         "docs" => {

@@ -1,5 +1,485 @@
 # Unreleased
 
+## Switch the default Reqsign crypto provider to AWS-LC in Rust 0.61
+
+OpenDAL now uses Reqsign 0.22 (`reqsign-core` 4.1) and selects AWS-LC
+(`reqsign-crypto-aws-lc-rs`) as the default signing `CryptoProvider` on native
+targets (`not(target_arch = "wasm32")`). This reuses the `aws-lc-rs`
+dependency already pulled in by `reqwest`'s default Rustls provider and removes
+RustCrypto crates from default native builds.
+
+- `opendal-reqsign` exposes only `default-crypto` (and the `opendal` facade
+  exposes `reqsign-default-crypto`, included in `default`). Provider-specific
+  features such as `reqsign-rustcrypto` and service-specific features
+  (`reqsign-service`, `reqsign-azure`, `reqsign-google`) are removed.
+- On native targets, `default-crypto` binds AWS-LC (`reqsign-crypto-aws-lc-rs`),
+  which requires 2048–8192-bit RSA keys and does not support MD5, returning
+  `ErrorKind::ConfigInvalid` for MD5 signing such as Upyun (tracked upstream in
+  [apache/reqsign#1241](https://github.com/apache/reqsign/issues/1241)).
+- On `wasm32`, `default-crypto` binds `reqsign-crypto-rustcrypto` with its
+  minimal default algorithms (SHA-1, SHA-256, and HMAC).
+- To use a different provider (for example, `reqsign-crypto-rustcrypto` on
+  native targets, MD5 for Upyun, or `reqsign-crypto-boring`), disable default
+  features and install your provider once at startup with
+  `opendal_reqsign::reqsign_core::crypto::install_default`. An installed
+  provider always takes precedence over `default-crypto`.
+
+## Use the separate blocking crate in Rust 0.61
+
+If you enable the `blocking` feature on `opendal`, keep using
+`opendal::blocking`. The facade now re-exports `opendal-blocking`.
+
+If you depend directly on `opendal-core`, remove its `blocking` feature and
+add `opendal-blocking` at the same version. Replace the old module import
+with `use opendal_blocking as blocking;`. Construct `blocking::Operator`
+while a Tokio runtime is entered and keep the runtime alive during use.
+
+Blocking writes continue to accept `impl Into<opendal_core::WriteInput>`,
+including buffers, async or blocking reader ranges, and `WriteInput`.
+
+## `FastmetricsLayer` uses `fastmetrics` 0.8 in Rust 0.61
+
+If you pass a `Registry` to `FastmetricsLayerBuilder::register`, update your
+application's `fastmetrics` dependency from 0.7 to 0.8. Keep the same
+`use fastmetrics::registry::Registry;` import. A `Registry` from 0.7 no longer
+matches the method signature.
+
+## Replace `auto-simulate` and `SimulateLayer` with `Fallbacks` in Rust 0.61
+
+The `auto-simulate` Cargo feature in `opendal` and `opendal-core` and the
+public `layers::SimulateLayer` type have been removed. Client-side fallbacks
+are now configured per operator through [`Fallbacks`][crate::Fallbacks] and
+[`Operator::with_fallbacks`][crate::Operator::with_fallbacks], as well as the
+`fallbacks` and `fallbacks.<name>` registry/URI options.
+
+All five client-side fallbacks (`dir_stat`, `suffix_read`, `recursive_list`,
+`glob_list`, and `recursive_delete`) remain enabled by default across Rust and
+language bindings. Core path and prefix-listing contracts (`stat("/")`
+synthesis, rejecting `stat("file/")` with `NotFound`, and non-recursive
+`list("prefix")`) now live in `CompleteLayer` and hold even with
+`Fallbacks::none()`.
+
+- Remove `"auto-simulate"` from `Cargo.toml` feature lists.
+- If you previously disabled default features to turn off simulation, call
+  `op.with_fallbacks(Fallbacks::none())` or pass `fallbacks=none` in URI/map
+  configuration.
+- Replace `.layer(SimulateLayer::default().with_...)` with
+  `.with_fallbacks(Fallbacks::default().with_...)` (renaming `with_stat_dir` to
+  `with_dir_stat`, `with_read_with_suffix` to `with_suffix_read`,
+  `with_list_recursive` to `with_recursive_list`, `with_list_glob` to
+  `with_glob_list`, and `with_delete_recursive` to `with_recursive_delete`).
+- Simulated recursive deletion now returns `ErrorKind::Unsupported` when
+  combined with `version`, `if_match`, `if_none_match`, `if_version_match`, or
+  `if_version_not_match` instead of forwarding that precondition to each listed
+  child.
+
+## Share asyncband 0.9 semaphores with `ConcurrentLimitLayer` in Rust 0.61
+
+If you pass an `Arc<Semaphore>` to `ConcurrentLimitLayer::with_semaphore` or
+any `with_*_semaphore` method, upgrade your dependency to
+`asyncband = { version = "0.9", features = ["semaphore"] }`. An
+`Arc<Semaphore>` from asyncband 0.8 no longer implements `ConcurrentLimitSemaphore`.
+Calls to `ConcurrentLimitLayer::new(permits)` need no changes.
+
+## Use `opendal-reqsign` for request signing in Rust 0.61
+
+The `opendal` facade no longer re-exports `opendal::reqsign_core`. Add
+`opendal-reqsign` at the same version as `opendal` and import
+`opendal_reqsign::reqsign_core`, or depend directly on `reqsign-core` 4.
+
+With default features, `opendal` supplies the default signing crypto provider
+(AWS-LC on native targets, RustCrypto on `wasm32`) when you enable a signing
+service such as `services-s3`. Builds without signing services no longer pull
+in Reqsign by default. With defaults disabled, enable `reqsign-default-crypto`
+or install a process-wide provider before building the operator.
+
+If you combine default `opendal` with a direct dependency on `opendal-service-s3`,
+the service alone no longer activates the facade's fallback. Enable `services-s3`
+on `opendal`, enable `opendal-reqsign/default-crypto`, or call
+`opendal_reqsign::reqsign_core::crypto::install_default` before building the
+operator.
+
+If your Aliyun Drive build previously left `opendal-core/reqsign` disabled
+(for example, the standalone service or `--no-default-features --features services-aliyun-drive`),
+handle `ConfigInvalid` instead of `Unexpected` when Reqsign rejects a malformed
+access token locally during signing. Server response handling is unchanged.
+
+For split crates, replace `opendal_core::reqsign_core` with
+`opendal_reqsign::reqsign_core`. The new crate provides the former
+`opendal-core/reqsign` support without any features and exposes `default-crypto`
+for OpenDAL's default provider.
+
+Service authors should replace `raw::reqsign_context()` with
+`opendal_reqsign::context()` and import `new_request_sign_error`,
+`new_request_credential_error`, and `new_crypto_provider_missing_error` from
+`opendal_reqsign`. Wrap an `HttpTransporter` in `opendal_reqsign::HttpSendAdapter`
+or a cached signer's `WeakHttpTransporter` in `opendal_reqsign::WeakHttpSendAdapter`
+before passing it to `Context::with_http_send`.
+
+## Use the community repositories for Rust integrations in 0.61
+
+Starting with OpenDAL 0.61, Apache OpenDAL no longer ships these four integration
+crates. Their maintainers release them independently outside the Apache Software
+Foundation. The crates.io names stay the same.
+
+| Former source directory | New repository |
+| --- | --- |
+| `integrations/dav-server` | [`dav-server-opendalfs`](https://github.com/opendal-contrib/dav-server-opendalfs) |
+| `integrations/object_store` | [`object_store_opendal`](https://github.com/opendal-contrib/object_store_opendal) |
+| `integrations/parquet` | [`parquet_opendal`](https://github.com/opendal-contrib/parquet_opendal) |
+| `integrations/unftp-sbe` | [`unftp-sbe-opendal`](https://github.com/opendal-contrib/unftp-sbe-opendal) |
+
+If you use a path or Git dependency on the Apache repository, switch to a
+published crate version or pin a revision from its new repository. Check the
+integration's Cargo manifest before upgrading. To pass an operator between
+crates, select a release that uses the same compatible version of `opendal` or
+`opendal-core` as your application. For example, `object_store_opendal` 0.61.0
+uses `opendal` 0.60. Keep that pairing until you choose a compatible upgrade.
+
+## Migrate OneDrive copies in Rust 0.61
+
+OneDrive no longer advertises the `copy` capability. `Operator::copy` and
+`Operator::copier` return `ErrorKind::Unsupported`. To keep data on the server,
+call [Microsoft Graph driveItem copy](https://learn.microsoft.com/en-us/graph/api/driveitem-copy?view=graph-rest-1.0)
+and monitor the URL in the `Location` response header until the job finishes.
+Alternatively, read the source and write the destination through OpenDAL.
+This transfers the data through your client.
+
+## Resume multipart writes in Rust 0.61
+
+Save the `WriteResumeToken` from `Writer::resume_token()` as writes
+progress. Persist it privately with any `serde` format. Deserialize the
+checkpoint, seek the unchanged source to `token.offset()` and reopen the
+same destination with `writer_with(path).resume_token(token)`. Replay the
+remaining bytes and close. Reopening checks the token locally. A stale
+upload can fail on a later write or close.
+
+Existing writes without checkpoints need no changes. Only incremental
+writers accept checkpoints. Chunk size and concurrency can change on
+restart.
+
+Direct implementations of `raw::oio::WriteDyn` must implement
+`resume_token_dyn(&self) -> Result<Option<WriteResumeToken>>`. Typed
+`raw::oio::Write` implementations inherit an unsupported default.
+Restore checkpoints in the synchronous write factory. Transparent wrappers
+must forward `resume_token` or clear `write_with_resume_token`. Include the
+saved offset in final size checks and count only new bytes in transfer metrics.
+
+## Choose Rust futures adapters in 0.61
+
+The `opendal` crate enables the `futures` feature by default. If you depend
+directly on `opendal-core` or disable the facade's defaults, enable `futures`
+to use the `Stream`, `Sink`, and asynchronous I/O adapters or stream-based
+deletion methods. Blocking I/O works independently.
+
+`Lister::next` and `BufferStream::next` now return `Result<Option<T>>`.
+Use `while let Some(item) = stream.next().await? { ... }`. For the previous
+`Option<Result<T>>` order, call `StreamExt::next(&mut stream)` explicitly
+with the `futures` feature enabled.
+
+HTTP transports now implement `HttpBodyStream::poll_next` for their body
+streams. `HttpBody::new`, `map_inner`, and `into_stream` use this trait.
+Use `HttpBody::empty()` or `HttpBody::from_buffer(buf)` for fixed bodies.
+
+## Stream writes from Rust readers
+
+Operator write methods now accept `impl Into<WriteInput>`. Existing `Into<Buffer>` arguments still work. Code naming the underlying `FutureWrite` argument tuple must replace `(WriteOptions, Buffer)` with `(WriteOptions, WriteInput)`. Incremental writers still accept buffers.
+
+Native WebDAV and remoteStorage accept `(reader, start..end)` as one PUT regardless of chunk settings. Native S3 sends one PUT up to the effective chunk size and schedules larger inputs as independent multipart ranges. Choose a chunk size large enough for at most 10,000 parts. Streamed input rejects append, explicit or required write checksums and S3 `checksum_algorithm` before I/O. Pin the source version or ETag, or keep it unchanged until completion. Use separate source and destination concurrency pools. Replaying an ambiguous write can create another version or fail a condition after an earlier successful commit. Metadata updates can fail after the PUT has committed.
+
+The filesystem service (`fs`) also accepts reader ranges with `direct_io` disabled. Without `atomic_write_dir`, a source failure can leave a partial file. For large transfers with `TimeoutLayer`, set `chunk` to split the range or increase the write deadline with `with_operation_timeout`.
+
+`RouteLayer` uses the selected destination’s part sizes and total upload limit for reader input. Custom routing layers must call `OpWrite::route_source` with the target capability before forwarding the write. Dropping a write future can leave an unfinished multipart upload.
+
+Custom HTTP transports must implement single-hop `fetch_stream` for pull writes. Custom raw writers and wrapping layers must implement or forward `write_source` (`write_source_dyn` for direct dynamic implementations). The defaults return `Unsupported`. Browser streaming and prebuilt reqwest clients with opaque redirect policies are unsupported.
+
+## Forward list checkpoints in custom services and layers
+
+In Rust 0.61, direct implementations of `raw::oio::ListDyn` must implement
+`resume_token_dyn(&self) -> Result<Option<String>>`. Implementations of
+`raw::oio::List` inherit an `Unsupported` default. Transparent wrappers should
+forward `resume_token()` to the inner lister. Clear `list_with_resume_token`
+if a layer replaces listing and cannot restore the position.
+
+Existing `ListOptions::default()` calls need no changes. To resume, pass a
+saved `Lister::resume_token()` value in `ListOptions::resume_token` and omit
+`start_after`. Check the effective capability first. S3 supports this for
+general-purpose buckets with no `provider` set, including version listings.
+
+## Remove remaining no-op service config options
+
+The following deprecated no-op config fields and matching builder methods have
+been removed:
+
+- **WebDAV**: `disable_copy` (config field only), `enable_user_metadata`, and
+  `enable_conditional_read`
+- **SFTP**: `control_directory` and `enable_copy`
+- **Azblob**: `batch_max_operations`
+- **COS**, **OBS**, and **OneDrive**: `enable_versioning`
+- **HDFS** and **HDFS Native**: `enable_append`
+
+None of these options changed runtime behavior. Remove typed field references
+and builder calls in Rust, the removed builder calls in Java, the removed
+`TypedDict` keys in Python, the removed init properties in .NET, and the
+removed TypeScript config properties in Node.js:
+
+```diff
+-opendal::services::Azblob::default().batch_max_operations(100)
++opendal::services::Azblob::default()
+```
+
+Config maps and URIs that still carry these legacy keys remain accepted and
+ignored, with unchanged runtime capabilities. Java `ServiceConfig` constructors
+are private, so Java callers drop only the removed builder calls.
+
+## Move SFTP timeouts to layers in Rust 0.61
+
+Remove `acquire_timeout` and `connect_timeout` from SFTP configuration,
+Rust builder calls and Python options. Remove `acquireTimeout` and
+`connectTimeout` in Java and `AcquireTimeout` and `ConnectTimeout` in .NET.
+String options with these names no longer enforce deadlines.
+
+SFTP no longer sets a ten-second deadline per pool wait or setup stage.
+In Rust, apply `TimeoutLayer::new().with_timeout(limit).with_io_timeout(limit)`
+with a `Duration` that covers the whole call, including checkout and setup.
+For retries, apply `RetryLayer` after the timeout layer so each attempt gets
+its own deadline. Without a timeout, a stalled call may wait indefinitely.
+Async retries require an executor with a timer. If you disable default
+features, enable `executors-tokio` and call `opendal::install_default()`
+before constructing the operator, or set a timer-capable executor on its
+operation context.
+
+SFTP now buffers each directory and releases the connection before yielding
+its first entry. Allow enough I/O time for the entire directory, including
+close. Deep walks may hold buffered entries for multiple parent directories.
+
+## Consolidate S3 providers in 0.61
+
+Replace the following standalone schemes, `services-<scheme>` features,
+builders, generated configs and registration functions with `s3`,
+`services-s3`, `S3`, `S3Config` and `register_s3_service`. Operators now report
+`s3`. Update scheme checks, URI allowlists and test environment prefixes.
+For example, replace `minio://bucket/path` with
+`s3://bucket/path?provider=minio` and keep the explicit endpoint.
+
+| Previous schemes | New settings |
+| --- | --- |
+| `ceph-rgw`, `garage`, `minio`, `rustfs`, `seaweedfs` | Set `provider` to the previous scheme and keep the endpoint. Garage requires a region. |
+| `swift-s3api` | Use `provider=swift` and the gateway endpoint. |
+| `b2-s3`, `cos-s3`, `obs-s3`, `oss-s3` | Drop `-s3` from the provider name. For example, use `s3://bucket/prefix?provider=oss&region=cn-hangzhou`. |
+| `ionos`, `ovhcloud`, `scaleway`, `wasabi` | Use the previous scheme as `provider` and keep `region`. |
+| `exoscale`, `qingstor`, `hetzner`, `spaces` | Use the previous scheme as `provider`. Rename `zone`, `location` or `datacenter` to `region`. Spaces signs derived endpoints in `us-east-1`. For separate signing and location values, set the complete base endpoint and signing region explicitly. |
+| `gcs-s3`, `tigris` | Use `provider=custom`, `region=auto` and `https://storage.googleapis.com` or `https://t3.storage.dev` respectively. Enable virtual hosts for Tigris. |
+| `neon` | Use `provider=custom` with the branch endpoint and its signing region. |
+| `akamai`, `ibm-cos`, `idrive-e2`, `storj`, `tos-s3`, `lakefs-s3` | Use `provider=custom` and keep the endpoint. Set the previous signing region (default `us-east-1`, IBM `us-standard`, TOS requires a region). Enable virtual hosts for Akamai and TOS. Keep the lakeFS branch as the first root segment. Custom endpoints do not validate service-specific fields such as the branch. |
+
+`S3Config::enable_virtual_host_style` now takes `Option<bool>`. Use `None` for
+the provider default, `Some(false)` for path style or `Some(true)` for virtual
+hosts. The builder accepts `.virtual_host_style(false)` and retains
+`.enable_virtual_host_style()`. Preserve any explicit addressing override.
+
+Keep `provider` set for these migrations. Omitting it enables AWS credential,
+region and endpoint discovery and changes checksum capabilities. Providers
+accept direct keys, environment keys and shared profile keys. Supply both
+keys and disable config loading to exclude ambient credentials.
+
+The native `b2`, `cos`, `gcs`, `lakefs`, `obs`, `oss`, `swift` and `tos`
+schemes are unchanged. For S3 access to Swift and lakeFS the URI authority
+names the bucket. The native URIs identify the endpoint there.
+
+R2, OCI and Supabase retain their own `r2`, `oci` and `supabase` schemes,
+builders, configs and registration functions, but their separate `services-r2`,
+`services-oci` and `services-supabase` Cargo features are removed. Enable
+`services-s3` instead; it always enables and registers `s3`, `r2`, `oci` and
+`supabase` together.
+
+## Keep TLS for TOS requests and presigned URLs
+
+Before upgrading to Rust 0.61 or a binding built on it, replace `http://`
+with `https://` in native `tos` endpoints to keep TLS. Check builder calls,
+configuration maps and the `endpoint` option in `tos://` URIs.
+
+Rust 0.60.x used HTTPS even for `http://` endpoints. Rust 0.61 honors an
+explicit `http://` and sends requests in plaintext. Anyone on the network
+path can read or modify traffic, including object data and authorization
+headers. Newly generated presigned URLs also use HTTP and can expose access
+to the signed operation. Endpoints with `https://`, bare hostnames and
+automatically generated regional endpoints continue to use HTTPS. This
+change does not affect the S3-compatible API.
+
+## Remove `raw::OpList::concurrent`
+
+OpenDAL removes `raw::OpList::concurrent` from `opendal::raw`
+(`opendal_core::raw`). It was deprecated in 0.53.2 as a no-op that always
+returned `0`. Remove any remaining calls and any branch that requires a nonzero
+result, or use `0` if the old constant is needed. Applications that use only
+`Operator` need no code changes.
+
+## Build operation options from defaults
+
+In Rust 0.61, all operation options in `opendal::options`, including
+`FetchOptions`, are non-exhaustive. Outside `opendal-core`, struct literals no
+longer compile, even with `..Default::default()`. Start with the type's default
+and assign the public fields you need. Defaults and operation behavior stay the
+same. Add `..` to patterns that destructure options.
+
+```diff
+-let options = ReadOptions {
+-    range: (0..10).into(),
+-    ..Default::default()
+-};
++let mut options = ReadOptions::default();
++options.range = (0..10).into();
+ let data = op.read_options(path, options).await?;
+```
+
+You can also use the existing fluent API, for example
+`op.read_with(path).range(0..10).await?`.
+
+## Presentation headers on copy
+
+When replacing metadata, you can now set `content_disposition`,
+`content_encoding` and `cache_control` on `CopyOptions` or the copy and copier
+builders. Set `replace_metadata` to `true` and supply every field you want to
+keep. Copy preserves the bytes. Use `stat` to verify the stored headers.
+
+If you deploy the .NET native library separately, upgrade it together with
+its managed assembly. The native copy options layout has changed.
+
+## Replace Rust `remove_all` with recursive deletion
+
+Both Rust operators have removed the `remove_all` method deprecated in 0.55.0.
+Recursive deletion now respects path boundaries on Memory and services using
+simulated recursive deletion. `"a"` deletes the exact entry and the entire
+`"a/"` tree, including its directory marker. Use `"a/"` to preserve a coexisting
+file `"a"`. Neither spelling deletes `"ab/"`. A recursive delete of `"/"` clears
+the contents of the configured root and keeps the root itself. This requires
+list support. Simulated recursive deletion buffers matching paths before
+deleting them, so memory usage grows with their total length. Without list
+support, clearing the root returns `Unsupported`. It also rejects conditions
+and version selectors with `Unsupported`. To target a particular file version
+or check a condition, delete the named file directly.
+
+Native recursive delete implementations must preserve the configured root or
+reject `/` with `Unsupported`. With `azdls`, an unconditional recursive delete
+of `/` without a version selector clears a configured directory in place. It
+buffers all direct child paths before deleting them. If the configured root is
+the root of the Azure file system, `azdls` returns `Unsupported`.
+
+The `dropbox` and `hf3fs` services reject root deletion. On these services,
+delete named children individually.
+
+On `opfs`, recursively deleting `/` clears the contents of the origin root or
+configured subdirectory and preserves the root directory itself. Non-recursive
+deletion of a configured subdirectory root returns `Unsupported`.
+
+When `gdrive` uses a folder as its configured root, recursively deleting `/`
+moves the folder's children to the trash and keeps the folder. Clearing the
+root of My Drive or a shared drive returns `Unsupported`.
+
+For `opendal::Operator`, enable recursion on `delete_with`.
+
+```diff
+-op.remove_all("a/").await?;
++op.delete_with("a/").recursive(true).await?;
+```
+
+For `opendal::blocking::Operator`, pass `DeleteOptions` to `delete_options`.
+
+```diff
+-op.remove_all("a/")?;
++let mut options = opendal::options::DeleteOptions::default();
++options.recursive = true;
++op.delete_options("a/", options)?;
+```
+
+For literal prefix cleanup, finish listing before deleting anything so that
+removing objects cannot shift later pages. Delete files first, then remove
+directory markers deepest first. Wait for each directory delete before
+removing its parent. The example buffers all matching paths.
+
+```rust
+# use opendal_core::{Operator, Result};
+# async fn example(op: Operator) -> Result<()> {
+use std::cmp::Reverse;
+let prefix = "events/2026-12-";
+let mut lister = op.lister_with(prefix).recursive(true).await?;
+let mut paths = Vec::new();
+while let Some(entry) = lister.next().await? {
+    paths.push(entry.path().to_owned());
+}
+let (mut dirs, files): (Vec<_>, Vec<_>) = paths.into_iter()
+    .partition(|path| path.ends_with('/'));
+op.delete_iter(files).await?;
+dirs.sort_unstable_by_key(|path| Reverse(path.matches('/').count()));
+for dir in dirs {
+    if dir != "/" {
+        op.delete(&dir).await?;
+    }
+}
+# Ok(())
+# }
+```
+
+Passing an `Entry` directly forwards its metadata version (`meta.version()`) to
+`IntoDeleteInput`. On versioned stores this can permanently delete a specific
+version. Pass path strings to request ordinary deletes of current objects.
+With the `futures` feature, `delete_try_stream` also accepts a fallible stream
+of file paths from a stable snapshot. Finish that operation before deleting
+any directories.
+
+## Directory creation accepts either spelling
+
+`create_dir("a/b")` now creates `"a/b/"` just like `create_dir("a/b/")`.
+Callers that relied on `NotADirectory` to validate a trailing slash must check
+their input explicitly. Directory entries still end in `/`.
+
+## Python operator pickling and copying
+
+Python 0.49.0 preserves layers added with `.layer()` when copying or
+pickling operators. Upgrade workers first and stop reapplying layers to
+new payloads. See the [Python migration guide](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#pickling-and-copying-layered-operators-in-0490).
+
+## Conditional append on Azure Data Lake Storage Gen2
+
+In Rust 0.61, Azdls returns `ConditionNotMatch` when an append with
+`if_not_exists(true)` or `if_none_match("*")` targets an existing file, even
+when it contains data. Use an unconditional append only if appending to an
+existing file is intended.
+
+Azdls rejects append with a concrete ETag in `if_none_match` with
+`Unsupported` before sending a request. Use `if_not_exists(true)` to create a
+new file. If you need to append to a specific revision, coordinate writers
+externally. The create-only condition protects creation alone. A later
+failure can leave an empty file or earlier chunks, and another writer can
+replace the file between creation and append.
+
+## Remove no-op S3 and OSS config options
+
+The S3 and OSS builders no longer accept `enable_versioning`,
+`batch_max_operations`, `delete_max_size`, `disable_stat_with_override`,
+`disable_write_with_if_match` and `enable_write_with_append` (S3), or
+`enable_versioning`, `batch_max_operations` and `delete_max_size` (OSS).
+None of these fields changed behavior. Remove typed field references and
+builder calls in Rust, the removed builder calls in Java, the removed
+`TypedDict` keys in Python, and the removed init properties in .NET:
+
+```diff
+-opendal::services::S3::default().enable_versioning(true)
++opendal::services::S3::default()
+```
+
+Config maps and URIs that still carry the old keys remain accepted and
+ignored, with unchanged runtime capabilities. Java callers drop builder
+calls on `ServiceConfig.S3` and `ServiceConfig.Oss` (their constructors
+are private, so there are no positional constructor arguments to update).
+
+## Unused raw types removed
+
+`opendal::raw` no longer exports `RpDelete`, `RpList`, `RpWrite`, `RpCopy`, and
+`FourWays`. No OpenDAL API uses them. Remove any imports of these types. If you
+use `FourWays`, copy the enum into your crate or nest `TwoWays`.
+
 ## Handle errors from `raw::BytesContentRange::to_header`
 
 `to_header()` now returns `opendal::Result<String>`. Invalid outgoing ranges
@@ -10,6 +490,20 @@ error before setting the header in functions that return `opendal::Result`.
 -request = request.header("Content-Range", range.to_header());
 +request = request.header("Content-Range", range.to_header()?);
 ```
+
+## Check generic bounds on `raw::oio::PrefixLister`
+
+If your generic code requires `PrefixLister<L>: Sync`, add an `L: Sync` bound.
+Code that already requires `L: oio::List` needs no changes because `oio::List`
+requires `Sync`.
+
+## Metrics interceptors are private
+
+Rust 0.61.0 removes five exports hidden from rustdoc. Remove imports of
+`MetricsInterceptor`, `FastmetricsInterceptor`, `OtelMetricsInterceptor`,
+`PrometheusInterceptor`, and `PrometheusClientInterceptor`. If you constructed
+`MetricsInterceptor` directly, attach `opendal_layer_metrics::MetricsLayer::new()`
+to your operator with `.layer()` instead.
 
 ## HTTP metrics include `http_method`
 
@@ -31,6 +525,24 @@ returns an error.
 A struct literal or pattern that names every field and has no
 `..` no longer compiles. In a literal, add `http_method: None` or end it with
 `..Default::default()`. In a pattern, add `http_method` or end it with `..`.
+
+## Build service configs from `Default`
+
+`AzblobConfig`, `AzdlsConfig`, `AzfileConfig`, `CacacheConfig`,
+`CloudflareKvConfig`, `CompfsConfig`, `CosConfig`, and `DbfsConfig` are now
+`#[non_exhaustive]`, like the other service configs. So is
+`opendal_service_azure_common::AzureStorageConfig`. Struct literals outside the
+defining crate no longer compile, even with `..Default::default()`. Start from
+the default value and set the fields. End patterns with `..`.
+
+```diff
+-let config = CosConfig {
+-    bucket: Some("bucket".to_string()),
+-    ..Default::default()
+-};
++let mut config = CosConfig::default();
++config.bucket = Some("bucket".to_string());
+```
 
 ## Use `BufferCursor` to seek within a `Buffer`
 
@@ -75,7 +587,8 @@ single-range reads, streams, or presigned requests. Remove calls to
 +let buffers = reader.fetch_with(ranges).gap(0).await?;
 ```
 
-Equivalently, use `reader.fetch_options(ranges, options::FetchOptions { gap: 0 }).await?`.
+Alternatively, set `gap` to `0` on `options::FetchOptions::default()` and pass
+the options to `reader.fetch_options(ranges, options).await?`.
 Zero merges only overlapping or adjacent ranges. Plain `reader.fetch(ranges)`
 still merges gaps of up to 1 MiB.
 
@@ -103,18 +616,24 @@ C service options.
 `op.writeWithMetadata(path, data, .{})` or `writer.closeWithMetadata()` and
 release the result with `deinit()`.
 
-## Rust XML error helpers
+## Replace removed Rust raw helpers and features in 0.61
 
-In OpenDAL 0.61, `raw::new_xml_serialize_error` and
-`raw::new_xml_deserialize_error` accept `quick_xml::SeError` and
-`quick_xml::DeError` from `quick-xml` 0.43. If you pass errors to these helpers,
-update your `quick-xml` dependency to 0.43. Rust treats errors from 0.42 and 0.43
-as distinct types, so `map_err` cannot pass a 0.42 error to a 0.61 helper.
+OpenDAL 0.61 removes `new_xml_serialize_error`, `new_xml_deserialize_error`
+and `new_task_join_error` from `opendal_core::raw` and `opendal::raw`.
+Map errors where you call the XML library or join a Tokio task. For example,
+replace `.map_err(raw::new_xml_deserialize_error)` with
+`.map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))`.
+Use `"serialize xml"` for serialization and `"tokio task join failed"` for
+task joins to preserve the previous error messages.
 
-Upgrade `opendal-core` and the service crates you use together. Both versions
-of `quick-xml` can coexist in a dependency graph. Keep 0.42 for calls to the
-OpenDAL 0.60.x helpers. Applications that use only `Operator` need no code
-changes.
+Both crates also remove the `raw::Instant` and `raw::SystemTime` re-exports.
+Import these types from `std::time` on native targets. For browser clocks on
+`wasm32-unknown-unknown`, depend on `web-time` and import them from `web_time`.
+
+Remove `internal-tokio-rt` from the features you request on `opendal-core`
+or `opendal`. For the blocking API, enable `blocking` on `opendal` or add
+`opendal-blocking` if you use `opendal-core` directly. If your code uses
+the Tokio runtime directly, add `tokio` with the runtime features you need.
 
 ## S3 custom endpoints in path-style mode
 
@@ -216,6 +735,26 @@ users:
 The
 [`HdfsNative` documentation](https://docs.rs/opendal-service-hdfs-native/latest/opendal_service_hdfs_native/struct.HdfsNative.html)
 describes these rules.
+
+## Use Jiff timestamps directly
+
+Rust 0.61 replaces `opendal::raw::Timestamp` with `opendal::Timestamp`, a
+re-export of `jiff::Timestamp` from Jiff 1. Import it from `opendal` or
+`opendal_core` and remove `.into_inner()`. Metadata and time conditions,
+including presigned operations, use the same type. The path to
+`opendal::raw::PresignedRequest` stays unchanged.
+
+Parsing and constructors return `jiff::Error`. Service implementations can
+use `raw::parse_timestamp(s)` for ISO 8601 responses and
+`.map_err(raw::new_timestamp_error)?` for out-of-range timestamps.
+Use `std::time::SystemTime::try_from(timestamp)` instead of `.into()`
+because the platform may have a narrower range. On `wasm32-unknown-unknown`,
+use `web_time::web::SystemTimeExt` to convert between `web_time::SystemTime`
+and `std::time::SystemTime` only for times at or after the Unix epoch.
+
+For protocol dates, replace `timestamp.format_http_date()` with
+`opendal::raw::format_http_date(timestamp)` and `Timestamp::parse_rfc2822(s)`
+with `opendal::raw::parse_rfc2822(s)`. HTTP dates still use whole seconds in GMT.
 
 # Upgrade to v0.60
 
@@ -524,8 +1063,7 @@ If you rely on automatic simulation, add `"auto-simulate"` to your dependency's
 
 To opt out of automatic simulation today, set `default-features = false` and
 ensure that no dependency enables `auto-simulate`. To apply simulation to
-individual operators, see the runnable
-[`SimulateLayer` example][crate::layers::SimulateLayer#examples].
+individual operators, see the `SimulateLayer` examples.
 
 ## Directory operations
 
@@ -567,7 +1105,7 @@ deletion still uses one native `DELETE` request.
 `Capability::list_with_glob()`.
 
 For services without native `list_with_glob`, client-side glob simulation is
-provided by [`SimulateLayer`][crate::layers::SimulateLayer] (controlled by
+provided by `SimulateLayer` (controlled by
 `SimulateLayer::with_list_glob` and installed automatically when the default
 `auto-simulate` feature is enabled).
 
@@ -885,7 +1423,7 @@ available bytes. Keep using `oio::Read::read` for an exact bounded range.
 
 ### `raw::oio::FlatLister` removed
 
-`raw::oio::FlatLister` has been removed. Recursive listing simulation for services without native recursive listing is provided by [`SimulateLayer`][crate::layers::SimulateLayer] (enabled automatically with the default `auto-simulate` feature). Use `SimulateLayer` instead of constructing `oio::FlatLister` directly.
+`raw::oio::FlatLister` has been removed. Recursive listing simulation for services without native recursive listing is provided by `SimulateLayer` (enabled automatically with the default `auto-simulate` feature). Use `SimulateLayer` instead of constructing `oio::FlatLister` directly.
 
 ### `raw::OpDeleter` removed
 

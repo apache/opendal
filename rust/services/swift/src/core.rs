@@ -44,6 +44,8 @@ use sha2::Sha512;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 
 /// The HMAC hash algorithm used for TempURL signing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,7 +182,9 @@ impl SwiftCore {
         };
 
         let signer = self.signers.get_or_init(ctx.http_transport(), |transport| {
-            let context = reqsign_context().with_http_send(transport).with_env(OsEnv);
+            let context = opendal_reqsign::context()
+                .with_http_send(WeakHttpSendAdapter(transport))
+                .with_env(OsEnv);
             Signer::new(context, provider.clone(), RequestSigner)
         });
         if let Some(endpoint) = self.endpoint.as_deref() {
@@ -399,10 +403,10 @@ impl SwiftCore {
             req = req.header(IF_NONE_MATCH, if_none_match);
         }
         if let Some(if_modified_since) = args.if_modified_since() {
-            req = req.header(IF_MODIFIED_SINCE, if_modified_since.format_http_date());
+            req = req.header(IF_MODIFIED_SINCE, format_http_date(if_modified_since));
         }
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
-            req = req.header(IF_UNMODIFIED_SINCE, if_unmodified_since.format_http_date());
+            req = req.header(IF_UNMODIFIED_SINCE, format_http_date(if_unmodified_since));
         }
 
         let req = req
@@ -487,10 +491,10 @@ impl SwiftCore {
             req = req.header(IF_NONE_MATCH, if_none_match);
         }
         if let Some(if_modified_since) = args.if_modified_since() {
-            req = req.header(IF_MODIFIED_SINCE, if_modified_since.format_http_date());
+            req = req.header(IF_MODIFIED_SINCE, format_http_date(if_modified_since));
         }
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
-            req = req.header(IF_UNMODIFIED_SINCE, if_unmodified_since.format_http_date());
+            req = req.header(IF_UNMODIFIED_SINCE, format_http_date(if_unmodified_since));
         }
 
         let req = req

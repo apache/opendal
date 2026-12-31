@@ -35,6 +35,8 @@ use syn::{
 use super::capability::{self, ManifestEntry, ManifestKind};
 use super::parser::Services;
 
+const STANDARD_S3_BUCKETS: &str = "Standard S3 buckets (not S3 Express One Zone)";
+
 const SUMMARY_FIELDS: &[&str] = &[
     "stat",
     "read",
@@ -143,6 +145,8 @@ pub enum NativeBoolDoc {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LimitValueDoc {
     pub display: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -181,7 +185,7 @@ pub fn generate(workspace_dir: &Path, services: &Services) -> Result<()> {
 
 pub fn extract_all(workspace_dir: &Path, services: &Services) -> Result<CapabilitiesOutput> {
     let manifest =
-        capability::parse_manifest(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
+        capability::parse_core_manifest(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
     let fields = manifest
         .fields
         .iter()
@@ -326,26 +330,29 @@ fn parse_declaration(
             ManifestKind::Bit { index } => {
                 debug_assert!(*index < 128);
                 let doc = match (rel_path, field, service) {
-                    ("rust/services/s3/src/backend.rs", "write_with_checksum", preset)
-                        if preset != "s3" =>
+                    ("rust/services/s3/src/backend.rs", _, scheme)
+                        if extract_field_or_ident(value).as_deref()
+                            == Some("s3_can_target_version") =>
                     {
-                        matches!(
-                            preset,
-                            "ceph-rgw"
-                                | "garage"
-                                | "minio"
-                                | "rustfs"
-                                | "seaweedfs"
-                                | "swift-s3api"
-                        )
-                        .then_some(NativeBoolDoc::Supported(true))
+                        let condition = if scheme == "s3" {
+                            "General-purpose S3 buckets except Garage"
+                        } else {
+                            STANDARD_S3_BUCKETS
+                        };
+                        Some(NativeBoolDoc::Conditional(condition.to_string()))
                     }
-                    ("rust/services/s3/src/backend.rs", "file_and_dir_coexist", "s3") => Some(
-                        NativeBoolDoc::Conditional("General-purpose S3 buckets".to_string()),
-                    ),
-                    ("rust/services/s3/src/backend.rs", "file_and_dir_coexist", preset) => {
-                        (!matches!(preset, "minio" | "seaweedfs"))
-                            .then_some(NativeBoolDoc::Supported(true))
+                    (
+                        "rust/services/s3/src/backend.rs",
+                        "write_with_checksum" | "list_with_resume_token",
+                        preset,
+                    ) if preset != "s3" => None,
+                    ("rust/services/s3/src/backend.rs", "file_and_dir_coexist", "s3") => {
+                        Some(NativeBoolDoc::Conditional(
+                            "General-purpose S3 buckets except MinIO and SeaweedFS".to_string(),
+                        ))
+                    }
+                    ("rust/services/s3/src/backend.rs", "file_and_dir_coexist", _) => {
+                        Some(NativeBoolDoc::Supported(true))
                     }
                     _ => eval_bool_field(value, rel_path)?,
                 };
@@ -355,13 +362,8 @@ fn parse_declaration(
             }
             ManifestKind::Limit { slot } => {
                 debug_assert!(*slot < 6);
-                if let Some(value) = eval_limit(value, rel_path, consts)? {
-                    let display = if field == "delete_max_size" {
-                        format_with_commas(value)
-                    } else {
-                        format_bytes(value)
-                    };
-                    limits.insert(field.to_string(), LimitValueDoc { display });
+                if let Some(doc) = eval_limit(field, value, rel_path, consts)? {
+                    limits.insert(field.to_string(), doc);
                 }
             }
             ManifestKind::Derived { .. } => bail!(
@@ -612,7 +614,7 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
                 );
             };
             match ident.as_str() {
-                "is_s3_express" => Ok("Standard S3 buckets (not S3 Express One Zone)".to_string()),
+                "is_s3_express" => Ok(STANDARD_S3_BUCKETS.to_string()),
                 "is_bucket" => Ok("Git-backed Hugging Face repositories".to_string()),
                 _ => Ok(format!("When `{ident}` is disabled")),
             }
@@ -667,9 +669,12 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
                 if ident == "s3_write_can_multi" {
                     return Ok("When `checksum_algorithm` is not `md5`".to_string());
                 }
+                if ident == "s3_can_resume_list" {
+                    return Ok("General-purpose S3 buckets without a provider".to_string());
+                }
                 if ident == "s3_can_checksum" {
                     return Ok(
-                        "General-purpose S3 buckets, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
+                        "General-purpose S3 buckets without a provider, Ceph RGW, Garage, MinIO, RustFS, SeaweedFS, Swift S3 API, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
                             .to_string(),
                     );
                 }
@@ -689,21 +694,47 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
     }
 }
 
-fn eval_limit(expr: &Expr, rel_path: &str, consts: &[ConstDef]) -> Result<Option<u64>> {
-    match strip_parens(expr) {
-        Expr::Path(ExprPath { path, .. }) if path.is_ident("None") => Ok(None),
+fn eval_limit(
+    field: &str,
+    expr: &Expr,
+    rel_path: &str,
+    consts: &[ConstDef],
+) -> Result<Option<LimitValueDoc>> {
+    let (value, condition) = match strip_parens(expr) {
+        Expr::Path(ExprPath { path, .. }) if path.is_ident("None") => return Ok(None),
         Expr::Call(ExprCall { func, args, .. })
             if args.len() == 1
                 && matches!(strip_parens(func), Expr::Path(ExprPath { path, .. }) if path.is_ident("Some")) =>
         {
-            let value = eval_u64_expr(&args[0], rel_path, consts, &mut HashSet::new())?;
-            Ok((value != 0).then_some(value))
+            (&args[0], None)
+        }
+        Expr::MethodCall(call)
+            if rel_path == "rust/services/hf/src/backend.rs"
+                && field == "delete_max_size"
+                && call.method == "then_some"
+                && call.args.len() == 1
+                && *strip_parens(&call.receiver) == syn::parse_quote!(repo.is_bucket()) =>
+        {
+            (
+                &call.args[0],
+                Some("Buckets only. Git-backed repositories delete each path individually."),
+            )
         }
         _ => bail!(
-            "{}: expected `Some(value)` or `None` for the limit",
+            "{}: unsupported capability limit expression",
             loc(rel_path, expr.span())
         ),
+    };
+    let value = eval_u64_expr(value, rel_path, consts, &mut HashSet::new())?;
+    if value == 0 {
+        return Ok(None);
     }
+    let display = if field == "delete_max_size" {
+        format_with_commas(value)
+    } else {
+        format_bytes(value)
+    };
+    Ok(Some(LimitValueDoc { display, condition }))
 }
 
 fn eval_u64_expr(
@@ -938,7 +969,7 @@ mod tests {
         let out = extract_all(&workspace, &services).expect("all service capabilities must parse");
         assert_eq!(out.services.len(), services.len());
         let manifest =
-            capability::parse_manifest(&workspace.join("rust/core/src/types/capability.rs"))
+            capability::parse_core_manifest(&workspace.join("rust/core/src/types/capability.rs"))
                 .unwrap();
         assert_eq!(
             out.fields.len(),
@@ -953,14 +984,38 @@ mod tests {
             );
         }
 
+        let hf = out.services.iter().find(|s| s.scheme == "hf").unwrap();
+        assert_eq!(
+            hf.limits.get("delete_max_size"),
+            Some(&LimitValueDoc {
+                display: "100".to_string(),
+                condition: Some(
+                    "Buckets only. Git-backed repositories delete each path individually."
+                ),
+            })
+        );
+
         let s3 = out.services.iter().find(|s| s.scheme == "s3").unwrap();
         assert_eq!(s3.native.get("read"), Some(&NativeBoolDoc::Supported(true)));
         assert_eq!(
             s3.native.get("shared"),
             Some(&NativeBoolDoc::Supported(true))
         );
+        for field in [
+            "stat_with_version",
+            "read_with_version",
+            "delete_with_version",
+        ] {
+            assert_eq!(
+                s3.native.get(field),
+                Some(&NativeBoolDoc::Conditional(
+                    "General-purpose S3 buckets except Garage".to_string()
+                )),
+                "{field}"
+            );
+        }
         assert_eq!(
-            s3.native.get("stat_with_version"),
+            s3.native.get("copy_with_source_version"),
             Some(&NativeBoolDoc::Conditional(
                 "Standard S3 buckets (not S3 Express One Zone)".to_string()
             ))
@@ -974,21 +1029,18 @@ mod tests {
         assert_eq!(
             s3.native.get("write_with_checksum"),
             Some(&NativeBoolDoc::Conditional(
-                "General-purpose S3 buckets, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
+                "General-purpose S3 buckets without a provider, Ceph RGW, Garage, MinIO, RustFS, SeaweedFS, Swift S3 API, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
                     .to_string()
             ))
         );
-        for scheme in [
-            "ceph-rgw",
-            "garage",
-            "minio",
-            "rustfs",
-            "seaweedfs",
-            "swift-s3api",
-        ] {
+        for scheme in ["r2", "oci", "supabase"] {
             let preset = out.services.iter().find(|s| s.scheme == scheme).unwrap();
+            assert!(
+                !preset.native.contains_key("write_with_checksum"),
+                "{scheme}"
+            );
             assert_eq!(
-                preset.native.get("write_with_checksum"),
+                preset.native.get("file_and_dir_coexist"),
                 Some(&NativeBoolDoc::Supported(true)),
                 "{scheme}"
             );
@@ -1000,32 +1052,29 @@ mod tests {
         assert_eq!(
             s3.native.get("file_and_dir_coexist"),
             Some(&NativeBoolDoc::Conditional(
-                "General-purpose S3 buckets".to_string()
+                "General-purpose S3 buckets except MinIO and SeaweedFS".to_string()
             ))
         );
-        for scheme in ["minio", "seaweedfs"] {
-            let preset = out.services.iter().find(|s| s.scheme == scheme).unwrap();
-            assert!(
-                !preset.native.contains_key("file_and_dir_coexist"),
-                "{scheme}"
-            );
-        }
+
         assert_eq!(
             s3.limits.get("write_multi_min_size"),
             Some(&LimitValueDoc {
                 display: "5 MiB".to_string(),
+                condition: None,
             })
         );
         assert_eq!(
             s3.limits.get("write_multi_max_size"),
             Some(&LimitValueDoc {
                 display: "5 GiB".to_string(),
+                condition: None,
             })
         );
         assert_eq!(
             s3.limits.get("write_total_max_size"),
             Some(&LimitValueDoc {
                 display: "50,000 GiB".to_string(),
+                condition: None,
             })
         );
         assert_eq!(
@@ -1083,6 +1132,7 @@ mod tests {
             gcs.limits.get("copy_multi_max_size"),
             Some(&LimitValueDoc {
                 display: "~8 EiB".to_string(),
+                condition: None,
             })
         );
 
@@ -1095,6 +1145,7 @@ mod tests {
             onedrive.limits.get("write_total_max_size"),
             Some(&LimitValueDoc {
                 display: "250 GiB".to_string(),
+                condition: None,
             })
         );
 
@@ -1149,12 +1200,28 @@ mod tests {
     }
 
     #[test]
+    fn test_rejects_unknown_delete_limit_condition() {
+        let expr = syn::parse_str("repo.is_git().then_some(100)").unwrap();
+        let err = eval_limit(
+            "delete_max_size",
+            &expr,
+            "rust/services/hf/src/backend.rs",
+            &[],
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("unsupported capability limit expression")
+        );
+    }
+
+    #[test]
     fn test_rejects_ambiguous_limit_constants() {
         let file = syn::parse_file("const LIMIT: usize = 10;\nconst LIMIT: u64 = 20;\n").unwrap();
         let mut consts = Vec::new();
         collect_consts_in_items(&file.items, "core.rs", &mut consts).unwrap();
         let expr = syn::parse_str("Some(LIMIT as u64)").unwrap();
-        let err = eval_limit(&expr, "backend.rs", &consts).unwrap_err();
+        let err = eval_limit("delete_max_size", &expr, "backend.rs", &consts).unwrap_err();
         assert!(err.to_string().contains("backend.rs:1"));
         assert!(
             err.to_string()

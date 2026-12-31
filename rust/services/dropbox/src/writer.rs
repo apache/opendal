@@ -58,10 +58,10 @@ impl DropboxWriter {
         }
 
         if let Some(server_modified) = decoded_response.server_modified {
-            let date_utc = server_modified.parse::<Timestamp>()?;
+            let date_utc = parse_timestamp(&server_modified)?;
             metadata.last_modified(date_utc);
         } else {
-            let date_utc = decoded_response.client_modified.parse::<Timestamp>()?;
+            let date_utc = parse_timestamp(&decoded_response.client_modified)?;
             metadata.last_modified(date_utc);
         }
 

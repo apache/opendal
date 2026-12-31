@@ -21,6 +21,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const llmsBuilder = require("docusaurus-plugin-llms-builder");
 const { addRustdocLlmSessions } = require("../config/site-helpers");
+const { publicationUrl } = require("../config/publication");
+const { KINDS, loadEcosystem } = require("./ecosystem-docs-plugin");
+const { REGISTRIES } = require("./community-entry");
+const servicesDocs = require("./services-docs-plugin");
+const { writeCatalogs } = require("./llms-catalogs");
 
 const languages = {
   rust: ["Rust", "rust/opendal", "10-core"],
@@ -36,19 +41,67 @@ function fromSection(markdown, heading) {
   return markdown.slice(start + 1);
 }
 
+// One section per project kind (for example "## Community integrations"),
+// one line per project, so agents can find and attribute community projects
+// without mistaking them for Apache OpenDAL releases.
+function communitySections(groups, language, base) {
+  return groups
+    .map(([heading, projects]) => {
+      const matches = projects.filter((entry) => entry.language === language);
+      if (matches.length === 0) return null;
+      const lines = matches.map(({ slug, name, scheme, summary, package: pkg, links }) => {
+        const route = scheme ? `services/${scheme}` : `ecosystem/${slug}`;
+        const release = pkg.published
+          ? `${REGISTRIES[pkg.ecosystem]} \`${pkg.coordinate}\` ${pkg.version}`
+          : `\`${pkg.coordinate}\`, not yet published; build from source`;
+        return `- [${name ?? scheme}](${base}${route}/): Community-maintained. ${summary} Package: ${release}. Repository: ${links.repo}`;
+      });
+      return [
+        `## Community ${heading}`,
+        "",
+        "Maintained by the community outside the Apache Software Foundation. Community releases are not Apache OpenDAL releases; check each repository for supported versions.",
+        "",
+        ...lines,
+        "",
+      ].join("\n");
+    })
+    .filter(Boolean);
+}
+
 // Reuse the builder's output directory for both build and the llms CLI.
 module.exports = function llms(context, options) {
   const { siteDir, outDir, siteConfig } = context;
   // The canonical site URL stays on opendal.apache.org for every build.
   // Staging hosts vary by preview branch or RC tag, so keep links local there.
-  const { baseUrl, customFields, url } = siteConfig;
-  const origin = baseUrl.startsWith("/opendal/opendal-docs-")
-    ? "https://nightlies.apache.org"
-    : url;
-  const base = customFields.isStaging ? baseUrl : new URL(baseUrl, origin).href;
+  const { baseUrl, customFields } = siteConfig;
+  const base = customFields.isStaging ? baseUrl : publicationUrl(siteConfig, baseUrl);
   const read = (file) => fs.readFileSync(path.resolve(siteDir, file), "utf8");
-  function prepare(ctx) {
-    addRustdocLlmSessions(ctx, siteConfig.baseUrl);
+  const origin = new URL(siteConfig.url).origin;
+  async function prepare(ctx) {
+    const { llmStdConfig, llmFullStdConfig } = ctx.llmConfig;
+    // Docusaurus keeps the canonical host in both the sitemap and RSS feed.
+    function localize(item) {
+      const url = new URL(item.link);
+      if (url.origin !== origin || !url.pathname.startsWith(baseUrl)) return;
+      item.link = base + url.pathname.slice(baseUrl.length) + url.search + url.hash;
+    }
+    for (const session of llmStdConfig.sessions) {
+      for (const item of session.items) {
+        localize(item);
+        item.title = item.title.replace(/ \| Apache OpenDAL™$/, "");
+        if (session.source === "sitemap") delete item.description;
+      }
+    }
+    llmFullStdConfig.sessions.forEach(localize);
+    addRustdocLlmSessions(ctx, base);
+    const services = await servicesDocs(context).loadContent();
+    const ecosystem = loadEcosystem();
+    const groups = Object.entries(KINDS).map(([kind, { plural }]) => [
+      plural.toLowerCase(),
+      ecosystem.filter((entry) => entry.kind === kind),
+    ]);
+    writeCatalogs({ outDir, base, full: llmFullStdConfig.sessions, services, ecosystem });
+    groups.push(["services", services.community]);
     const items = [];
     function emit(id, title, parts) {
       const file = `llms-${id}.txt`;
@@ -72,22 +125,102 @@ module.exports = function llms(context, options) {
           .replaceAll("./05-production.md", `${url}production/`)
           .replaceAll("](#", `](${url}tasks/#`)
           .replaceAll(": /docs/", `: ${base}docs/`),
+        ...communitySections(groups, id, base),
       ]);
     }
-    emit("uri", "Operator URIs", [
-      uri,
-      read("../rust/core/src/docs/specs/operator-configuration.md"),
-    ]);
-    ctx.llmConfig.llmStdConfig.sessions.unshift({
-      sessionName: "Task guides",
-      source: "normal",
-      items,
-    });
+    emit("uri", "Operator URIs", [uri, read("../rust/core/src/docs/specs/operator-configuration.md")]);
+    llmStdConfig.sessions.unshift(
+      {
+        sessionName: "Task guides",
+        source: "normal",
+        items,
+      },
+      {
+        sessionName: "Compact indexes",
+        source: "normal",
+        items: [
+          {
+            title: "Services",
+            link: `${base}llms-services.txt`,
+            description: "Storage backends by category, features and option counts.",
+          },
+          {
+            title: "Layers",
+            link: `${base}llms-layers.txt`,
+            description: "Layers by category, languages and Cargo features.",
+          },
+          {
+            title: "Ecosystem",
+            link: `${base}llms-ecosystem.txt`,
+            description: "Community packages, versions and repositories.",
+          },
+        ],
+      },
+      {
+        sessionName: "Directories",
+        source: "normal",
+        items: [
+          {
+            title: "Services",
+            link: `${base}services/`,
+            description: "Built-in storage backends and independently released community services.",
+          },
+          {
+            title: "Layers",
+            link: `${base}layers/`,
+            description: "Operator layers and binding examples.",
+          },
+          {
+            title: "Ecosystem",
+            link: `${base}ecosystem/`,
+            description:
+              "Community integrations and tools built on OpenDAL and maintained outside the Apache Software Foundation.",
+          },
+        ],
+      },
+      {
+        sessionName: "Machine-readable endpoints & URL templates",
+        source: "normal",
+        items: [
+          {
+            title: "Services JSON",
+            link: `${base}llms/services.json`,
+            description: `Markdown: \`${base}services/{scheme}.md\``,
+          },
+          {
+            title: "Capabilities JSON",
+            link: `${base}llms/capabilities.json`,
+            description: "Declared capabilities, conditions, limits and storage hints.",
+          },
+          {
+            title: "Layers JSON",
+            link: `${base}llms/layers.json`,
+            description: `Markdown: \`${base}layers/{slug}.md\``,
+          },
+          {
+            title: "Ecosystem JSON",
+            link: `${base}llms/ecosystem.json`,
+            description: `Markdown: \`${base}ecosystem/{slug}.md\``,
+          },
+        ],
+      },
+    );
   }
 
   const [config] = options.llmConfigs;
-  return llmsBuilder(context, {
-    ...options,
-    llmConfigs: [{ ...config, hooks: { "generate:prepare": prepare } }],
+  const sessions = config.sessions.map((session) => {
+    if (!session.sitemap) return session;
+    const { ignorePatterns = [], ...patterns } = session.patterns ?? {};
+    return {
+      ...session,
+      patterns: { ...patterns, ignorePatterns: [...ignorePatterns, origin + baseUrl] },
+    };
   });
+  return llmsBuilder(
+    { ...context, siteConfig: { ...siteConfig, url: origin } },
+    {
+      ...options,
+      llmConfigs: [{ ...config, sessions, hooks: { "generate:prepare": prepare } }],
+    },
+  );
 };

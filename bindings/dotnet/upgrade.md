@@ -1,10 +1,122 @@
 # Unreleased
 
+## Committing a write stream
+
+Only `Complete` and `CompleteAsync` commit an `OperatorOutputStream`. `Dispose`,
+`DisposeAsync`, and `Close` previously committed an open stream too, so an exception
+in the middle of an upload could replace an object with a truncated one. They now
+discard the unfinished write.
+
+The compiler does not report code that relies on the old behavior. Check every call
+to `OpenWriteStream`:
+
+- A `using` or `await using` block that ends without a call to `Complete` or
+  `CompleteAsync` silently discards the write, even if the block succeeds. Call one of
+  them on the success path.
+- `StreamWriter`, `GZipStream`, and similar wrappers write their last bytes when they
+  are disposed, and they dispose the stream that they wrap. Pass `leaveOpen: true` to
+  the wrapper around the write stream, dispose every wrapper in an inner scope, and
+  then complete the stream. If you complete it first, the committed object can lack the
+  last bytes.
+
+```diff
+ using var output = op.OpenWriteStream("report.txt");
+-using var writer = new StreamWriter(output);
+-writer.Write(report);
++using (var writer = new StreamWriter(output, leaveOpen: true))
++{
++    writer.Write(report);
++}
++
++output.Complete();
+```
+
+After a discarded write, the service may keep what it received, such as a staged file
+or a multipart upload. Pass `abortOnDispose: true` to `OpenWriteStream` to make
+disposal attempt an abort and ignore its errors. `Abort` and `AbortAsync` still throw
+them. The attempt waits for a native operation that is still running. See
+[Stream a large upload](https://opendal.apache.org/docs/bindings/dotnet/tasks#stream-a-large-upload)
+for how to limit this wait.
+
+Neither value of `abortOnDispose` guarantees a rollback. On a service that writes in
+place, such as `fs` without `atomic_write_dir`, a discarded write may have already
+removed the previous object or replaced it with a truncated one. With
+`WriteOptions.Concurrent` above 1, such a service can still write the last chunks after
+disposal returns, even with `abortOnDispose: true`. This can damage an object that you
+write to the same path right afterwards.
+
+The new parameter changes the signature of `OpenWriteStream`. Rebuild every assembly
+that calls it.
+
+## Write checksum verification
+
+Set `WriteOptions.Checksum` to `WriteChecksum.Any` for native verification,
+`WriteChecksum.Algorithm("crc32c")` for full-file verification, or
+`WriteChecksum.Expected("crc32c", digest)` to require a particular digest
+before commit. `WriteChecksum.Expected` also accepts a non-null
+`Metadata.Checksum` tuple. The option defaults to `null`.
+
+Rebuild and deploy the managed assembly and native library together because
+the native write options layout now includes checksum fields.
+
+## SFTP timeouts
+
+Remove `AcquireTimeout` and `ConnectTimeout` from `SftpServiceConfig`
+initializers. To set operation and I/O deadlines, configure `Timeout` and
+`IoTimeout` on `TimeoutLayer` and apply it to the operator.
+
+## Consolidate S3 providers
+
+Use the `s3` scheme and `S3ServiceConfig` with `Provider` in place of the
+removed preset schemes and config classes (for example, `Provider = "minio"`
+with `Endpoint`). `r2`, `oci`, and `supabase` retain their own schemes and
+config classes (`R2ServiceConfig`, `OciServiceConfig`, `SupabaseServiceConfig`)
+and are enabled automatically with `services-s3`. See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061)
+for the complete mapping.
+
 ## Remove the unused read gap
 
 Remove `ReadOptions.Gap` from object initializers. It had no effect on reads.
 Deploy the managed assembly and native library together because the native
 read options layout changed.
+
+## Native panics
+
+A native panic that reaches the binding now throws `OpenDALPanicException`.
+Release builds previously terminated the process. The exception derives from
+`Exception`, not from `OpenDALException`, and has no `Code`.
+
+Handlers for `OpenDALException` do not receive this exception, so code that
+retries storage errors does not repeat an operation that panicked. That operation
+may have already taken effect.
+Do not retry `OpenDALPanicException` in handlers that catch every exception.
+
+Cleanup that catches only `OpenDALException` does not run after a panic. Run such
+cleanup for `OpenDALPanicException` too. To clean up an unfinished write after any
+failure, open the write stream with `abortOnDispose: true`. See
+[Native panics](https://opendal.apache.org/docs/bindings/dotnet/production#native-panics)
+for an example, for how to continue after a panic, and for the panics that do not
+throw this exception.
+
+Rebuild and deploy the managed assembly and native library together: the native
+functions that read a buffer now return a result that carries an error.
+
+## Recursive deletion
+
+Replace `op.RemoveAll(path)` with `op.Delete(path, new DeleteOptions { Recursive = true })`.
+Replace `op.RemoveAllAsync(path, token)` with
+`op.DeleteAsync(path, new DeleteOptions { Recursive = true }, token)`.
+Deletion remains non-recursive by default.
+
+Recursive deletion of `"a"` now removes the exact entry and the `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
+Clearing `"/"` requires list access and preserves the configured root.
+
+For literal prefix cleanup, collect matching paths from a recursive listing.
+Delete files first, then directories deepest first, waiting for each level to
+finish. Skip the root and pass paths without version IDs to avoid permanently
+deleting specific versions.
 
 ## Full-file checksum metadata
 
@@ -52,8 +164,12 @@ write with `UserMetadata`, including an empty dictionary, requires
 Use `CopyOptions.ReplaceMetadata = true` with `Copy` or `CopyAsync` to replace
 the entire metadata set. Leave the metadata options unset to clear the copied
 metadata. Check `Capability.CopyWithReplaceMetadata` and, when supplying a
-user metadata map, `Capability.CopyWithUserMetadata`. `ContentType` and
-`ContentLanguage` are best effort. Stat the destination to verify their values.
+user metadata map, `Capability.CopyWithUserMetadata`.
+
+`ContentType`, `ContentLanguage`, `ContentDisposition`, `ContentEncoding` and
+`CacheControl` are best effort. Stat the destination to verify their values.
+The native copy options layout has changed. Upgrade the managed assembly and
+native library together.
 
 ## Operation options
 
@@ -75,6 +191,14 @@ the token as the third argument.
 `IOptions` is now internal, and `NativeOptionsHandle` and
 `BuildNativeOptionsHandle()` have been removed. Pass the public classes in
 `OpenDAL.Options` directly to operator methods without building native handles.
+
+## Native operation results
+
+`OpenDAL.Interop.Result.OpenDALResult` is now internal. If you reference
+this struct directly, remove those references and rebuild. Use public
+`Operator` methods such as `Check` or `DeleteAsync` and catch
+`OpenDALException` for storage errors. The binding releases native results
+for you.
 
 ## Throttled reads
 

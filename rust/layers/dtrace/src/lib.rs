@@ -23,11 +23,10 @@
 use std::cell::LazyCell;
 use std::ffi::CString;
 use std::sync::Arc;
+use std::task::Context;
 use std::task::Poll;
 
 use bytes::Buf;
-use futures::StreamExt;
-use futures::stream::poll_fn;
 use opendal_core::raw::*;
 use opendal_core::*;
 use probe::probe;
@@ -184,32 +183,52 @@ macro_rules! http_probe {
 
 impl HttpTransport for DtraceHttpTransport {
     async fn fetch(&self, request: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+        self.observe(request, |req| self.inner.fetch(req)).await
+    }
+    async fn fetch_stream(
+        &self,
+        request: http::Request<HttpBody>,
+    ) -> Result<http::Response<HttpBody>> {
+        self.observe(request, |req| self.inner.fetch_stream(req))
+            .await
+    }
+}
+impl DtraceHttpTransport {
+    async fn observe<B, F: std::future::Future<Output = Result<http::Response<HttpBody>>>>(
+        &self,
+        request: http::Request<B>,
+        send: impl FnOnce(http::Request<B>) -> F,
+    ) -> Result<http::Response<HttpBody>> {
         http_probe!(http_request_start);
-        let response = self.inner.fetch(request).await.inspect_err(|_| {
+        let response = send(request).await.inspect_err(|_| {
             http_probe!(http_request_error);
         })?;
         http_probe!(http_request_ok, response.status().as_u16());
 
-        Ok(response.map(|body| {
-            body.map_inner(|mut stream| {
-                Box::new(poll_fn(move |cx| {
-                    let result = stream.poll_next_unpin(cx);
-                    match &result {
-                        Poll::Ready(Some(Ok(chunk))) => {
-                            http_probe!(http_response_body_chunk, chunk.len());
-                        }
-                        Poll::Ready(Some(Err(_))) => {
-                            http_probe!(http_response_body_error);
-                        }
-                        Poll::Ready(None) => {
-                            http_probe!(http_response_body_end);
-                        }
-                        Poll::Pending => {}
-                    }
-                    result
-                }))
-            })
-        }))
+        Ok(response.map(|body| body.map_inner(|inner| Box::new(DtraceHttpStream { inner }))))
+    }
+}
+
+struct DtraceHttpStream {
+    inner: Box<dyn HttpBodyStream>,
+}
+
+impl HttpBodyStream for DtraceHttpStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        let result = self.inner.poll_next(cx);
+        match &result {
+            Poll::Ready(Some(Ok(chunk))) => {
+                http_probe!(http_response_body_chunk, chunk.len());
+            }
+            Poll::Ready(Some(Err(_))) => {
+                http_probe!(http_response_body_error);
+            }
+            Poll::Ready(None) => {
+                http_probe!(http_response_body_end);
+            }
+            Poll::Pending => {}
+        }
+        result
     }
 }
 
@@ -474,6 +493,29 @@ impl<R: oio::Write> oio::Write for DtraceWrapper<R> {
             })
     }
 
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        self.inner.resume_token()
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let c_path = probe_cstring(&self.path);
+        let len = range.end - range.start;
+        operation_probe!(writer_write_start, c_path.as_ptr());
+        self.inner
+            .write_source(reader, range)
+            .await
+            .map(|_| {
+                operation_probe!(writer_write_ok, c_path.as_ptr(), len);
+            })
+            .inspect_err(|_| {
+                operation_probe!(writer_write_error, c_path.as_ptr());
+            })
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         let c_path = probe_cstring(&self.path);
         let len = range
@@ -521,6 +563,10 @@ impl<R: oio::Write> oio::Write for DtraceWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for DtraceWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let c_path = LazyCell::new(|| probe_cstring(self.path.as_str()));
         operation_probe!(lister_next_start, c_path.as_ptr());

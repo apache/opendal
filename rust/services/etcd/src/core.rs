@@ -109,17 +109,7 @@ impl EtcdCore {
     }
 
     pub async fn conn(&self) -> Result<bounded::Object<Manager>> {
-        let fut = self.client.get();
-
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(10)) => {
-                Err(Error::new(ErrorKind::Unexpected, "connection request: timeout").set_temporary())
-            }
-            result = fut => match result {
-                Ok(conn) => Ok(conn),
-                Err(err) => Err(err),
-            }
-        }
+        self.client.get().await
     }
 
     pub async fn has_prefix(&self, prefix: &str) -> Result<bool> {

@@ -61,7 +61,7 @@ let test_new_block_operator test_ctxt =
     (Sys.is_directory (Filename.concat root "child"))
 
 (** Test directory creation and recursive removal *)
-let test_create_dir_and_remove_all test_ctxt =
+let test_create_dir_and_delete_recursively test_ctxt =
   let bo = new_test_block_operator test_ctxt in
   assert_equal true (test_check_result (Operator.create_dir bo "/testdir/"));
   ignore
@@ -70,7 +70,8 @@ let test_create_dir_and_remove_all test_ctxt =
   ignore
     (test_check_result
        (Operator.write bo "/testdir/bar" (Bytes.of_string "foo")));
-  ignore (test_check_result (Operator.remove_all bo "/testdir/"))
+  test_check_result (Operator.delete ~recursive:true bo "/testdir/");
+  assert_equal false (test_check_result (Operator.is_exist bo "/testdir/"))
 
 (** Test basic write and read operations *)
 let test_block_write_and_read test_ctxt =
@@ -328,6 +329,20 @@ let test_rename test_ctxt =
   let new_str = new_data |> Array.to_seq |> Bytes.of_seq |> Bytes.to_string in
   assert_equal content new_str
 
+let test_delete_recursive _ =
+  let bo = new_test_memory_operator () in
+  let write path =
+    test_check_result (Operator.write bo path (Bytes.of_string "keep"))
+  in
+  write "dir/child";
+  write "dir2/child";
+  assert_bool "non-recursive delete rejects a non-empty directory"
+    (Result.is_error (Operator.delete bo "dir/"));
+  assert_equal "keep" (read_string bo "dir/child");
+  test_check_result (Operator.delete ~recursive:true bo "dir/");
+  assert_equal false (test_check_result (Operator.is_exist bo "dir/child"));
+  assert_equal "keep" (read_string bo "dir2/child")
+
 (** Test delete operation *)
 let test_delete test_ctxt =
   let bo = new_test_block_operator test_ctxt in
@@ -445,7 +460,7 @@ let test_complex_workflow test_ctxt =
   assert_equal true (Operator.Capability.copy cap);
 
   (* Clean up *)
-  ignore (test_check_result (Operator.remove_all bo "project/"))
+  ignore (test_check_result (Operator.delete ~recursive:true bo "project/"))
 
 (** Test that text arguments with invalid UTF-8 return [Error]. *)
 let test_invalid_utf8_rejected _ =
@@ -479,16 +494,32 @@ let test_invalid_utf8_rejected _ =
   assert_utf8_error "delete" (Operator.delete bo bad);
   assert_utf8_error "remove" (Operator.remove bo [| "keep.txt"; bad |]);
   assert_equal true (Operator.is_exist bo "keep.txt" |> test_check_result);
-  assert_utf8_error "remove_all" (Operator.remove_all bo bad)
+  assert_utf8_error "recursive delete" (Operator.delete ~recursive:true bo bad)
 
-(** Test that duplicate config keys keep last-wins behavior *)
+let assert_root expected result =
+  let op = test_check_result result in
+  assert_equal ~printer:Fun.id expected
+    (Operator.OperatorInfo.root (Operator.info op))
+
 let test_config_duplicate_key_last_wins _ =
-  let bo =
-    Operator.new_operator "memory" [ ("root", "/first"); ("root", "/second") ]
-    |> test_check_result
-  in
-  let info = Operator.info bo in
-  assert_equal "/second/" (Operator.OperatorInfo.root info)
+  List.iter
+    (fun (first, last) ->
+      let options = [ (first, "/first"); (last, "/second") ] in
+      assert_root "/second/" (Operator.new_operator "memory" options);
+      assert_root "/second/"
+        (Operator.from_uri ~options "memory:///?root=query"))
+    [ ("root", "root"); ("root", "ROOT"); ("ROOT", "root") ]
+
+let test_from_uri _ =
+  let uri = "memory:///?root=query&layers=unknown" in
+  assert_root "/query/" (Operator.from_uri "memory:///?root=query");
+  assert_root "/query/" (Operator.from_uri ~options:[ ("LAYERS", "") ] uri);
+  (match Operator.from_uri uri with
+  | Error err -> assert_bool err (contains_substring err "Unsupported")
+  | Ok _ -> assert_failure "expected an unsupported layer error");
+  match Operator.from_uri "memory://[" with
+  | Error err -> assert_bool err (contains_substring err "ConfigInvalid")
+  | Ok _ -> assert_failure "expected a malformed URI error"
 
 (* Compile-time check: the [Metadata] accessors that the hand-written module
    exposed before it was generated from core. The signature is a literal copy
@@ -581,7 +612,8 @@ let suite =
   "OCaml OpenDAL Test Suite"
   >::: [
          "test_new_block_operator" >:: test_new_block_operator;
-         "test_create_dir_and_remove_all" >:: test_create_dir_and_remove_all;
+         "test_create_dir_and_delete_recursively"
+         >:: test_create_dir_and_delete_recursively;
          "test_block_write_and_read" >:: test_block_write_and_read;
          "test_operator_reader" >:: test_operator_reader;
          "test_reader_pread_short_read" >:: test_reader_pread_short_read;
@@ -599,12 +631,14 @@ let suite =
          "test_copy" >:: test_copy;
          "test_rename" >:: test_rename;
          "test_delete" >:: test_delete;
+         "test_delete_recursive" >:: test_delete_recursive;
          "test_remove" >:: test_remove;
          "test_check" >:: test_check;
          "test_complex_workflow" >:: test_complex_workflow;
          "test_invalid_utf8_rejected" >:: test_invalid_utf8_rejected;
          "test_config_duplicate_key_last_wins"
          >:: test_config_duplicate_key_last_wins;
+         "test_from_uri" >:: test_from_uri;
          "test_capability_wrapper" >:: test_capability_wrapper;
          "test_metadata_wrapper" >:: test_metadata_wrapper;
          "test_storage_hints_and_limits" >:: test_storage_hints_and_limits;

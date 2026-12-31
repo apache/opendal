@@ -28,6 +28,10 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "metadata.hpp"
 
 namespace opendal {
 
@@ -59,6 +63,40 @@ struct ReadRange {
 
   static ReadRange Suffix(std::uint64_t size) {
     return {Type::SUFFIX, 0, size};
+  }
+};
+
+/// Native checksum verification for one write.
+struct WriteChecksum {
+  enum class Type : std::uint8_t {
+    ANY = 0,
+    ALGORITHM = 1,
+    EXPECTED = 2,
+  };
+
+  Type type{Type::ANY};
+  /// Algorithm name (crc32c, crc64nvme, crc64ecma, md5, sha1, sha256).
+  std::string algorithm;
+  /// Raw digest bytes in algorithm order (big-endian for CRCs).
+  std::vector<std::uint8_t> digest;
+
+  /// Let the service choose a native checksum, preferring CRCs.
+  static WriteChecksum Any() { return {}; }
+
+  /// Compute and verify a full-file checksum before commit.
+  static WriteChecksum Algorithm(std::string algorithm) {
+    return {Type::ALGORITHM, std::move(algorithm), {}};
+  }
+
+  /// Verify the full file against the supplied digest before commit.
+  static WriteChecksum Expected(std::string algorithm,
+                                std::vector<std::uint8_t> digest) {
+    return {Type::EXPECTED, std::move(algorithm), std::move(digest)};
+  }
+
+  /// Verify the full file against a checksum from metadata.
+  static WriteChecksum Expected(const Checksum& checksum) {
+    return Expected(checksum.algorithm, checksum.digest);
   }
 };
 
@@ -100,6 +138,36 @@ struct ListOptions {
   ///
   /// Requires `opendal::Capability::list_with_deleted`.
   bool deleted{false};
+  /// Filter entries with a case-sensitive Unix shell style glob pattern.
+  ///
+  /// The pattern is relative to the listed directory, or to the parent
+  /// directory when the list path is a prefix without a trailing slash. Entries
+  /// must also satisfy the list prefix. The pattern determines which depths can
+  /// match, independently of `recursive`.
+  ///
+  /// - `*` matches zero or more characters within one path component.
+  /// - `?` matches one Unicode scalar value within one path component.
+  /// - `**` matches zero or more path components and must occupy a whole
+  /// component.
+  /// - `{a,b}` matches either alternative within a component.
+  /// - `[ab]`, `[a-z]`, and `[!a-z]` match character sets, ranges, and negated
+  /// sets.
+  /// - A backslash escapes the next character within a component.
+  /// - A trailing slash restricts matches to directories.
+  ///
+  /// Requires `opendal::Capability::list_with_glob`. Services with native glob
+  /// support handle patterns directly; otherwise OpenDAL evaluates patterns
+  /// client-side. Combining a multi-directory pattern with `start_after`,
+  /// `versions`, or `deleted` during client-side simulation also requires
+  /// `opendal::Capability::list_with_recursive`. Empty or malformed patterns
+  /// fail with `ConfigInvalid`.
+  ///
+  /// OpenDAL can infer parent directories from object keys and track which
+  /// implied directories it has already returned within a listing. A new
+  /// listing with `start_after` resumes by key alone. To receive each matching
+  /// implied directory once, omit the marker and consume the same listing to
+  /// the end.
+  std::optional<std::string> glob{};
 };
 
 /**
@@ -181,11 +249,6 @@ struct StatOptions {
  * @struct DeleteOptions
  * @brief Options for delete operations.
  */
-/// C++ exposes only `version` and `recursive`. Neither is a condition, so the
-/// conditions below cannot be set from C++ yet. Setting `version` fails with
-/// `Unsupported` when the operator's `opendal::Capability::delete_with_version`
-/// is false, even if the path is missing.
-///
 /// Each condition checks the file currently stored at the delete path, and
 /// every condition must hold for the delete to proceed:
 ///
@@ -204,8 +267,8 @@ struct StatOptions {
 /// contract.
 ///
 /// When the operation fails with an error kind that these docs name, such as
-/// `Unsupported`, it throws a `std::exception` whose `what()` starts with that
-/// kind.
+/// `ConditionNotMatch`, it throws a `std::exception` whose `what()` starts with
+/// that kind.
 struct DeleteOptions {
   /// Delete the given version of the file instead of the current one.
   ///
@@ -216,15 +279,70 @@ struct DeleteOptions {
   std::optional<std::string> version;
   /// Whether to delete the target recursively.
   ///
-  /// The default, `false`, deletes a single object. With `true`, a trailing
-  /// slash (for example, `"a/"`) scopes deletion to a directory and its
-  /// descendants across services. Prefix matching for paths without a trailing
-  /// slash is service-specific. On prefix-based services such as `memory`,
-  /// `"a"` also matches entries under `"ab/"`.
+  /// The default, `false`, deletes a single object. With `true`, `"a"` removes
+  /// the exact entry and the entire `"a/"` tree. Use `"a/"` to preserve a
+  /// coexisting file `"a"`. Neither form removes siblings such as `"ab/"`.
+  /// Deleting `"/"` recursively clears the root but preserves the root itself.
+  /// Clearing the root requires list access. Root cleanup rejects conditions
+  /// and version selectors as unsupported.
   ///
   /// With `true`, the operation returns `Unsupported` when the service does not
   /// advertise `opendal::Capability::delete_with_recursive`.
   bool recursive{false};
+  /// Delete only when the file at the delete path has this exact ETag.
+  ///
+  /// The condition succeeds when the file exists and its ETag equals this
+  /// value. A file with a different ETag, or a missing file, fails the delete
+  /// with `ConditionNotMatch`. Only concrete ETag values are portable; a
+  /// wildcard such as `"*"` has no portable meaning here.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::delete_with_if_match`.
+  std::optional<std::string> if_match{};
+  /// Delete only when the file at the delete path does not have this ETag.
+  ///
+  /// With a concrete ETag value, the condition succeeds when the file has a
+  /// different ETag or does not exist; deleting a missing file is then a
+  /// successful no-op. A file whose ETag equals this value fails the delete
+  /// with `ConditionNotMatch`. Only concrete ETag values are portable; a
+  /// wildcard such as `"*"` has no portable meaning here.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::delete_with_if_none_match`.
+  std::optional<std::string> if_none_match{};
+  /// Delete only when the file at the delete path has this exact version.
+  ///
+  /// The condition succeeds when the file exists and its version equals this
+  /// value. A file with a different version, or a missing file, fails the
+  /// delete with `ConditionNotMatch`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::delete_with_if_version_match`.
+  std::optional<std::string> if_version_match{};
+  /// Delete only when the file at the delete path does not have this version.
+  ///
+  /// The condition succeeds when the file exists with a different version. A
+  /// file whose version equals this value fails the delete with
+  /// `ConditionNotMatch`. When no file exists at the delete path, no portable
+  /// behavior is defined.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::delete_with_if_version_not_match`.
+  std::optional<std::string> if_version_not_match{};
+  /// Delete only when the file at the delete path still has the identity
+  /// recorded in this metadata.
+  ///
+  /// Pass metadata previously returned by OpenDAL for the same path. OpenDAL
+  /// derives a version match when the service supports version conditions and
+  /// the metadata contains a version. Otherwise it uses a non-weak ETag if
+  /// present. A changed or missing file fails the delete with
+  /// `ConditionNotMatch`, as does combining this option with a conflicting
+  /// `if_match` or `if_version_match` value.
+  ///
+  /// The operation returns `Unsupported` when the service does not support the
+  /// derived primitive condition, and `ConfigInvalid` when the metadata
+  /// contains neither a version nor a non-weak ETag.
+  std::optional<Metadata> if_not_changed{};
 };
 
 /**
@@ -699,6 +817,33 @@ struct WriteOptions {
   /// - Lower operation costs
   /// - Better utilize network bandwidth
   std::optional<std::size_t> chunk;
+  /// Request native checksum verification for this write.
+  ///
+  /// `opendal::WriteChecksum::Any()` allows verification at the part or block
+  /// level. `opendal::WriteChecksum::Algorithm()` and
+  /// `opendal::WriteChecksum::Expected()` require full-file verification before
+  /// commit.
+  ///
+  /// Returns `Unsupported` before I/O if the service lacks
+  /// `opendal::Capability::write_with_checksum` or cannot fulfill the requested
+  /// intent, algorithm, or write mode. Append always rejects
+  /// `opendal::WriteChecksum::Algorithm()` and
+  /// `opendal::WriteChecksum::Expected()`. An unknown algorithm name or an
+  /// expected digest of the wrong length returns `ConfigInvalid`.
+  ///
+  /// A checksum rejection before commit leaves previously committed data
+  /// intact, including earlier successful append blocks. A rejected whole-file
+  /// creation leaves the key absent. OpenDAL returns `ChecksumMismatch` for a
+  /// recognized pre-commit checksum rejection. If OpenDAL cannot identify the
+  /// rejection in the service response, it propagates the service error, which
+  /// may be a non-temporary `Unexpected`.
+  ///
+  /// Failure to confirm a required checksum after commit returns a
+  /// non-temporary `Unexpected` and new data may already be visible.
+  /// `Unexpected` alone leaves the commit status unknown.
+  ///
+  /// See the checksum specification.
+  std::optional<WriteChecksum> checksum{};
 };
 
 /**
@@ -870,6 +1015,87 @@ struct RestoreOptions {
   /// the service does not advertise
   /// `opendal::Capability::restore_with_if_not_exists`.
   bool if_not_exists{false};
+};
+
+/**
+ * @struct ComposeSourceOptions
+ * @brief Options for one complete source object in a composition.
+ */
+/// These options select or constrain the source object. They do not apply to
+/// the destination object.
+///
+/// When the operation fails with an error kind that these docs name, such as
+/// `Unsupported`, it throws a `std::exception` whose `what()` starts with that
+/// kind.
+struct ComposeSourceOptions {
+  /// Compose this version of the source object.
+  ///
+  /// This selects which stored version the composition reads; it is not a
+  /// condition on the destination object.
+  ///
+  /// Check `opendal::Capability::compose_with_source_version` before using this
+  /// option.
+  std::optional<std::string> version;
+  /// Compose only when the selected source has this exact ETag.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::compose_with_source_if_match`.
+  std::optional<std::string> if_match;
+  /// Compose only when the selected source retains this metadata identity.
+  ///
+  /// OpenDAL selects the metadata version when the service supports source
+  /// versions. Otherwise it uses a non-weak ETag if present. The operation
+  /// returns `Unsupported` when the service does not support the derived source
+  /// option, and `ConfigInvalid` when the metadata contains neither a version
+  /// nor a non-weak ETag.
+  std::optional<Metadata> if_not_changed;
+};
+
+/**
+ * @struct ComposeOptions
+ * @brief Options for compose operations.
+ */
+/// Metadata fields apply only to the destination. Conditions check the
+/// destination object and follow the matching `WriteOptions` contracts.
+///
+/// When the operation fails with an error kind that these docs name, such as
+/// `Unsupported`, it throws a `std::exception` whose `what()` starts with that
+/// kind.
+struct ComposeOptions {
+  /// Sets Cache-Control metadata on the destination object.
+  std::optional<std::string> cache_control;
+  /// Sets Content-Type metadata on the destination object.
+  std::optional<std::string> content_type;
+  /// Sets Content-Disposition metadata on the destination object.
+  std::optional<std::string> content_disposition;
+  /// Sets Content-Encoding metadata on the destination object.
+  std::optional<std::string> content_encoding;
+  /// Sets user metadata on the destination object.
+  std::optional<std::unordered_map<std::string, std::string>> user_metadata;
+  /// Compose only when the destination has this exact ETag.
+  std::optional<std::string> if_match;
+  /// Compose only when the destination does not have this ETag.
+  std::optional<std::string> if_none_match;
+  /// Compose only when the destination has this exact version.
+  std::optional<std::string> if_version_match;
+  /// Compose only when the destination does not have this version.
+  std::optional<std::string> if_version_not_match;
+  /// Compose only when no destination object exists.
+  bool if_not_exists{false};
+  /// Compose only when the destination still has this metadata identity.
+  ///
+  /// OpenDAL derives a version match when the service supports version
+  /// conditions and the metadata contains a version. Otherwise it uses a
+  /// non-weak ETag if present. The operation returns `Unsupported` when the
+  /// service does not support the derived primitive condition, and
+  /// `ConfigInvalid` when the metadata contains neither a version nor a
+  /// non-weak ETag.
+  std::optional<Metadata> if_not_changed;
+  /// Maximum number of independent backend composition tasks.
+  ///
+  /// The default value is `1`. Services that use one atomic request may ignore
+  /// values greater than `1`.
+  std::size_t concurrent{0};
 };
 
 }  // namespace opendal

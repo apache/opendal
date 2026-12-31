@@ -19,28 +19,47 @@ use std::cmp::Ordering;
 use std::fmt::Formatter;
 use std::sync::Arc;
 
-use crate::raw::oio;
+mod flat_list;
+mod glob;
+
+use crate::raw::oio::{self, Delete, List};
 use crate::raw::*;
 use crate::*;
+use flat_list::{FlatTraversal, ServicerFlatLister, is_delete_target};
 
-/// CompleteLayer keeps validation wrappers for read/write operations.
-pub struct CompleteLayer;
+/// CompleteLayer enforces core storage contracts, completion wrappers, and
+/// configured client-side fallbacks.
+pub(crate) struct CompleteLayer {
+    fallbacks: Fallbacks,
+}
+
+impl CompleteLayer {
+    pub(crate) fn new(fallbacks: Fallbacks) -> Self {
+        Self { fallbacks }
+    }
+}
 
 impl std::fmt::Debug for CompleteLayer {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CompleteLayer").finish()
+        f.debug_struct("CompleteLayer")
+            .field("fallbacks", &self.fallbacks)
+            .finish()
     }
 }
 
 impl Layer for CompleteLayer {
     fn apply_service(&self, inner: Servicer) -> Servicer {
-        Arc::new(CompleteService { inner })
+        Arc::new(CompleteService {
+            inner,
+            fallbacks: self.fallbacks,
+        })
     }
 }
 
-/// Provide complete wrapper for backend.
+/// Provide core completion and configured fallback wrappers for a backend.
 struct CompleteService {
     inner: Servicer,
+    fallbacks: Fallbacks,
 }
 
 impl std::fmt::Debug for CompleteService {
@@ -49,11 +68,76 @@ impl std::fmt::Debug for CompleteService {
     }
 }
 
+impl CompleteService {
+    fn effective_capability(fallbacks: Fallbacks, mut cap: Capability) -> Capability {
+        if fallbacks.suffix_read() && cap.read() && cap.stat() {
+            cap = cap.with_read_with_suffix(true);
+        }
+        if fallbacks.recursive_list() && cap.list() {
+            cap = cap.with_list_with_recursive(true);
+        }
+        if fallbacks.glob_list() && cap.list() {
+            cap = cap.with_list_with_glob(true);
+        }
+        if fallbacks.recursive_delete() && cap.list() && cap.delete() && cap.list_with_recursive() {
+            cap = cap.with_delete_with_recursive(true);
+        }
+        cap
+    }
+
+    fn simulates_dir_stat(&self, capability: Capability, hints: Hints) -> bool {
+        self.fallbacks.dir_stat() && !hints.dir_stat() && capability.stat() && capability.list()
+    }
+
+    fn list_without_glob(
+        srv: &Servicer,
+        fallbacks: Fallbacks,
+        ctx: &OperationContext,
+        path: &str,
+        args: OpList,
+    ) -> Result<oio::Lister> {
+        let cap = srv.capability();
+        if cap.list()
+            && args.recursive()
+            && !cap.list_with_recursive()
+            && fallbacks.recursive_list()
+        {
+            if args.resume_token().is_some() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "cannot resume simulated recursive listing",
+                )
+                .with_operation(Operation::List)
+                .with_context("service", srv.info().scheme())
+                .with_context("path", path));
+            }
+            let directory = if path.ends_with('/') {
+                path
+            } else {
+                get_parent(path)
+            };
+            let lister = ServicerFlatLister::new(ctx.clone(), srv.clone(), directory, args);
+            return Ok(if directory == path {
+                Box::new(lister)
+            } else {
+                Box::new(oio::PrefixLister::new(lister, path))
+            });
+        }
+
+        if cap.list() && !args.recursive() && !path.ends_with('/') && !cap.list_with_recursive() {
+            let inner = srv.list(ctx, get_parent(path), args)?;
+            return Ok(Box::new(oio::PrefixLister::new(inner, path)));
+        }
+
+        srv.list(ctx, path, args)
+    }
+}
+
 impl Service for CompleteService {
     type Reader = CompleteReader<oio::Reader>;
     type Writer = CompleteWriter;
     type Lister = CompleteLister;
-    type Deleter = oio::Deleter;
+    type Deleter = CompleteDeleter;
     type Copier = CompleteCopier;
     type Composer = oio::Composer;
 
@@ -62,11 +146,16 @@ impl Service for CompleteService {
     }
 
     fn capability(&self) -> Capability {
-        self.inner.capability()
+        Self::effective_capability(self.fallbacks, self.inner.capability())
     }
 
     fn hints(&self) -> Hints {
-        self.inner.hints()
+        let hints = self.inner.hints();
+        if self.simulates_dir_stat(self.inner.capability(), hints) {
+            hints.with_dir_stat(true)
+        } else {
+            hints
+        }
     }
 
     async fn create_dir(
@@ -79,14 +168,26 @@ impl Service for CompleteService {
     }
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let reader = self.inner.read(ctx, path, args)?;
-        Ok(CompleteReader::new(reader))
+        let capability = self.inner.capability();
+        // A length hint can resolve a suffix even when the service has no stat.
+        if self.fallbacks.suffix_read() && capability.read() && !capability.read_with_suffix() {
+            let reader = self.inner.read(ctx, path, args.clone())?;
+            return Ok(CompleteReader::new(Box::new(SuffixReader {
+                ctx: ctx.clone(),
+                srv: self.inner.clone(),
+                path: path.to_string(),
+                args,
+                inner: reader,
+            })));
+        }
+        Ok(CompleteReader::new(self.inner.read(ctx, path, args)?))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
         let append = args.append();
+        let size = args.resume_token().map_or(0, WriteResumeToken::offset);
         let w = self.inner.write(ctx, path, args)?;
-        Ok(CompleteWriter::new(w, append))
+        Ok(CompleteWriter::new(w, append, size))
     }
 
     fn copy(
@@ -125,26 +226,90 @@ impl Service for CompleteService {
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
-        self.inner.stat(ctx, path, args).await
+        if path == "/" && args.version().is_none() {
+            if args.is_conditional() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "stat conditions are not supported for a synthesized root",
+                )
+                .with_operation(Operation::Stat)
+                .with_context("service", self.inner.info().scheme())
+                .with_context("path", path));
+            }
+            return Ok(RpStat::new(MetadataBuilder::dir().build()));
+        }
+
+        let capability = self.inner.capability();
+        if path != "/"
+            && path.ends_with('/')
+            && args.version().is_none()
+            && !args.is_conditional()
+            && self.simulates_dir_stat(capability, self.inner.hints())
+        {
+            let mut lister = self.inner.list(
+                ctx,
+                path,
+                options::ListOptions {
+                    recursive: capability.list_with_recursive(),
+                    limit: Some(1),
+                    ..Default::default()
+                }
+                .into(),
+            )?;
+
+            return if lister.next().await?.is_some() {
+                Ok(RpStat::new(MetadataBuilder::dir().build()))
+            } else {
+                Err(
+                    Error::new(ErrorKind::NotFound, "the directory is not found")
+                        .with_operation(Operation::Stat)
+                        .with_context("service", self.inner.info().scheme())
+                        .with_context("path", path),
+                )
+            };
+        }
+
+        let metadata = self.inner.stat(ctx, path, args).await?.into_metadata();
+        if path.ends_with('/') && metadata.is_file() {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                "stat expected a directory, but found a file",
+            )
+            .with_operation(Operation::Stat)
+            .with_context("service", self.inner.info().scheme())
+            .with_context("path", path));
+        }
+        Ok(RpStat::new(metadata))
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        self.inner.delete(ctx)
+        let deleter = self.inner.delete(ctx)?;
+        Ok(CompleteDeleter {
+            ctx: ctx.clone(),
+            srv: self.inner.clone(),
+            fallbacks: self.fallbacks,
+            inner: deleter,
+        })
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let lister: oio::Lister = if let Some(prefix) = args.prefix() {
-            let inner = self.inner.list(ctx, path, args.clone())?;
-            Box::new(oio::PrefixLister::new(inner, prefix))
-        } else if !path.ends_with('/')
-            && !args.recursive()
-            && args.glob().is_none()
-            && !self.inner.capability().list_with_recursive()
-        {
-            let inner = self.inner.list(ctx, get_parent(path), args)?;
-            Box::new(oio::PrefixLister::new(inner, path))
+        let cap = self.inner.capability();
+        let lister = if args.glob().is_some() {
+            if !cap.list() || cap.list_with_glob() || !self.fallbacks.glob_list() {
+                self.inner.list(ctx, path, args)?
+            } else if args.resume_token().is_some() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "cannot resume simulated glob listing",
+                )
+                .with_operation(Operation::List)
+                .with_context("service", self.inner.info().scheme())
+                .with_context("path", path));
+            } else {
+                glob::simulate_list(&self.inner, self.fallbacks, ctx, path, args)?
+            }
         } else {
-            self.inner.list(ctx, path, args)?
+            Self::list_without_glob(&self.inner, self.fallbacks, ctx, path, args)?
         };
         Ok(CompleteLister::new(ctx.clone(), self.inner.clone(), lister))
     }
@@ -155,7 +320,130 @@ impl Service for CompleteService {
         path: &str,
         args: OpPresign,
     ) -> Result<RpPresign> {
+        if let PresignOperation::Read(range, _) = args.operation()
+            && range.is_suffix()
+            && !self.inner.capability().read_with_suffix()
+        {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "presigned suffix reads require native suffix support",
+            )
+            .with_operation(Operation::Presign)
+            .with_context("service", self.inner.info().scheme())
+            .with_context("path", path));
+        }
         self.inner.presign(ctx, path, args).await
+    }
+}
+
+struct CompleteDeleter {
+    ctx: OperationContext,
+    srv: Servicer,
+    fallbacks: Fallbacks,
+    inner: oio::Deleter,
+}
+
+impl CompleteDeleter {
+    async fn simulate_delete_with_recursive(&mut self, path: &str, args: OpDelete) -> Result<()> {
+        let cap = self.srv.capability();
+        if !cap.list()
+            || !cap.delete()
+            || (!cap.list_with_recursive() && !self.fallbacks.recursive_list())
+        {
+            return Err(
+                Error::new(ErrorKind::Unsupported, "recursive delete is not supported")
+                    .with_operation(Operation::Delete)
+                    .with_context("service", self.srv.info().scheme())
+                    .with_context("path", path),
+            );
+        }
+
+        if args.is_conditional() || args.version().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "simulated recursive delete does not support conditions or version selectors",
+            )
+            .with_operation(Operation::Delete)
+            .with_context("service", self.srv.info().scheme())
+            .with_context("path", path));
+        }
+
+        // Drain all pages before mutation. A recursive listing can return deep
+        // keys without any parent entries, or directories before their children.
+        let mut targets = Vec::new();
+        if cap.list_with_recursive() {
+            let mut lister = self.srv.list(
+                &self.ctx,
+                path,
+                options::ListOptions {
+                    recursive: true,
+                    ..Default::default()
+                }
+                .into(),
+            )?;
+            while let Some(entry) = lister.next().await? {
+                if is_delete_target(path, entry.path()) {
+                    targets.push(entry.into_parts().0);
+                }
+            }
+        } else {
+            let directory = if path.ends_with('/') {
+                path
+            } else {
+                get_parent(path)
+            };
+            let traversal = FlatTraversal::Delete {
+                target: path,
+                // Only a self entry proves a marker exists on stores with independent object names.
+                explicit_markers: self.srv.hints().file_and_dir_coexist()
+                    || cap.delete_with_version(),
+            };
+            let mut lister = ServicerFlatLister::new(
+                self.ctx.clone(),
+                self.srv.clone(),
+                directory,
+                OpList::new(),
+            );
+            while let Some(entry) = lister.next_entry(traversal).await? {
+                if is_delete_target(path, entry.path()) {
+                    targets.push(entry.into_parts().0);
+                }
+            }
+        }
+
+        // A prefix sorts before all its descendants. Reverse that order and
+        // collapse repeated self entries before submitting any deletes.
+        targets.sort_unstable_by(|a, b| b.cmp(a));
+        targets.dedup();
+        let single = args.into_non_recursive();
+        for key in targets {
+            self.inner.delete(&key, single.clone()).await?;
+        }
+        Ok(())
+    }
+}
+
+impl oio::Delete for CompleteDeleter {
+    async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
+        if args.recursive() {
+            let cap = self.srv.capability();
+
+            args.check_root(path, &cap)
+                .map_err(|err| err.with_context("service", self.srv.info().scheme()))?;
+            if cap.delete_with_recursive() {
+                return self.inner.delete(path, args).await;
+            }
+
+            if self.fallbacks.recursive_delete() {
+                return self.simulate_delete_with_recursive(path, args).await;
+            }
+        }
+
+        self.inner.delete(path, args).await
+    }
+
+    async fn close(&mut self) -> Result<()> {
+        self.inner.close().await
     }
 }
 
@@ -266,6 +554,10 @@ impl CompleteLister {
 }
 
 impl oio::List for CompleteLister {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let entry = match self.pending.as_ref() {
             Some(entry) => entry,
@@ -312,6 +604,148 @@ impl oio::List for CompleteLister {
             Some(meta) => Self::apply_stat_metadata(entry, meta),
             None => entry,
         }))
+    }
+}
+
+struct SuffixReader {
+    ctx: OperationContext,
+    srv: Servicer,
+    path: String,
+    args: OpRead,
+    inner: oio::Reader,
+}
+
+impl SuffixReader {
+    async fn stat_content_length(&self) -> Result<u64> {
+        self.check_stat_for_suffix()?;
+        let args = options::StatOptions {
+            version: self.args.version().map(str::to_owned),
+            ..Default::default()
+        }
+        .into();
+
+        stat_read_length(&self.ctx, &self.srv, &self.path, args).await
+    }
+
+    fn check_stat_for_suffix(&self) -> Result<()> {
+        let capability = self.srv.capability();
+        if !capability.stat() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "suffix read simulation requires stat or a content length hint",
+            )
+            .with_operation(Operation::Read)
+            .with_context("service", self.srv.info().scheme())
+            .with_context("path", &self.path));
+        }
+        if self.args.version().is_some() && !capability.stat_with_version() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "suffix read simulation needs stat for the requested version",
+            )
+            .with_operation(Operation::Read)
+            .with_context("service", self.srv.info().scheme())
+            .with_context("path", &self.path));
+        }
+        Ok(())
+    }
+
+    fn suffix_to_range(content_length: u64, size: u64) -> BytesRange {
+        let start = content_length.saturating_sub(size);
+        BytesRange::new(start, Some(content_length - start))
+    }
+
+    fn size_changed_error(&self, expected_size: u64, actual_size: u64) -> Error {
+        Error::new(
+            ErrorKind::Conflict,
+            "object size changed while simulating suffix read",
+        )
+        .set_temporary()
+        .with_operation(Operation::Read)
+        .with_context("service", self.srv.info().scheme())
+        .with_context("path", &self.path)
+        .with_context("expected_size", expected_size.to_string())
+        .with_context("actual_size", actual_size.to_string())
+    }
+
+    async fn read_suffix<T, F>(
+        &self,
+        size: u64,
+        read_range: impl Fn(BytesRange) -> F,
+    ) -> Result<(RpRead, T)>
+    where
+        F: std::future::Future<Output = Result<(RpRead, T)>>,
+    {
+        if let Some(hint) = self.args.content_length_hint() {
+            return read_range(Self::suffix_to_range(hint, size)).await;
+        }
+
+        let mut expected_len = self.stat_content_length().await?;
+        let mut retried = false;
+        loop {
+            let resolved = Self::suffix_to_range(expected_len, size);
+            match read_range(resolved).await {
+                Ok((rp, body)) => {
+                    if let Some(actual_len) = rp
+                        .metadata()
+                        .filter(|m| m.is_file())
+                        .map(Metadata::content_length)
+                        && actual_len != expected_len
+                    {
+                        // Release the current response before opening another range.
+                        drop(body);
+                        if !retried {
+                            retried = true;
+                            expected_len = actual_len;
+                            continue;
+                        }
+                        return Err(self.size_changed_error(expected_len, actual_len));
+                    }
+                    return Ok((rp, body));
+                }
+                Err(err) if err.kind() == ErrorKind::RangeNotSatisfied && !retried => {
+                    let new_len = self.stat_content_length().await?;
+                    if new_len == expected_len {
+                        return Err(err);
+                    }
+                    retried = true;
+                    expected_len = new_len;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+}
+
+impl oio::Read for SuffixReader {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        if matches!(range, BytesRange::Suffix { size } if size > 0) {
+            if self.args.content_length_hint().is_none() {
+                self.check_stat_for_suffix()?;
+            }
+            return Ok(());
+        }
+        self.inner.check_range(range)
+    }
+
+    async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+        match range {
+            BytesRange::Suffix { size } => {
+                self.read_suffix(size, |resolved| self.inner.open(resolved))
+                    .await
+            }
+            _ => self.inner.open(range).await,
+        }
+    }
+
+    async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
+        match range {
+            BytesRange::Suffix { size } => {
+                self.read_suffix(size, |resolved| self.inner.read(resolved))
+                    .await
+            }
+            _ => self.inner.read(range).await,
+        }
     }
 }
 
@@ -477,10 +911,10 @@ struct CompleteWriter {
 }
 
 impl CompleteWriter {
-    fn new(inner: oio::Writer, append: bool) -> CompleteWriter {
+    fn new(inner: oio::Writer, append: bool, size: u64) -> CompleteWriter {
         CompleteWriter {
             append,
-            size: 0,
+            size,
             state: State::Open(inner),
         }
     }
@@ -537,20 +971,14 @@ impl CompleteWriter {
     }
 }
 
-/// Check if the writer has been closed or aborted while debug_assertions
-/// enabled. This code will never be executed in release mode.
-#[cfg(debug_assertions)]
-impl Drop for CompleteWriter {
-    fn drop(&mut self) {
-        if matches!(self.state, State::Written(_)) {
-            log::warn!(
-                "writer has not been closed or aborted after successful write operation, must be a bug"
-            )
+impl oio::Write for CompleteWriter {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        match &self.state {
+            State::Open(w) | State::Written(w) | State::Failed(w) => w.resume_token(),
+            State::Closed => Ok(None),
         }
     }
-}
 
-impl oio::Write for CompleteWriter {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         let len = bs.len() as u64;
 
@@ -559,6 +987,39 @@ impl oio::Write for CompleteWriter {
         let result = match &mut self.state {
             State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
                 writer.write(bs).await
+            }
+            State::Closed => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "writer has been closed or aborted",
+                ));
+            }
+        };
+
+        let state = self.take_state();
+        self.state = if result.is_ok() {
+            state.written()
+        } else {
+            state.failed()
+        };
+        result?;
+        self.size += len;
+
+        Ok(())
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let len = range.end - range.start;
+
+        // The writer stays in the state while the write runs, so a canceled
+        // write never loses it.
+        let result = match &mut self.state {
+            State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
+                writer.write_source(reader, range).await
             }
             State::Closed => {
                 return Err(Error::new(
@@ -949,7 +1410,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_writer_copy_from_error_can_be_aborted() {
-        let mut writer = CompleteWriter::new(Box::new(UnsupportedCopyWriter), false);
+        let mut writer = CompleteWriter::new(Box::new(UnsupportedCopyWriter), false, 0);
 
         let err = writer
             .copy_from("source", OpRead::new(), BytesRange::new(0, Some(8)))
@@ -967,6 +1428,7 @@ mod tests {
         let mut writer = CompleteWriter::new(
             Box::new(MockWriter::new(MetadataBuilder::unknown().build())),
             false,
+            0,
         );
         writer.write(Buffer::from("abc")).await?;
         writer.close().await?;
@@ -983,7 +1445,7 @@ mod tests {
     async fn test_writer_failed_close_keeps_writer_for_retry() -> Result<()> {
         let mut inner = MockWriter::new(MetadataBuilder::unknown().build());
         inner.close_failures = 1;
-        let mut writer = CompleteWriter::new(Box::new(inner), false);
+        let mut writer = CompleteWriter::new(Box::new(inner), false, 0);
         writer.write(Buffer::from("abc")).await?;
 
         let err = writer.close().await.expect_err("first close must fail");
@@ -1002,7 +1464,7 @@ mod tests {
     async fn test_writer_records_failure_until_closed_or_aborted() -> Result<()> {
         let mut inner = MockWriter::new(MetadataBuilder::unknown().build());
         inner.write_failures = 1;
-        let mut writer = CompleteWriter::new(Box::new(inner), false);
+        let mut writer = CompleteWriter::new(Box::new(inner), false, 0);
 
         assert!(writer.write(Buffer::from("abc")).await.is_err());
         assert!(matches!(writer.state, State::Failed(_)));
@@ -1019,7 +1481,7 @@ mod tests {
     #[tokio::test]
     async fn test_writer_promotes_unknown_metadata_with_written_size() -> Result<()> {
         let inner = MockWriter::new(MetadataBuilder::unknown().build());
-        let mut writer = CompleteWriter::new(Box::new(inner), false);
+        let mut writer = CompleteWriter::new(Box::new(inner), false, 0);
         writer.write(Buffer::from("abc")).await?;
 
         let metadata = writer.close().await?;
@@ -1031,7 +1493,7 @@ mod tests {
     #[tokio::test]
     async fn test_writer_preserves_explicit_empty_file_length() -> Result<()> {
         let inner = MockWriter::new(MetadataBuilder::file(0).build());
-        let mut writer = CompleteWriter::new(Box::new(inner), false);
+        let mut writer = CompleteWriter::new(Box::new(inner), false, 0);
 
         let metadata = writer.close().await?;
         assert!(metadata.is_file());
@@ -1042,7 +1504,7 @@ mod tests {
     #[tokio::test]
     async fn test_writer_rejects_explicit_zero_after_writing() {
         let inner = MockWriter::new(MetadataBuilder::file(0).build());
-        let mut writer = CompleteWriter::new(Box::new(inner), false);
+        let mut writer = CompleteWriter::new(Box::new(inner), false, 0);
         writer.write(Buffer::from("a")).await.unwrap();
 
         let err = writer
@@ -1055,7 +1517,7 @@ mod tests {
     #[tokio::test]
     async fn test_append_requires_final_content_length() {
         let inner = MockWriter::new(MetadataBuilder::unknown().build());
-        let mut writer = CompleteWriter::new(Box::new(inner), true);
+        let mut writer = CompleteWriter::new(Box::new(inner), true, 0);
         writer.write(Buffer::from("a")).await.unwrap();
 
         let err = writer
@@ -1183,17 +1645,12 @@ mod tests {
 
     #[tokio::test]
     async fn prefix_listing_filters_before_stat() -> Result<()> {
-        use crate::layers::SimulateLayer;
-        use futures::TryStreamExt;
-
-        for (native_recursive, layer) in [
-            (false, None),
-            (false, Some(SimulateLayer::default())),
-            (
-                false,
-                Some(SimulateLayer::default().with_list_recursive(false)),
-            ),
-            (true, None),
+        for (native_recursive, fallbacks) in [
+            (false, Fallbacks::none()),
+            (false, Fallbacks::all()),
+            (false, Fallbacks::default().with_recursive_list(false)),
+            (true, Fallbacks::none()),
+            (true, Fallbacks::all()),
         ] {
             let observed_stats = Arc::new(std::sync::Mutex::new(Vec::new()));
             let srv = Arc::new(UnknownEntryService {
@@ -1216,12 +1673,13 @@ mod tests {
                 ]))),
                 observed_stats: observed_stats.clone(),
             });
-            let mut op = Operator::assemble(srv, OperationContext::new(), vec![]);
-            if let Some(layer) = layer {
-                op = op.layer(layer);
-            }
+            let op = Operator::assemble(srv, OperationContext::new(), fallbacks, vec![]);
             let listed = op.list("dir/rep").await?;
-            let streamed = op.lister("dir/rep").await?.try_collect::<Vec<_>>().await?;
+            let mut lister = op.lister("dir/rep").await?;
+            let mut streamed = Vec::new();
+            while let Some(entry) = lister.next().await? {
+                streamed.push(entry);
+            }
             for entries in [listed, streamed] {
                 assert_eq!(entries.len(), 1);
                 assert_eq!(entries[0].path(), "dir/report.txt");
@@ -1257,7 +1715,7 @@ mod tests {
             ]))),
             observed_stats: observed_stats.clone(),
         }) as Servicer;
-        let completed = CompleteLayer.apply_service(srv);
+        let completed = CompleteLayer::new(Fallbacks::none()).apply_service(srv);
         let mut lister = completed.list_dyn(&ctx, "/", OpList::new())?;
         let entry = oio::List::next(&mut lister)
             .await?
@@ -1313,7 +1771,7 @@ mod tests {
             stat_actions,
             observed_stats: observed_stats.clone(),
         }) as Servicer;
-        let completed = CompleteLayer.apply_service(srv);
+        let completed = CompleteLayer::new(Fallbacks::none()).apply_service(srv);
         let mut lister = completed.list_dyn(&ctx, "/", OpList::new())?;
 
         // 1. Temporary failure keeps "a" pending for the next call.
@@ -1333,8 +1791,11 @@ mod tests {
         // 2. Dropping an in-flight next() future keeps "b" pending for retry.
         {
             let fut = oio::List::next(&mut lister);
-            futures::pin_mut!(fut);
-            assert!(futures::FutureExt::now_or_never(fut).is_none());
+            assert!(
+                std::pin::pin!(fut)
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                    .is_pending()
+            );
         }
 
         let entry_b = oio::List::next(&mut lister)
@@ -1373,3 +1834,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod fallback_tests;

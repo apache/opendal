@@ -54,15 +54,12 @@ async fn presign_read_matches_options() -> Result<()> {
         .version("a+b")
         .await?;
     let options = op
-        .presign_read_options(
-            "file",
-            expire,
-            options::ReadOptions {
-                range: (2..5).into(),
-                version: Some("a+b".to_string()),
-                ..Default::default()
-            },
-        )
+        .presign_read_options("file", expire, {
+            let mut options = options::ReadOptions::default();
+            options.range = (2..5).into();
+            options.version = Some("a+b".to_string());
+            options
+        })
         .await?;
 
     assert_eq!(fluent.method(), Method::GET);
@@ -86,17 +83,14 @@ async fn presign_write_matches_options() -> Result<()> {
         .checksum(checksum.clone())
         .await?;
     let options = op
-        .presign_write_options(
-            "file",
-            expire,
-            options::WriteOptions {
-                content_language: Some("fr-CA".to_string()),
-                if_not_exists: true,
-                user_metadata: Some(metadata.into_iter().collect()),
-                checksum: Some(WriteChecksum::Expected(checksum)),
-                ..Default::default()
-            },
-        )
+        .presign_write_options("file", expire, {
+            let mut options = options::WriteOptions::default();
+            options.content_language = Some("fr-CA".to_string());
+            options.if_not_exists = true;
+            options.user_metadata = Some(metadata.into_iter().collect());
+            options.checksum = Some(WriteChecksum::Expected(checksum));
+            options
+        })
         .await?;
 
     assert_eq!(fluent.method(), Method::PUT);
@@ -115,14 +109,11 @@ async fn presign_write_matches_options() -> Result<()> {
         .if_match(etag)
         .await?;
     let options = op
-        .presign_write_options(
-            "file",
-            expire,
-            options::WriteOptions {
-                if_match: Some(etag.to_string()),
-                ..Default::default()
-            },
-        )
+        .presign_write_options("file", expire, {
+            let mut options = options::WriteOptions::default();
+            options.if_match = Some(etag.to_string());
+            options
+        })
         .await?;
     assert_eq!(fluent.header()[header::IF_MATCH], etag);
     assert!(!fluent.header().contains_key(header::IF_NONE_MATCH));

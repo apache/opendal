@@ -34,11 +34,14 @@ all-features = true
 [dependencies]
 bytes = { workspace = true }
 log = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "internal-tokio-rt",
-] }
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }
-tokio = { workspace = true, features = ["fs", "rt-multi-thread", "sync"] }
+tokio = { workspace = true, features = [
+  "fs",
+  "io-util",
+  "rt-multi-thread",
+  "sync",
+] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }
@@ -49,5 +52,6 @@ xattr = "1"
 
 [dev-dependencies]
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
+opendal-layer-retry = { path = "../../layers/retry", version = "0.60.0" }
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

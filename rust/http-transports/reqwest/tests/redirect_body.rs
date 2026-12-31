@@ -154,3 +154,45 @@ async fn chained_temporary_redirects_replay_multi_chunk_body() {
 async fn chained_permanent_redirects_replay_multi_chunk_body() {
     assert_replays(multi_chunk_body(), 2, StatusCode::PERMANENT_REDIRECT).await;
 }
+
+#[tokio::test]
+async fn streaming_reopens_the_same_range_on_redirect() {
+    common::install_test_provider();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(serve(
+        listener,
+        2,
+        StatusCode::PERMANENT_REDIRECT,
+        b"segment".to_vec(),
+    ));
+    tokio::time::timeout(TIMEOUT, async {
+        let transport = HttpTransporter::new(ReqwestTransport::default());
+        let src = opendal_core::Operator::new(opendal_core::services::Memory::default()).unwrap();
+        let input = Buffer::from(vec![
+            Bytes::from_static(b"prefix-segm"),
+            Bytes::from_static(b"ent-tail"),
+        ]);
+        src.write("input", input).await.unwrap();
+        let response = opendal_core::raw::send_write_source(
+            &transport,
+            src.reader("input").await.unwrap(),
+            7..14,
+            format!("{endpoint}/hop0").parse().unwrap(),
+            |uri, credentials| async move {
+                assert!(credentials);
+                Ok(Request::put(uri)
+                    .header(CONTENT_LENGTH, 7)
+                    .body(Buffer::new())
+                    .unwrap())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.into_body().to_bytes(), "ok");
+    })
+    .await
+    .unwrap();
+    server.await.unwrap();
+}

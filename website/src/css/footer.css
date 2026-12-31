@@ -23,8 +23,80 @@
 }
 
 html.docs-wrapper .footer,
-html.plugin-opendal-services-docs .footer {
+html.plugin-opendal-services-docs .footer,
+html.plugin-opendal-ecosystem-docs .footer {
   background-color: var(--odl-bg-subtle);
+}
+
+/* Keep the minimalist centered footer while separating project navigation
+   from the required ASF foundation links directly above the Apache logo. */
+.footer__links {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: var(--odl-space-5);
+}
+
+.footer__col {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  text-align: center;
+}
+
+.footer__title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.footer__items {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.25rem 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.footer__item {
+  display: inline-flex;
+  align-items: center;
+}
+
+.footer__item + .footer__item::before {
+  content: "·";
+  margin: 0 0.55rem;
+  color: var(--odl-fg-subtle);
+  user-select: none;
+}
+
+.footer__col:last-child .footer__item {
+  font-size: 0.85rem;
+}
+
+.footer__col:last-child .footer__link-item {
+  color: var(--odl-fg-subtle);
+}
+
+.footer__col:last-child .footer__link-item:hover {
+  color: var(--odl-fg-strong);
+}
+
+/* Suppress Docusaurus' external-link icon inside the compact ASF row so the
+   dot-separated list stays visually even. */
+.footer__col:last-child .footer__link-item svg {
+  display: none;
 }
 
 .footer__copyright {

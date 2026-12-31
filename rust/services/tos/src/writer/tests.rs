@@ -19,7 +19,6 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use futures::stream;
 use http::HeaderValue;
 use http::header::ETAG;
 use oio::Write;
@@ -51,6 +50,17 @@ impl ScriptedTransport {
     }
 }
 
+struct ResponseBody(Option<Result<Buffer>>);
+
+impl opendal_core::HttpBodyStream for ResponseBody {
+    fn poll_next(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<Buffer>>> {
+        std::task::Poll::Ready(self.0.take())
+    }
+}
+
 impl HttpTransport for ScriptedTransport {
     async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
         let actual = req.extensions().get::<ServiceOperation>().unwrap().0;
@@ -58,7 +68,7 @@ impl HttpTransport for ScriptedTransport {
             panic!("unexpected {actual} request");
         });
         assert_eq!(actual, expected);
-        Ok(reply.map(|body| HttpBody::new(stream::iter([body]), None)))
+        Ok(reply.map(|body| HttpBody::new(ResponseBody(Some(body)), None)))
     }
 }
 
@@ -102,13 +112,11 @@ fn context(transport: &ScriptedTransport) -> OperationContext {
 
 fn writer(transport: &ScriptedTransport, checksum: Option<WriteChecksum>) -> impl Write {
     let service = builder().build().unwrap();
-    let (args, _) = OpWrite::from_options(
-        &service.capability(),
-        WriteOptions {
-            checksum,
-            ..Default::default()
-        },
-    )
+    let (args, _) = OpWrite::from_options(&service.capability(), {
+        let mut options = WriteOptions::default();
+        options.checksum = checksum;
+        options
+    })
     .unwrap();
     service
         .write(&context(transport), "test.bin", args)
@@ -153,7 +161,7 @@ async fn completion_reports_json_rejection_and_can_be_retried() {
     assert_eq!(transport.remaining(), 1);
 
     let meta = writer.close().await.unwrap();
-    assert_eq!(meta.etag(), Some("complete"));
+    assert_eq!(meta.etag(), Some("\"complete\""));
     assert_eq!(meta.version(), Some("version"));
     assert_eq!(
         meta.checksum(),
@@ -294,7 +302,7 @@ async fn plain_multipart_write_accepts_success_without_a_checksum() {
     let error = assert_error(writer.close().await, ErrorKind::Unexpected);
     assert_eq!(error.message(), "the target already exists");
     let meta = writer.close().await.unwrap();
-    assert_eq!(meta.etag(), Some("complete"));
+    assert_eq!(meta.etag(), Some("\"complete\""));
     assert_eq!(meta.version(), Some("version"));
     assert!(meta.checksum().is_none());
     assert_eq!(transport.remaining(), 0);
@@ -324,10 +332,8 @@ async fn unsupported_checksum_options_fail_before_io() {
                 .await,
             ErrorKind::Unsupported,
         );
-        let options = WriteOptions {
-            checksum: Some(checksum),
-            ..Default::default()
-        };
+        let mut options = WriteOptions::default();
+        options.checksum = Some(checksum);
         assert_error(
             op.presign_write_options("test.bin", Duration::from_secs(60), options)
                 .await,

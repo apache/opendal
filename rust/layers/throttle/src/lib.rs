@@ -314,13 +314,13 @@ impl<R: oio::Read> oio::Read for ThrottleWrapper<R> {
     }
 }
 
-struct ThrottleReadStream {
-    inner: Box<dyn oio::ReadStreamDyn>,
+struct ThrottleReadStream<R> {
+    inner: R,
     limiter: Arc<BandwidthLimiter>,
     pending: Buffer,
 }
 
-impl oio::ReadStream for ThrottleReadStream {
+impl<R: oio::ReadStream> oio::ReadStream for ThrottleReadStream<R> {
     async fn read(&mut self) -> Result<Buffer> {
         if self.pending.is_empty() {
             self.pending = self.inner.read().await?;
@@ -340,6 +340,24 @@ impl<R: oio::Write> oio::Write for ThrottleWrapper<R> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         self.limiter.acquire(bs.len() as u64).await?;
         self.inner.write(bs).await
+    }
+
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        self.inner.resume_token()
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let limiter = self.limiter.clone();
+        let reader = map_upload_stream(reader, move |body| ThrottleReadStream {
+            inner: body,
+            limiter: limiter.clone(),
+            pending: Buffer::new(),
+        });
+        self.inner.write_source(reader, range).await
     }
 
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {

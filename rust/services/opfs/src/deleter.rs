@@ -22,7 +22,7 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::FileSystemDirectoryHandle;
 use web_sys::FileSystemRemoveOptions;
 
-use super::core::{OpfsCore, get_parent_dir_and_name, parse_js_error};
+use super::core::{OpfsCore, get_directory_handle, get_parent_dir_and_name, parse_js_error};
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -53,46 +53,49 @@ impl OpfsDeleter {
 
 impl oio::OneShotDelete for OpfsDeleter {
     async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
-        let p = build_absolute_path(&self.core.root, &path);
-        let (dir, name) = match get_parent_dir_and_name(&p, false).await {
-            Ok(entry) => entry,
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(err) => return Err(err),
-        };
-
         let options = FileSystemRemoveOptions::new();
         options.set_recursive(args.recursive());
 
-        // The origin root has no parent entry. Handle it in place.
-        if name.is_empty() {
-            let keys = dir.keys();
+        if path != "/" {
+            let p = build_absolute_path(&self.core.root, &path);
+            let (dir, name) = match get_parent_dir_and_name(&p, false).await {
+                Ok(entry) => entry,
+                Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+                Err(err) => return Err(err),
+            };
+            return Self::remove_entry(&dir, name, &options).await;
+        }
+
+        if !args.recursive() && self.core.root != "/" {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "deleting the configured root is unsupported",
+            ));
+        }
+
+        // Open the root itself so removeEntry can only target its children.
+        let dir = match get_directory_handle(&self.core.root, false).await {
+            Ok(dir) => dir,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(err),
+        };
+        let keys = dir.keys();
+        loop {
+            let next = JsFuture::from(keys.next().map_err(parse_js_error)?)
+                .await
+                .map_err(parse_js_error)?;
+            let next: js_sys::IteratorNext = next.unchecked_into();
+            if next.done() {
+                return Ok(());
+            }
             if !args.recursive() {
-                let next = JsFuture::from(keys.next().map_err(parse_js_error)?)
-                    .await
-                    .map_err(parse_js_error)?;
-                let next: js_sys::IteratorNext = next.unchecked_into();
-                if next.done() {
-                    return Ok(());
-                }
                 return Err(Error::new(ErrorKind::Unexpected, "directory not empty")
                     .with_context("path", path));
             }
-
-            loop {
-                let next = JsFuture::from(keys.next().map_err(parse_js_error)?)
-                    .await
-                    .map_err(parse_js_error)?;
-                let next: js_sys::IteratorNext = next.unchecked_into();
-                if next.done() {
-                    return Ok(());
-                }
-                let name = next.value().as_string().ok_or_else(|| {
-                    Error::new(ErrorKind::Unexpected, "OPFS directory key is not a string")
-                })?;
-                Self::remove_entry(&dir, &name, &options).await?;
-            }
+            let name = next.value().as_string().ok_or_else(|| {
+                Error::new(ErrorKind::Unexpected, "OPFS directory key is not a string")
+            })?;
+            Self::remove_entry(&dir, &name, &options).await?;
         }
-
-        Self::remove_entry(&dir, name, &options).await
     }
 }

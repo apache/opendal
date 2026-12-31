@@ -1,42 +1,54 @@
 # Apache OpenDAL for Python · 0.48.0
 
-Install `opendal` in the interpreter that runs your application. Use the
-blocking `Operator` in synchronous code and `AsyncOperator` in an event loop.
-Each new `memory://` operator starts empty. Pass one instance into the code
-under test so writes and reads share the same store.
+Run `pip install opendal` in the interpreter that runs your application.
+Use `Operator` for synchronous calls and `AsyncOperator` in an event loop.
 
-## Test a complete operation
+## Connect to Amazon S3
+
+Use an existing S3 bucket and replace `my-bucket` and `us-west-2` with its
+name and region. OpenDAL automatically loads credentials from
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (also set `AWS_SESSION_TOKEN`
+for temporary credentials) or from an IAM role attached to your EC2 instance.
+
+Choose a prefix where you can write and read objects. The example creates or
+overwrites `reports/hello.txt` and prints `Hello from OpenDAL!`.
+
+Save this as `example.py` and run `python example.py`.
 
 ```python
 import opendal
-from opendal.exceptions import NotFound
 
-op = opendal.Operator.from_uri("memory://")
-op.write("hello.txt", b"Hello")
-data = op.read("hello.txt")
-assert data.decode("utf-8") == "Hello"
-assert op.stat("hello.txt").content_length == len(data)
-with op.open("hello.txt", "rb") as source:
-    assert source.read(2) == b"He"
-op.delete("hello.txt")
-try:
-    op.read("hello.txt")
-except NotFound:
-    pass
-else:
-    raise AssertionError("expected a missing object")
+op = opendal.Operator.from_uri("s3://my-bucket/reports?region=us-west-2")
+op.write("hello.txt", b"Hello from OpenDAL!")
+print(op.read("hello.txt").decode("utf-8"))
 ```
 
-Catch `NotFound` only where absence is expected. Let permission, configuration
-and transport errors propagate. A successful delete alone cannot tell you
-whether the object existed.
+Catch `opendal.exceptions.NotFound` only where absence is expected. Let
+permission, configuration and transport errors propagate. A successful
+delete alone cannot tell you whether the object existed.
 
-## Connect and transfer
+## Connect to Cloudflare R2
 
-- Start with a trusted URI. For example,
-  `opendal.Operator.from_uri("s3://my-bucket/reports", region="us-west-2")`
-  roots paths under `reports/`. Supply credentials separately. Pass extra
-  options as string keyword arguments. Use `**options` for a dictionary
+Set `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to your R2 access keys.
+Replace the operator definition in the S3 example with the following,
+using your account ID and bucket name. Only use trusted endpoints.
+Keep credentials out of the URI.
+
+```python
+import os
+
+op = opendal.Operator.from_uri(
+    "s3://my-bucket/reports",
+    region="auto",
+    endpoint="https://ACCOUNT_ID.r2.cloudflarestorage.com",
+    access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+    secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+)
+```
+
+## Transfer data
+
+- Pass options as string keyword arguments. Use `**options` for a dictionary
   with dotted keys. A matching keyword overrides the query value.
 - Use `op.read(path, offset=0, size=1024)` for a byte range. Whole reads
   return `bytes`. Decode only when the encoding is known. For larger objects,
@@ -48,8 +60,7 @@ whether the object existed.
   operations before relying on them.
 - For pandas or other fsspec clients install `opendalfs` separately. It
   registers protocols such as `opendal+s3://` with fsspec. Pass `s3://` to
-  OpenDAL itself. Reopening a memory URI through another client creates a
-  separate store.
+  OpenDAL itself.
 
 ## Use async I/O
 
@@ -59,11 +70,10 @@ import opendal
 
 
 async def main():
-    op = opendal.AsyncOperator.from_uri("memory://")
+    op = opendal.AsyncOperator.from_uri("s3://my-bucket/reports?region=us-west-2")
     await op.write("hello.txt", b"Hello")
     async with await op.open("hello.txt", "rb") as source:
         assert await source.read() == b"Hello"
-    await op.delete("hello.txt")
 
 
 asyncio.run(main())
@@ -71,3 +81,6 @@ asyncio.run(main())
 
 In an existing event loop use `await main()`. Construct the operator before
 awaiting its I/O methods. The factory itself is synchronous.
+
+For isolated tests, use `memory://` without credentials. Reuse the same
+operator within a test because each new connection has its own store.

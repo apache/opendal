@@ -81,6 +81,12 @@ namespace OpenDAL {
         public function __construct(string $scheme_str, array $config) {}
 
         /**
+         * Create an operator from a trusted URI and optional string options.
+         * Explicit options override matching query keys.
+         */
+        public static function from_uri(string $uri, array $config = []): \OpenDAL\Operator {}
+
+        /**
          * Write a PHP string to the given path, preserving every byte.
          */
         public function write(string $path, string $content): mixed {}
@@ -128,9 +134,7 @@ namespace OpenDAL {
          *
          * # Notes
          *
-         * To indicate that a path is a directory, it is compulsory to include
-         * a trailing / in the path. Failure to do so may result in
-         * `NotADirectory` error being returned by OpenDAL.
+         * The trailing `/` is optional.
          *
          * # Behavior
          *

@@ -1219,6 +1219,24 @@ impl<R: oio::Write, I: RetryInterceptor> oio::Write for RetryWrapper<R, I> {
         }
     }
 
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        self.inner.resume_token()
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let mut retry = self.policy.retry_loop(RetryOperation::Write);
+        loop {
+            match self.inner.write_source(reader.clone(), range.clone()).await {
+                Ok(()) => return Ok(()),
+                Err(err) => retry.sleep_or_fail(&self.executor, err).await?,
+            }
+        }
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         let mut retry = self.policy.retry_loop(RetryOperation::Write);
         loop {
@@ -1254,6 +1272,10 @@ impl<R: oio::Write, I: RetryInterceptor> oio::Write for RetryWrapper<R, I> {
 }
 
 impl<P: oio::List, I: RetryInterceptor> oio::List for RetryWrapper<P, I> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let mut retry = self.policy.retry_loop(RetryOperation::List);
         loop {
@@ -1340,12 +1362,18 @@ mod tests {
     use std::sync::Mutex;
 
     use bytes::Bytes;
-    use futures::TryStreamExt;
-    use futures::stream;
     use opendal_executor_tokio::TokioExecutor;
     use opendal_layer_logging::LoggingLayer;
 
     use super::*;
+
+    fn poll_once<F: Future>(future: F) -> Option<F::Output> {
+        use std::task::{Context, Poll, Waker};
+        match std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(output) => Some(output),
+            Poll::Pending => None,
+        }
+    }
 
     fn test_executor() -> Executor {
         Executor::with(TokioExecutor::default())
@@ -1438,7 +1466,7 @@ mod tests {
                 }
                 Ok(http::Response::builder()
                     .header(http::header::CONTENT_LENGTH, "13")
-                    .body(HttpBody::new(stream::empty(), Some(0)))
+                    .body(HttpBody::empty())
                     .unwrap())
             }
         }
@@ -1568,6 +1596,7 @@ mod tests {
                 .with_read(true)
                 .with_write(true)
                 .with_write_can_multi(true)
+                .with_write_with_resume_token(true)
                 .with_delete(true)
                 .with_delete_max_size(Some(10))
                 .with_stat(true)
@@ -1616,8 +1645,11 @@ mod tests {
             })
         }
 
-        fn write(&self, _ctx: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
-            Ok(MockWriter {})
+        fn write(&self, _ctx: &OperationContext, _: &str, args: OpWrite) -> Result<Self::Writer> {
+            Ok(MockWriter {
+                token: args.resume_token().cloned(),
+                ..Default::default()
+            })
         }
 
         fn list(&self, _ctx: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
@@ -1689,14 +1721,31 @@ mod tests {
     }
 
     #[derive(Debug, Clone, Default)]
-    struct MockWriter {}
+    struct MockWriter {
+        token: Option<WriteResumeToken>,
+        writes: usize,
+        closes: usize,
+    }
 
     impl oio::Write for MockWriter {
+        fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+            Ok(self.token.clone())
+        }
+
         async fn write(&mut self, _: Buffer) -> Result<()> {
+            self.writes += 1;
+            if self.token.is_some() && self.writes == 1 {
+                return Err(Error::new(ErrorKind::RateLimited, "retry write").set_temporary());
+            }
             Ok(())
         }
 
         async fn close(&mut self) -> Result<Metadata> {
+            self.closes += 1;
+            if self.token.is_some() && self.closes == 2 {
+                assert_eq!(self.writes, 2);
+                return Ok(MetadataBuilder::file(45).build());
+            }
             Err(Error::new(ErrorKind::Unexpected, "always close failed").set_temporary())
         }
 
@@ -1899,6 +1948,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retry_forwards_checkpoint_and_retries_resumed_write_and_close() -> Result<()> {
+        use opendal_core::raw::oio::Write;
+
+        struct StubMultipart;
+        impl oio::MultipartWrite for StubMultipart {
+            fn can_resume(&self) -> bool {
+                true
+            }
+            async fn write_once(&self, _: u64, _: Buffer) -> Result<Metadata> {
+                unreachable!()
+            }
+            async fn initiate_part(&self) -> Result<String> {
+                Ok("upload".into())
+            }
+            async fn write_part(
+                &self,
+                _: &str,
+                part_number: usize,
+                size: u64,
+                _: Buffer,
+            ) -> Result<oio::MultipartPart> {
+                Ok(oio::MultipartPart {
+                    part_number,
+                    etag: "etag".into(),
+                    checksum: None,
+                    size: Some(size),
+                })
+            }
+            async fn complete_part(&self, _: &str, _: &[oio::MultipartPart]) -> Result<Metadata> {
+                unreachable!()
+            }
+            async fn abort_part(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut seed = oio::MultipartWriter::new(Executor::default(), StubMultipart, 1);
+        seed.write(Buffer::from(vec![0; 42])).await?;
+        seed.write(Buffer::from("x")).await?;
+        let token = seed.resume_token()?.unwrap();
+        assert_eq!(token.offset(), 42);
+
+        let op = test_operator(MockBuilder::default())?
+            .layer(
+                RetryLayer::new()
+                    .with_min_delay(Duration::ZERO)
+                    .with_max_times(1),
+            )
+            .layer(LoggingLayer::default());
+        let mut writer = op.writer_with("target").resume_token(token.clone()).await?;
+        assert_eq!(writer.resume_token()?, Some(token));
+        writer.write("abc").await?;
+        assert_eq!(writer.close().await?.content_length(), 45);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_retry_write_fail_on_close() -> Result<()> {
         setup();
 
@@ -2015,7 +2121,7 @@ mod tests {
             .await
             .expect("service must support list");
         let mut actual = Vec::new();
-        while let Some(obj) = lister.try_next().await.expect("must success") {
+        while let Some(obj) = lister.next().await.expect("must success") {
             actual.push(obj.name().to_owned());
         }
 
@@ -2049,11 +2155,8 @@ mod tests {
         let updated = op.with_context(context);
         let mut new = updated.lister("dir/").await?;
 
-        assert_eq!(old.try_next().await?.unwrap().name(), "hello");
-        let err = new
-            .try_next()
-            .await
-            .expect_err("the new executor has no timer");
+        assert_eq!(old.next().await?.unwrap().name(), "hello");
+        let err = new.next().await.expect_err("the new executor has no timer");
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
         Ok(())
     }
@@ -2152,7 +2255,7 @@ mod tests {
         );
 
         let paths = vec!["hello", "world", "test", "batch"];
-        op.delete_stream(stream::iter(paths)).await?;
+        op.delete_iter(paths).await?;
         assert_eq!(*builder.attempt.lock().unwrap(), 5);
         Ok(())
     }

@@ -1,14 +1,14 @@
 ---
 title: Common tasks
 sidebar_label: Common tasks
-description: Task-oriented recipes for OpenDAL in Ruby — read, write, stream, list, delete, copy, and rename.
+description: Task-oriented recipes for OpenDAL in Ruby — read, write, stream, list, delete, copy, rename, and presign.
 ---
 
 # Common tasks
 
 Recipes for the things you actually do with storage. Each works on every
 service. They assume an `op = OpenDal::Operator.new(...)` built as in
-[Getting started](./02-getting-started.md). For full signatures, see the
+the [S3 example](./01-overview.md#amazon-s3). For full signatures, see the
 [API reference](https://opendal.apache.org/docs/ruby/).
 
 A few conventions used throughout:
@@ -101,16 +101,16 @@ key to start listing from).
 
 ```ruby
 op.delete("path/to/file")     # single path
-op.remove_all("a/")
+op.delete("a/", recursive: true)
 ```
 
-Pass a trailing slash to limit recursive deletion to the directory. On
-prefix-based services, `"a"` can also match entries under `"ab/"`.
+Recursive deletion of `"a"` removes the exact entry and the entire `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
 
 ## Create a directory
 
 ```ruby
-op.create_dir("path/to/dir/")   # the trailing slash is required
+op.create_dir("path/to/dir/")   # the trailing slash is optional
 ```
 
 ## Copy and rename
@@ -122,6 +122,42 @@ op.rename("old.txt", "new.txt")
 
 Both require a service that supports them; see
 [capability checks](./05-production.md#capability-checks).
+
+## Generate a presigned URL
+
+Generate a signed HTTP request to grant a browser or another service temporary
+access to an object without sharing long-lived storage credentials:
+
+```ruby
+require "net/http"
+require "uri"
+
+req = op.presign_read("reports/latest.csv", 3600) # expires in 3600 seconds
+response = Net::HTTP.get_response(URI(req.uri), req.headers)
+```
+
+Treat the signed `req.uri` and `req.headers` as credentials and keep them out
+of logs and printed output. When Azure Blob (`azblob`) is configured with a
+pre-generated `sas_token`, OpenDAL appends that token unchanged, so passing
+`expire` does not change its expiry or narrow a broader SAS scope.
+
+`presign_write`, `presign_stat`, and `presign_delete` return signed
+`OpenDal::PresignedRequest` objects exposing `http_method`, `uri`, and
+`headers`. Pass keyword options such as `override_content_disposition:` on
+`presign_read` or `content_type:` and `user_metadata:` on `presign_write`, and
+send `req.headers` with your HTTP request:
+
+```ruby
+upload = op.presign_write(
+  "reports/latest.csv",
+  3600,
+  content_type: "text/csv",
+  cache_control: "private, max-age=60"
+)
+```
+
+Presigning requires a service with the corresponding `presign_*` capability;
+see [capability checks](./05-production.md#capability-checks).
 
 ## Inspect the operator
 

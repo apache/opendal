@@ -27,11 +27,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func testsDelete(cap *opendal.Capability) []behaviorTest {
-	if !cap.Stat() || !cap.Delete() || !cap.Write() {
-		return nil
-	}
-	tests := []behaviorTest{
+func (s *suite) testsDelete(cap *opendal.Capability) {
+	enabled := cap.Stat() && cap.Delete() && cap.Write()
+	s.add(enabled,
 		testDeleteFile,
 		testDeleteEmptyDir,
 		testDeleteWithSpecialChars,
@@ -39,18 +37,11 @@ func testsDelete(cap *opendal.Capability) []behaviorTest {
 		testDeleterDeleteFiles,
 		testDeleterDeleteNotExisting,
 		testRemoveFiles,
-	}
-	if isCapEnabled(cap.DeleteWithIfMatch, "delete_with_if_match") ||
-		isCapEnabled(cap.DeleteWithIfVersionMatch, "delete_with_if_version_match") {
-		tests = append(tests, testDeleteWithIfNotChanged)
-	}
-	if cap.DeleteWithRecursive() {
-		tests = append(tests, testDeleteWithRecursive, testDeleterDeleteWithRecursive)
-	}
-	if cap.DeleteWithVersion() {
-		tests = append(tests, testDeleteWithVersion)
-	}
-	return tests
+	)
+	s.add(enabled && (isCapEnabled(cap.DeleteWithIfMatch, "delete_with_if_match") ||
+		isCapEnabled(cap.DeleteWithIfVersionMatch, "delete_with_if_version_match")), testDeleteWithIfNotChanged)
+	s.add(enabled && cap.DeleteWithRecursive(), testDeleteWithRecursive, testDeleterDeleteWithRecursive)
+	s.add(enabled && cap.DeleteWithVersion(), testDeleteWithVersion)
 }
 
 func testDeleteFile(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
@@ -95,17 +86,17 @@ func testDeleteWithIfNotChanged(ctx context.Context, assert *require.Assertions,
 		assert.Error(err)
 		assert.Equal(opendal.CodeConfigInvalid, assertErrorCode(err))
 		assert.True(op.IsExist(ctx, path))
-		return
+	} else {
+		assert.NoError(err)
+		err = op.Delete(ctx, path, condition)
+		assert.Error(err)
+		assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 	}
-	assert.NoError(err)
-	err = op.Delete(ctx, path, condition)
-	assert.Error(err)
-	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 }
 
 func testDeleteEmptyDir(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !op.Info().GetCapability().CreateDir() {
-		return
+		fixture.t.Skip("requires CreateDir")
 	}
 
 	path := fixture.NewDirPath()
@@ -175,7 +166,7 @@ func assertAllGone(ctx context.Context, assert *require.Assertions, op *opendal.
 func testDeleteWithRecursive(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	dir, filePaths, ok := setupRecursiveDir(ctx, assert, op, fixture)
 	if !ok {
-		return
+		fixture.t.Skip("requires CreateDir")
 	}
 
 	assert.Nil(op.Delete(ctx, dir, opendal.DeleteWithRecursive(true)))
@@ -212,7 +203,7 @@ func testDeleterDeleteNotExisting(ctx context.Context, assert *require.Assertion
 func testDeleterDeleteWithRecursive(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	dir, filePaths, ok := setupRecursiveDir(ctx, assert, op, fixture)
 	if !ok {
-		return
+		fixture.t.Skip("requires CreateDir")
 	}
 
 	deleter, err := op.Deleter(ctx)
@@ -243,7 +234,7 @@ func testDeleteWithVersion(ctx context.Context, assert *require.Assertions, op *
 	assert.Nil(err)
 	version, ok := meta.Version()
 	if !ok {
-		return
+		fixture.t.Skip("stat returned no version")
 	}
 
 	assert.Nil(op.Delete(ctx, path, opendal.DeleteWithVersion(version)))

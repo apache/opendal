@@ -19,14 +19,11 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
-use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Context;
 use std::task::Poll;
 use std::time::Duration;
 
-use futures::Stream;
-use futures::StreamExt;
 use opendal_core::raw::*;
 use opendal_core::*;
 use tracing::Instrument;
@@ -173,6 +170,18 @@ struct TracingHttpTransport {
 
 impl HttpTransport for TracingHttpTransport {
     async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch(req)).await
+    }
+    async fn fetch_stream(&self, req: http::Request<HttpBody>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch_stream(req)).await
+    }
+}
+impl TracingHttpTransport {
+    async fn observe<B, F: std::future::Future<Output = Result<http::Response<HttpBody>>>>(
+        &self,
+        req: http::Request<B>,
+        send: impl FnOnce(http::Request<B>) -> F,
+    ) -> Result<http::Response<HttpBody>> {
         let span = span!(
             Level::DEBUG,
             "http::fetch",
@@ -181,7 +190,7 @@ impl HttpTransport for TracingHttpTransport {
             version = ?req.version(),
         );
 
-        let resp = self.inner.fetch(req).instrument(span.clone()).await?;
+        let resp = send(req).instrument(span.clone()).await?;
 
         let (parts, body) = resp.into_parts();
         // Keep response body polling inside the same HTTP fetch span.
@@ -214,20 +223,15 @@ impl Execute for TracingExecutor {
     }
 }
 
-struct TracingStream<S> {
-    inner: S,
+struct TracingStream {
+    inner: Box<dyn HttpBodyStream>,
     span: Span,
 }
 
-impl<S> Stream for TracingStream<S>
-where
-    S: Stream<Item = Result<Buffer>> + Unpin + 'static,
-{
-    type Item = Result<Buffer>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let _enter = self.span.clone().entered();
-        self.inner.poll_next_unpin(cx)
+impl HttpBodyStream for TracingStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        let _enter = self.span.enter();
+        self.inner.poll_next(cx)
     }
 }
 
@@ -395,6 +399,21 @@ impl<R: oio::Write> oio::Write for TracingWrapper<R> {
         self.inner.write(bs).instrument(self.span.clone()).await
     }
 
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        self.inner.resume_token()
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        self.inner
+            .write_source(reader, range)
+            .instrument(self.span.clone())
+            .await
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         self.inner
             .copy_from(path, args, range)
@@ -412,6 +431,10 @@ impl<R: oio::Write> oio::Write for TracingWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for TracingWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.inner.next().instrument(self.span.clone()).await
     }

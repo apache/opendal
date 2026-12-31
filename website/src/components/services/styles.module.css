@@ -31,6 +31,11 @@
   margin-bottom: 2rem;
 }
 
+.page :global(.markdown) .title {
+  font-size: var(--odl-text-2xl);
+  margin-bottom: var(--odl-space-2);
+}
+
 .title {
   font-family: var(--ifm-font-family-monospace);
   margin-bottom: 0.5rem;
@@ -40,66 +45,6 @@
 .subtitle {
   color: var(--ifm-color-emphasis-700);
   margin: 0;
-}
-
-.search {
-  width: 100%;
-  padding: 0.7rem 1rem;
-  font-size: 1rem;
-  border: 1px solid var(--ifm-color-emphasis-300);
-  border-radius: var(--ifm-global-radius);
-  background: var(--ifm-background-color);
-  color: var(--ifm-font-color-base);
-  margin-bottom: 2rem;
-}
-
-.search:focus {
-  outline: none;
-  border-color: var(--ifm-color-primary);
-}
-
-.grid {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 1rem;
-}
-
-.card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  height: 100%;
-  padding: 1rem 1.1rem;
-  border: 1px solid var(--ifm-color-emphasis-200);
-  border-radius: var(--ifm-global-radius);
-  background: var(--ifm-card-background-color, var(--ifm-background-surface-color));
-  transition:
-    border-color 0.15s ease,
-    transform 0.15s ease,
-    box-shadow 0.15s ease;
-}
-
-.card:hover {
-  text-decoration: none;
-  border-color: var(--ifm-color-primary);
-  transform: translateY(-2px);
-  box-shadow: var(--ifm-global-shadow-lw);
-}
-
-.cardName {
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 1.1rem;
-  font-weight: 600;
-  color: var(--ifm-heading-color);
-  word-break: break-word;
-}
-
-.cardMeta {
-  font-size: 0.85rem;
-  color: var(--ifm-color-emphasis-600);
 }
 
 .section {
@@ -304,15 +249,6 @@
   .page :global(.token-line) {
     white-space: inherit;
     overflow-wrap: inherit;
-  }
-
-  .grid {
-    grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
-    gap: 0.75rem;
-  }
-
-  .card {
-    padding: 0.85rem 0.9rem;
   }
 
   .groupSummary {

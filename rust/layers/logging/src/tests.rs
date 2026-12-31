@@ -20,8 +20,6 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Once;
 
-use futures::executor::block_on;
-use futures::stream;
 use http::Request;
 use http::Response;
 use http::StatusCode;
@@ -123,14 +121,19 @@ fn take_service_records() -> Vec<(Level, String)> {
     SERVICE_RECORDS.take()
 }
 
-#[test]
-fn logs_http_response_status_and_forwards_body() {
-    let body = HttpBody::new(stream::iter([Ok(Buffer::from("data"))]), Some(4));
+#[tokio::test]
+async fn logs_http_response_status_and_forwards_body() {
+    let body = HttpBody::from_buffer(Buffer::from("data"));
     let mut response = Response::new(body);
     *response.status_mut() = StatusCode::CREATED;
     let operator = logging_operator(Ok(response));
 
-    let response = block_on(operator.context().http_transport().send(signed_request())).unwrap();
+    let response = operator
+        .context()
+        .http_transport()
+        .send(signed_request())
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(response.body().to_vec(), b"data");
 
@@ -144,8 +147,8 @@ fn logs_http_response_status_and_forwards_body() {
     assert!(finished.1.ends_with("status=201: http::fetch finished"));
 }
 
-#[test]
-fn logs_http_transport_error_without_its_details() {
+#[tokio::test]
+async fn logs_http_transport_error_without_its_details() {
     let error = Error::new(
         ErrorKind::Unexpected,
         format!("could not reach {SIGNED_URL}"),
@@ -153,7 +156,11 @@ fn logs_http_transport_error_without_its_details() {
     .set_temporary();
     let operator = logging_operator(Err(error));
 
-    let result = block_on(operator.context().http_transport().fetch(signed_request()));
+    let result = operator
+        .context()
+        .http_transport()
+        .fetch(signed_request())
+        .await;
     let Err(error) = result else {
         panic!("expected the inner transport error");
     };
@@ -175,27 +182,37 @@ fn logs_http_transport_error_without_its_details() {
     );
 }
 
-#[test]
-fn logs_http_body_error_when_polled() {
-    let body = HttpBody::new(
-        stream::iter([
-            Ok(Buffer::from("data")),
-            Err(Error::new(ErrorKind::PermissionDenied, AUTHORIZATION)),
-        ]),
-        None,
-    );
+#[tokio::test]
+async fn logs_http_body_error_when_polled() {
+    struct TestBody(std::array::IntoIter<Result<Buffer>, 2>);
+
+    impl HttpBodyStream for TestBody {
+        fn poll_next(&mut self, _: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+            Poll::Ready(self.0.next())
+        }
+    }
+
+    let chunks = [
+        Ok(Buffer::from("data")),
+        Err(Error::new(ErrorKind::PermissionDenied, AUTHORIZATION)),
+    ];
+    let body = HttpBody::new(TestBody(chunks.into_iter()), None);
     let operator = logging_operator(Ok(Response::new(body)));
 
-    let result = block_on(operator.context().http_transport().fetch(signed_request()));
+    let result = operator
+        .context()
+        .http_transport()
+        .fetch(signed_request())
+        .await;
     let mut body = result.expect("expected an HTTP response").into_body();
     assert_eq!(take_http_records().len(), 2);
     assert_eq!(
-        block_on(oio::ReadStream::read(&mut body)).unwrap().to_vec(),
+        oio::ReadStream::read(&mut body).await.unwrap().to_vec(),
         b"data"
     );
     assert!(take_http_records().is_empty());
 
-    let error = block_on(oio::ReadStream::read(&mut body)).unwrap_err();
+    let error = oio::ReadStream::read(&mut body).await.unwrap_err();
     assert_eq!(error.kind(), ErrorKind::PermissionDenied);
     assert!(error.to_string().contains(AUTHORIZATION));
 
@@ -419,8 +436,8 @@ fn assert_context(event: &LogEvent, key: &str, value: &str) {
     );
 }
 
-#[test]
-fn logs_compose_full_lifecycle() {
+#[tokio::test]
+async fn logs_compose_full_lifecycle() {
     let interceptor = RecordingInterceptor::default();
     let srv = layered_service(&interceptor, MockService::default());
     let ctx = OperationContext::default();
@@ -428,11 +445,15 @@ fn logs_compose_full_lifecycle() {
     let mut composer = srv
         .compose(&ctx, "dest", OpCompose::default())
         .expect("compose must succeed");
-    block_on(composer.compose_dyn("src1", OpRead::default()))
+    composer
+        .compose_dyn("src1", OpRead::default())
+        .await
         .expect("first source must be accepted");
-    block_on(composer.compose_dyn("src2", OpRead::default()))
+    composer
+        .compose_dyn("src2", OpRead::default())
+        .await
         .expect("second source must be accepted");
-    block_on(composer.close_dyn()).expect("close must succeed");
+    composer.close_dyn().await.expect("close must succeed");
 
     let events = interceptor.events();
     assert_eq!(events.len(), 5, "unexpected events: {events:?}");
@@ -456,8 +477,8 @@ fn logs_compose_full_lifecycle() {
     assert_context(&events[4], "composed", "2");
 }
 
-#[test]
-fn logs_compose_source_failure_and_preserves_error() {
+#[tokio::test]
+async fn logs_compose_source_failure_and_preserves_error() {
     let interceptor = RecordingInterceptor::default();
     let srv = layered_service(
         &interceptor,
@@ -471,8 +492,10 @@ fn logs_compose_source_failure_and_preserves_error() {
     let mut composer = srv
         .compose(&ctx, "dest", OpCompose::default())
         .expect("compose must succeed");
-    let err =
-        block_on(composer.compose_dyn("src1", OpRead::default())).expect_err("compose must fail");
+    let err = composer
+        .compose_dyn("src1", OpRead::default())
+        .await
+        .expect_err("compose must fail");
 
     assert_eq!(err.kind(), ErrorKind::Unexpected);
     assert!(err.to_string().contains("mock compose failed"));
@@ -494,8 +517,8 @@ fn logs_compose_source_failure_and_preserves_error() {
     );
 }
 
-#[test]
-fn logs_compose_close_failure_and_preserves_error() {
+#[tokio::test]
+async fn logs_compose_close_failure_and_preserves_error() {
     let interceptor = RecordingInterceptor::default();
     let srv = layered_service(
         &interceptor,
@@ -509,8 +532,11 @@ fn logs_compose_close_failure_and_preserves_error() {
     let mut composer = srv
         .compose(&ctx, "dest", OpCompose::default())
         .expect("compose must succeed");
-    block_on(composer.compose_dyn("src1", OpRead::default())).expect("source must be accepted");
-    let err = block_on(composer.close_dyn()).expect_err("close must fail");
+    composer
+        .compose_dyn("src1", OpRead::default())
+        .await
+        .expect("source must be accepted");
+    let err = composer.close_dyn().await.expect_err("close must fail");
 
     assert_eq!(err.kind(), ErrorKind::Unexpected);
     assert!(err.to_string().contains("mock close failed"));
@@ -569,16 +595,16 @@ fn logs_compose_init_failure_and_preserves_error() {
     );
 }
 
-#[test]
-fn registered_logging_emits_operation_logs() -> Result<()> {
+#[tokio::test]
+async fn registered_logging_emits_operation_logs() -> Result<()> {
     init_logger();
     let registry = OperatorRegistry::get();
     register_logging_layer(registry);
     let op = registry.load("memory://?layers=logging&layer.logging.future_option=")?;
 
     let _ = take_service_records();
-    block_on(op.write("object", "data"))?;
-    assert_eq!(block_on(op.stat("object"))?.content_length(), 4);
+    op.write("object", "data").await?;
+    assert_eq!(op.stat("object").await?.content_length(), 4);
     assert!(
         take_service_records().iter().any(|(level, message)| {
             *level == Level::Debug && message.ends_with(": stat started")
@@ -587,15 +613,18 @@ fn registered_logging_emits_operation_logs() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn default_interceptor_logs_expected_error_once_at_debug_level() {
+#[tokio::test]
+async fn default_interceptor_logs_expected_error_once_at_debug_level() {
     init_logger();
     let operator = Operator::new(services::Memory::default())
         .unwrap()
         .layer(LoggingLayer::default());
 
     let _ = take_service_records();
-    let err = block_on(operator.stat("missing")).expect_err("stat missing path must fail");
+    let err = operator
+        .stat("missing")
+        .await
+        .expect_err("stat missing path must fail");
     assert_eq!(err.kind(), ErrorKind::NotFound);
 
     let records = take_service_records();
@@ -614,8 +643,8 @@ fn default_interceptor_logs_expected_error_once_at_debug_level() {
     assert!(failed.1.contains("NotFound"));
 }
 
-#[test]
-fn default_interceptor_logs_unexpected_error_once_and_success_at_debug_level() {
+#[tokio::test]
+async fn default_interceptor_logs_unexpected_error_once_and_success_at_debug_level() {
     init_logger();
     let srv = LoggingLayer::default().apply_service(Arc::new(MockService {
         fail_init: true,
@@ -643,9 +672,9 @@ fn default_interceptor_logs_unexpected_error_once_and_success_at_debug_level() {
     let operator = Operator::new(services::Memory::default())
         .unwrap()
         .layer(LoggingLayer::default());
-    block_on(operator.write("present", "hello")).unwrap();
+    operator.write("present", "hello").await.unwrap();
     let _ = take_service_records();
-    block_on(operator.stat("present")).unwrap();
+    operator.stat("present").await.unwrap();
 
     let records = take_service_records();
     let [started, finished] = records.as_slice() else {
@@ -657,8 +686,8 @@ fn default_interceptor_logs_unexpected_error_once_and_success_at_debug_level() {
     assert!(finished.1.ends_with(": stat finished"));
 }
 
-#[test]
-fn logs_copy_close_success() {
+#[tokio::test]
+async fn logs_copy_close_success() {
     let interceptor = RecordingInterceptor::default();
     let srv = layered_service(
         &interceptor,
@@ -673,14 +702,17 @@ fn logs_copy_close_success() {
         .copy(&ctx, "src", "dest", OpCopy::default())
         .expect("copy must succeed");
     assert_eq!(
-        block_on(copier.next_dyn()).expect("progress step must succeed"),
+        copier.next_dyn().await.expect("progress step must succeed"),
         Some(12)
     );
     assert_eq!(
-        block_on(copier.next_dyn()).expect("completion step must succeed"),
+        copier
+            .next_dyn()
+            .await
+            .expect("completion step must succeed"),
         None
     );
-    let meta = block_on(copier.close_dyn()).expect("close must succeed");
+    let meta = copier.close_dyn().await.expect("close must succeed");
     assert_eq!(meta.content_length(), 12);
 
     let events = interceptor.events();
@@ -700,8 +732,8 @@ fn logs_copy_close_success() {
     assert!(events[3].err.is_none());
 }
 
-#[test]
-fn logs_copy_close_failure_and_preserves_error() {
+#[tokio::test]
+async fn logs_copy_close_failure_and_preserves_error() {
     let interceptor = RecordingInterceptor::default();
     let srv = layered_service(
         &interceptor,
@@ -717,14 +749,17 @@ fn logs_copy_close_failure_and_preserves_error() {
         .copy(&ctx, "src", "dest", OpCopy::default())
         .expect("copy must succeed");
     assert_eq!(
-        block_on(copier.next_dyn()).expect("progress step must succeed"),
+        copier.next_dyn().await.expect("progress step must succeed"),
         Some(12)
     );
     assert_eq!(
-        block_on(copier.next_dyn()).expect("completion step must succeed"),
+        copier
+            .next_dyn()
+            .await
+            .expect("completion step must succeed"),
         None
     );
-    let err = block_on(copier.close_dyn()).expect_err("close must fail");
+    let err = copier.close_dyn().await.expect_err("close must fail");
     assert_eq!(err.kind(), ErrorKind::Unexpected);
     assert!(err.to_string().contains("mock copy close failed"));
 

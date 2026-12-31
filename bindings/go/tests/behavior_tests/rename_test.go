@@ -26,11 +26,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func testsRename(cap *opendal.Capability) []behaviorTest {
-	if !cap.Read() || !cap.Write() || !cap.Rename() {
-		return nil
-	}
-	return []behaviorTest{
+func (s *suite) testsRename(cap *opendal.Capability) {
+	enabled := cap.Read() && cap.Write() && cap.Rename()
+	s.add(enabled,
 		testRenameFile,
 		testRenameNonExistingSource,
 		testRenameSourceDir,
@@ -39,7 +37,7 @@ func testsRename(cap *opendal.Capability) []behaviorTest {
 		testRenameNested,
 		testRenameOverwrite,
 		testRenameIfNotExists,
-	}
+	)
 }
 
 func testRenameFile(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
@@ -72,7 +70,7 @@ func testRenameNonExistingSource(ctx context.Context, assert *require.Assertions
 
 func testRenameSourceDir(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !op.Info().GetCapability().CreateDir() {
-		return
+		fixture.t.Skip("requires CreateDir")
 	}
 
 	sourcePath := fixture.NewDirPath()
@@ -87,7 +85,7 @@ func testRenameSourceDir(ctx context.Context, assert *require.Assertions, op *op
 
 func testRenameTargetDir(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !op.Info().GetCapability().CreateDir() {
-		return
+		fixture.t.Skip("requires CreateDir")
 	}
 
 	sourcePath, sourceContent, _ := fixture.NewFile()
@@ -173,21 +171,21 @@ func testRenameIfNotExists(ctx context.Context, assert *require.Assertions, op *
 		data, err := op.Read(ctx, src)
 		assert.NoError(err)
 		assert.Equal("winner", string(data))
-		return
-	}
-	assert.NoError(err)
-	_, err = op.Read(ctx, src)
-	assert.Error(err)
-	assert.Equal(opendal.CodeNotFound, assertErrorCode(err))
-
-	_, err = op.Write(ctx, src, []byte("challenger"))
-	assert.NoError(err)
-	err = op.RenameWithOptions(ctx, src, dest, opendal.RenameWithIfNotExists(true))
-	assert.Error(err)
-	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
-	for path, want := range map[string]string{src: "challenger", dest: "winner"} {
-		data, err := op.Read(ctx, path)
+	} else {
 		assert.NoError(err)
-		assert.Equal(want, string(data))
+		_, err = op.Read(ctx, src)
+		assert.Error(err)
+		assert.Equal(opendal.CodeNotFound, assertErrorCode(err))
+
+		_, err = op.Write(ctx, src, []byte("challenger"))
+		assert.NoError(err)
+		err = op.RenameWithOptions(ctx, src, dest, opendal.RenameWithIfNotExists(true))
+		assert.Error(err)
+		assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
+		for path, want := range map[string]string{src: "challenger", dest: "winner"} {
+			data, err := op.Read(ctx, path)
+			assert.NoError(err)
+			assert.Equal(want, string(data))
+		}
 	}
 }

@@ -28,6 +28,7 @@
 //! core. All four are rendered from `OPTIONS`.
 
 use super::capability;
+use super::checksum::{self, WriteChecksumForm};
 use super::core_options::{self, OptionKind};
 use super::metadata::{self, MetadataKind};
 use super::rustdoc::rewrite_code_spans;
@@ -317,6 +318,7 @@ const METADATA_FROZEN_PUBLIC_ORDER: &[&str] = &[
     "is_deleted",
     "content_language",
     "user_metadata",
+    "checksum",
 ];
 
 /// Number of leading `METADATA_FROZEN_PUBLIC_ORDER` members that the
@@ -351,12 +353,23 @@ struct MetadataField {
 /// Map one core accessor to its bridge field, conversions, and public C++
 /// member and accessor.
 ///
-/// A new return type in core fails parsing in `metadata::parse`, and a new
-/// `MetadataKind` fails this exhaustive match, so an unsupported accessor
-/// cannot be rendered silently.
-fn metadata_field(f: metadata::MetadataField) -> MetadataField {
-    let name = f.name;
-    let mut doc = f.doc;
+/// Checksum has a binding-specific mapping. All other accessors must have
+/// a shared `MetadataKind`.
+fn metadata_field(accessor: metadata::MetadataAccessor) -> Result<MetadataField> {
+    enum Kind {
+        Shared(MetadataKind),
+        Checksum,
+    }
+
+    let (name, mut doc, kind) = if accessor.name == "checksum" {
+        if accessor.output != syn::parse_quote!(-> Option<Checksum>) {
+            bail!("core Metadata::checksum changed its return type; update the C++ mapping");
+        }
+        (accessor.name, accessor.doc, Kind::Checksum)
+    } else {
+        let field = accessor.into_field()?;
+        (field.name, field.doc, Kind::Shared(field.kind))
+    };
     // The binding has always exposed `mode` as the `type` member.
     let member = if name == "mode" {
         "type".to_string()
@@ -369,8 +382,16 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
     let parse = format!("metadata.{member} = parse_optional(meta.{name});");
     // (bridge type, public type, member initializer, returned by reference,
     // Rust conversion, C++ copy)
-    let (bridge_type, cpp_type, cpp_init, by_ref, rust_value, cpp_copy) = match f.kind {
-        MetadataKind::Mode => (
+    let (bridge_type, cpp_type, cpp_init, by_ref, rust_value, cpp_copy) = match kind {
+        Kind::Checksum => (
+            "OptionalChecksum",
+            "std::optional<opendal::Checksum>",
+            "",
+            true,
+            into,
+            parse,
+        ),
+        Kind::Shared(MetadataKind::Mode) => (
             "EntryMode",
             "EntryMode",
             "{EntryMode::UNKNOWN}",
@@ -378,10 +399,12 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
             into,
             format!("metadata.{member} = static_cast<EntryMode>(meta.{name});"),
         ),
-        MetadataKind::Bool => ("bool", "bool", "{false}", false, plain, copy),
-        MetadataKind::U64 => ("u64", "std::uint64_t", "{0}", false, plain, copy),
-        MetadataKind::OptionBool => ("OptionalBool", "std::optional<bool>", "", true, into, parse),
-        MetadataKind::OptionStr => (
+        Kind::Shared(MetadataKind::Bool) => ("bool", "bool", "{false}", false, plain, copy),
+        Kind::Shared(MetadataKind::U64) => ("u64", "std::uint64_t", "{0}", false, plain, copy),
+        Kind::Shared(MetadataKind::OptionBool) => {
+            ("OptionalBool", "std::optional<bool>", "", true, into, parse)
+        }
+        Kind::Shared(MetadataKind::OptionStr) => (
             "OptionalString",
             "std::optional<std::string>",
             "",
@@ -389,7 +412,7 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
             into,
             parse,
         ),
-        MetadataKind::OptionTimestamp => (
+        Kind::Shared(MetadataKind::OptionTimestamp) => (
             "OptionalTimestamp",
             "std::optional<std::chrono::system_clock::time_point>",
             "",
@@ -397,7 +420,7 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
             into,
             parse,
         ),
-        MetadataKind::OptionUserMetadata => {
+        Kind::Shared(MetadataKind::OptionUserMetadata) => {
             // Core returns a borrowed view, while C++ receives an owned copy,
             // so the core doc would be misleading here.
             doc = format!("Return this entry's {}.", name.replace('_', " "));
@@ -430,7 +453,7 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
         .chain(accessor_lines(&accessor_type, &to_pascal(&name), &member))
         .collect::<Vec<_>>()
         .join("\n");
-    MetadataField {
+    Ok(MetadataField {
         hpp_member: format!("{cpp_type} {member}{cpp_init};"),
         hpp_accessor,
         hpp_doc_lines,
@@ -439,7 +462,7 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
         rust_value,
         cpp_copy,
         name,
-    }
+    })
 }
 
 /// Lay out an inline accessor the way clang-format does for the header's
@@ -486,12 +509,15 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
 /// Render every metadata output as `(path relative to workspace, content)`.
 fn render_metadata(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
     let source = workspace_dir.join("rust/core/src/types/metadata.rs");
+    checksum::check_checksum_variants(&fs::read_to_string(
+        workspace_dir.join("rust/core/src/types/checksum.rs"),
+    )?)?;
     // Core order. The cxx bridge and the Rust conversion use this order; the
     // converter copies by name, so it does not need to match the public class.
-    let fields: Vec<MetadataField> = metadata::parse(&source)?
+    let fields = metadata::parse_accessors(&source)?
         .into_iter()
         .map(metadata_field)
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     let public_fields: Vec<&MetadataField> = public_order(
         METADATA_FROZEN_PUBLIC_ORDER,
         "METADATA_FROZEN_PUBLIC_ORDER",
@@ -526,9 +552,11 @@ fn render_metadata(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> 
     ];
     let mut rendered = Vec::with_capacity(outputs.len());
     for (template, relative) in outputs {
-        let content = env.get_template(template)?.render(
-            context! { fields => Serde(&fields), public_fields => Serde(&public_fields) },
-        )?;
+        let content = env.get_template(template)?.render(context! {
+            fields => Serde(&fields),
+            public_fields => Serde(&public_fields),
+            algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+        })?;
         rendered.push((relative, content));
     }
     Ok(rendered)
@@ -545,7 +573,8 @@ struct OptionsSpec {
     ///
     /// Callers may brace-initialize the public struct by position or with
     /// designated initializers, so this order is append-only. A core field
-    /// that is not listed is not exposed in C++ and keeps its core default.
+    /// outside the shared kinds, such as `WriteOptions::checksum`, is
+    /// appended by `options_models`.
     fields: &'static [(&'static str, OptionKind)],
     /// C++-specific paragraphs, in core's doc syntax, that open the struct
     /// doc before core's details. They tell C++ callers when core's struct
@@ -579,10 +608,15 @@ const OPTIONS: &[OptionsSpec] = {
                 ("recursive", Bool),
                 ("versions", Bool),
                 ("deleted", Bool),
+                ("glob", OptionString),
             ],
             cpp_doc: &[],
             cpp_member_docs: &[],
-            cpp_rewrites: &[],
+            cpp_rewrites: &[(
+                "otherwise OpenDAL evaluates patterns client-side when \
+                 [`Fallbacks::glob_list`](crate::Fallbacks::glob_list) is enabled.",
+                "otherwise OpenDAL evaluates patterns client-side.",
+            )],
         },
         OptionsSpec {
             name: "StatOptions",
@@ -604,16 +638,16 @@ const OPTIONS: &[OptionsSpec] = {
         OptionsSpec {
             name: "DeleteOptions",
             brief: "Options for delete operations.",
-            fields: &[("version", OptionString), ("recursive", Bool)],
-            // Core's struct doc is about delete conditions, which C++ does not
-            // expose yet. Opening with an error that C++ callers can observe
-            // also makes it the example of the error paragraph.
-            cpp_doc: &[
-                "C++ exposes only `version` and `recursive`. Neither is a condition, so the",
-                "conditions below cannot be set from C++ yet. Setting `version` fails with",
-                "[`ErrorKind::Unsupported`] when the operator's",
-                "[`Capability::delete_with_version`] is false, even if the path is missing.",
+            fields: &[
+                ("version", OptionString),
+                ("recursive", Bool),
+                ("if_match", OptionString),
+                ("if_none_match", OptionString),
+                ("if_version_match", OptionString),
+                ("if_version_not_match", OptionString),
+                ("if_not_changed", OptionMetadata),
             ],
+            cpp_doc: &[],
             cpp_member_docs: &[],
             cpp_rewrites: &[],
         },
@@ -768,8 +802,9 @@ const OPTIONS: &[OptionsSpec] = {
             ],
             cpp_doc: &[],
             cpp_member_docs: &[],
-            // C++ has no `if_not_changed`, `if_version_match`, or reader
-            // metadata, and `Operator::Write` is its one-shot write.
+            // C++ omits `if_not_changed` and `if_version_match` and uses
+            // `Operator::Write` for one-shot writes. It exposes neither write
+            // result metadata nor `Writer::copy_from`.
             cpp_rewrites: &[
                 (
                     "Creating a writer does not access storage, so depending on the service, \
@@ -786,6 +821,30 @@ const OPTIONS: &[OptionsSpec] = {
                      without `chunk` pass the whole buffer to the service writer as one write.",
                     "`opendal::Operator::Write` without `chunk` passes the whole buffer to the \
                      service writer as one write.",
+                ),
+                (
+                    "[`WriteChecksum::Any`] and [`WriteChecksum::Fast`] allow verification \
+                     at the part or block level. [`WriteChecksum::Algo`] and \
+                     [`WriteChecksum::Expected`] require full-file verification before \
+                     commit. The write result's [`Metadata::checksum`] carries a verified \
+                     full-file checksum when the service produces one.",
+                    "`opendal::WriteChecksum::Any()` allows verification at the part or block \
+                     level. `opendal::WriteChecksum::Algorithm()` and \
+                     `opendal::WriteChecksum::Expected()` require full-file verification \
+                     before commit.",
+                ),
+                (
+                    "A writer with a checksum reads every copied range from the source and \
+                     uploads it again when using [`crate::Writer::copy_from`]. Each copied \
+                     byte costs download and upload bandwidth.",
+                    "",
+                ),
+                (
+                    "Append always rejects `Algo` and `Expected`. An expected digest of the \
+                     wrong length returns",
+                    "Append always rejects `opendal::WriteChecksum::Algorithm()` and \
+                     `opendal::WriteChecksum::Expected()`. An unknown algorithm name or \
+                     an expected digest of the wrong length returns",
                 ),
             ],
         },
@@ -860,11 +919,54 @@ const OPTIONS: &[OptionsSpec] = {
             cpp_member_docs: &[],
             cpp_rewrites: &[],
         },
+        OptionsSpec {
+            name: "ComposeSourceOptions",
+            brief: "Options for one complete source object in a composition.",
+            fields: &[
+                ("version", OptionString),
+                ("if_match", OptionString),
+                ("if_not_changed", OptionMetadata),
+            ],
+            cpp_doc: &[],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[],
+        },
+        OptionsSpec {
+            name: "ComposeOptions",
+            brief: "Options for compose operations.",
+            fields: &[
+                ("cache_control", OptionString),
+                ("content_type", OptionString),
+                ("content_disposition", OptionString),
+                ("content_encoding", OptionString),
+                ("user_metadata", OptionStringMap),
+                ("if_match", OptionString),
+                ("if_none_match", OptionString),
+                ("if_version_match", OptionString),
+                ("if_version_not_match", OptionString),
+                ("if_not_exists", Bool),
+                ("if_not_changed", OptionMetadata),
+                ("concurrent", Usize),
+            ],
+            cpp_doc: &[],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[],
+        },
     ]
 };
 
-/// Render model of one options struct. Every per-kind decision is made in
-/// `option_member`, so the templates stay structural.
+/// Optional members appended to public C++ structs need a default member
+/// initializer so callers can omit them under `-Wmissing-field-initializers`.
+const APPENDED_OPTIONALS: &[(&str, &str)] = &[
+    ("ListOptions", "glob"),
+    ("DeleteOptions", "if_match"),
+    ("DeleteOptions", "if_none_match"),
+    ("DeleteOptions", "if_version_match"),
+    ("DeleteOptions", "if_version_not_match"),
+    ("DeleteOptions", "if_not_changed"),
+];
+
+/// Render model of one options struct.
 #[derive(Debug, Serialize)]
 struct OptionsModel {
     /// Core struct name, also the public C++ struct name.
@@ -873,18 +975,30 @@ struct OptionsModel {
     bridge_name: String,
     /// `@brief` of the public C++ struct.
     brief: &'static str,
-    /// Carried fields, in `OptionsSpec::fields` order.
+    /// Shared fields in `OptionsSpec::fields` order, then binding-specific fields.
     members: Vec<OptionMember>,
     /// Core fields that C++ does not expose, in core order.
     unexposed: Vec<String>,
-    /// Whether the Rust conversion leaves core fields to `Default::default()`.
-    fills_defaults: bool,
     /// Whether a member conversion can fail, so the Rust conversion into core
     /// is a `TryFrom` instead of a `From`.
     fallible: bool,
     /// Struct doc after the `@brief` block, as `struct_doc_lines` renders it
     /// for `///` comments. An empty line separates paragraphs.
     hpp_doc_lines: Vec<String>,
+    /// Declaration of `ToFfiOptions` in `options_converter.hpp`.
+    converter_decl: String,
+    /// Function header of `ToFfiOptions` in `options_converter.cpp`.
+    converter_def: String,
+}
+
+fn to_ffi_options_signature(bridge_name: &str, name: &str, suffix: &str) -> String {
+    let one_line =
+        format!("ffi::options::{bridge_name} ToFfiOptions(const {name} &options){suffix}");
+    if one_line.len() <= HPP_COLUMN_LIMIT {
+        one_line
+    } else {
+        format!("ffi::options::{bridge_name} ToFfiOptions(\n    const {name} &options){suffix}")
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -1009,7 +1123,21 @@ fn option_member(
             format!("ToFfiOptionalStringMap({member})"),
             format!("optional_string_map({bridge_field})"),
         ),
+        // Conditional operations only inspect `version` and `etag` from the
+        // metadata snapshot.
+        OptionKind::OptionMetadata => (
+            "std::optional<Metadata>",
+            "",
+            "OptionalMetadataCondition",
+            format!("ToFfiOptionalMetadataCondition({member})"),
+            format!("optional_metadata_condition({bridge_field})"),
+        ),
         _ => bail!("the C++ bridge cannot carry `{options}::{name}` of kind {kind:?} yet"),
+    };
+    let cpp_init = if cpp_init.is_empty() && APPENDED_OPTIONALS.contains(&(options, name)) {
+        "{}"
+    } else {
+        cpp_init
     };
     Ok(OptionMember {
         name: name.to_string(),
@@ -1359,6 +1487,26 @@ fn options_models(
             members.push(option_member(spec.name, name, kind, &doc, names)?);
             member_docs.push(doc);
         }
+        // The shared parser leaves WriteChecksum to each binding. Keep it
+        // last and default-initialized for positional C++ initializers.
+        if spec.name == "WriteOptions" {
+            let field = core
+                .unmirrored
+                .iter()
+                .find(|f| f.name == "checksum")
+                .context("missing core WriteOptions::checksum for the C++ binding")?;
+            let doc = rewrite_doc(&field.doc, spec.cpp_rewrites, &mut rewritten);
+            members.push(OptionMember {
+                name: field.name.clone(),
+                hpp_doc_lines: option_doc_lines(&doc, HPP_DOC_PREFIX, names),
+                hpp_member: "std::optional<WriteChecksum> checksum{};".to_string(),
+                bridge_type: "OptionalWriteChecksum",
+                cpp_value: "ToFfiOptionalWriteChecksum(options.checksum)".to_string(),
+                rust_value: "optional_write_checksum(opts.checksum)?".to_string(),
+                fallible: true,
+            });
+            member_docs.push(doc);
+        }
         let core_doc = rewrite_doc(&core.doc, spec.cpp_rewrites, &mut rewritten);
         if let Some(i) = rewritten.iter().position(|matched| !matched) {
             bail!(
@@ -1371,7 +1519,7 @@ fn options_models(
         for line in core_doc.iter().chain(member_docs.iter().copied().flatten()) {
             for reference in line.split("`Self::").skip(1) {
                 let member = reference.split('`').next().unwrap_or_default();
-                if !spec.fields.iter().any(|(name, _)| *name == member) {
+                if !members.iter().any(|m| m.name == member) {
                     bail!(
                         "`{}` docs name `Self::{member}`, which C++ does not expose",
                         spec.name
@@ -1395,22 +1543,22 @@ fn options_models(
         let unexposed: Vec<String> = core
             .fields
             .iter()
-            .filter(|f| !spec.fields.iter().any(|(listed, _)| *listed == f.name))
-            .map(|f| f.name.clone())
-            .chain(
-                core_options::NOT_MIRRORED
-                    .iter()
-                    .filter(|(options, _)| *options == spec.name)
-                    .map(|(_, name)| name.to_string()),
-            )
+            .map(|f| &f.name)
+            .chain(core.unmirrored.iter().map(|f| &f.name))
+            .filter(|&name| !members.iter().any(|m| &m.name == name))
+            .cloned()
             .collect();
+        let bridge_name = format!("Ffi{}", spec.name);
+        let converter_decl = to_ffi_options_signature(&bridge_name, spec.name, ";");
+        let converter_def = to_ffi_options_signature(&bridge_name, spec.name, " {");
         models.push(OptionsModel {
             name: spec.name,
-            bridge_name: format!("Ffi{}", spec.name),
+            bridge_name,
             brief: spec.brief,
-            fills_defaults: !unexposed.is_empty() || core.has_unmirrored_fields,
             fallible: members.iter().any(|m| m.fallible),
             hpp_doc_lines: struct_doc_lines(spec.cpp_doc, &core_doc, &member_docs, names),
+            converter_decl,
+            converter_def,
             members,
             unexposed,
         });
@@ -1429,13 +1577,41 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn options_context(options: &[OptionsModel], checksum_source: &str) -> Result<minijinja::Value> {
+    checksum::check_checksum_variants(checksum_source)?;
+    // The public C++ tags stay fixed regardless of core declaration order.
+    let mut intents = BTreeMap::new();
+    for &(variant, form) in checksum::WRITE_CHECKSUMS {
+        let (name, tag) = match form {
+            WriteChecksumForm::Name("any") => ("any", 0),
+            WriteChecksumForm::Algorithm => ("algorithm", 1),
+            WriteChecksumForm::Digest => ("expected", 2),
+            WriteChecksumForm::Deferred => continue,
+            WriteChecksumForm::Name(name) => bail!("unmapped C++ write checksum intent: {name}"),
+        };
+        if intents.insert(name, context! { tag, variant }).is_some() {
+            bail!("duplicate C++ write checksum intent: {name}");
+        }
+    }
+    Ok(context! {
+        options => Serde(options),
+        algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+        intents,
+    })
+}
+
 /// Render every options output as `(path relative to workspace, content)`.
 fn render_options(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
     let parsed = core_options::parse(&workspace_dir.join("rust/core/src/types/options.rs"))?;
     let names = CppNames::parse(workspace_dir)?;
     let options = options_models(&parsed, OPTIONS, &names)?;
+    let context = options_context(
+        &options,
+        &fs::read_to_string(workspace_dir.join("rust/core/src/types/checksum.rs"))?,
+    )?;
 
     let mut env = Environment::new();
+    env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
     env.add_template_owned(
         "options_hpp",
         include_str!("cpp/options_hpp.j2").replace("\r\n", "\n"),
@@ -1467,9 +1643,7 @@ fn render_options(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
     ];
     let mut rendered = Vec::with_capacity(outputs.len());
     for (template, relative) in outputs {
-        let content = env
-            .get_template(template)?
-            .render(context! { options => Serde(&options) })?;
+        let content = env.get_template(template)?.render(&context)?;
         rendered.push((relative, content));
     }
     Ok(rendered)
@@ -1576,6 +1750,22 @@ mod tests {
     }
 
     #[test]
+    fn test_metadata_checksum_rejects_changed_return_type() {
+        let checksum = metadata::MetadataAccessor {
+            name: "checksum".to_string(),
+            output: syn::parse_quote!(-> Option<&str>),
+            doc: String::new(),
+        };
+        let Err(err) = metadata_field(checksum) else {
+            panic!("checksum must use the binding-specific mapping");
+        };
+        assert!(
+            err.to_string()
+                .contains("Metadata::checksum changed its return type")
+        );
+    }
+
+    #[test]
     fn test_metadata_public_order_rejects_unlisted_core_accessor() {
         let mut fields = METADATA_FROZEN_PUBLIC_ORDER.to_vec();
         fields.insert(fields.len() / 2, "new_mid");
@@ -1611,6 +1801,33 @@ mod tests {
     fn parsed_options() -> Vec<core_options::OptionsStruct> {
         core_options::parse(&workspace_dir().join("rust/core/src/types/options.rs"))
             .expect("parse core options")
+    }
+
+    fn core_checksum() -> String {
+        fs::read_to_string(workspace_dir().join("rust/core/src/types/checksum.rs")).unwrap()
+    }
+
+    #[test]
+    fn test_options_reject_checksum_drift() {
+        let source = core_checksum();
+        for name in ["ChecksumAlgo", "WriteChecksum"] {
+            let changed =
+                source.replace(&format!("enum {name} {{"), &format!("enum {name} {{ New,"));
+            let err = options_context(&[], &changed).unwrap_err();
+            assert!(err.to_string().contains(&format!("{name}::New")), "{err}");
+        }
+        let mut parsed = parsed_options();
+        let write = parsed
+            .iter_mut()
+            .find(|s| s.name == "WriteOptions")
+            .unwrap();
+        write.unmirrored.retain(|f| f.name != "checksum");
+        assert_eq!(
+            options_models(&parsed, OPTIONS, &core_names())
+                .unwrap_err()
+                .to_string(),
+            "missing core WriteOptions::checksum for the C++ binding"
+        );
     }
 
     fn rendered_options(path: &str) -> String {
@@ -1658,10 +1875,18 @@ mod tests {
                 ][..],
             ),
             (
+                "WriteChecksum",
+                &[
+                    "enum class Type : std::uint8_t",
+                    "std::vector<std::uint8_t> digest;",
+                ][..],
+            ),
+            (
                 "WriteOptions",
                 &[
                     "std::size_t concurrent{0};",
                     "std::optional<std::size_t> chunk;",
+                    "std::optional<WriteChecksum> checksum{};",
                 ][..],
             ),
             (
@@ -1673,6 +1898,7 @@ mod tests {
                 ][..],
             ),
             ("DeleterOptions", &["std::size_t concurrent{0};"][..]),
+            ("ComposeOptions", &["std::size_t concurrent{0};"][..]),
         ] {
             let body = header.split_once(&format!("struct {name} {{")).unwrap().1;
             let body = body.split_once("\n};").unwrap().0;
@@ -1686,7 +1912,7 @@ mod tests {
                 .lines()
                 .filter(|line| line.trim_start().starts_with("struct "))
                 .count(),
-            11
+            14
         );
     }
 
@@ -1762,7 +1988,7 @@ mod tests {
         let header = Environment::new()
             .render_str(
                 &include_str!("cpp/options_hpp.j2").replace("\r\n", "\n"),
-                context! { options => Serde(&models) },
+                options_context(&models, &core_checksum()).unwrap(),
             )
             .unwrap();
         for spec in OPTIONS {
@@ -1804,10 +2030,27 @@ mod tests {
         let doc = |name| struct_comment(&header, name).join(" ");
         let member = |name, field| member_comment(&header, name, field).join(" ");
 
+        let checksum = paragraphs(member_comment(&header, "WriteOptions", "checksum"));
+        assert_eq!(
+            checksum[1],
+            "`opendal::WriteChecksum::Any()` allows verification at the part or block level. \
+             `opendal::WriteChecksum::Algorithm()` and `opendal::WriteChecksum::Expected()` \
+             require full-file verification before commit."
+        );
+        assert_eq!(
+            checksum[2],
+            "Returns `Unsupported` before I/O if the service lacks \
+             `opendal::Capability::write_with_checksum` or cannot fulfill the requested \
+             intent, algorithm, or write mode. Append always rejects \
+             `opendal::WriteChecksum::Algorithm()` and `opendal::WriteChecksum::Expected()`. \
+             An unknown algorithm name or an expected digest of the wrong length returns \
+             `ConfigInvalid`."
+        );
+
         for (name, phrase) in [
             (
                 "DeleteOptions",
-                "C++ exposes only `version` and `recursive`.",
+                "Each condition checks the file currently stored at the delete path",
             ),
             (
                 "ReadOptions",
@@ -1829,6 +2072,21 @@ mod tests {
             assert!(doc(name).contains(phrase), "{name}: {phrase}");
         }
         for (option, field, phrase) in [
+            (
+                "ListOptions",
+                "glob",
+                "Requires `opendal::Capability::list_with_glob`. Services with native glob \
+                 support handle patterns directly; otherwise OpenDAL evaluates patterns \
+                 client-side. Combining a multi-directory pattern with `start_after`, \
+                 `versions`, or `deleted` during client-side simulation also requires \
+                 `opendal::Capability::list_with_recursive`. Empty or malformed patterns \
+                 fail with `ConfigInvalid`.",
+            ),
+            (
+                "DeleteOptions",
+                "if_not_changed",
+                "`ConfigInvalid` when the metadata contains neither a version nor a non-weak ETag.",
+            ),
             (
                 "ReadOptions",
                 "range",
@@ -1908,16 +2166,37 @@ mod tests {
             );
         }
 
-        // C++ cannot set a delete condition, so the example is the error that
-        // `version` raises.
+        let list_body = header.split_once("\nstruct ListOptions {\n").unwrap().1;
+        let list_body = list_body.split_once("\n};\n").unwrap().0;
+        assert!(list_body.contains("std::optional<std::string> glob{};"));
+
         assert_eq!(
             paragraphs(struct_comment(&header, "DeleteOptions"))
                 .last()
                 .map(String::as_str),
             Some(
                 "When the operation fails with an error kind that these docs name, such as \
-                 `Unsupported`, it throws a `std::exception` whose `what()` starts with that kind."
+                 `ConditionNotMatch`, it throws a `std::exception` whose `what()` starts with that kind."
             )
+        );
+        let delete_body = header.split_once("\nstruct DeleteOptions {\n").unwrap().1;
+        let delete_body = delete_body.split_once("\n};\n").unwrap().0;
+        let delete_members: Vec<&str> = delete_body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("///"))
+            .collect();
+        assert_eq!(
+            delete_members,
+            [
+                "std::optional<std::string> version;",
+                "bool recursive{false};",
+                "std::optional<std::string> if_match{};",
+                "std::optional<std::string> if_none_match{};",
+                "std::optional<std::string> if_version_match{};",
+                "std::optional<std::string> if_version_not_match{};",
+                "std::optional<Metadata> if_not_changed{};",
+            ]
         );
         assert_eq!(
             struct_comment(&header, "DeleterOptions"),
@@ -1997,7 +2276,7 @@ mod tests {
             "    struct FfiRestoreOptions {\n        version: OptionalString,\n        if_not_exists: bool,\n    }\n"
         ));
         assert!(bridge.contains(
-            "impl From<ffi::FfiRestoreOptions> for opendal::options::RestoreOptions {\n    fn from(opts: ffi::FfiRestoreOptions) -> Self {\n        Self {\n            version: optional_string(opts.version),\n            if_not_exists: opts.if_not_exists,\n        }\n    }\n}"
+            "impl From<ffi::FfiRestoreOptions> for opendal::options::RestoreOptions {\n    fn from(opts: ffi::FfiRestoreOptions) -> Self {\n        let mut options = Self::default();\n        options.version = optional_string(opts.version);\n        options.if_not_exists = opts.if_not_exists;\n        options\n    }\n}"
         ));
         let converter_hpp = rendered_options("bindings/cpp/src/utils/options_converter.hpp");
         assert!(converter_hpp.contains(
@@ -2006,6 +2285,75 @@ mod tests {
         let converter_cpp = rendered_options("bindings/cpp/src/utils/options_converter.cpp");
         assert!(converter_cpp.contains(
             "ffi::options::FfiRestoreOptions ToFfiOptions(const RestoreOptions &options) {\n  return ffi::options::FfiRestoreOptions{\n      ToFfiOptionalString(options.version),\n      options.if_not_exists,\n  };\n}"
+        ));
+        assert!(header.contains("#include \"metadata.hpp\"\n"));
+        let compose_source_body = header
+            .split_once("\nstruct ComposeSourceOptions {\n")
+            .unwrap()
+            .1;
+        let compose_source_body = compose_source_body.split_once("\n};\n").unwrap().0;
+        let compose_source_members: Vec<&str> = compose_source_body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("///"))
+            .collect();
+        assert_eq!(
+            compose_source_members,
+            [
+                "std::optional<std::string> version;",
+                "std::optional<std::string> if_match;",
+                "std::optional<Metadata> if_not_changed;",
+            ]
+        );
+        let compose_body = header.split_once("\nstruct ComposeOptions {\n").unwrap().1;
+        let compose_body = compose_body.split_once("\n};\n").unwrap().0;
+        let compose_members: Vec<&str> = compose_body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("///"))
+            .collect();
+        assert_eq!(
+            compose_members,
+            [
+                "std::optional<std::string> cache_control;",
+                "std::optional<std::string> content_type;",
+                "std::optional<std::string> content_disposition;",
+                "std::optional<std::string> content_encoding;",
+                "std::optional<std::unordered_map<std::string, std::string>> user_metadata;",
+                "std::optional<std::string> if_match;",
+                "std::optional<std::string> if_none_match;",
+                "std::optional<std::string> if_version_match;",
+                "std::optional<std::string> if_version_not_match;",
+                "bool if_not_exists{false};",
+                "std::optional<Metadata> if_not_changed;",
+                "std::size_t concurrent{0};",
+            ]
+        );
+        assert!(bridge.contains(
+            "    struct OptionalMetadataCondition {\n        has_value: bool,\n        version: OptionalString,\n        etag: OptionalString,\n    }\n"
+        ));
+        assert!(bridge.contains(
+            "    struct FfiComposeSourceOptions {\n        version: OptionalString,\n        if_match: OptionalString,\n        if_not_changed: OptionalMetadataCondition,\n    }\n"
+        ));
+        assert!(bridge.contains(
+            "impl From<ffi::FfiComposeSourceOptions> for opendal::options::ComposeSourceOptions {\n    fn from(opts: ffi::FfiComposeSourceOptions) -> Self {\n        let mut options = Self::default();\n        options.version = optional_string(opts.version);\n        options.if_match = optional_string(opts.if_match);\n        options.if_not_changed = optional_metadata_condition(opts.if_not_changed);\n        options\n    }\n}"
+        ));
+        assert!(
+            bridge.contains(
+                "impl From<ffi::FfiComposeOptions> for opendal::options::ComposeOptions {"
+            )
+        );
+        assert!(converter_hpp.contains(
+            "ffi::options::FfiComposeSourceOptions ToFfiOptions(\n    const ComposeSourceOptions &options);"
+        ));
+        assert!(converter_hpp.contains(
+            "ffi::options::FfiComposeOptions ToFfiOptions(const ComposeOptions &options);"
+        ));
+        assert!(converter_cpp.contains(
+            "ffi::options::FfiComposeSourceOptions ToFfiOptions(\n    const ComposeSourceOptions &options) {\n  return ffi::options::FfiComposeSourceOptions{\n      ToFfiOptionalString(options.version),\n      ToFfiOptionalString(options.if_match),\n      ToFfiOptionalMetadataCondition(options.if_not_changed),\n  };\n}"
+        ));
+        assert!(converter_cpp.contains(
+            "ffi::options::FfiComposeOptions ToFfiOptions(const ComposeOptions &options) {"
         ));
         // C++ has no presign API, so the `ReadOptions` docs do not mention it.
         let read = &header[header.find(" * @struct ReadOptions\n").unwrap()..];
@@ -2027,8 +2375,17 @@ mod tests {
         for rust in [
             "[`",
             "crate::",
+            "SimulateLayer",
+            "auto-simulate",
+            "Fallbacks",
             "ErrorKind::",
             "`Capability::",
+            "`WriteChecksum::",
+            "WriteChecksum::Fast",
+            "`Algo`",
+            "`Expected`",
+            "copy_from",
+            "write result's",
             "Self::",
             "Some(",
             "`None`",
@@ -2080,6 +2437,10 @@ mod tests {
             "  void Write(std::string_view path, std::string_view data,\n             const WriteOptions &options);\n",
             "  Writer GetWriter(std::string_view path, const WriteOptions &options);\n",
             "  void Copy(std::string_view src, std::string_view dst,\n            const CopyOptions &options);\n",
+            "  Metadata Compose(const std::vector<std::string> &sources,\n                   std::string_view target);\n",
+            "  Metadata Compose(const std::vector<std::string> &sources,\n                   std::string_view target, const ComposeOptions &options);\n",
+            "  Metadata ComposeSources(const std::vector<ComposeSource> &sources,\n                          std::string_view target);\n",
+            "  Metadata ComposeSources(const std::vector<ComposeSource> &sources,\n                          std::string_view target,\n                          const ComposeOptions &options);\n",
             "  void Rename(std::string_view src, std::string_view dst,\n              const RenameOptions &options);\n",
             "  Deleter GetDeleter(const DeleterOptions &options);\n",
             "  void Restore(std::string_view path);\n",
@@ -2492,13 +2853,58 @@ class Operator {
         assert_eq!(before[0].members, after[0].members);
         assert_eq!(after[0].unexposed[0], "new_mid");
         assert_eq!(after[0].unexposed[1..], before[0].unexposed[..]);
-        assert!(after[0].fills_defaults);
+        let bridge = Environment::new()
+            .render_str(
+                include_str!("cpp/options_rs.j2"),
+                options_context(&after, &core_checksum()).unwrap(),
+            )
+            .unwrap();
+        assert!(bridge.contains("let mut options = Self::default();"));
+        assert!(!bridge.contains("options.new_mid ="));
     }
 
     #[test]
-    fn test_unexposed_lists_unmirrored_fields() {
-        let models = options_models(&parsed_options(), OPTIONS, &core_names()).unwrap();
+    fn test_unhandled_unmirrored_field_stays_unexposed() {
+        let mut parsed = parsed_options();
+        let write = parsed
+            .iter_mut()
+            .find(|s| s.name == "WriteOptions")
+            .unwrap();
+        write.unmirrored.push(core_options::UnmirroredField {
+            name: "unhandled".to_string(),
+            doc: Vec::new(),
+        });
+
+        let models = options_models(&parsed, OPTIONS, &core_names()).unwrap();
         let write = models.iter().find(|m| m.name == "WriteOptions").unwrap();
+        assert!(write.unexposed.iter().any(|name| name == "unhandled"));
+    }
+
+    #[test]
+    fn test_unexposed_fields() {
+        let parsed = parsed_options();
+        let models = options_models(&parsed, OPTIONS, &core_names()).unwrap();
+        let list = models.iter().find(|m| m.name == "ListOptions").unwrap();
+        let list_fields: Vec<&str> = list.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            list_fields,
+            [
+                "limit",
+                "start_after",
+                "recursive",
+                "versions",
+                "deleted",
+                "glob"
+            ]
+        );
+        assert!(list.unexposed.is_empty());
+        let write = models.iter().find(|m| m.name == "WriteOptions").unwrap();
+        assert!(write.fallible);
+        assert_eq!(write.members.last().unwrap().name, "checksum");
+        for name in ["ReadOptions", "ReaderOptions", "StatOptions"] {
+            let model = models.iter().find(|m| m.name == name).unwrap();
+            assert!(model.unexposed.iter().any(|field| field == "checksum"));
+        }
         assert_eq!(
             write.unexposed,
             [
@@ -2507,7 +2913,6 @@ class Operator {
                 "if_version_match",
                 "if_version_not_match",
                 "if_not_changed",
-                "checksum",
             ]
         );
         let copy = models.iter().find(|m| m.name == "CopyOptions").unwrap();
@@ -2521,18 +2926,103 @@ class Operator {
                 "user_metadata",
                 "content_type",
                 "content_language",
+                "content_disposition",
+                "content_encoding",
+                "cache_control",
             ]
+        );
+        let delete = models.iter().find(|m| m.name == "DeleteOptions").unwrap();
+        let delete_fields: Vec<&str> = delete.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            delete_fields,
+            [
+                "version",
+                "recursive",
+                "if_match",
+                "if_none_match",
+                "if_version_match",
+                "if_version_not_match",
+                "if_not_changed",
+            ]
+        );
+        assert!(delete.unexposed.is_empty());
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == delete.name)
+                .unwrap()
+                .has_unmirrored_fields
         );
         let deleter = models.iter().find(|m| m.name == "DeleterOptions").unwrap();
         let deleter_fields: Vec<&str> = deleter.members.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(deleter_fields, ["concurrent"]);
         assert!(deleter.unexposed.is_empty());
-        assert!(!deleter.fills_defaults);
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == deleter.name)
+                .unwrap()
+                .has_unmirrored_fields
+        );
         let restore = models.iter().find(|m| m.name == "RestoreOptions").unwrap();
         let restore_fields: Vec<&str> = restore.members.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(restore_fields, ["version", "if_not_exists"]);
         assert!(restore.unexposed.is_empty());
-        assert!(!restore.fills_defaults);
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == restore.name)
+                .unwrap()
+                .has_unmirrored_fields
+        );
+        let compose_source = models
+            .iter()
+            .find(|m| m.name == "ComposeSourceOptions")
+            .unwrap();
+        let compose_source_fields: Vec<&str> = compose_source
+            .members
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect();
+        assert_eq!(
+            compose_source_fields,
+            ["version", "if_match", "if_not_changed"]
+        );
+        assert!(compose_source.unexposed.is_empty());
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == compose_source.name)
+                .unwrap()
+                .has_unmirrored_fields
+        );
+        let compose = models.iter().find(|m| m.name == "ComposeOptions").unwrap();
+        let compose_fields: Vec<&str> = compose.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            compose_fields,
+            [
+                "cache_control",
+                "content_type",
+                "content_disposition",
+                "content_encoding",
+                "user_metadata",
+                "if_match",
+                "if_none_match",
+                "if_version_match",
+                "if_version_not_match",
+                "if_not_exists",
+                "if_not_changed",
+                "concurrent",
+            ]
+        );
+        assert!(compose.unexposed.is_empty());
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == compose.name)
+                .unwrap()
+                .has_unmirrored_fields
+        );
     }
 
     #[test]
@@ -2583,6 +3073,12 @@ class Operator {
                 "core `ListOptions::start_after` has kind Bool, but OPTIONS lists OptionString",
             ),
             (
+                "ListOptions",
+                "glob",
+                Bool,
+                "core `ListOptions::glob` has kind Bool, but OPTIONS lists OptionString",
+            ),
+            (
                 "StatOptions",
                 "if_modified_since",
                 OptionString,
@@ -2599,6 +3095,12 @@ class Operator {
                 "version",
                 Bool,
                 "core `DeleteOptions::version` has kind Bool, but OPTIONS lists OptionString",
+            ),
+            (
+                "DeleteOptions",
+                "if_not_changed",
+                OptionString,
+                "core `DeleteOptions::if_not_changed` has kind OptionString, but OPTIONS lists OptionMetadata",
             ),
             (
                 "ReadOptions",
@@ -2738,6 +3240,30 @@ class Operator {
                 OptionString,
                 "core `RestoreOptions::if_not_exists` has kind OptionString, but OPTIONS lists Bool",
             ),
+            (
+                "ComposeSourceOptions",
+                "if_not_changed",
+                OptionString,
+                "core `ComposeSourceOptions::if_not_changed` has kind OptionString, but OPTIONS lists OptionMetadata",
+            ),
+            (
+                "ComposeOptions",
+                "user_metadata",
+                OptionString,
+                "core `ComposeOptions::user_metadata` has kind OptionString, but OPTIONS lists OptionStringMap",
+            ),
+            (
+                "ComposeOptions",
+                "if_not_changed",
+                OptionString,
+                "core `ComposeOptions::if_not_changed` has kind OptionString, but OPTIONS lists OptionMetadata",
+            ),
+            (
+                "ComposeOptions",
+                "concurrent",
+                OptionUsize,
+                "core `ComposeOptions::concurrent` has kind OptionUsize, but OPTIONS lists Usize",
+            ),
         ] {
             let mut changed = parsed.clone();
             changed
@@ -2758,7 +3284,9 @@ class Operator {
         }
         let names = core_names();
         for (name, missing) in [
+            ("ListOptions", "glob"),
             ("DeleteOptions", "recursive"),
+            ("DeleteOptions", "if_not_changed"),
             ("ReadOptions", "range"),
             ("ReaderOptions", "prefetch"),
             ("WriteOptions", "user_metadata"),
@@ -2767,6 +3295,8 @@ class Operator {
             ("DeleterOptions", "concurrent"),
             ("RestoreOptions", "version"),
             ("RestoreOptions", "if_not_exists"),
+            ("ComposeSourceOptions", "if_not_changed"),
+            ("ComposeOptions", "if_not_changed"),
         ] {
             let mut changed = parsed.clone();
             let core = changed.iter_mut().find(|s| s.name == name).unwrap();
@@ -2856,12 +3386,14 @@ class Operator {
                     reword(&mut core.doc);
                 } else {
                     for &field in fields {
-                        let member = core
+                        let doc = core
                             .fields
                             .iter_mut()
-                            .find(|f| f.name == field)
+                            .map(|f| (&f.name, &mut f.doc))
+                            .chain(core.unmirrored.iter_mut().map(|f| (&f.name, &mut f.doc)))
+                            .find_map(|(name, doc)| (name == field).then_some(doc))
                             .unwrap_or_else(|| panic!("missing fixture field {name}::{field}"));
-                        reword(&mut member.doc);
+                        reword(doc);
                     }
                 }
                 assert_eq!(
@@ -2878,6 +3410,10 @@ class Operator {
                 );
             }
         };
+        check(
+            "ListOptions",
+            &[(&["glob"], "Fallbacks::glob_list", "simulation")],
+        );
         check(
             "ReadOptions",
             &[
@@ -2943,6 +3479,9 @@ class Operator {
                     "pass the whole buffer",
                     "send the whole buffer",
                 ),
+                (&["checksum"], "WriteChecksum::Fast", "WriteChecksum::Other"),
+                (&["checksum"], "Writer::copy_from", "Writer::copy"),
+                (&["checksum"], "Append always rejects", "Append rejects"),
             ],
         );
         check(

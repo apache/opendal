@@ -15,9 +15,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#![cfg(all(feature = "services-gcs", feature = "services-gcs-s3"))]
+#![cfg(all(feature = "services-gcs", feature = "services-s3"))]
 
-use opendal::services::{GcsS3, GcsS3Config};
+use opendal::services::{S3, S3Config};
 use opendal::{Operator, OperatorRegistry, Result};
 
 // This integration test has its own process because it replaces a global factory.
@@ -28,26 +28,43 @@ fn native_gcs_and_s3_preset_coexist_and_allow_explicit_override() -> Result<()> 
     let native = Operator::from_uri("gcs://example-bucket/data")?;
     assert_eq!(native.info().scheme(), "gcs");
 
-    let from_uri = Operator::from_uri("gcs-s3://example-bucket/data")?;
+    let endpoint = "https://storage.googleapis.com";
+    let options = [
+        ("provider", "custom"),
+        ("endpoint", endpoint),
+        ("region", "auto"),
+    ];
+    let from_uri = Operator::from_uri(("s3://example-bucket/data", options))?;
     let from_options = Operator::via_iter(
-        "gcs-s3",
-        [
-            ("bucket".to_owned(), "example-bucket".to_owned()),
-            ("root".to_owned(), "data".to_owned()),
-        ],
+        "s3",
+        options
+            .into_iter()
+            .chain([("bucket", "example-bucket"), ("root", "data")])
+            .map(|(key, value)| (key.to_owned(), value.to_owned())),
     )?;
-    let mut config = GcsS3Config::default();
+    let mut config = S3Config::default();
+    config.provider = Some("custom".into());
+    config.endpoint = Some(endpoint.into());
+    config.region = Some("auto".into());
     config.bucket = "example-bucket".to_owned();
     config.root = Some("data".to_owned());
     let from_config = Operator::from_config(config)?;
-    let from_builder = Operator::new(GcsS3::default().bucket("example-bucket").root("data"))?;
+    let from_builder = Operator::new(
+        S3::default()
+            .provider("custom")
+            .endpoint(endpoint)
+            .region("auto")
+            .bucket("example-bucket")
+            .root("data"),
+    )?;
 
-    OperatorRegistry::get().register::<GcsS3>("gcs");
-    let remapped = Operator::from_uri("gcs://example-bucket/data")?;
+    OperatorRegistry::get().register::<S3>("gcs");
+    let remapped = Operator::from_uri(("gcs://example-bucket/data", options))?;
     assert_eq!(native.info().scheme(), "gcs");
 
     for op in [from_uri, from_options, from_config, from_builder, remapped] {
-        assert_eq!(op.info().scheme(), "gcs-s3");
+        assert_eq!(op.info().scheme(), "s3");
+        assert!(!op.info().capability().write_with_checksum());
         assert_eq!(op.info().name(), "example-bucket");
         assert_eq!(op.info().root(), "/data/");
     }

@@ -40,9 +40,11 @@ rustls = ["cyper/rustls", "dep:rustls", "dep:rustls-platform-verifier"]
 
 [dependencies]
 async-channel = "2.5"
+asyncband = { workspace = true, features = ["oneshot", "event"] }
+bytes = { workspace = true }
 compio = { version = "0.19", default-features = false, features = ["runtime"] }
 cyper = { workspace = true, features = ["stream"] }
-futures = { workspace = true, features = ["std"] }
+futures-core = { workspace = true }
 http = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 rustls = { version = "0.23", default-features = false, features = [
@@ -51,7 +53,6 @@ rustls = { version = "0.23", default-features = false, features = [
 rustls-platform-verifier = { version = "0.7", optional = true }
 
 [dev-dependencies]
-bytes = { workspace = true }
 compio = { version = "0.19", default-features = false, features = [
   "polling",
   "time",

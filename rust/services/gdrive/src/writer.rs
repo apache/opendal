@@ -37,7 +37,6 @@ pub struct GdriveWriter {
 
     path: String,
 
-    file_id: Option<String>,
     session_uri: Option<String>,
     offset: u64,
     pending: oio::QueueBuf,
@@ -45,18 +44,12 @@ pub struct GdriveWriter {
 }
 
 impl GdriveWriter {
-    pub fn new(
-        core: Arc<GdriveCore>,
-        ctx: OperationContext,
-        path: String,
-        file_id: Option<String>,
-    ) -> Self {
+    pub fn new(core: Arc<GdriveCore>, ctx: OperationContext, path: String) -> Self {
         GdriveWriter {
             core,
             ctx,
             path,
 
-            file_id,
             session_uri: None,
             offset: 0,
             pending: oio::QueueBuf::new(),
@@ -67,16 +60,13 @@ impl GdriveWriter {
     async fn write_once(&self, bs: Buffer) -> Result<Metadata> {
         let size = bs.len();
 
-        let mut current_file_id = match &self.file_id {
-            Some(file_id) => Some(file_id.clone()),
-            None => match self.core.resolve_path(&self.ctx, &self.path).await? {
-                Some(id) => Some(id),
-                None => {
-                    self.core
-                        .resolve_path_after_refresh(&self.ctx, &self.path)
-                        .await?
-                }
-            },
+        let mut current_file_id = match self.core.resolve_path(&self.ctx, &self.path).await? {
+            Some(id) => Some(id),
+            None => {
+                self.core
+                    .resolve_path_after_refresh(&self.ctx, &self.path)
+                    .await?
+            }
         };
         let mut retried = false;
 
@@ -134,16 +124,13 @@ impl GdriveWriter {
             return Ok(uri.clone());
         }
 
-        let mut file_id = match &self.file_id {
-            Some(id) => Some(id.clone()),
-            None => match self.core.resolve_path(&self.ctx, &self.path).await? {
-                Some(id) => Some(id),
-                None => {
-                    self.core
-                        .resolve_path_after_refresh(&self.ctx, &self.path)
-                        .await?
-                }
-            },
+        let mut file_id = match self.core.resolve_path(&self.ctx, &self.path).await? {
+            Some(id) => Some(id),
+            None => {
+                self.core
+                    .resolve_path_after_refresh(&self.ctx, &self.path)
+                    .await?
+            }
         };
         let mut retried = false;
         loop {

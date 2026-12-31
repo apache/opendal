@@ -24,6 +24,7 @@ use opendal_core::EntryMode;
 use opendal_core::ErrorKind;
 use opendal_core::MetadataBuilder;
 use opendal_core::Result;
+use opendal_core::Timestamp;
 use opendal_core::raw::*;
 use tokio::fs::{DirEntry, ReadDir};
 
@@ -131,7 +132,7 @@ impl PlainLister {
                     Ok(Some(reader)) => reader,
                     Ok(None) => {
                         if discovered_child {
-                            log::warn!(
+                            log::debug!(
                                 "FS recursive listing skipped missing directory: {}",
                                 dir.path()
                             );
@@ -146,7 +147,7 @@ impl PlainLister {
                                 ErrorKind::PermissionDenied | ErrorKind::NotFound
                             ) =>
                     {
-                        log::warn!(
+                        log::debug!(
                             "FS recursive listing skipped directory {}: {err}",
                             dir.path()
                         );
@@ -323,7 +324,7 @@ impl GlobLister {
                     Ok(Some(reader)) => reader,
                     Ok(None) => {
                         if dir.discovered {
-                            log::warn!("FS glob listing skipped missing directory: {}", dir.path);
+                            log::debug!("FS glob listing skipped missing directory: {}", dir.path);
                         }
                         self.next_dir = None;
                         continue;
@@ -335,7 +336,7 @@ impl GlobLister {
                                 ErrorKind::PermissionDenied | ErrorKind::NotFound
                             ) =>
                     {
-                        log::warn!("FS glob listing skipped directory {}: {err}", dir.path);
+                        log::debug!("FS glob listing skipped directory {}: {err}", dir.path);
                         self.next_dir = None;
                         continue;
                     }
@@ -439,7 +440,7 @@ impl RawDirEntry {
             EntryMode::DIR => MetadataBuilder::dir(),
             EntryMode::Unknown => MetadataBuilder::unknown(),
         };
-        metadata.last_modified(Timestamp::try_from(last_modified)?);
+        metadata.last_modified(Timestamp::try_from(last_modified).map_err(new_timestamp_error)?);
         Ok(Some(oio::Entry::new(&self.path, metadata.build())))
     }
 }
@@ -824,12 +825,10 @@ mod glob_tests {
     use std::fs;
     use std::sync::Arc;
 
-    use opendal_core::layers::SimulateLayer;
     use opendal_core::options::ListOptions;
     use opendal_core::raw::{
-        GlobPattern, Layer, OpCompose, OpCopy, OpCreateDir, OpList, OpPresign, OpRead, OpRename,
-        OpStat, OpWrite, RpCreateDir, RpPresign, RpRename, RpStat, Service, ServiceInfo, Servicer,
-        oio,
+        GlobPattern, OpCompose, OpCopy, OpCreateDir, OpList, OpPresign, OpRead, OpRename, OpStat,
+        OpWrite, RpCreateDir, RpPresign, RpRename, RpStat, Service, ServiceInfo, Servicer, oio,
     };
     use opendal_core::{
         Builder, Capability, EntryMode, ErrorKind, Hints, OperationContext, Operator, Result,
@@ -846,8 +845,7 @@ mod glob_tests {
 
         fn build(self) -> Result<impl Service> {
             let inner = Arc::new(self.0.build()?) as Servicer;
-            let stripped = Arc::new(StripGlobService { inner }) as Servicer;
-            Ok(SimulateLayer::default().apply_service(stripped))
+            Ok(StripGlobService { inner })
         }
     }
 
@@ -1022,10 +1020,11 @@ mod glob_tests {
                 .with_list(true)
                 .with_list_with_glob(true)
                 .with_list_with_start_after(true),
-            ListOptions {
-                glob: Some("keep*/*.jpg".to_string()),
-                start_after: Some(String::new()),
-                ..Default::default()
+            {
+                let mut options = ListOptions::default();
+                options.glob = Some("keep*/*.jpg".to_string());
+                options.start_after = Some(String::new());
+                options
             },
         )
         .unwrap();

@@ -63,7 +63,24 @@ OPENDAL_FS_ROOT=/tmp/
 You can run service behavior tests of enabled services with the following command:
 
 ```shell
-./mvnw test -Dtest="behavior.*Test"
+./mvnw test -Dtest="behavior.*Test,service.*Test"
+```
+
+Keep shared cases in `org.apache.opendal.test.behavior` portable. Gate them with
+JUnit assumptions on `Capability` or `Hints`. Put backend regressions in
+`org.apache.opendal.test.service` and test JNI contracts with explicit local
+operators in ordinary binding tests. Run `just lint` at the repository
+root and remove obsolete entries from the Java allowlist.
+
+For unavoidable [setup exceptions](../../rust/opendal/tests/behavior/README.md#setup-specific-skips),
+use a `TEST_HARNESS` guard for `java`. `OPENDAL_TEST_SKIP` takes comma-separated
+shared test method names, optionally prefixed with `behavior::`. Unknown,
+ambiguous, repeated, empty and wildcard names fail even when Surefire selects
+only one class. JUnit reports each selected exclusion as skipped. To retry a
+case with the same setup, clear the setup skip and select its method, e.g.
+
+```shell
+OPENDAL_TEST_SKIP=__OPENDAL_TEST_UNSET__ ./mvnw test -Dtest='AsyncWriteTest#testReadFull'
 ```
 
 ## JAR classifiers

@@ -83,6 +83,17 @@ pub struct GcsListPage {
 }
 
 impl GcsListPage {
+    // GCS startOffset is inclusive. Remember the excluded key even when a
+    // page boundary falls between versions of that key. Length-prefix it so
+    // neither a colon in a key nor an opaque page token is ambiguous.
+    pub(super) fn cursor(start: Option<&str>, page: &str) -> String {
+        match start {
+            Some(key) => format!("{}:{key}{page}", key.len()),
+            None if page.contains(':') => format!("0:{page}"),
+            None => page.to_owned(),
+        }
+    }
+
     pub fn new(core: Arc<GcsCore>, ctx: OperationContext, path: &str, args: OpList) -> Self {
         Self {
             core,
@@ -96,12 +107,26 @@ impl GcsListPage {
 
 impl oio::PageList for GcsListPage {
     async fn next_page(&self, ctx: &mut oio::PageContext) -> Result<()> {
+        let (start, page) = match ctx.token.split_once(':') {
+            Some((length, value)) => {
+                let (key, page) = length
+                    .parse()
+                    .ok()
+                    .and_then(|n| value.split_at_checked(n))
+                    .ok_or_else(|| {
+                        Error::new(ErrorKind::ConfigInvalid, "invalid GCS list checkpoint")
+                    })?;
+                ((!key.is_empty()).then_some(key), page)
+            }
+            None => (self.args.start_after(), ctx.token.as_str()),
+        };
         let resp = self
             .core
             .gcs_list_objects(
                 &self.ctx,
                 &self.path,
-                &ctx.token,
+                page,
+                start,
                 &self.args,
                 self.soft_deleted,
             )
@@ -109,7 +134,7 @@ impl oio::PageList for GcsListPage {
 
         if !resp.status().is_success() {
             return Err(parse_error(
-                ErrorContext::new(ServiceOperation("ListObjects")),
+                ErrorContext::for_list(start.is_some() || !page.is_empty()),
                 resp,
             ));
         }
@@ -125,16 +150,9 @@ impl oio::PageList for GcsListPage {
             ));
         }
 
-        if let Some(token) = output.next_page_token.as_deref().filter(|t| !t.is_empty()) {
-            ctx.token = token.to_string();
-        } else {
-            ctx.token.clear();
-            ctx.done = true;
-        }
-
         for prefix in output.prefixes {
             let path = build_relative_path(&self.core.root, &prefix);
-            if self.args.start_after() == Some(path.as_str()) {
+            if start == Some(path.as_str()) {
                 continue;
             }
             let de = oio::Entry::new(&path, MetadataBuilder::dir().build());
@@ -148,7 +166,7 @@ impl oio::PageList for GcsListPage {
             if path.is_empty() {
                 path = "/".to_string();
             }
-            if self.args.start_after() == Some(path.as_str()) {
+            if start == Some(path.as_str()) {
                 continue;
             }
 
@@ -173,13 +191,19 @@ impl oio::PageList for GcsListPage {
                 meta.content_type(&object.content_type);
             }
 
-            meta.last_modified(object.updated.parse::<Timestamp>()?);
+            meta.last_modified(parse_timestamp(&object.updated)?);
 
             let de = oio::Entry::with(path, meta.build());
 
             ctx.entries.push_back(de);
         }
 
+        if let Some(token) = output.next_page_token.filter(|t| !t.is_empty()) {
+            ctx.token = Self::cursor(start, &token);
+        } else {
+            ctx.token.clear();
+            ctx.done = true;
+        }
         Ok(())
     }
 }
@@ -188,7 +212,6 @@ impl oio::PageList for GcsListPage {
 mod tests {
     use std::collections::VecDeque;
 
-    use futures::stream;
     use http::Response;
     use http::StatusCode;
 
@@ -204,10 +227,9 @@ mod tests {
     impl HttpTransport for StaticListTransport {
         async fn fetch(&self, _: http::Request<Buffer>) -> Result<Response<HttpBody>> {
             let body = Buffer::from(self.0.clone());
-            let size = body.len() as u64;
             Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(stream::iter([Ok(body)]), Some(size)))
+                .body(HttpBody::from_buffer(body))
                 .map_err(new_request_build_error)
         }
     }
@@ -219,7 +241,7 @@ mod tests {
             endpoint: "https://storage.googleapis.com".to_string(),
             bucket: "test-bucket".to_string(),
             root: "/".to_string(),
-            sign_ctx: opendal_core::raw::reqsign_context(),
+            sign_ctx: opendal_reqsign::context(),
             credential_provider: Arc::new(
                 ProvideCredentialChain::new().push(TokenCredentialProvider::new("test-token")),
             ),

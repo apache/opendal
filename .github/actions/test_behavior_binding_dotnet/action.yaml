@@ -46,6 +46,8 @@ runs:
           steps:
           - name: Setup Test
             uses: ./.github/services/${{ inputs.service }}/${{ inputs.setup }}
+            env:
+              TEST_HARNESS: dotnet
           - name: Run Test Binding Dotnet
             shell: bash
             working-directory: bindings/dotnet
@@ -53,6 +55,18 @@ runs:
               dotnet test -f net10.0 --no-build
             env:
               OPENDAL_TEST: ${{ inputs.service }}
+          - name: Reset setup environment before a retry
+            if: always()
+            shell: bash
+            run: |
+              prefix=\$(printf '%s' "${{ inputs.service }}" | tr '[:lower:]-' '[:upper:]_')
+              while read -r name; do
+                case "\$name" in
+                  "OPENDAL_\${prefix}_"* | OPENDAL_DISABLE_RANDOM_ROOT | OPENDAL_TEST_*)
+                    echo "\$name=__OPENDAL_TEST_UNSET__" >>"\$GITHUB_ENV"
+                    ;;
+                esac
+              done < <(compgen -e)
         EOF
     - name: Run
       uses: ./dynamic_test_binding_dotnet

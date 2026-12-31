@@ -53,6 +53,47 @@ continue to execute sequentially even when the option is present. Check
 [`Capability::write_can_multi`][crate::Capability::write_can_multi] before
 tuning multipart or block writes.
 
+## Upload from a reader
+
+When another operator can read a stable object by range, pass a reader and
+an exact byte range to the destination. This native S3 example uploads each
+part directly from its source range. A failed part can reopen that range.
+
+```rust
+# use opendal_core::{Operator, Result};
+# async fn transfer(source: &Operator, destination: &Operator, size: u64) -> Result<()> {
+let reader = source.reader("snapshot.bin").await?;
+destination.write_with("backup.bin", (reader, 0..size))
+    .chunk(64 * 1024 * 1024)
+    .concurrent(4)
+    .await?;
+# Ok(())
+# }
+```
+
+WebDAV and remoteStorage use one PUT for reader input and ignore `chunk`
+and `concurrent`.
+
+The filesystem service (`fs`) streams each range to its destination offset.
+Set `chunk` to split the input into independently retryable ranges and
+`concurrent` to write several ranges at once. Without `chunk`, one range
+covers the entire input. `TimeoutLayer` bounds each `write_source` and
+`close` call, even while data is flowing. For large transfers, choose a
+smaller `chunk` or increase the write deadline with `with_operation_timeout`.
+Configure `atomic_write_dir` to prevent a source failure from leaving a
+partial destination file. Reader input requires `direct_io` to be disabled.
+
+The write side retains stream buffers per active request. Account separately
+for source prefetch, read concurrency, and layers that cache whole objects.
+Use separate concurrency limit pools so uploads waiting for reads cannot
+hold all the permits those reads need.
+
+Keep the source unchanged until completion. For mutable objects, select an
+immutable version or use a strong ETag condition on the reader. Replaying
+after a lost response can create duplicate versions or fail a destination
+condition when an earlier attempt committed. A WebDAV metadata update may
+fail after the uploaded data becomes visible.
+
 ## Tuning
 
 Concurrent writes have two controls:
@@ -123,12 +164,13 @@ let _metadata = op
 # }
 ```
 
-A configured writer keeps the same chunking and concurrency behavior after it
-is converted with [`Writer::into_sink`][crate::Writer::into_sink],
-[`Writer::into_bytes_sink`][crate::Writer::into_bytes_sink], or
-[`Writer::into_futures_async_write`][crate::Writer::into_futures_async_write].
+With the `futures` feature, a configured writer keeps its chunking and
+concurrency settings after conversion with `Writer::into_sink`,
+`Writer::into_bytes_sink`, or `Writer::into_futures_async_write`.
 
 ```rust
+# #[cfg(feature = "futures")]
+# mod example_with_futures {
 use std::io;
 
 use futures::SinkExt;
@@ -146,6 +188,7 @@ async fn upload_with_sink(op: Operator, data: Buffer) -> io::Result<()> {
     sink.close().await?;
     Ok(())
 }
+# }
 ```
 
 Measure end-to-end throughput and completion latency together with peak memory,

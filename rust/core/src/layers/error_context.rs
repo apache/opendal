@@ -108,9 +108,13 @@ impl Service for ErrorContextService {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
+        let processed = args.resume_token().map_or(0, WriteResumeToken::offset);
         self.inner
             .write(ctx, path, args)
-            .map(|w| ErrorContextWrapper::new(self.info().scheme(), path, w))
+            .map(|w| ErrorContextWrapper {
+                processed,
+                ..ErrorContextWrapper::new(self.info().scheme(), path, w)
+            })
             .map_err(|err| {
                 err.with_operation(Operation::Write)
                     .with_context("service", self.info().scheme())
@@ -300,6 +304,10 @@ impl<T: oio::ReadStream> oio::ReadStream for ErrorContextWrapper<T> {
 }
 
 impl<T: oio::Write> oio::Write for ErrorContextWrapper<T> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        self.inner.resume_token()
+    }
+
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         let size = bs.len();
         self.inner
@@ -307,6 +315,27 @@ impl<T: oio::Write> oio::Write for ErrorContextWrapper<T> {
             .await
             .map(|_| {
                 self.processed += size as u64;
+            })
+            .map_err(|err| {
+                err.with_operation(Operation::Write)
+                    .with_context("service", self.scheme)
+                    .with_context("path", &self.path)
+                    .with_context("size", size.to_string())
+                    .with_context("written", self.processed.to_string())
+            })
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let size = range.end - range.start;
+        self.inner
+            .write_source(reader, range)
+            .await
+            .map(|_| {
+                self.processed += size;
             })
             .map_err(|err| {
                 err.with_operation(Operation::Write)
@@ -360,6 +389,10 @@ impl<T: oio::Write> oio::Write for ErrorContextWrapper<T> {
 }
 
 impl<T: oio::List> oio::List for ErrorContextWrapper<T> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.inner
             .next()

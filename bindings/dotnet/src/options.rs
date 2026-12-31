@@ -258,6 +258,10 @@ pub struct OpendalWriteOptions {
     pub concurrent: usize,
     pub chunk_has_value: u8,
     pub chunk: usize,
+    pub checksum_kind: u8,
+    pub checksum_algorithm: *const c_char,
+    pub checksum_value: *const u8,
+    pub checksum_len: usize,
 }
 
 impl NativeOptions for OpendalWriteOptions {
@@ -302,6 +306,7 @@ impl NativeOptions for OpendalWriteOptions {
             validate_positive_integer(self.chunk, "write chunk")?;
             options.chunk = Some(self.chunk);
         }
+        options.checksum = crate::checksum::write_checksum(self)?;
 
         Ok(options)
     }
@@ -333,6 +338,10 @@ impl Default for OpendalWriteOptions {
             concurrent: 1,
             chunk_has_value: 0,
             chunk: 0,
+            checksum_kind: 0,
+            checksum_algorithm: std::ptr::null(),
+            checksum_value: std::ptr::null(),
+            checksum_len: 0,
         }
     }
 }
@@ -526,6 +535,9 @@ pub struct OpendalCopyOptions {
     pub user_metadata_len: usize,
     pub content_type: *const c_char,
     pub content_language: *const c_char,
+    pub content_disposition: *const c_char,
+    pub content_encoding: *const c_char,
+    pub cache_control: *const c_char,
     pub source_content_length_hint_has_value: u8,
     pub source_content_length_hint: u64,
     pub concurrent: usize,
@@ -556,6 +568,10 @@ impl NativeOptions for OpendalCopyOptions {
         )?;
         options.content_type = borrowed_string(self.content_type, "content_type")?;
         options.content_language = borrowed_string(self.content_language, "content_language")?;
+        options.content_disposition =
+            borrowed_string(self.content_disposition, "content_disposition")?;
+        options.content_encoding = borrowed_string(self.content_encoding, "content_encoding")?;
+        options.cache_control = borrowed_string(self.cache_control, "cache_control")?;
         options.source_content_length_hint = (self.source_content_length_hint_has_value != 0)
             .then_some(self.source_content_length_hint);
         validate_positive_integer(self.concurrent, "copy concurrent")?;
@@ -588,6 +604,9 @@ impl Default for OpendalCopyOptions {
             user_metadata_len: 0,
             content_type: std::ptr::null(),
             content_language: std::ptr::null(),
+            content_disposition: std::ptr::null(),
+            content_encoding: std::ptr::null(),
+            cache_control: std::ptr::null(),
             source_content_length_hint_has_value: 0,
             source_content_length_hint: 0,
             concurrent: 1,
@@ -765,7 +784,7 @@ mod tests {
     use std::ffi::{CStr, CString};
     use std::ptr;
 
-    use opendal::raw::Timestamp;
+    use opendal::Timestamp;
 
     use super::*;
 
@@ -786,13 +805,9 @@ mod tests {
         // C# sends a count of 1 where core defaults to 0; core reads both as
         // no concurrency.
         let options = read_options(&OpendalReadOptions::default()).unwrap();
-        assert_eq!(
-            options,
-            opendal::options::ReadOptions {
-                concurrent: 1,
-                ..Default::default()
-            }
-        );
+        let mut expected = opendal::options::ReadOptions::default();
+        expected.concurrent = 1;
+        assert_eq!(options, expected);
     }
 
     #[test]

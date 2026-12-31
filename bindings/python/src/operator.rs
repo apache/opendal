@@ -502,11 +502,11 @@ fn migrate_pickled_s3_preset(
                         && !options.contains_key("region")
                         && let Some(endpoint) = options.get("endpoint")
                     {
-                        let endpoint =
-                            ocore::raw::parse_http_endpoint_url(endpoint).map_err(format_pyerr)?;
-                        if endpoint.scheme() == "https"
+                        let endpoint = ocore::raw::parse_http_endpoint(endpoint, None)
+                            .map_err(format_pyerr)?;
+                        if endpoint.scheme_str() == Some("https")
                             && let Some(region) = endpoint
-                                .host_str()
+                                .host()
                                 .and_then(|host| host.strip_suffix(".aws.neon.tech"))
                                 .and_then(|host| host.split_once(".storage."))
                                 .and_then(|(_, suffix)| suffix.split_once('.'))

@@ -113,7 +113,7 @@ impl Builder for PcloudBuilder {
         debug!("backend use root {}", root);
 
         // Handle endpoint.
-        validate_http_endpoint(&self.config.endpoint)?;
+        parse_http_endpoint(&self.config.endpoint, Some(http::uri::Scheme::HTTP))?;
 
         debug!("backend use endpoint {}", self.config.endpoint);
 

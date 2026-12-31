@@ -75,6 +75,17 @@ pub fn register_r2_service(registry: &opendal_core::OperatorRegistry) {
 mod tests {
     use super::*;
 
+    pub(super) fn signed_query_value(uri: &http::Uri, name: &str) -> String {
+        let value = uri
+            .query()
+            .unwrap()
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .find_map(|(key, value)| (key == name).then_some(value))
+            .unwrap_or_else(|| panic!("missing {name} in presigned URI"));
+        opendal_core::raw::percent_decode_path(value)
+    }
+
     #[test]
     fn registers_s3_and_provider_schemes() {
         let registry = opendal_core::OperatorRegistry::get();

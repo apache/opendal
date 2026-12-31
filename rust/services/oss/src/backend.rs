@@ -192,7 +192,7 @@ impl OssBuilder {
     ) -> Result<(String, String)> {
         let (endpoint, host) = match endpoint.clone() {
             Some(ep) => {
-                validate_http_endpoint(&ep)?;
+                parse_http_endpoint(&ep, Some(http::uri::Scheme::HTTP))?;
                 let uri = ep.parse::<Uri>().map_err(|_| {
                     Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
                         .with_context("service", OSS_SCHEME)
@@ -408,7 +408,7 @@ impl Builder for OssBuilder {
 
     fn build(self) -> Result<impl Service> {
         if let Some(endpoint) = self.config.sts_endpoint.as_deref() {
-            validate_http_endpoint(endpoint)?;
+            parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
         }
         debug!("backend build started: {:?}", self);
 

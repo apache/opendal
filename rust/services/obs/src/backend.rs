@@ -189,7 +189,7 @@ impl Builder for ObsBuilder {
 
         let uri = match &self.config.endpoint {
             Some(endpoint) => {
-                validate_http_endpoint(endpoint)?;
+                parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
                 endpoint.parse::<Uri>().map_err(|_| {
                     Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
                         .with_context("service", OBS_SCHEME)

@@ -154,7 +154,7 @@ impl Builder for TosBuilder {
         let endpoint = config
             .endpoint
             .unwrap_or_else(|| format!("tos-{region}.volces.com"));
-        validate_http_endpoint(&endpoint)?;
+        parse_http_endpoint(&endpoint, Some(http::uri::Scheme::HTTP))?;
         let bucket = config.bucket;
         let (scheme, domain) = match endpoint.split_once("://") {
             Some((scheme, rest)) if scheme.eq_ignore_ascii_case("http") => ("http", rest),

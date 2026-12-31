@@ -186,7 +186,7 @@ impl TracingHttpTransport {
             Level::DEBUG,
             "http::fetch",
             method = %req.method(),
-            uri = %HttpUri::new(req.uri().to_string()).redacted_uri(),
+            uri = %RedactedHttpUri::new(req.uri().to_string()).redacted_uri(),
             version = ?req.version(),
         );
 

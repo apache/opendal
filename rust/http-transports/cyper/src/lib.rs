@@ -38,8 +38,8 @@ use opendal_core::ErrorKind;
 use opendal_core::HttpBody;
 use opendal_core::HttpBodyStream;
 use opendal_core::HttpTransport;
-use opendal_core::HttpUri;
 use opendal_core::Result;
+use opendal_core::raw::RedactedHttpUri;
 use opendal_core::raw::parse_content_encoding;
 use opendal_core::raw::parse_content_length;
 
@@ -361,7 +361,7 @@ fn with_request_error(error: Error, uri: &http::Uri, mut source: cyper::Error) -
     }
 
     error
-        .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+        .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
         .set_source(source)
 }
 

@@ -26,6 +26,7 @@ use http::Request;
 use http::Response;
 
 use crate::raw::BoxedFuture;
+use crate::raw::RedactedHttpUri;
 use crate::raw::oio::ReadStream;
 use crate::types::Buffer;
 use crate::types::Error;
@@ -36,8 +37,46 @@ mod body;
 pub use body::HttpBody;
 pub use body::HttpBodyStream;
 
-mod uri;
-pub use uri::{HttpRedirect, HttpUri};
+/// A reusable HTTP redirect handled by the transport.
+///
+/// A transport that supports this extension may return it with a response after
+/// following redirects. Services can copy it into later request extensions to
+/// reuse that destination while keeping the original request URI for diagnostics.
+/// The transport must send to the destination and apply its redirect credential
+/// policy, including credentials supplied by client defaults.
+///
+/// Only the transport should use the original as a request URI.
+/// Services may inspect it to determine whether reuse is valid, but must use
+/// the redacted representation for diagnostics. This extension alone does not
+/// establish that the original path still selects the same object. Transports
+/// that do not support reusable redirects must not return it.
+#[derive(Clone)]
+pub struct HttpRedirect(RedactedHttpUri);
+
+impl HttpRedirect {
+    /// Record a destination that this transport can reuse.
+    pub fn new(uri: http::Uri) -> Self {
+        Self(RedactedHttpUri::new(uri.to_string()))
+    }
+
+    /// Return the original destination, including any credentials it contains.
+    pub fn original_uri(&self) -> &str {
+        self.0.original_uri()
+    }
+
+    /// Return the destination with recognized credentials masked for diagnostics.
+    pub fn redacted_uri(&self) -> &str {
+        self.0.redacted_uri()
+    }
+}
+
+impl Debug for HttpRedirect {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("HttpRedirect")
+            .field(&self.redacted_uri())
+            .finish()
+    }
+}
 
 static DEFAULT_HTTP_TRANSPORTER: OnceLock<HttpTransporter> = OnceLock::new();
 
@@ -201,7 +240,7 @@ impl HttpTransporter {
             }
         }
         let (mut parts, body) = resp.into_parts();
-        HttpUri::from_response_location(&mut parts);
+        RedactedHttpUri::from_response_location(&mut parts);
         Ok(Response::from_parts(parts, body))
     }
 }

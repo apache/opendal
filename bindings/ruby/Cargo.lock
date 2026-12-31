@@ -1191,7 +1191,6 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_json",
- "url",
  "uuid",
 ]
 
@@ -1486,7 +1485,6 @@ dependencies = [
  "reqsign-core",
  "reqsign-file-read-tokio",
  "serde",
- "url",
 ]
 
 [[package]]

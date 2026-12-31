@@ -385,7 +385,7 @@ impl AzblobBuilder {
 
         let endpoint = match &self.config.endpoint {
             Some(endpoint) => {
-                validate_http_endpoint(endpoint)?;
+                parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
                 Ok(endpoint.trim_end_matches('/').to_string())
             }
             None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
@@ -498,7 +498,7 @@ impl AzblobBuilder {
             client_secret = client_secret.with_client_secret(v);
         }
         if let Some(v) = authority_host {
-            parse_http_endpoint(v)?;
+            parse_http_endpoint(v, None)?;
             client_secret = client_secret.with_authority_host(v);
         }
 

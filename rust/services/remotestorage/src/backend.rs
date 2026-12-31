@@ -109,7 +109,7 @@ impl Builder for RemoteStorageBuilder {
             return Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_context("service", REMOTESTORAGE_SCHEME));
         };
-        parse_http_endpoint(endpoint)?;
+        parse_http_endpoint(endpoint, None)?;
 
         let endpoint = endpoint.trim_end_matches('/').to_string();
 
@@ -126,7 +126,7 @@ impl Builder for RemoteStorageBuilder {
         let origin = match self.config.origin.as_deref() {
             None => None,
             Some(origin) => {
-                let uri = parse_http_endpoint(origin)?;
+                let uri = parse_http_endpoint(origin, None)?;
                 if !matches!(uri.path(), "" | "/") {
                     return Err(Error::new(
                         ErrorKind::ConfigInvalid,

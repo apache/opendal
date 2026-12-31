@@ -30,6 +30,7 @@ PUBLISH_GLOBS = (
     "rust/opendal/Cargo.toml",
     "rust/core/Cargo.toml",
     "rust/blocking/Cargo.toml",
+    "rust/reqsign/Cargo.toml",
     "rust/testkit/Cargo.toml",
     "rust/executors/*/Cargo.toml",
     "rust/http-transports/*/Cargo.toml",

@@ -559,8 +559,9 @@ mod service_feature_tests {
 
         #[cfg(feature = "services-s3")]
         {
-            let chain =
-                reqsign_core::ProvideCredentialChain::<services::reqsign_aws_v4::Credential>::new();
+            use opendal_reqsign::reqsign_core::ProvideCredentialChain;
+
+            let chain = ProvideCredentialChain::<services::reqsign_aws_v4::Credential>::new();
             let _ = services::S3::default()
                 .credential_provider(services::reqsign_aws_v4::StaticCredentialProvider::new(
                     "ak", "sk",

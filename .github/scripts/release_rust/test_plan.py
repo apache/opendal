@@ -156,6 +156,9 @@ class ReleaseRustPlanTest(unittest.TestCase):
         self.assertLess(result.index("rust/layers/cache"), result.index("rust/opendal"))
         self.assertLess(result.index("rust/core"), result.index("rust/blocking"))
         self.assertLess(result.index("rust/blocking"), result.index("rust/opendal"))
+        self.assertLess(result.index("rust/core"), result.index("rust/reqsign"))
+        self.assertLess(result.index("rust/reqsign"), result.index("rust/services/s3"))
+        self.assertLess(result.index("rust/services/s3"), result.index("rust/opendal"))
         self.assertLess(result.index("rust/testkit"), result.index("rust/opendal"))
 
 

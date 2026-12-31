@@ -31,6 +31,7 @@ on:
       - ".github/workflows/release_rust.yml"
       - ".github/scripts/release_rust/**"
       - "rust/blocking/Cargo.toml"
+      - "rust/reqsign/Cargo.toml"
       - "rust/testkit/Cargo.toml"
       - "rust/executors/*/Cargo.toml"
       - "rust/http-transports/*/Cargo.toml"

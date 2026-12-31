@@ -102,7 +102,7 @@ impl GhacWriter {
                     encryption_key_sha256: None,
                     encryption_algorithm: None,
                     skip_signature: false,
-                    sign_ctx: opendal_core::raw::reqsign_context(),
+                    sign_ctx: opendal_reqsign::context(),
                     credential_provider: Arc::new(StaticCredentialProvider::new_sas_token(query)),
                     request_signer: Arc::new(RequestSigner::new()),
                     user_delegation_account: None,

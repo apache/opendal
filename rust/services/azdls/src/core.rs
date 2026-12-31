@@ -38,6 +38,8 @@ use reqsign_core::{Context, ProvideCredentialDyn, Signer};
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 
 const X_MS_RENAME_SOURCE: &str = "x-ms-rename-source";
 const X_MS_VERSION: &str = "x-ms-version";
@@ -78,7 +80,9 @@ impl AzdlsCore {
     fn signer(&self, ctx: &OperationContext) -> Signer<Credential> {
         self.signers.get_or_init(ctx.http_transport(), |transport| {
             Signer::new(
-                self.sign_ctx.clone().with_http_send(transport),
+                self.sign_ctx
+                    .clone()
+                    .with_http_send(WeakHttpSendAdapter(transport)),
                 self.credential_provider.clone(),
                 self.request_signer.clone(),
             )
@@ -891,7 +895,7 @@ mod tests {
                 root: "/".to_string(),
                 endpoint: "https://acc.dfs.core.windows.net".to_string(),
                 enable_hns: false,
-                sign_ctx: reqsign_context(),
+                sign_ctx: opendal_reqsign::context(),
                 credential_provider: Arc::new(credential),
                 request_signer: Arc::new(RequestSigner::new()),
                 signers: HttpTransportCache::new(),

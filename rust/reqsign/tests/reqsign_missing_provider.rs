@@ -15,18 +15,15 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#![cfg(all(
-    feature = "reqsign",
-    not(all(feature = "reqsign-default-crypto", feature = "reqsign-service"))
-))]
+#![cfg(not(all(feature = "default-crypto", feature = "service")))]
 
 use opendal_core::ErrorKind;
-use opendal_core::raw::new_request_sign_error;
-use opendal_core::raw::reqsign_context;
+use opendal_reqsign::context;
+use opendal_reqsign::new_request_sign_error;
 
 #[test]
 fn missing_crypto_provider_is_config_invalid_with_remedies() {
-    let reqsign_err = reqsign_context().crypto_provider().unwrap_err();
+    let reqsign_err = context().crypto_provider().unwrap_err();
 
     let err = new_request_sign_error(reqsign_err.into());
 
@@ -35,14 +32,14 @@ fn missing_crypto_provider_is_config_invalid_with_remedies() {
     let message = err.to_string();
     assert!(message.contains("`reqsign-rustcrypto`"), "{message}");
     assert!(
-        message.contains("`opendal::reqsign_core::crypto::install_default`"),
+        message.contains("`opendal_reqsign::reqsign_core::crypto::install_default`"),
         "{message}"
     );
 }
 
 #[test]
 fn invalid_signing_request_is_config_invalid() {
-    let reqsign_err = opendal_core::reqsign_core::Error::request_invalid("bad request");
+    let reqsign_err = reqsign_core::Error::request_invalid("bad request");
 
     let err = new_request_sign_error(reqsign_err.into());
 
@@ -51,8 +48,7 @@ fn invalid_signing_request_is_config_invalid() {
 
 #[test]
 fn other_config_invalid_sign_failures_keep_their_cause() {
-    let reqsign_err =
-        opendal_core::reqsign_core::Error::config_invalid("AWS STS signing region is invalid");
+    let reqsign_err = reqsign_core::Error::config_invalid("AWS STS signing region is invalid");
 
     let err = new_request_sign_error(reqsign_err.into());
 

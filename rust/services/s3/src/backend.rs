@@ -555,7 +555,7 @@ impl S3Builder {
     /// The last call wins. The custom provider replaces explicit access keys,
     /// default credential discovery, and the configured AssumeRole provider.
     /// S3 Express uses the selected credentials to create a session.
-    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_aws_v4`].
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and [`crate::reqsign_aws_v4`].
     pub fn credential_provider(
         mut self,
         provider: impl ProvideCredential<Credential = Credential> + 'static,
@@ -1134,7 +1134,7 @@ impl S3Builder {
         // The base signer context carries local config readers and command
         // execution. HTTP sending is injected from OperationContext when S3Core
         // signs each operation.
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
@@ -3718,7 +3718,7 @@ mod tests {
             .disable_ec2_metadata()
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 ..Default::default()
@@ -3844,7 +3844,7 @@ mod tests {
                 .disable_ec2_metadata()
                 .build_inner(S3_SCHEME)
                 .unwrap();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv {
                     home_dir: Some("test-home".into()),
                     envs: HashMap::from([("AWS_PROFILE".to_string(), profile.to_string())]),
@@ -3889,7 +3889,7 @@ mod tests {
                 .disable_ec2_metadata()
                 .build_inner(S3_SCHEME)
                 .unwrap();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv {
                     home_dir: Some("test-home".into()),
                     envs: HashMap::from([("AWS_PROFILE".to_string(), profile.to_string())]),
@@ -3938,7 +3938,7 @@ mod tests {
             .disable_ec2_metadata()
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 envs: env.clone(),
@@ -3976,7 +3976,7 @@ mod tests {
             .disable_ec2_metadata()
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 envs: env,
@@ -4013,7 +4013,7 @@ mod tests {
             .container_credentials_endpoint("http://169.254.170.2/v2/credentials/test")
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 envs: HashMap::from([
@@ -4067,7 +4067,7 @@ mod tests {
                 .region("cn-hangzhou")
                 .build_inner(S3_SCHEME)
                 .unwrap();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv {
                     home_dir: Some("test-home".into()),
                     envs: HashMap::from([

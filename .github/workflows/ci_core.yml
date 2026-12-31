@@ -137,6 +137,17 @@ jobs:
         working-directory: rust
         run: cargo fetch --locked --target x86_64-unknown-linux-gnu
 
+      - name: Check that core and filesystem builds exclude Reqsign
+        shell: bash
+        working-directory: rust
+        run: |
+          core=$(cargo tree --frozen -p opendal-core --all-features --prefix none)
+          fs=$(cargo tree --frozen -p opendal --features services-fs --prefix none)
+          if printf '%s\n' "$core" "$fs" | grep -E '^reqsign-core( |$)'; then
+            echo "::error::Unexpected Reqsign dependency in a non-signing build"
+            exit 1
+          fi
+
       - name: Check TLS and signing providers with default features disabled
         shell: bash
         working-directory: rust
@@ -393,7 +404,7 @@ jobs:
         working-directory: rust
         run: |
           cargo nextest run --locked --no-default-features \
-            -p opendal-core --features reqsign \
+            -p opendal-reqsign \
             --test reqsign_missing_provider
 
   doc-test:

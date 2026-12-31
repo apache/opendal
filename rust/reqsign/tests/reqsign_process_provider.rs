@@ -15,20 +15,20 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#![cfg(all(feature = "reqsign-default-crypto", feature = "reqsign-service"))]
+#![cfg(all(feature = "default-crypto", feature = "service"))]
 
 use std::sync::Arc;
 
-use opendal_core::raw::reqsign_context;
-use opendal_core::reqsign_core::crypto::{self, CryptoProvider};
+use opendal_reqsign::context;
 use reqsign::RustCryptoProvider;
+use reqsign_core::crypto::{self, CryptoProvider};
 
 #[test]
 fn process_wide_provider_takes_precedence() {
     crypto::install_default(RustCryptoProvider::new()).unwrap();
     let installed: &Arc<dyn CryptoProvider> = crypto::get_default().unwrap();
 
-    let ctx = reqsign_context();
+    let ctx = context();
     let used = ctx.crypto_provider().unwrap();
 
     assert!(std::ptr::addr_eq(

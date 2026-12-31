@@ -38,8 +38,9 @@ bytes = { workspace = true }
 crc-fast = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "reqsign-google",
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
+  "google",
 ] }
 percent-encoding = "2.3"
 quick-xml = { workspace = true, features = ["serialize"] }
@@ -59,8 +60,10 @@ asyncband = { workspace = true, features = ["latch", "mutex"] }
 futures = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
   "auto-simulate",
-  "reqsign-rustcrypto",
 ] }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
+  "rustcrypto",
+] }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

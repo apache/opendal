@@ -28,6 +28,40 @@ any `with_*_semaphore` method, upgrade your dependency to
 `Arc<Semaphore>` from asyncband 0.8 no longer implements `ConcurrentLimitSemaphore`.
 Calls to `ConcurrentLimitLayer::new(permits)` need no changes.
 
+## Use `opendal-reqsign` for request signing in Rust 0.61
+
+The `opendal` facade no longer re-exports `opendal::reqsign_core`. Add
+`opendal-reqsign` at the same version as `opendal` and import
+`opendal_reqsign::reqsign_core`, or depend directly on `reqsign-core` 4.
+
+With default features, `opendal` supplies a RustCrypto fallback when you enable
+a signing service such as `services-s3`. Builds without signing services no
+longer pull in Reqsign by default. With defaults disabled, enable
+`reqsign-rustcrypto` or install a process-wide provider before building the operator.
+
+If you combine default `opendal` with a direct dependency on `opendal-service-s3`,
+the service alone no longer activates the facade's fallback. Enable `services-s3`
+or `reqsign-rustcrypto` on `opendal`, enable `opendal-reqsign/rustcrypto`, or call
+`opendal_reqsign::reqsign_core::crypto::install_default` before building the operator.
+
+If your Aliyun Drive build previously left `opendal-core/reqsign` disabled
+(for example, the standalone service or `--no-default-features --features services-aliyun-drive`),
+handle `ConfigInvalid` instead of `Unexpected` when Reqsign rejects a malformed
+access token locally during signing. Server response handling is unchanged.
+
+For split crates, replace `opendal_core::reqsign_core` with
+`opendal_reqsign::reqsign_core`. The new crate provides the former
+`opendal-core/reqsign` support without any features. Move the other
+`reqsign-*` features from `opendal-core` to `opendal-reqsign` and drop the
+prefix. For example, use `opendal-reqsign/rustcrypto` for RustCrypto.
+
+Service authors should replace `raw::reqsign_context()` with
+`opendal_reqsign::context()` and import `new_request_sign_error`,
+`new_request_credential_error`, and `new_crypto_provider_missing_error` from
+`opendal_reqsign`. Wrap an `HttpTransporter` in `opendal_reqsign::HttpSendAdapter`
+or a cached signer's `WeakHttpTransporter` in `opendal_reqsign::WeakHttpSendAdapter`
+before passing it to `Context::with_http_send`.
+
 ## Use the community repositories for Rust integrations in 0.61
 
 Starting with OpenDAL 0.61, Apache OpenDAL no longer ships these four integration

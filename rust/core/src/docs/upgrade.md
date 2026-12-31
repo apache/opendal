@@ -12,6 +12,11 @@ Other schemes preserve case in opaque names such as `Orders.db` in
 An explicit port must be a decimal number from 0 to 65535. For Windows drives,
 use `file:///C:/data` so the drive belongs to the path.
 
+COS, etcd, OBS and OSS now return `ConfigInvalid` at build time for endpoints with
+a non-root path, including OSS presign endpoints. OBS also rejects non-default
+ports. Remove these previously ignored components from your endpoints. Use
+`root` for an object key prefix.
+
 For service authors, replace `raw::validate_http_endpoint`,
 `raw::parse_http_endpoint_url` and one-argument `raw::parse_http_endpoint` calls
 with `raw::parse_http_endpoint(input, default_scheme)`. Pass `None` to require

@@ -41,7 +41,7 @@ pub struct EtcdBuilder {
 }
 
 impl EtcdBuilder {
-    /// set the network address of etcd service.
+    /// Set comma-separated etcd endpoints. Base paths are unsupported.
     ///
     /// default: "http://127.0.0.1:2379"
     pub fn endpoints(mut self, endpoints: &str) -> Self {
@@ -136,17 +136,32 @@ impl Builder for EtcdBuilder {
     type Config = EtcdConfig;
 
     fn build(self) -> Result<impl Service> {
+        // Match etcd-client's default for bare hosts when TLS is configured.
+        let use_tls = self.config.ca_path.is_some() || self.config.cert_path.is_some();
+        let scheme = if use_tls {
+            http::uri::Scheme::HTTPS
+        } else {
+            http::uri::Scheme::HTTP
+        };
         let endpoints = self
             .config
             .endpoints
-            .clone()
-            .unwrap_or_else(|| DEFAULT_ETCD_ENDPOINTS.to_string());
-
-        let endpoints: Vec<String> = endpoints.split(',').map(|s| s.to_string()).collect();
-
-        for endpoint in &endpoints {
-            parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
-        }
+            .as_deref()
+            .unwrap_or(DEFAULT_ETCD_ENDPOINTS)
+            .split(',')
+            .map(|endpoint| {
+                let uri = parse_http_endpoint(endpoint, Some(scheme.clone()))?;
+                // tonic uses only the scheme and authority for gRPC requests.
+                if uri.path() != "/" {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "etcd endpoints do not support base paths",
+                    )
+                    .with_context("service", ETCD_SCHEME));
+                }
+                Ok(format_http_endpoint(&uri))
+            })
+            .collect::<Result<Vec<_>>>()?;
 
         let mut options = ConnectOptions::new();
 
@@ -159,7 +174,7 @@ impl Builder for EtcdBuilder {
             .with_context("service", ETCD_SCHEME));
         }
 
-        if self.config.ca_path.is_some() || self.config.cert_path.is_some() {
+        if use_tls {
             let mut tls_options = TlsOptions::default();
             if let Some(path) = &self.config.ca_path {
                 let ca = self.load_pem(path)?;
@@ -408,6 +423,17 @@ mod tests {
         assert!(op.stat("/").await?.is_dir());
         op.delete("child").await?;
         Ok(())
+    }
+
+    #[test]
+    fn every_endpoint_must_be_an_origin() {
+        let builder = EtcdBuilder::default().endpoints("first:2379/,HTTPS://second:2380/");
+        builder.build().unwrap();
+        let err = EtcdBuilder::default()
+            .endpoints("first:2379/,https://second:2380/base")
+            .build()
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
     }
 
     #[test]

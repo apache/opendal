@@ -20,7 +20,6 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use http::StatusCode;
-use http::Uri;
 use log::debug;
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -77,10 +76,12 @@ impl ObsBuilder {
     ///
     /// - `https://obs.cn-north-4.myhuaweicloud.com`
     /// - `obs.cn-north-4.myhuaweicloud.com` (https by default)
-    /// - `https://custom.obs.com` (port should not be set)
+    /// - `https://custom.obs.com`
+    ///
+    /// Base paths and non-default ports are unsupported.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         if !endpoint.is_empty() {
-            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+            self.config.endpoint = Some(endpoint.to_string());
         }
 
         self
@@ -187,26 +188,26 @@ impl Builder for ObsBuilder {
         }?;
         debug!("backend use bucket {}", bucket);
 
-        let uri = match &self.config.endpoint {
-            Some(endpoint) => {
-                parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
-                endpoint.parse::<Uri>().map_err(|_| {
-                    Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
-                        .with_context("service", OBS_SCHEME)
-                })
-            }
-            None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
-                .with_context("service", OBS_SCHEME)),
-        }?;
+        let endpoint = self.config.endpoint.as_deref().ok_or_else(|| {
+            Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
+                .with_context("service", OBS_SCHEME)
+        })?;
+        let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTPS))?;
+        let scheme = uri.scheme_str().unwrap();
+        let default_port = if scheme == "https" { 443 } else { 80 };
+        if uri.path() != "/" || uri.port_u16().is_some_and(|port| port != default_port) {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "OBS endpoints do not support base paths or custom ports",
+            )
+            .with_context("service", OBS_SCHEME));
+        }
 
-        let scheme = match uri.scheme_str() {
-            Some(scheme) => scheme.to_string(),
-            None => "https".to_string(),
-        };
-
-        let host = uri.host().unwrap_or_default().to_string();
-        let (endpoint, is_obs_default) =
-            resolve_obs_endpoint(&host, &bucket, self.config.enable_virtual_host_style);
+        let (endpoint, is_obs_default) = resolve_obs_endpoint(
+            uri.host().unwrap(),
+            &bucket,
+            self.config.enable_virtual_host_style,
+        );
         debug!(
             "backend use endpoint {}, virtual_host_style={}",
             endpoint, is_obs_default
@@ -272,7 +273,10 @@ impl Builder for ObsBuilder {
                 capability,
                 bucket,
                 root,
-                endpoint: format!("{}://{}", scheme, endpoint),
+                endpoint: match uri.port_u16() {
+                    Some(port) => format!("{scheme}://{endpoint}:{port}"),
+                    None => format!("{scheme}://{endpoint}"),
+                },
                 skip_signature: self.config.skip_signature,
                 sign_ctx: ctx,
                 credential_provider,
@@ -537,6 +541,25 @@ fn resolve_obs_endpoint(
 #[cfg(test)]
 mod endpoint_tests {
     use super::*;
+
+    #[test]
+    fn build_rejects_unsupported_paths_and_ports() {
+        for endpoint in ["obs.example:443/", "http://obs.example:80"] {
+            ObsBuilder::default()
+                .bucket("bucket")
+                .endpoint(endpoint)
+                .build()
+                .unwrap();
+        }
+        for endpoint in ["obs.example:8443", "https://obs.example/base"] {
+            let err = ObsBuilder::default()
+                .bucket("bucket")
+                .endpoint(endpoint)
+                .build()
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid, "{endpoint}");
+        }
+    }
 
     #[test]
     fn huawei_public_hosts_use_virtual_host_style_by_default() {

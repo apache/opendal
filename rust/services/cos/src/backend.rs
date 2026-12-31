@@ -20,7 +20,6 @@ use std::sync::Arc;
 
 use bytes::Buf;
 use http::StatusCode;
-use http::Uri;
 use log::debug;
 use reqsign_core::OsEnv;
 use reqsign_file_read_tokio::TokioFileRead;
@@ -74,14 +73,14 @@ impl CosBuilder {
 
     /// Set endpoint of this backend.
     ///
-    /// NOTE: no bucket or account id in endpoint, we will trim them if exists.
+    /// Omit the bucket label and base path. Bare hosts use HTTPS.
     ///
     /// # Examples
     ///
     /// - `https://cos.ap-singapore.myqcloud.com`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         if !endpoint.is_empty() {
-            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+            self.config.endpoint = Some(endpoint.to_string());
         }
 
         self
@@ -172,19 +171,11 @@ impl Builder for CosBuilder {
         }?;
         debug!("backend use bucket {}", bucket);
 
-        let uri = match &self.config.endpoint {
-            Some(endpoint) => {
-                parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
-                endpoint.parse::<Uri>().map_err(|_| {
-                    Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
-                        .with_context("service", COS_SCHEME)
-                })
-            }
-            None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
-                .with_context("service", COS_SCHEME)),
-        }?;
-
-        let endpoint = build_endpoint(&uri, &bucket)?;
+        let endpoint = self.config.endpoint.as_deref().ok_or_else(|| {
+            Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
+                .with_context("service", COS_SCHEME)
+        })?;
+        let endpoint = build_endpoint(endpoint, &bucket)?;
         debug!("backend use endpoint {}", endpoint);
 
         let os_env = OsEnv;
@@ -548,15 +539,17 @@ impl Service for CosBackend {
 }
 
 /// Compose the request endpoint for a bucket, as `scheme://bucket.host[:port]`.
-///
-/// Extracted so it can be unit tested, mirroring `S3Builder::build_endpoint`.
-fn build_endpoint(uri: &Uri, bucket: &str) -> Result<String> {
-    let scheme = uri.scheme_str().unwrap_or("https");
-
-    let host = uri.host().ok_or_else(|| {
-        Error::new(ErrorKind::ConfigInvalid, "endpoint host is empty")
-            .with_context("service", COS_SCHEME)
-    })?;
+fn build_endpoint(endpoint: &str, bucket: &str) -> Result<String> {
+    let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTPS))?;
+    if uri.path() != "/" {
+        return Err(Error::new(
+            ErrorKind::ConfigInvalid,
+            "COS endpoints do not support base paths",
+        )
+        .with_context("service", COS_SCHEME));
+    }
+    let scheme = uri.scheme_str().unwrap();
+    let host = uri.host().unwrap();
 
     // If the endpoint already carries the bucket as its leftmost label, don't add it twice.
     let host = host.strip_prefix(&format!("{bucket}.")).unwrap_or(host);
@@ -676,7 +669,7 @@ mod tests {
     }
 
     fn endpoint_of(raw: &str, bucket: &str) -> String {
-        build_endpoint(&raw.parse::<Uri>().unwrap(), bucket).unwrap()
+        build_endpoint(raw, bucket).unwrap()
     }
 
     #[test]
@@ -716,8 +709,10 @@ mod tests {
 
     #[test]
     fn build_endpoint_defaults_the_scheme_to_https() {
-        // A bare host parses with no scheme; "//host" parses with no host at all, which is why
-        // the missing-host case below is a real input rather than a contrived one.
+        assert_eq!(
+            endpoint_of("cos.example:9443/", "b"),
+            "https://b.cos.example:9443"
+        );
         assert_eq!(
             endpoint_of("cos.ap-guangzhou.myqcloud.com", "b"),
             "https://b.cos.ap-guangzhou.myqcloud.com"
@@ -726,14 +721,23 @@ mod tests {
 
     #[test]
     fn build_endpoint_reports_a_missing_host_instead_of_panicking() {
-        // Both of these parse to host = None. The previous code called .unwrap() on that.
         for raw in ["/just/a/path", "//cos.ap-guangzhou.myqcloud.com"] {
-            let uri = raw.parse::<Uri>().unwrap();
-            assert!(
-                build_endpoint(&uri, "b").is_err(),
-                "expected an error for {raw}"
+            assert_eq!(
+                build_endpoint(raw, "b").unwrap_err().kind(),
+                ErrorKind::ConfigInvalid,
+                "{raw}"
             );
         }
+    }
+
+    #[test]
+    fn build_rejects_endpoint_base_paths() {
+        let err = CosBuilder::default()
+            .bucket("examplebucket-1250000000")
+            .endpoint("https://cos.example.com/base")
+            .build()
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
     }
 
     #[test]

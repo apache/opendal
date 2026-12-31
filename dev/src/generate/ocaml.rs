@@ -29,15 +29,15 @@ use anyhow::{Result, bail};
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
 use serde::Serialize;
-use std::fs;
+
 use std::path::Path;
 
-pub fn generate(workspace_dir: &Path) -> Result<()> {
-    generate_capability(workspace_dir)?;
-    generate_metadata(workspace_dir)
+pub fn generate(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
+    generate_capability(out, workspace_dir)?;
+    generate_metadata(out, workspace_dir)
 }
 
-fn generate_capability(workspace_dir: &Path) -> Result<()> {
+fn generate_capability(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     for (name, rust_type, entries) in [
@@ -48,12 +48,13 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
             .into_iter()
             .map(capability::CapabilityField::from)
             .collect();
-        render_capability_view(workspace_dir, name, rust_type, &fields)?;
+        render_capability_view(out, workspace_dir, name, rust_type, &fields)?;
     }
     Ok(())
 }
 
 fn render_capability_view(
+    out: &mut crate::generate::Output,
     workspace_dir: &Path,
     name: &str,
     rust_type: &str,
@@ -87,12 +88,12 @@ fn render_capability_view(
         let rendered = env
             .get_template(template)?
             .render(context! { fields => Serde(fields), name => name, rust_type => rust_type })?;
-        fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
+        out.write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
     Ok(())
 }
 
-fn generate_metadata(workspace_dir: &Path) -> Result<()> {
+fn generate_metadata(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let accessors = metadata_accessors(metadata::parse(&source)?)?;
 
@@ -120,7 +121,7 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         let rendered = env
             .get_template(template)?
             .render(context! { accessors => Serde(&accessors) })?;
-        fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
+        out.write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
     Ok(())
 }

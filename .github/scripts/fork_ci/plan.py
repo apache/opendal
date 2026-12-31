@@ -51,7 +51,6 @@ PATH_FILTERED_WORKFLOWS: dict[str, str] = {
     "core": "ci_core.yml",
     "docsrs": "ci_docsrs.yml",
     "odev": "ci_odev.yml",
-    "generated": "ci_generated.yml",
     "website": "ci_website.yml",
     "edge": "test_edge.yml",
     "binding_c": "ci_bindings_c.yml",

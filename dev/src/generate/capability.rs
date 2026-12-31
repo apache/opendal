@@ -53,6 +53,8 @@ pub struct CapabilityManifest {
 #[derive(Serialize)]
 pub struct ManifestEntry {
     pub name: String,
+    #[serde(skip)]
+    pub line: usize,
     pub doc: String,
     #[serde(skip)]
     pub domain: String,
@@ -151,7 +153,8 @@ impl Parse for CapabilityManifest {
                 .collect();
             derived.parse::<Token![;]>()?;
             fields.push(ManifestEntry {
-                name,
+                line: name.span().start().line,
+                name: name.to_string(),
                 doc,
                 domain: "presign".to_string(),
                 kind: ManifestKind::Derived { index, inputs },
@@ -195,11 +198,11 @@ fn parse_range(input: ParseStream<'_>) -> syn::Result<()> {
     }
 }
 
-fn parse_entry(input: ParseStream<'_>) -> syn::Result<(String, u16, String)> {
+fn parse_entry(input: ParseStream<'_>) -> syn::Result<(Ident, u16, String)> {
     let attrs = input.call(Attribute::parse_outer)?;
     let index = input.parse::<LitInt>()?.base10_parse()?;
     input.parse::<Token![:]>()?;
-    let name = input.parse::<Ident>()?.to_string();
+    let name = input.parse::<Ident>()?;
     Ok((name, index, doc_lines(&attrs).join(" ").trim().to_string()))
 }
 
@@ -227,7 +230,8 @@ fn parse_setters(
             ManifestKind::Bit { index }
         };
         fields.push(ManifestEntry {
-            name,
+            line: name.span().start().line,
+            name: name.to_string(),
             doc,
             domain: domain.to_string(),
             kind,

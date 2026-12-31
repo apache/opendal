@@ -26,51 +26,30 @@ use super::rustdoc::{
     ServiceDocTarget, error_kind_variants, resolve_service_code_span, rewrite_code_spans,
     rewrite_service_doc,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use heck::ToLowerCamelCase;
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
-use std::path::Path;
-use std::process::Command;
 
-pub fn generate(workspace_dir: &Path, services: Services) -> Result<()> {
-    generate_capability(workspace_dir)?;
-    generate_checksum(workspace_dir)?;
-    generate_config(workspace_dir, services)?;
-    generate_error_kind(workspace_dir)?;
-    generate_metadata(workspace_dir)?;
-    generate_options(workspace_dir)
+use std::path::Path;
+
+pub fn generate(
+    out: &mut crate::generate::Output,
+    workspace_dir: &Path,
+    services: Services,
+) -> Result<()> {
+    generate_capability(out, workspace_dir)?;
+    generate_checksum(out, workspace_dir)?;
+    generate_config(out, workspace_dir, services)?;
+    generate_error_kind(out, workspace_dir)?;
+    generate_metadata(out, workspace_dir)?;
+    generate_options(out, workspace_dir)
 }
 
 /// Feature-gated declarative layers supported by the Node.js binding.
 const LAYER_CONFIGS: &[&str] = &["concurrent_limit", "retry", "throttle", "timeout"];
-
-/// Subset of `cargo metadata --format-version 1` output consumed by config codegen.
-#[derive(Deserialize)]
-struct CargoMetadata {
-    packages: Vec<MetadataPackage>,
-    resolve: MetadataResolve,
-}
-
-#[derive(Deserialize)]
-struct MetadataPackage {
-    name: String,
-    id: String,
-}
-
-#[derive(Deserialize)]
-struct MetadataResolve {
-    nodes: Vec<MetadataResolveNode>,
-}
-
-#[derive(Deserialize)]
-struct MetadataResolveNode {
-    id: String,
-    features: Vec<String>,
-}
 
 #[derive(Debug, Clone, Serialize)]
 struct TsConfigField {
@@ -99,40 +78,6 @@ struct ServiceFieldList {
     scheme: String,
     feature: Option<String>,
     fields: Vec<String>,
-}
-
-fn enabled_facade_features(workspace_dir: &Path) -> Result<Vec<String>> {
-    let output = Command::new("cargo")
-        .arg("metadata")
-        .arg("--format-version")
-        .arg("1")
-        .arg("--manifest-path")
-        .arg(workspace_dir.join("bindings/nodejs/Cargo.toml"))
-        .arg("--features")
-        .arg("services-all")
-        .output()
-        .context("failed to run `cargo metadata` for bindings/nodejs")?;
-    if !output.status.success() {
-        bail!(
-            "`cargo metadata` failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    let metadata: CargoMetadata = serde_json::from_slice(&output.stdout)
-        .context("failed to parse `cargo metadata` output")?;
-    let package = metadata
-        .packages
-        .iter()
-        .find(|package| package.name == "opendal")
-        .context("package `opendal` not found in `cargo metadata` output")?;
-    let node = metadata
-        .resolve
-        .nodes
-        .into_iter()
-        .find(|node| node.id == package.id)
-        .context("resolve node for `opendal` not found in `cargo metadata` output")?;
-    Ok(node.features)
 }
 
 fn snake_to_kebab_case(input: &str) -> String {
@@ -372,8 +317,12 @@ fn render_config_files(
     Ok((dts, schema))
 }
 
-fn generate_config(workspace_dir: &Path, services: Services) -> Result<()> {
-    let features = enabled_facade_features(workspace_dir)?;
+fn generate_config(
+    out: &mut crate::generate::Output,
+    workspace_dir: &Path,
+    services: Services,
+) -> Result<()> {
+    let features = out.facade_features(&workspace_dir.join("bindings/nodejs"), "services-all")?;
     let enabled_features: HashSet<String> = features
         .iter()
         .filter(|name| name.starts_with("services-"))
@@ -408,15 +357,15 @@ fn generate_config(workspace_dir: &Path, services: Services) -> Result<()> {
         &map_fields,
         &duration_fields,
     )?;
-    fs::write(workspace_dir.join("bindings/nodejs/config.d.ts"), dts)?;
-    fs::write(
+    out.write(workspace_dir.join("bindings/nodejs/config.d.ts"), dts)?;
+    out.write(
         workspace_dir.join("bindings/nodejs/src/config_schema.rs"),
         schema,
     )?;
     Ok(())
 }
 
-fn generate_error_kind(workspace_dir: &Path) -> Result<()> {
+fn generate_error_kind(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let kinds = error_kind_variants(&workspace_dir.join("rust/core/src/types/error.rs"))?;
     let mut env = Environment::new();
     env.add_template_owned(
@@ -426,7 +375,7 @@ fn generate_error_kind(workspace_dir: &Path) -> Result<()> {
     let rendered = env
         .get_template("error_kind_rs")?
         .render(context! { kinds })?;
-    fs::write(
+    out.write(
         workspace_dir.join("bindings/nodejs/src/error_kind.rs"),
         format!("{rendered}\n"),
     )?;
@@ -438,7 +387,7 @@ fn generate_error_kind(workspace_dir: &Path) -> Result<()> {
 /// every core capability field with its core doc comment.
 ///
 /// `generated.d.ts` is derived from this file by `napi build`.
-fn generate_capability(workspace_dir: &Path) -> Result<()> {
+fn generate_capability(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let fields: Vec<_> = manifest
@@ -457,7 +406,7 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
         .render(context! { fields => Serde(&fields), hints => Serde(&manifest.hints) })?;
 
     let output = workspace_dir.join("bindings/nodejs/src/capability.rs");
-    fs::write(output, format!("{rendered}\n"))?;
+    out.write(output, format!("{rendered}\n"))?;
     Ok(())
 }
 
@@ -490,7 +439,7 @@ struct MetadataField {
 /// core accessor with its core doc comment.
 ///
 /// `generated.d.ts` is derived from this file by `napi build`.
-fn generate_metadata(workspace_dir: &Path) -> Result<()> {
+fn generate_metadata(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let fields: Vec<MetadataField> = metadata::parse_accessors(&source)?
         .into_iter()
@@ -507,7 +456,7 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         .render(context! { fields => Serde(&fields) })?;
 
     let output = workspace_dir.join("bindings/nodejs/src/metadata.rs");
-    fs::write(output, format!("{rendered}\n"))?;
+    out.write(output, format!("{rendered}\n"))?;
     Ok(())
 }
 
@@ -606,11 +555,11 @@ const CHECKSUM_FIELDS: [(&str, &str); 2] = [("algo", "algorithm"), ("value", "va
 /// and [`checksum::WRITE_CHECKSUMS`].
 ///
 /// `generated.d.ts` is derived from this file by `napi build`.
-fn generate_checksum(workspace_dir: &Path) -> Result<()> {
+fn generate_checksum(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let core = checksum::parse(&workspace_dir.join("rust/core/src/types/checksum.rs"))?;
     let rendered = render_checksum(&core)?;
     let output = workspace_dir.join("bindings/nodejs/src/checksum.rs");
-    fs::write(output, format!("{rendered}\n"))?;
+    out.write(output, format!("{rendered}\n"))?;
     Ok(())
 }
 
@@ -1287,12 +1236,12 @@ struct OptionsConversion {
 /// struct that JS exposes, from `rust/core/src/types/options.rs`.
 ///
 /// `generated.d.ts` is derived from these files by `napi build`.
-fn generate_options(workspace_dir: &Path) -> Result<()> {
+fn generate_options(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let parsed = core_options::parse(&workspace_dir.join("rust/core/src/types/options.rs"))?;
     let capabilities = capability::parse(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
 
     let dir = workspace_dir.join("bindings/nodejs/src/options");
-    fs::create_dir_all(&dir)?;
+
     for options in [
         &LIST_OPTIONS,
         &STAT_OPTIONS,
@@ -1308,7 +1257,7 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
         &COMPOSE_SOURCE_OPTIONS,
     ] {
         let rendered = render_options(&parsed, options, &capabilities)?;
-        fs::write(
+        out.write(
             dir.join(format!("{}.rs", options.module)),
             format!("{rendered}\n"),
         )?;

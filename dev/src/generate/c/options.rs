@@ -615,7 +615,7 @@ fn error_codes(
     Ok((c_codes, go_codes))
 }
 
-pub(super) fn generate(workspace_dir: &Path) -> Result<()> {
+pub(super) fn generate(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/options.rs");
     let names = Names::parse(workspace_dir)?;
     let models = build(&core_options::parse(&source)?, &names)?;
@@ -637,10 +637,7 @@ pub(super) fn generate(workspace_dir: &Path) -> Result<()> {
     for (template, relative) in outputs {
         let rendered = env.get_template(template)?.render(&context)?;
         let path = workspace_dir.join(relative);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, format!("{rendered}\n"))?;
+        out.write(path, format!("{rendered}\n"))?;
     }
     Ok(())
 }

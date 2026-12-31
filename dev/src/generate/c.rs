@@ -86,16 +86,16 @@ struct MetadataAccessor {
     go_doc: String,
 }
 
-pub fn generate(workspace_dir: &Path) -> Result<()> {
-    generate_capability(workspace_dir)?;
-    generate_metadata(workspace_dir)?;
-    swift_options::generate(workspace_dir)?;
-    options::generate(workspace_dir)
+pub fn generate(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
+    generate_capability(out, workspace_dir)?;
+    generate_metadata(out, workspace_dir)?;
+    swift_options::generate(out, workspace_dir)?;
+    options::generate(out, workspace_dir)
 }
 
-fn generate_capability(workspace_dir: &Path) -> Result<()> {
+fn generate_capability(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     for (relative, rendered) in render_capability(workspace_dir)? {
-        fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
+        out.write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
     Ok(())
 }
@@ -169,7 +169,7 @@ fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>
         .collect()
 }
 
-fn generate_metadata(workspace_dir: &Path) -> Result<()> {
+fn generate_metadata(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let mut fields = metadata::parse_accessors(&source)?;
     let index = fields
@@ -250,7 +250,7 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
             checksum_doc => &checksum_field.doc,
             algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
         })?;
-        fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
+        out.write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
     Ok(())
 }

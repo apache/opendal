@@ -187,10 +187,10 @@ const FROZEN_PUBLIC_ORDER: &[&str] = &[
     "presign_delete",
 ];
 
-pub fn generate(workspace_dir: &Path) -> Result<()> {
-    generate_capability(workspace_dir)?;
-    generate_metadata(workspace_dir)?;
-    generate_options(workspace_dir)
+pub fn generate(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
+    generate_capability(out, workspace_dir)?;
+    generate_metadata(out, workspace_dir)?;
+    generate_options(out, workspace_dir)
 }
 
 /// Order core names for a public C++ class by its append-only `frozen` list,
@@ -222,9 +222,9 @@ fn public_order<T>(
         .collect()
 }
 
-fn generate_capability(workspace_dir: &Path) -> Result<()> {
+fn generate_capability(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     for (relative, rendered) in render_capability(workspace_dir)? {
-        fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
+        out.write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
     Ok(())
 }
@@ -499,9 +499,9 @@ fn to_pascal(snake: &str) -> String {
         .collect()
 }
 
-fn generate_metadata(workspace_dir: &Path) -> Result<()> {
+fn generate_metadata(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     for (relative, rendered) in render_metadata(workspace_dir)? {
-        fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
+        out.write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
     Ok(())
 }
@@ -1566,13 +1566,10 @@ fn options_models(
     Ok(models)
 }
 
-fn generate_options(workspace_dir: &Path) -> Result<()> {
+fn generate_options(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     for (relative, rendered) in render_options(workspace_dir)? {
         let path = workspace_dir.join(relative);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(path, format!("{rendered}\n"))?;
+        out.write(path, format!("{rendered}\n"))?;
     }
     Ok(())
 }

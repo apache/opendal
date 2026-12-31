@@ -38,7 +38,6 @@ default = [
   "services-ghac",
   "services-github",
   "services-http",
-  "services-memory",
   "services-obs",
   "services-oss",
   "services-s3",
@@ -147,7 +146,6 @@ services-lakefs = [
   "opendal/services-lakefs",
 ] # FIXME EXCLUDED: Needs tests/ maintenance
 services-memcached = ["opendal/services-memcached"]
-services-memory = ["opendal/services-memory"]
 services-mini-moka = ["opendal/services-mini-moka"]
 services-moka = ["opendal/services-moka"]
 services-mongodb = ["opendal/services-mongodb"]

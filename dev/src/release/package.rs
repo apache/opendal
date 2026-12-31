@@ -1069,7 +1069,7 @@ opendal-core = { version = "0.55.0", path = "../../rust/core" }
 serde = "1"
 
 [dev-dependencies]
-opendal = { version = "0.55.0", path = "../../rust/opendal", features = ["services-memory"] }
+opendal = { version = "0.55.0", path = "../../rust/opendal", features = ["services-fs"] }
 
 [build-dependencies]
 opendal = { version = ">=0", path = "../../rust/opendal" }

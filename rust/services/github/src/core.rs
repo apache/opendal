@@ -391,15 +391,22 @@ pub struct Tree {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct ListResponse {
-    pub git_url: String,
-    pub entries: Vec<Entry>,
+#[serde(tag = "type")]
+pub enum ListResponse {
+    #[serde(rename = "dir")]
+    Directory {
+        git_url: String,
+        entries: Vec<Entry>,
+    },
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Default, Debug, Clone, Deserialize)]
 pub struct Entry {
     pub path: String,
     pub sha: String,
+    pub git_url: Option<String>,
     pub size: u64,
     #[serde(rename = "type")]
     pub type_field: String,

@@ -178,7 +178,7 @@ jobs:
             echo "::error::Expected reqsign-crypto-aws-lc-rs in default native signing build"
             exit 1
           fi
-          if grep -E '^(reqsign-crypto-rustcrypto|md-5)( |$)' <<< "$tree"; then
+          if grep -E '^(reqsign-crypto-rustcrypto|md-5|sha2)( |$)' <<< "$tree"; then
             echo "::error::Unexpected RustCrypto dependency in default native signing build"
             exit 1
           fi
@@ -274,7 +274,6 @@ jobs:
             services-http
             services-hf
             services-memcached
-            services-memory
             services-mini-moka
             services-moka
             services-obs

@@ -27,7 +27,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let batch = delete && cap.delete_max_size().unwrap_or(1) > 1;
 
     tests.extend([
-        case!(test_delete_file, delete),
+        case!(test_delete_file, covers(delete), delete),
         case!(test_delete_empty_dir, delete && cap.create_dir()),
         case!(test_delete_with_special_chars, delete),
         case!(test_delete_not_existing, delete),
@@ -39,6 +39,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_delete_with_version_keeps_newer_object,
+            covers(delete_with_version),
             delete && cap.delete_with_version()
         ),
         case!(
@@ -62,6 +63,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_delete_with_recursive_basic,
+            covers(delete_with_recursive),
             delete && cap.delete_with_recursive() && cap.list() && cap.list_with_recursive()
         ),
         case!(
@@ -78,6 +80,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_delete_with_if_match_match,
+            covers(delete_with_if_match),
             delete && cap.delete_with_if_match(),
             "conditional-operations"
         ),
@@ -98,6 +101,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_delete_with_if_none_match,
+            covers(delete_with_if_none_match),
             delete && cap.delete_with_if_none_match(),
             "conditional-operations"
         ),
@@ -108,11 +112,13 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_delete_with_if_version_match,
+            covers(delete_with_if_version_match),
             delete && cap.delete_with_if_version_match(),
             "conditional-operations"
         ),
         case!(
             test_delete_with_if_version_not_match,
+            covers(delete_with_if_version_not_match),
             delete && cap.delete_with_if_version_not_match(),
             "conditional-operations"
         ),

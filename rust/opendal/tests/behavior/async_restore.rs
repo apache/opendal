@@ -24,7 +24,11 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let restore = cap.restore() && cap.read() && cap.write();
 
     tests.extend([
-        case!(test_restore_deleted_file, restore && cap.delete()),
+        case!(
+            test_restore_deleted_file,
+            covers(restore),
+            restore && cap.delete()
+        ),
         case!(test_restore_repeated_delete, restore && cap.delete()),
         case!(test_restore_live_file, restore && cap.delete()),
         case!(test_restore_not_found, restore && cap.delete()),
@@ -34,10 +38,12 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_restore_with_version,
+            covers(restore_with_version),
             restore && cap.restore_with_version() && cap.stat()
         ),
         case!(
             test_restore_with_if_not_exists,
+            covers(restore_with_if_not_exists),
             restore
                 && cap.restore_with_version()
                 && cap.restore_with_if_not_exists()

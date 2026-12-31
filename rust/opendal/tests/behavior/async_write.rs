@@ -38,15 +38,17 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     tests.extend([
         case!(
             test_writer_with_resume_token,
+            covers(write_with_resume_token),
             cap.read() && cap.write() && cap.write_can_multi() && cap.write_with_resume_token(),
             "write-resumption#restarting-a-transfer"
         ),
         case!(
             test_write_with_empty_content,
+            covers(write_can_empty),
             write && cap.write_can_empty()
         ),
         case!(test_write_with_dir_path, write),
-        case!(test_write_with_special_chars, write),
+        case!(test_write_with_special_chars, covers(write), write),
         case!(
             test_write_with_cache_control,
             write,
@@ -74,16 +76,19 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_write_with_if_not_exists,
+            covers(write_with_if_not_exists),
             write && cap.write_with_if_not_exists(),
             "conditional-operations"
         ),
         case!(
             test_write_with_if_match,
+            covers(write_with_if_match),
             write && cap.write_with_if_match(),
             "conditional-operations"
         ),
         case!(
             test_write_with_version_conditions,
+            covers(write_with_if_version_match, write_with_if_version_not_match),
             write && cap.write_with_if_version_match() && cap.write_with_if_version_not_match(),
             "conditional-operations"
         ),
@@ -94,11 +99,12 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_write_with_user_metadata,
+            covers(write_with_user_metadata),
             write && cap.write_with_user_metadata(),
             "metadata"
         ),
         case!(test_write_returns_metadata, write, "metadata"),
-        case!(test_writer_write, multipart),
+        case!(test_writer_write, covers(write_can_multi), multipart),
         case!(test_writer_write_with_overwrite, write),
         case!(test_writer_write_with_concurrent, multipart),
         case!(test_writer_sink, multipart),
@@ -108,7 +114,11 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         case!(test_writer_futures_copy, multipart),
         case!(test_writer_futures_copy_with_concurrent, multipart),
         case!(test_writer_return_metadata, multipart, "metadata"),
-        case!(test_writer_copy_from_interleaved, multipart),
+        case!(
+            test_writer_copy_from_interleaved,
+            covers(write_can_copy_from),
+            multipart
+        ),
         case!(
             test_writer_copy_from_mismatched_if_match_preserves_target,
             multipart && cap.write_can_copy_from() && cap.read_with_if_match(),
@@ -145,7 +155,11 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
             multipart,
             "metadata#content-language"
         ),
-        case!(test_write_with_expires, write && cap.write_with_expires()),
+        case!(
+            test_write_with_expires,
+            covers(write_with_expires),
+            write && cap.write_with_expires()
+        ),
         case!(
             test_write_with_zero_expires,
             write && cap.write_with_expires()
@@ -155,8 +169,17 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
             cap.write() && cap.stat() && !cap.write_with_checksum(),
             "checksum"
         ),
-        case!(test_write_with_any_checksum, checksum, "checksum"),
-        case!(test_write_with_append, write && cap.write_can_append()),
+        case!(
+            test_write_with_any_checksum,
+            covers(write_with_checksum),
+            checksum,
+            "checksum"
+        ),
+        case!(
+            test_write_with_append,
+            covers(write_can_append),
+            write && cap.write_can_append()
+        ),
         case!(test_writer_with_append, write && cap.write_can_append()),
     ]);
 }

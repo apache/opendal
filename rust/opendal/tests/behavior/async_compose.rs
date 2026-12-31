@@ -24,7 +24,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let compose = cap.read() && cap.write() && cap.compose();
 
     tests.extend([
-        case!(test_compose_ordered_sources, compose),
+        case!(test_compose_ordered_sources, covers(compose), compose),
         case!(test_compose_incrementally, compose),
         case!(test_compose_empty, compose),
         case!(test_compose_self, compose),
@@ -36,6 +36,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_compose_with_source_version,
+            covers(compose_with_source_version),
             compose && cap.stat() && cap.compose_with_source_version()
         ),
         case!(
@@ -47,6 +48,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_compose_with_if_version_match,
+            covers(compose_with_if_version_match),
             compose && cap.stat() && cap.compose_with_if_version_match(),
             "conditional-operations"
         ),

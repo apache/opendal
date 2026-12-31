@@ -33,7 +33,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     tests.extend([
         case!(test_stat_root, cap.stat()),
         case!(test_stat_not_exist, cap.stat()),
-        case!(test_stat_file, writable),
+        case!(test_stat_file, covers(stat), writable),
         case!(test_stat_dir, writable && cap.create_dir()),
         case!(
             test_stat_nested_parent_dir,
@@ -43,26 +43,31 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         case!(test_stat_not_cleaned_path, writable),
         case!(
             test_stat_with_if_match,
+            covers(stat_with_if_match),
             writable && cap.stat_with_if_match(),
             "conditional-operations"
         ),
         case!(
             test_stat_with_if_none_match,
+            covers(stat_with_if_none_match),
             writable && cap.stat_with_if_none_match(),
             "conditional-operations"
         ),
         case!(
             test_stat_with_version_conditions,
+            covers(stat_with_if_version_match, stat_with_if_version_not_match),
             writable && cap.stat_with_if_version_match() && cap.stat_with_if_version_not_match(),
             "conditional-operations"
         ),
         case!(
             test_stat_with_if_modified_since,
+            covers(stat_with_if_modified_since),
             writable && cap.stat_with_if_modified_since(),
             "conditional-operations"
         ),
         case!(
             test_stat_with_if_unmodified_since,
+            covers(stat_with_if_unmodified_since),
             writable && cap.stat_with_if_unmodified_since(),
             "conditional-operations"
         ),
@@ -81,7 +86,11 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
             writable && cap.presign_stat(),
             "metadata#presentation-headers"
         ),
-        case!(test_stat_with_version, writable && cap.stat_with_version()),
+        case!(
+            test_stat_with_version,
+            covers(stat_with_version),
+            writable && cap.stat_with_version()
+        ),
         case!(
             stat_with_not_existing_version,
             writable && cap.stat_with_version()

@@ -76,7 +76,6 @@ pub enum Scheme {
     Koofr,
     #[cfg(feature = "services-memcached")]
     Memcached,
-    #[cfg(feature = "services-memory")]
     Memory,
     #[cfg(feature = "services-mini-moka")]
     MiniMoka,
@@ -222,7 +221,6 @@ impl_enum_to_str!(
         Koofr => "koofr",
         #[cfg(feature = "services-memcached")]
         Memcached => "memcached",
-        #[cfg(feature = "services-memory")]
         Memory => "memory",
         #[cfg(feature = "services-mini-moka")]
         MiniMoka => "mini-moka",

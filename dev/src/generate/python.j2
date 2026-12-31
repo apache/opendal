@@ -29,7 +29,9 @@ use crate::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scheme {
 {%- for name in srvs %}
-    #[cfg(feature = "{{service_to_feature(name)}}")]
+{%- if service_to_feature(name) %}
+    #[cfg(feature = "{{ service_to_feature(name) }}")]
+{%- endif %}
     {{ service_to_pascal(name) }},
 {%- endfor %}
 }
@@ -75,7 +77,9 @@ macro_rules! impl_enum_to_str {
 impl_enum_to_str!(
     Scheme {
 {%- for name in srvs %}
+{%- if service_to_feature(name) %}
         #[cfg(feature = "{{ service_to_feature(name) }}")]
+{%- endif %}
         {{ service_to_pascal(name) }} => "{{ snake_to_kebab_case(name) }}",
 {%- endfor %}
     }
@@ -87,7 +91,9 @@ impl_enum_to_str!(
 pub(crate) fn map_config_fields(scheme: &str) -> &'static [&'static str] {
     match scheme {
 {%- for item in map_fields %}
+{%- if service_to_feature(item[0]) %}
         #[cfg(feature = "{{ service_to_feature(item[0]) }}")]
+{%- endif %}
         "{{ snake_to_kebab_case(item[0]) }}" => &[{% for field in item[1] %}"{{ field }}"{% if not loop.last %}, {% endif %}{% endfor %}],
 {%- endfor %}
         _ => &[],

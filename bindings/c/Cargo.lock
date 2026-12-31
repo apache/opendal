@@ -3467,7 +3467,6 @@ dependencies = [
  "reqsign-core",
  "reqsign-file-read-tokio",
  "serde",
- "sha2 0.11.3",
  "uuid",
 ]
 

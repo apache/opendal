@@ -32,7 +32,7 @@ license header used by the other JavaScript files, then export one object:
 module.exports = {
   name: "opendalfs", // repository or package name
   title: "fsspec filesystem", // short human-readable title
-  kind: "integration", // integration | tool
+  kind: "integration", // integration | extension | tool
   language: "python", // ID from ../bindings.js
   maintainer: "fsspec", // GitHub owner or team
   status: "community",

@@ -118,7 +118,7 @@ test("invalid entries fail with the offending field", (t) => {
       change((e) => {
         e.kind = "service";
       }),
-      /`kind` must be one of integration, tool/,
+      /`kind` must be one of integration, extension, tool/,
     ],
     [
       "quickstart is limited to 15 non-blank lines",

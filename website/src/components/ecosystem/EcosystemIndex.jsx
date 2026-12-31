@@ -60,13 +60,13 @@ export default function EcosystemIndex() {
   return (
     <Layout
       title="Ecosystem"
-      description="Community-maintained integrations and tools that build on Apache OpenDAL, with installation steps, quickstarts, and upstream links."
+      description="Community-maintained integrations, extensions, and tools that build on Apache OpenDAL, with installation steps, quickstarts, and upstream links."
     >
       <CatalogArticle className={styles.page}>
         <header className={styles.header}>
           <h1 className={styles.title}>Ecosystem</h1>
           <p className={styles.subtitle}>
-            Integrations and tools that build on OpenDAL. Each page
+            Integrations, extensions, and tools that build on OpenDAL. Each page
             shows how to install the project, a minimal quickstart, and where its
             code lives.
           </p>

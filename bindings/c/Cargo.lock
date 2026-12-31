@@ -3841,6 +3841,7 @@ dependencies = [
  "moka",
  "opendal-core",
  "serde",
+ "uuid",
 ]
 
 [[package]]

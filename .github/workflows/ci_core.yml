@@ -328,6 +328,13 @@ jobs:
           )
           rustup target add wasm32-unknown-unknown
           cargo build --target wasm32-unknown-unknown --no-default-features --features="${FEATURES[*]}" --locked
+      - name: Check Wasm randomness providers in isolation
+        working-directory: rust
+        run: |
+          # A combined build lets unrelated services supply uuid/js and getrandom/wasm_js.
+          for feature in layers-chaos layers-fastrace services-moka; do
+            cargo check --locked --target wasm32-unknown-unknown -p opendal --no-default-features --features "$feature"
+          done
 
   unit:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft

@@ -18,6 +18,7 @@
 use std::fmt::Debug;
 
 use dashmap::DashMap;
+use dashmap::mapref::entry::Entry;
 use opendal_core::*;
 
 /// Value stored in dashmap cache containing both metadata and content
@@ -47,9 +48,22 @@ impl DashmapCore {
         Ok(self.cache.get(key).map(|v| v.value().clone()))
     }
 
-    pub fn set(&self, key: &str, value: DashmapValue) -> Result<()> {
-        self.cache.insert(key.to_string(), value);
-        Ok(())
+    pub fn set(&self, key: &str, value: DashmapValue, if_not_exists: bool) -> Result<()> {
+        if !if_not_exists {
+            self.cache.insert(key.to_string(), value);
+            return Ok(());
+        }
+
+        match self.cache.entry(key.to_string()) {
+            Entry::Occupied(_) => Err(Error::new(
+                ErrorKind::ConditionNotMatch,
+                "key already exists in dashmap",
+            )),
+            Entry::Vacant(entry) => {
+                entry.insert(value);
+                Ok(())
+            }
+        }
     }
 
     pub fn delete(&self, key: &str) -> Result<()> {

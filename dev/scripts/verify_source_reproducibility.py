@@ -58,7 +58,6 @@ def main():
     (args.output / "input.patch").write_bytes(patch)
     report = {
         "platform": platform.platform(),
-        "uv": subprocess.check_output(["uv", "--version"], text=True).strip(),
         "commit": sha,
         "patch_sha512": hashlib.sha512(patch).hexdigest(),
         "runs": [],
@@ -66,7 +65,6 @@ def main():
     }
     try:
         with tempfile.TemporaryDirectory(prefix="opendal-reproduce-") as tmp:
-            uv = ["uv", "run", "--locked", "--project", "dev"]
             for index in range(2):
                 checkout = Path(tmp) / f"checkout-{index}"
                 run(
@@ -96,10 +94,30 @@ def main():
                     **os.environ,
                     "TZ": "UTC" if index == 0 else "Asia/Shanghai",
                 }
+                # Frozen candidates must use the packager and lockfile in their own checkout.
+                if (checkout / "dev/pyproject.toml").is_file():
+                    uv = ["uv", "run", "--locked", "--project", "dev"]
+                    odev = [*uv, "odev"]
+                    if index == 0:
+                        report["uv"] = subprocess.check_output(
+                            ["uv", "--version"], cwd=checkout, text=True
+                        ).strip()
+                        report["runtime"] = subprocess.check_output(
+                            [*uv, "python", "-c", "import sys, zlib; print(sys.version, zlib.ZLIB_RUNTIME_VERSION)"],
+                            cwd=checkout, env=env, text=True,
+                        ).strip()
+                elif (checkout / "dev/Cargo.toml").is_file():
+                    odev = ["cargo", "run", "--locked", "--manifest-path", "dev/Cargo.toml", "--"]
+                    if index == 0:
+                        report["rustc"] = subprocess.check_output(
+                            ["rustc", "-Vv"], cwd=checkout, text=True
+                        ).strip()
+                else:
+                    raise ValueError("no odev manifest in candidate checkout")
                 log_path = args.output / f"build-{index}.log"
                 with log_path.open("wb") as log:
                     run(
-                        *uv, "odev", "release",
+                        *odev, "release",
                         "--unsigned",
                         cwd=checkout,
                         env=env,
@@ -107,19 +125,15 @@ def main():
                         stderr=subprocess.STDOUT,
                     )
                 inventory = json.loads(
-                    subprocess.check_output([*uv, "odev", "release-packages"], cwd=checkout, env=env)
+                    subprocess.check_output([*odev, "release-packages"], cwd=checkout, env=env)
                 )
-                if index == 0:
-                    report["runtime"] = subprocess.check_output(
-                        [
-                            *uv, "python", "-c",
-                            "import sys, zlib; print(sys.version, zlib.ZLIB_RUNTIME_VERSION)",
-                        ],
-                        cwd=checkout, env=env, text=True,
-                    ).strip()
                 archives = sorted((checkout / "dist").glob("*.tar.gz"))
-                if len(archives) != len(inventory) or not archives:
-                    raise ValueError("source archive inventory is incomplete")
+                names = sorted(
+                    f"apache-opendal-{p['path'].replace('/', '-')}-{p['version']}-src.tar.gz"
+                    for p in inventory
+                )
+                if not names or [file.name for file in archives] != names:
+                    raise ValueError("source archives do not match release-packages")
                 hashes = {
                     file.name: hashlib.sha512(file.read_bytes()).hexdigest()
                     for file in archives

@@ -8296,12 +8296,18 @@ dependencies = [
 name = "opendal-service-s3"
 version = "0.60.0"
 dependencies = [
+ "anyhow",
  "base64 0.23.1",
  "bytes",
  "crc-fast",
+ "futures-util",
  "http 1.6.0",
+ "libtest-mimic",
  "log",
  "opendal-core",
+ "opendal-executor-tokio",
+ "opendal-http-transport-reqwest",
+ "opendal-layer-retry",
  "opendal-reqsign",
  "pretty_assertions",
  "quick-xml",
@@ -8313,6 +8319,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -8531,21 +8538,12 @@ dependencies = [
 name = "opendal-testkit"
 version = "0.60.0"
 dependencies = [
- "anyhow",
  "bytes",
- "crc-fast",
  "dotenvy",
- "futures-util",
- "http 1.6.0",
- "libtest-mimic",
  "opendal-core",
- "opendal-executor-tokio",
- "opendal-http-transport-reqwest",
  "opendal-layer-logging",
  "opendal-layer-retry",
  "opendal-layer-timeout",
- "opendal-reqsign",
- "opendal-service-s3",
  "rand 0.10.5",
  "sha2 0.11.3",
  "tokio",

@@ -75,9 +75,6 @@ from `rust/` with the setup environment and corresponding service feature.
 Unknown names, duplicates, and globs fail the run. The harness summarizes selected
 setup skips and reports them as `ignored`. Use `--ignored` to retry them locally.
 CI runs the service crate's `live` test target, when present, in the same setup.
-For S3, run `OPENDAL_TEST=s3 OPENDAL_TEST_SETUP=aws_s3 cargo test -p opendal-testkit --test s3_live`
-with the matching setup name. The testkit supplies the HTTP transport so the S3
-crate can be tested without pulling in Reqwest.
 
 ### Local Rust exceptions
 

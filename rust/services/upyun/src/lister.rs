@@ -156,6 +156,9 @@ mod tests {
     }
 
     fn make_lister(path: &str, transport: ScriptedListTransport) -> impl List {
+        let _ = opendal_reqsign::reqsign_core::crypto::install_default(
+            reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+        );
         let backend = UpyunBuilder::default()
             .bucket("bucket")
             .operator("op")

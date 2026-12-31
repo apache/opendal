@@ -38,9 +38,7 @@ crc-fast = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
-opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
-  "azure",
-] }
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false }
 opendal-service-azure-common = { path = "../azure-common", version = "0.60.0" }
 quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
 reqsign-azure-storage = { version = "4.0.0", default-features = false }
@@ -58,7 +56,7 @@ futures = { workspace = true }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
 opendal-layer-retry = { path = "../../layers/retry", version = "0.60.0" }
 opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
-  "rustcrypto",
+  "default-crypto",
 ] }
 pretty_assertions = "1"
 serde_json = { workspace = true }

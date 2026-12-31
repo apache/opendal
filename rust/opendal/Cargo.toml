@@ -42,9 +42,10 @@ all-features = true
 cargo-args = ["--config", 'env.ROCKSDB_LIB_DIR="/usr/lib"']
 
 [features]
-# Explicitly enable Reqsign's RustCrypto provider with all its default algorithms.
+# Enable OpenDAL's default Reqsign signing crypto provider (AWS-LC on native
+# targets, RustCrypto on `wasm32`) when a signing service is enabled.
 # A process-wide `CryptoProvider` still takes precedence.
-reqsign-rustcrypto = ["dep:opendal-reqsign", "opendal-reqsign/rustcrypto"]
+reqsign-default-crypto = ["opendal-reqsign?/default-crypto"]
 # Install facade defaults before `main`: register enabled services and, when
 # configured, install the default HTTP transport. Disable this feature when the
 # application needs to install its own process-wide HTTP transport.
@@ -58,7 +59,7 @@ default = [
   "layers-logging",
   "layers-retry",
   "layers-timeout",
-  "opendal-reqsign?/default-crypto",
+  "reqsign-default-crypto",
 ]
 # Install Tokio as the process-wide default executor through install_default().
 executors-tokio = ["dep:opendal-executor-tokio"]

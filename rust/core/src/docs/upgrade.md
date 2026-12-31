@@ -1,5 +1,29 @@
 # Unreleased
 
+## Switch the default Reqsign crypto provider to AWS-LC in Rust 0.61
+
+OpenDAL now uses Reqsign 0.22 (`reqsign-core` 4.1) and selects AWS-LC
+(`reqsign-crypto-aws-lc-rs`) as the default signing `CryptoProvider` on native
+targets (`not(target_arch = "wasm32")`). This reuses the `aws-lc-rs`
+dependency already pulled in by `reqwest`'s default Rustls provider and removes
+RustCrypto crates from default native builds.
+
+- `opendal-reqsign` exposes only `default-crypto` (and the `opendal` facade
+  exposes `reqsign-default-crypto`, included in `default`). Provider-specific
+  features such as `reqsign-rustcrypto` and service-specific features
+  (`reqsign-service`, `reqsign-azure`, `reqsign-google`) are removed.
+- On native targets, `default-crypto` binds AWS-LC (`reqsign-crypto-aws-lc-rs`),
+  which requires 2048–8192-bit RSA keys and does not support MD5, returning
+  `ErrorKind::ConfigInvalid` for MD5 signing such as Upyun (tracked upstream in
+  [apache/reqsign#1241](https://github.com/apache/reqsign/issues/1241)).
+- On `wasm32`, `default-crypto` binds `reqsign-crypto-rustcrypto` with its
+  minimal default algorithms (SHA-1, SHA-256, and HMAC).
+- To use a different provider (for example, `reqsign-crypto-rustcrypto` on
+  native targets, MD5 for Upyun, or `reqsign-crypto-boring`), disable default
+  features and install your provider once at startup with
+  `opendal_reqsign::reqsign_core::crypto::install_default`. An installed
+  provider always takes precedence over `default-crypto`.
+
 ## Use the separate blocking crate in Rust 0.61
 
 If you enable the `blocking` feature on `opendal`, keep using
@@ -63,15 +87,17 @@ The `opendal` facade no longer re-exports `opendal::reqsign_core`. Add
 `opendal-reqsign` at the same version as `opendal` and import
 `opendal_reqsign::reqsign_core`, or depend directly on `reqsign-core` 4.
 
-With default features, `opendal` supplies a RustCrypto fallback when you enable
-a signing service such as `services-s3`. Builds without signing services no
-longer pull in Reqsign by default. With defaults disabled, enable
-`reqsign-rustcrypto` or install a process-wide provider before building the operator.
+With default features, `opendal` supplies the default signing crypto provider
+(AWS-LC on native targets, RustCrypto on `wasm32`) when you enable a signing
+service such as `services-s3`. Builds without signing services no longer pull
+in Reqsign by default. With defaults disabled, enable `reqsign-default-crypto`
+or install a process-wide provider before building the operator.
 
 If you combine default `opendal` with a direct dependency on `opendal-service-s3`,
 the service alone no longer activates the facade's fallback. Enable `services-s3`
-or `reqsign-rustcrypto` on `opendal`, enable `opendal-reqsign/rustcrypto`, or call
-`opendal_reqsign::reqsign_core::crypto::install_default` before building the operator.
+on `opendal`, enable `opendal-reqsign/default-crypto`, or call
+`opendal_reqsign::reqsign_core::crypto::install_default` before building the
+operator.
 
 If your Aliyun Drive build previously left `opendal-core/reqsign` disabled
 (for example, the standalone service or `--no-default-features --features services-aliyun-drive`),
@@ -80,9 +106,8 @@ access token locally during signing. Server response handling is unchanged.
 
 For split crates, replace `opendal_core::reqsign_core` with
 `opendal_reqsign::reqsign_core`. The new crate provides the former
-`opendal-core/reqsign` support without any features. Move the other
-`reqsign-*` features from `opendal-core` to `opendal-reqsign` and drop the
-prefix. For example, use `opendal-reqsign/rustcrypto` for RustCrypto.
+`opendal-core/reqsign` support without any features and exposes `default-crypto`
+for OpenDAL's default provider.
 
 Service authors should replace `raw::reqsign_context()` with
 `opendal_reqsign::context()` and import `new_request_sign_error`,

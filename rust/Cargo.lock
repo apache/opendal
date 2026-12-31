@@ -7666,11 +7666,16 @@ dependencies = [
 name = "opendal-service-cos"
 version = "0.60.0"
 dependencies = [
+ "anyhow",
  "bytes",
  "crc-fast",
+ "futures-util",
  "http 1.6.0",
+ "libtest-mimic",
  "log",
  "opendal-core",
+ "opendal-executor-tokio",
+ "opendal-http-transport-reqwest",
  "opendal-reqsign",
  "quick-xml 0.43.0",
  "reqsign-core",
@@ -7678,6 +7683,7 @@ dependencies = [
  "reqsign-tencent-cos",
  "serde",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

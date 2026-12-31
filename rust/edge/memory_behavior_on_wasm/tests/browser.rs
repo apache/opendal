@@ -17,17 +17,15 @@
 
 #![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 
-use std::future::Future;
-use std::pin::Pin;
 use std::task::{Context, Waker};
 
 // The shared behavior tests import I/O and stream extensions through `futures`.
-use futures_util as futures;
+extern crate futures_util as futures;
+
 use gloo_timers::future::sleep;
 use opendal::raw::BoxedStaticFuture;
 use opendal::*;
 use wasm_bindgen_test::{console_log, wasm_bindgen_test, wasm_bindgen_test_configure};
-use web_time::Instant;
 
 #[macro_use]
 #[path = "../../../opendal/tests/behavior/utils.rs"]
@@ -47,17 +45,6 @@ mod async_stat;
 mod async_write;
 
 wasm_bindgen_test_configure!(run_in_browser);
-
-static TEST_FIXTURE: Fixture = Fixture::new();
-
-type Trial = (String, Pin<Box<dyn Future<Output = anyhow::Result<()>>>>);
-
-fn build_async_trial<F>(name: &str, op: &Operator, test: impl FnOnce(Operator) -> F) -> Trial
-where
-    F: Future<Output = anyhow::Result<()>> + 'static,
-{
-    (name.to_owned(), Box::pin(test(op.clone())))
-}
 
 struct BrowserExecutor;
 
@@ -240,11 +227,22 @@ async fn memory_behavior() {
     async_write::tests(&op, &mut tests);
     async_delete::tests(&op, &mut tests);
 
-    assert!(!tests.is_empty(), "Memory should register behavior tests");
-    for (name, test) in tests {
+    assert!(
+        tests.iter().any(|case| case.requires),
+        "Memory should run behavior tests"
+    );
+    for case in tests {
+        let name = case.name;
+        if !case.requires {
+            console_log!("behavior::{name} ... ignored");
+            continue;
+        }
         console_log!("behavior::{name}");
-        test.await
-            .unwrap_or_else(|err| panic!("behavior::{name} failed: {err:#}"));
+        run_case(op.clone(), case.run).await.unwrap_or_else(|err| {
+            panic!(
+                "behavior::{name} ({}) failed: {err:#}",
+                case.spec.unwrap_or("legacy")
+            )
+        });
     }
-    TEST_FIXTURE.cleanup(op).await;
 }

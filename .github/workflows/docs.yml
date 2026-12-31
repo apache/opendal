@@ -205,7 +205,7 @@ jobs:
 
       - name: Build and install Python binding
         working-directory: bindings/python
-        run: uv run maturin develop --no-default-features --features services-memory
+        run: uv run maturin develop --no-default-features
 
       - name: Convert example notebooks to Markdown
         working-directory: bindings/python

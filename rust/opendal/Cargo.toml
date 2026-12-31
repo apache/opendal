@@ -138,8 +138,6 @@ services-http = ["dep:opendal-service-http"]
 services-huggingface = ["services-hf"]
 services-koofr = ["dep:opendal-service-koofr", "dep:opendal-reqsign"]
 services-memcached = ["dep:opendal-service-memcached"]
-# Deprecated: memory service is always enabled.
-services-memory = ["opendal-core/services-memory"]
 services-moka = ["dep:opendal-service-moka"]
 services-mysql = ["dep:opendal-service-mysql"]
 services-obs = ["dep:opendal-service-obs", "dep:opendal-reqsign"]

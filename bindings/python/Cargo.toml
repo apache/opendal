@@ -38,7 +38,6 @@ default = [
   "services-ghac",
   "services-github",
   "services-http",
-  "services-memory",
   "services-obs",
   "services-oss",
   "services-s3",
@@ -118,7 +117,6 @@ services-http = ["opendal/services-http"]
 services-huggingface = ["services-hf"]
 services-koofr = ["opendal/services-koofr"]
 services-memcached = ["opendal/services-memcached"]
-services-memory = ["opendal/services-memory"]
 services-moka = ["opendal/services-moka"]
 services-mysql = ["opendal/services-mysql"]
 services-obs = ["opendal/services-obs"]

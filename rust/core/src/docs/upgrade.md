@@ -25,6 +25,12 @@ The following crates have been moved out of `apache/opendal` into community-supp
 
 To continue using any of these crates, depend on the standalone crate directly alongside `opendal-core` (or `opendal`) and construct operators via `Operator::new(...)`, or register the scheme on `OperatorRegistry` for `Operator::from_uri` / `Operator::via_iter`. Language bindings (Python, Java, Node.js, .NET, C, and Go) also drop built-in support for these services in their next breaking releases; cross-language extension loading is planned via `opendal-bridge`.
 
+## Remove the `services-memory` feature in Rust 0.61
+
+Remove `services-memory` from the feature lists for `opendal` and `opendal-core`
+in `Cargo.toml` and from Cargo commands. Both crates include Memory even with
+`default-features = false`.
+
 ## Switch the default Reqsign crypto provider to AWS-LC in Rust 0.61
 
 OpenDAL now uses Reqsign 0.22 (`reqsign-core` 4.1) and selects AWS-LC

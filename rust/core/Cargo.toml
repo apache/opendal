@@ -43,9 +43,6 @@ default = []
 # Enable Stream, Sink and asynchronous I/O adapters.
 futures = ["dep:futures-core", "dep:futures-io", "dep:futures-sink"]
 
-# Deprecated: memory service is always enabled.
-services-memory = []
-
 [lib]
 bench = false
 

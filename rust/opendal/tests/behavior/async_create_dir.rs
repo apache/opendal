@@ -19,17 +19,15 @@ use anyhow::Result;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
 
-    if cap.create_dir() && cap.stat() {
-        tests.extend(async_trials!(op, test_create_dir))
-    }
+    tests.push(case!(test_create_dir, cap.create_dir() && cap.stat()));
 }
 
 /// Create dir with dir path should succeed.
-pub async fn test_create_dir(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_dir_path();
+pub async fn test_create_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_dir_path();
 
     op.create_dir(path.trim_end_matches('/')).await?;
 

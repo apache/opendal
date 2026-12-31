@@ -34,47 +34,31 @@ mod async_stat;
 mod async_write;
 mod blocking_compose;
 
-use std::future::Future;
-
 use libtest_mimic::Arguments;
+use libtest_mimic::Completion;
 use libtest_mimic::Failed;
 use libtest_mimic::Trial;
-use opendal::raw::MaybeSend;
 use opendal::tests::TEST_RUNTIME;
 use opendal::tests::init_test_service;
 use opendal::*;
-use tokio::time::{Instant, sleep};
 
-pub static TEST_FIXTURE: Fixture = Fixture::new();
-
-fn build_async_trial<F, Fut>(name: &str, op: &Operator, f: F) -> Trial
-where
-    F: FnOnce(Operator) -> Fut + MaybeSend + 'static,
-    Fut: Future<Output = anyhow::Result<()>>,
-{
-    let handle = TEST_RUNTIME.handle().clone();
-    let op = op.clone();
-
-    Trial::test(format!("behavior::{name}"), move || {
-        handle
-            .block_on(f(op))
-            .map_err(|err| Failed::from(err.to_string()))
-    })
-}
-
-fn build_blocking_trial<F>(name: &str, op: &Operator, f: F) -> Trial
-where
-    F: FnOnce(blocking::Operator) -> anyhow::Result<()> + MaybeSend + 'static,
-{
-    let op = op.clone();
-
-    Trial::test(format!("behavior::{name}"), move || {
-        let op = {
-            let _guard = TEST_RUNTIME.enter();
-            blocking::Operator::new(op).map_err(|err| Failed::from(err.to_string()))?
-        };
-        f(op).map_err(|err| Failed::from(err.to_string()))
-    })
+impl<F: Send + 'static> Case<F> {
+    fn into_trial(self, execute: impl FnOnce(F) -> anyhow::Result<()> + Send + 'static) -> Trial {
+        let name = format!("behavior::{}", self.name);
+        if !self.requires {
+            // --ignored retries setup exceptions, but cannot supply a missing capability.
+            return Trial::ignorable_test(name, || {
+                Ok(Completion::ignored_with("unmet requirements"))
+            })
+            .with_ignored_flag(true);
+        }
+        Trial::test(name, move || {
+            execute(self.run).map_err(|err| match self.spec {
+                Some(spec) => Failed::from(format!("{spec}: {err}")),
+                None => Failed::from(err.to_string()),
+            })
+        })
+    }
 }
 
 fn apply_setup_skips(args: &Arguments, tests: Vec<Trial>) -> anyhow::Result<Vec<Trial>> {
@@ -141,7 +125,27 @@ fn main() -> anyhow::Result<()> {
     async_restore::tests(&op, &mut tests);
     async_stat::tests(&op, &mut tests);
     async_write::tests(&op, &mut tests);
-    blocking_compose::tests(&op, &mut tests);
+    let mut tests = tests
+        .into_iter()
+        .map(|case| {
+            let op = op.clone();
+            case.into_trial(move |run| TEST_RUNTIME.block_on(run_case(op, run)))
+        })
+        .collect::<Vec<_>>();
+    tests.extend(blocking_compose::tests(&op).map(|case| {
+        let op = op.clone();
+        case.into_trial(move |run| {
+            let blocking = {
+                let _guard = TEST_RUNTIME.enter();
+                blocking::Operator::new(op.clone())?
+            };
+            let mut fixture = Fixture::default();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run(blocking, &mut fixture)
+            }));
+            TEST_RUNTIME.block_on(fixture.finish(&op, result))
+        })
+    }));
 
     let tests = apply_setup_skips(&args, tests)?;
 
@@ -151,8 +155,6 @@ fn main() -> anyhow::Result<()> {
 
     let conclusion = libtest_mimic::run(&args, tests);
 
-    // Cleanup the fixtures.
-    TEST_RUNTIME.block_on(TEST_FIXTURE.cleanup(op.clone()));
     drop(op);
 
     conclusion.exit()

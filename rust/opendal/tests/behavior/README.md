@@ -15,6 +15,28 @@ To support different testing backends simultaneously, we use `environment value`
 Run `just lint` from the repository root. Remove corresponding entries from
 `.github/scripts/test_behavior/rust-allowlist.txt` when migrating existing cases.
 
+Register an async case with its test function, requirements, and spec reference.
+For example, `case!(test_read_with_if_match, writable && cap.read_with_if_match(), "conditional-operations")`
+keeps the filter name `behavior::test_read_with_if_match`. Use the effective
+capabilities and hints for the operations the case needs. Keep assertions that
+depend on the response inside the case. Legacy cases without a matching
+specification can omit the reference.
+
+Use `--list` to see all registered cases and `--ignored --list` to see the
+ignored subset. A case with unmet requirements stays ignored during
+`--ignored` and `--include-ignored` runs. The browser suite logs these cases
+as ignored and runs the supported cases inside `memory_behavior`.
+
+Each case receives its own `&mut Fixture`. Allocate paths with `new_file_path` or
+`new_dir_path`. For custom names, call `fixture.track` before the first mutation
+and use a unique top-level name. The fixture owns the path and its parent
+directories. Never register the service root or shared input files.
+
+The runner awaits cleanup on success, error, and unwinding panic. With delete
+support it removes children before parents. Use `fixture.defer` for version
+inventories that need explicit deletion. Keep deletes under test and their
+assertions in the case. Cleanup failures fail the case.
+
 ### Setup-specific skips
 
 The shared suite assumes strong consistency. Eventually consistent backends declare affected cases in setup-level `OPENDAL_TEST_SKIP` and test their own convergence in `rust/services/<svc>/tests/live.rs`.
@@ -47,6 +69,24 @@ Unknown names, duplicates, and globs fail the run. The harness summarizes select
 setup skips and reports them as `ignored`. Use `--ignored` to retry them locally.
 CI runs the service crate's `live` test target, when present, in the same setup.
 
+### Local Rust exceptions
+
+Set the service variables from `.env.example` and run the matching command
+from `rust/`. Keep the exception local to that invocation.
+
+```sh
+# Koofr rejects emoji in filenames https://github.com/apache/opendal/issues/4051
+OPENDAL_TEST=koofr OPENDAL_TEST_SKIP=test_copy_file_with_non_ascii_name \
+  cargo test --test behavior --features tests,services-koofr
+
+# The special-character write case failed during Vercel Blob integration.
+OPENDAL_TEST=vercel-blob OPENDAL_TEST_SKIP=test_write_with_special_chars \
+  cargo test --test behavior --features tests,services-vercel-blob
+```
+
+See the [Baidu Netdisk setup](../../../../.github/services/baidu_netdisk/README.md)
+for its application root and filename tests.
+
 ## Setup
 
 ### Install Docker
@@ -77,7 +117,7 @@ Notice: If the env variables are not set, all behavior tests will be skipped by 
 
 ### Override Capability
 
-Behavior tests are selected by the operator's full capability. Test setups can override capability with `OPENDAL_TEST_CAPABILITY_OVERRIDES`:
+The registry evaluates requirements against the operator's effective capabilities. Test setups can override capability with `OPENDAL_TEST_CAPABILITY_OVERRIDES`:
 
 ```shell
 OPENDAL_TEST_CAPABILITY_OVERRIDES=stat_with_version=false,read_with_version=false,delete_max_size=700

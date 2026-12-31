@@ -32,6 +32,7 @@ use serde_json::json;
 use self::constants::*;
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::new_request_sign_error;
 
 pub(super) mod constants {
     // https://github.com/vercel/storage/blob/main/packages/blob/src/put.ts#L16

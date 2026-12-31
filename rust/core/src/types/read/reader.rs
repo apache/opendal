@@ -570,8 +570,8 @@ impl Reader {
         BufferStream::create(self.ctx, range, limit).await
     }
 
-    #[cfg(feature = "blocking")]
-    pub(crate) async fn into_buffered_reader(
+    #[doc(hidden)]
+    pub async fn into_buffered_reader(
         self,
         range: impl Into<BytesRange>,
     ) -> Result<FuturesAsyncReader> {

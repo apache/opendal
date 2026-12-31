@@ -19,9 +19,9 @@ use std::io::Write;
 
 use std::future::poll_fn;
 
-use crate::*;
+use opendal_core::*;
 
-/// `StdWriter` adapts a [`crate::blocking::Writer`] to [`std::io::Write`].
+/// `StdWriter` adapts a [`crate::Writer`] to [`std::io::Write`].
 ///
 /// Users can use this adapter in cases where they need to use [`std::io::Write`] related trait.
 ///
@@ -139,9 +139,9 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::*;
-    use crate::blocking;
-    use crate::raw::*;
-    use crate::services;
+    use crate as blocking;
+    use opendal_core::raw::*;
+    use opendal_core::services;
 
     const PAYLOAD: &[u8] = b"hello, world";
 
@@ -149,7 +149,7 @@ mod tests {
     /// has to send.
     const WRITER_BUFFER_SIZE: usize = 256 * 1024;
 
-    fn new_operator() -> crate::Result<blocking::Operator> {
+    fn new_operator() -> opendal_core::Result<blocking::Operator> {
         let op = Operator::new(services::Memory::default())?;
         blocking::Operator::new(op)
     }
@@ -212,14 +212,8 @@ mod tests {
             write_failures,
             fail_close,
         };
-        let write_state = WriteState::new(Box::new(writer), None, false);
-
-        StdWriter {
-            handle: tokio::runtime::Handle::current(),
-            w: Some(FuturesAsyncWriter::new(write_state)),
-            close_failed: false,
-            has_error: false,
-        }
+        let op = crate::tests::operator_with_writer(writer).unwrap();
+        op.writer("target").unwrap().into_std_write()
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

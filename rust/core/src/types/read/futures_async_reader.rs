@@ -48,6 +48,7 @@ use crate::*;
 /// use the planned end until the read learns a longer length.
 ///
 /// FuturesAsyncReader also implements [`Unpin`], [`Send`] and [`Sync`]
+#[cfg_attr(not(feature = "futures"), doc(hidden))]
 pub struct FuturesAsyncReader {
     ctx: Arc<ReadContext>,
 
@@ -425,7 +426,8 @@ impl FuturesAsyncReader {
         Ok(buffer)
     }
 
-    pub(crate) fn poll_fill(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    #[doc(hidden)]
+    pub fn poll_fill(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         self.merge_read_to_end_parts();
         while self.buf.is_empty() {
             let Some(buf) = ready!(self.poll_next_buffer(cx))? else {
@@ -436,11 +438,13 @@ impl FuturesAsyncReader {
         Poll::Ready(Ok(()))
     }
 
-    pub(crate) fn chunk(&self) -> &[u8] {
+    #[doc(hidden)]
+    pub fn chunk(&self) -> &[u8] {
         self.buf.chunk()
     }
 
-    pub(crate) fn consume(&mut self, amt: usize) {
+    #[doc(hidden)]
+    pub fn consume(&mut self, amt: usize) {
         self.merge_read_to_end_parts();
         self.buf.advance(amt);
         // Make sure buf has been dropped before starting new request.
@@ -452,11 +456,8 @@ impl FuturesAsyncReader {
         self.pos += amt as u64;
     }
 
-    pub(crate) fn poll_read(
-        &mut self,
-        cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<io::Result<usize>> {
+    #[doc(hidden)]
+    pub fn poll_read(&mut self, cx: &mut Context<'_>, buf: &mut [u8]) -> Poll<io::Result<usize>> {
         ready!(self.poll_fill(cx))?;
         let size = self.buf.remaining().min(buf.len());
         self.buf.copy_to_slice(&mut buf[..size]);
@@ -464,11 +465,8 @@ impl FuturesAsyncReader {
         Poll::Ready(Ok(size))
     }
 
-    pub(crate) fn poll_seek(
-        &mut self,
-        cx: &mut Context<'_>,
-        pos: SeekFrom,
-    ) -> Poll<io::Result<u64>> {
+    #[doc(hidden)]
+    pub fn poll_seek(&mut self, cx: &mut Context<'_>, pos: SeekFrom) -> Poll<io::Result<u64>> {
         self.merge_read_to_end_parts();
         let new_pos = match pos {
             SeekFrom::Start(pos) => Some(pos),

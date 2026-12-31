@@ -202,13 +202,11 @@ impl WriteState {
 
     /// Return whether this writer has already reached a terminal state via close or abort.
     #[inline]
-    #[cfg(any(feature = "blocking", feature = "futures"))]
     pub(crate) fn is_terminal(&self) -> bool {
         self.closed || self.abort_started
     }
 
     /// Write as much of the buffer as the next chunk can accept.
-    #[cfg(any(test, feature = "blocking", feature = "futures"))]
     pub async fn write(&mut self, bs: Buffer) -> Result<usize> {
         self.check_writable()?;
         self.write_chunk(bs).await

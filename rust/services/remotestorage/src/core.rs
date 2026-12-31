@@ -125,23 +125,31 @@ impl RemoteStorageCore {
         ctx.http_transport().send(req).await
     }
 
-    pub async fn put(
+    pub fn put_uri(&self, path: &str) -> Result<http::Uri> {
+        self.url(path).parse().map_err(|err| {
+            Error::new(ErrorKind::ConfigInvalid, "invalid remoteStorage PUT URI").set_source(err)
+        })
+    }
+
+    pub fn put_request(
         &self,
-        ctx: &OperationContext,
-        path: &str,
+        uri: http::Uri,
+        credentials: bool,
         args: &OpWrite,
+        size: u64,
         body: Buffer,
-    ) -> Result<Response<Buffer>> {
+    ) -> Result<Request<Buffer>> {
+        let mut req = Request::put(uri);
+        if credentials {
+            req = self.with_credentials(req);
+        }
         let content_type = args.content_type().unwrap_or("application/octet-stream");
-        let req = self
-            .with_credentials(Request::put(self.url(path)))
-            .header(header::CONTENT_TYPE, content_type)
-            .header(header::CONTENT_LENGTH, body.len())
+        req.header(header::CONTENT_TYPE, content_type)
+            .header(header::CONTENT_LENGTH, size)
             .extension(Operation::Write)
             .extension(ServiceOperation("Put"))
             .body(body)
-            .map_err(new_request_build_error)?;
-        ctx.http_transport().send(req).await
+            .map_err(new_request_build_error)
     }
 
     pub async fn delete(&self, ctx: &OperationContext, path: &str) -> Result<Response<Buffer>> {

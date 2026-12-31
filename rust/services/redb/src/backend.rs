@@ -209,18 +209,13 @@ impl Service for RedbBackend {
         if p == build_absolute_path(&self.root, "") {
             Ok(RpStat::new(MetadataBuilder::dir().build()))
         } else {
-            let bs = self.core.get(&p)?;
-            match bs {
-                Some(bs) => {
-                    let metadata = if p.ends_with('/') {
-                        MetadataBuilder::dir()
-                    } else {
-                        MetadataBuilder::file(bs.len() as u64)
-                    };
-                    Ok(RpStat::new(metadata.build()))
-                }
-                None => Err(Error::new(ErrorKind::NotFound, "kv not found in redb")),
-            }
+            let guard = self.core.get(&p)?;
+            let metadata = if p.ends_with('/') {
+                MetadataBuilder::dir()
+            } else {
+                MetadataBuilder::file(guard.value().len() as u64)
+            };
+            Ok(RpStat::new(metadata.build()))
         }
     }
     fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {

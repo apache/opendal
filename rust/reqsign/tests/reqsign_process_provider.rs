@@ -15,22 +15,24 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! blocking module provides blocking APIs for OpenDAL.
+#![cfg(all(feature = "default-crypto", feature = "service"))]
 
-mod copy;
-pub use copy::*;
+use std::sync::Arc;
 
-mod delete;
-pub use delete::*;
+use opendal_reqsign::context;
+use reqsign::RustCryptoProvider;
+use reqsign_core::crypto::{self, CryptoProvider};
 
-mod list;
-pub use list::*;
+#[test]
+fn process_wide_provider_takes_precedence() {
+    crypto::install_default(RustCryptoProvider::new()).unwrap();
+    let installed: &Arc<dyn CryptoProvider> = crypto::get_default().unwrap();
 
-mod read;
-pub use read::*;
+    let ctx = context();
+    let used = ctx.crypto_provider().unwrap();
 
-mod write;
-pub use write::*;
-
-mod operator;
-pub use operator::*;
+    assert!(std::ptr::addr_eq(
+        used as *const dyn CryptoProvider,
+        Arc::as_ptr(installed)
+    ));
+}

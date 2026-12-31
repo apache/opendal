@@ -55,6 +55,9 @@ use serde::Serialize;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_crypto_provider_missing_error;
+use opendal_reqsign::new_request_sign_error;
 
 pub mod constants {
     pub const X_AMZ_COPY_SOURCE: &str = "x-amz-copy-source";
@@ -312,8 +315,12 @@ impl S3Core {
 
     pub(crate) fn signers(&self, ctx: &OperationContext) -> S3Signers {
         self.signers.get_or_init(ctx.http_transport(), |transport| {
-            self.signer_spec
-                .build(self.signer_spec.sign_ctx.clone().with_http_send(transport))
+            self.signer_spec.build(
+                self.signer_spec
+                    .sign_ctx
+                    .clone()
+                    .with_http_send(WeakHttpSendAdapter(transport)),
+            )
         })
     }
 

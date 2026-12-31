@@ -1,5 +1,18 @@
 # Unreleased
 
+## Use the separate blocking crate in Rust 0.61
+
+If you enable the `blocking` feature on `opendal`, keep using
+`opendal::blocking`. The facade now re-exports `opendal-blocking`.
+
+If you depend directly on `opendal-core`, remove its `blocking` feature and
+add `opendal-blocking` at the same version. Replace the old module import
+with `use opendal_blocking as blocking;`. Construct `blocking::Operator`
+while a Tokio runtime is entered and keep the runtime alive during use.
+
+Blocking writes continue to accept `impl Into<opendal_core::WriteInput>`,
+including buffers, async or blocking reader ranges, and `WriteInput`.
+
 ## `FastmetricsLayer` uses `fastmetrics` 0.8 in Rust 0.61
 
 If you pass a `Registry` to `FastmetricsLayerBuilder::register`, update your
@@ -14,6 +27,40 @@ any `with_*_semaphore` method, upgrade your dependency to
 `asyncband = { version = "0.9", features = ["semaphore"] }`. An
 `Arc<Semaphore>` from asyncband 0.8 no longer implements `ConcurrentLimitSemaphore`.
 Calls to `ConcurrentLimitLayer::new(permits)` need no changes.
+
+## Use `opendal-reqsign` for request signing in Rust 0.61
+
+The `opendal` facade no longer re-exports `opendal::reqsign_core`. Add
+`opendal-reqsign` at the same version as `opendal` and import
+`opendal_reqsign::reqsign_core`, or depend directly on `reqsign-core` 4.
+
+With default features, `opendal` supplies a RustCrypto fallback when you enable
+a signing service such as `services-s3`. Builds without signing services no
+longer pull in Reqsign by default. With defaults disabled, enable
+`reqsign-rustcrypto` or install a process-wide provider before building the operator.
+
+If you combine default `opendal` with a direct dependency on `opendal-service-s3`,
+the service alone no longer activates the facade's fallback. Enable `services-s3`
+or `reqsign-rustcrypto` on `opendal`, enable `opendal-reqsign/rustcrypto`, or call
+`opendal_reqsign::reqsign_core::crypto::install_default` before building the operator.
+
+If your Aliyun Drive build previously left `opendal-core/reqsign` disabled
+(for example, the standalone service or `--no-default-features --features services-aliyun-drive`),
+handle `ConfigInvalid` instead of `Unexpected` when Reqsign rejects a malformed
+access token locally during signing. Server response handling is unchanged.
+
+For split crates, replace `opendal_core::reqsign_core` with
+`opendal_reqsign::reqsign_core`. The new crate provides the former
+`opendal-core/reqsign` support without any features. Move the other
+`reqsign-*` features from `opendal-core` to `opendal-reqsign` and drop the
+prefix. For example, use `opendal-reqsign/rustcrypto` for RustCrypto.
+
+Service authors should replace `raw::reqsign_context()` with
+`opendal_reqsign::context()` and import `new_request_sign_error`,
+`new_request_credential_error`, and `new_crypto_provider_missing_error` from
+`opendal_reqsign`. Wrap an `HttpTransporter` in `opendal_reqsign::HttpSendAdapter`
+or a cached signer's `WeakHttpTransporter` in `opendal_reqsign::WeakHttpSendAdapter`
+before passing it to `Context::with_http_send`.
 
 ## Use the community repositories for Rust integrations in 0.61
 
@@ -84,7 +131,7 @@ Use `HttpBody::empty()` or `HttpBody::from_buffer(buf)` for fixed bodies.
 
 Operator write methods now accept `impl Into<WriteInput>`. Existing `Into<Buffer>` arguments still work. Code naming the underlying `FutureWrite` argument tuple must replace `(WriteOptions, Buffer)` with `(WriteOptions, WriteInput)`. Incremental writers still accept buffers.
 
-Native WebDAV accepts `(reader, start..end)` as one PUT regardless of chunk settings. Native S3 sends one PUT up to the effective chunk size and schedules larger inputs as independent multipart ranges. Choose a chunk size large enough for at most 10,000 parts. Streamed input rejects append, explicit or required write checksums and S3 `checksum_algorithm` before I/O. Pin the source version or ETag, or keep it unchanged until completion. Use separate source and destination concurrency pools. Replaying an ambiguous write can create another version or fail a condition after an earlier successful commit. Metadata updates can fail after the PUT has committed.
+Native WebDAV and remoteStorage accept `(reader, start..end)` as one PUT regardless of chunk settings. Native S3 sends one PUT up to the effective chunk size and schedules larger inputs as independent multipart ranges. Choose a chunk size large enough for at most 10,000 parts. Streamed input rejects append, explicit or required write checksums and S3 `checksum_algorithm` before I/O. Pin the source version or ETag, or keep it unchanged until completion. Use separate source and destination concurrency pools. Replaying an ambiguous write can create another version or fail a condition after an earlier successful commit. Metadata updates can fail after the PUT has committed.
 
 The filesystem service (`fs`) also accepts reader ranges with `direct_io` disabled. Without `atomic_write_dir`, a source failure can leave a partial file. For large transfers with `TimeoutLayer`, set `chunk` to split the range or increase the write deadline with `with_operation_timeout`.
 
@@ -265,11 +312,16 @@ of `/` without a version selector clears a configured directory in place. It
 buffers all direct child paths before deleting them. If the configured root is
 the root of the Azure file system, `azdls` returns `Unsupported`.
 
-The `dropbox`, `gdrive`, and `hf3fs` services reject root deletion. On these
-services, delete named children individually. On `opfs`, recursively deleting `/`
-clears the contents of the origin root or configured subdirectory and preserves
-the root directory itself. Non-recursive deletion of a configured subdirectory
-root returns `Unsupported`.
+The `dropbox` and `hf3fs` services reject root deletion. On these services,
+delete named children individually.
+
+On `opfs`, recursively deleting `/` clears the contents of the origin root or
+configured subdirectory and preserves the root directory itself. Non-recursive
+deletion of a configured subdirectory root returns `Unsupported`.
+
+When `gdrive` uses a folder as its configured root, recursively deleting `/`
+moves the folder's children to the trash and keeps the folder. Clearing the
+root of My Drive or a shared drive returns `Unsupported`.
 
 For `opendal::Operator`, enable recursion on `delete_with`.
 
@@ -525,8 +577,9 @@ Import these types from `std::time` on native targets. For browser clocks on
 `wasm32-unknown-unknown`, depend on `web-time` and import them from `web_time`.
 
 Remove `internal-tokio-rt` from the features you request on `opendal-core`
-or `opendal`. Enable `blocking` for the blocking API. If your code uses the
-Tokio runtime directly, add `tokio` with the runtime features you need.
+or `opendal`. For the blocking API, enable `blocking` on `opendal` or add
+`opendal-blocking` if you use `opendal-core` directly. If your code uses
+the Tokio runtime directly, add `tokio` with the runtime features you need.
 
 ## S3 custom endpoints in path-style mode
 

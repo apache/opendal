@@ -36,6 +36,7 @@ use self::constants::X_BZ_FILE_NAME;
 use constants::X_BZ_PART_NUMBER;
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::new_request_sign_error;
 
 pub(super) mod constants {
     pub const X_BZ_FILE_NAME: &str = "X-Bz-File-Name";

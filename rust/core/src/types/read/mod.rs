@@ -26,11 +26,8 @@ pub use buffer_stream::BufferStream;
 #[cfg(test)]
 pub(crate) mod test_utils;
 
-#[cfg(any(feature = "blocking", feature = "futures"))]
 mod futures_async_reader;
-#[cfg(all(feature = "blocking", not(feature = "futures")))]
-pub(crate) use futures_async_reader::FuturesAsyncReader;
-#[cfg(feature = "futures")]
+#[cfg_attr(not(feature = "futures"), doc(hidden))]
 pub use futures_async_reader::FuturesAsyncReader;
 
 #[cfg(feature = "futures")]

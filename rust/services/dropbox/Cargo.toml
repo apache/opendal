@@ -35,9 +35,8 @@ all-features = true
 asyncband = { workspace = true, features = ["mutex"] }
 bytes = { workspace = true }
 http = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "reqsign",
-] }
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false }
 reqsign-core = { version = "4.0.0", default-features = false }
 reqsign-dropbox = { version = "1.0.0", default-features = false }
 reqsign-oauth2 = { version = "1.0.0", default-features = false }

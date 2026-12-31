@@ -37,8 +37,9 @@ bytes = { workspace = true }
 crc-fast = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "reqsign-service",
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
+  "service",
 ] }
 quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
 reqsign-aws-v4 = { version = "4.0.0", default-features = false }
@@ -51,8 +52,8 @@ url = { workspace = true }
 reqsign-command-execute-tokio = { version = "4.0.0", default-features = false }
 
 [dev-dependencies]
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "reqsign-rustcrypto",
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
+  "rustcrypto",
 ] }
 pretty_assertions = "1"
 serde_json = { workspace = true }

@@ -533,7 +533,6 @@ enum State {
 
 impl BufferStream {
     /// Create a new buffer stream with an already calculated offset and size.
-    #[cfg(any(feature = "blocking", feature = "futures"))]
     pub(crate) fn new(
         ctx: Arc<ReadContext>,
         offset: u64,
@@ -561,7 +560,6 @@ impl BufferStream {
 
     /// Create a new buffer stream for a suffix range resolved via `stat`,
     /// revalidating the object size on the first read open.
-    #[cfg(any(feature = "blocking", feature = "futures"))]
     pub(crate) fn new_suffix(ctx: Arc<ReadContext>, reval: SuffixRevalidation) -> Self {
         let resolved = reval.resolved_range();
         let revalidation =
@@ -669,12 +667,10 @@ impl BufferStream {
         }
     }
 
-    #[cfg(any(feature = "blocking", feature = "futures"))]
     pub(crate) fn take_revalidated_range(&mut self) -> Option<Range<u64>> {
         self.revalidated_range.take()
     }
 
-    #[cfg(any(feature = "blocking", feature = "futures"))]
     pub(crate) fn suffix_length(&self) -> Option<u64> {
         self.suffix_size
             .zip(self.suffix_object_length)

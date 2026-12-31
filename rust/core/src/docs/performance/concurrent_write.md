@@ -71,7 +71,8 @@ destination.write_with("backup.bin", (reader, 0..size))
 # }
 ```
 
-WebDAV uses one PUT and ignores these two tuning options for reader input.
+WebDAV and remoteStorage use one PUT for reader input and ignore `chunk`
+and `concurrent`.
 
 The filesystem service (`fs`) streams each range to its destination offset.
 Set `chunk` to split the input into independently retryable ranges and

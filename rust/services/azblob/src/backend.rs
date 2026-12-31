@@ -309,7 +309,7 @@ impl AzblobBuilder {
     ///
     /// The last call wins. The custom provider replaces shared keys, SAS tokens,
     /// client secrets, and default credential discovery.
-    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and
     /// [`crate::reqsign_azure_storage`].
     pub fn credential_provider(
         mut self,
@@ -468,7 +468,7 @@ impl AzblobBuilder {
             }
         };
 
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
@@ -1320,7 +1320,7 @@ mod tests {
             "",
         ]
         .join("\n");
-        let signing_context = opendal_core::raw::reqsign_context();
+        let signing_context = opendal_reqsign::context();
         let expected_signature = reqsign_core::hash::base64_hmac_sha256(
             signing_context.crypto_provider().unwrap(),
             &transport.key,
@@ -1529,8 +1529,7 @@ mod tests {
             for builder in [separate_key, connection_string] {
                 let backend = builder.build_backend().unwrap();
                 let signer = backend.core.signer_with_context(
-                    opendal_core::raw::reqsign_context()
-                        .with_env(reqsign_core::StaticEnv::default()),
+                    opendal_reqsign::context().with_env(reqsign_core::StaticEnv::default()),
                 );
                 let (mut parts, _) =
                     http::Request::get("https://account.blob.core.windows.net/test/a")
@@ -1616,7 +1615,7 @@ mod tests {
                     .build_backend()?;
                 let capability = backend.capability();
                 let signer = backend.core.signer_with_context(
-                    opendal_core::raw::reqsign_context()
+                    opendal_reqsign::context()
                         .with_env(reqsign_core::StaticEnv::default())
                         .with_http_send(MockTokenHttpSend::default()),
                 );
@@ -1681,7 +1680,7 @@ mod tests {
             assert!(backend.capability().presign_read());
 
             let http = MockTokenHttpSend::default();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv::default())
                 .with_http_send(http.clone());
             let signer = backend.core.signer_with_context(ctx);
@@ -1778,7 +1777,7 @@ mod tests {
             .unwrap();
 
         let az_cli = MockAzCli::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_command_execute(az_cli.clone());
         let signer = backend.core.signer_with_context(ctx);
@@ -1811,7 +1810,7 @@ mod tests {
 
         let http = MockTokenHttpSend::default();
         let az_cli = MockAzCli::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_http_send(http.clone())
             .with_command_execute(az_cli.clone());

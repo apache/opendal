@@ -56,7 +56,6 @@ pub fn new_std_io_error(err: io::Error) -> Error {
 /// context (i.e. `raw` mod). We don't want to expose this function to
 /// users.
 #[inline]
-#[cfg(any(test, feature = "blocking", feature = "futures"))]
 pub(crate) fn format_std_io_error(err: Error) -> io::Error {
     let kind = match err.kind() {
         ErrorKind::NotFound => io::ErrorKind::NotFound,

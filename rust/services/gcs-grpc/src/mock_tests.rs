@@ -69,7 +69,7 @@ pub(super) fn test_writer(
         root: "/".to_string(),
         channel_endpoint: Endpoint::from_shared(endpoint.to_string()).unwrap(),
         channel: Default::default(),
-        sign_ctx: reqsign_context(),
+        sign_ctx: opendal_reqsign::context(),
         credential_provider: Arc::new(ProvideCredentialChain::new()),
         request_signer: Arc::new(RequestSigner::new("storage")),
         signers: HttpTransportCache::new(),

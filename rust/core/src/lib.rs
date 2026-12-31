@@ -45,20 +45,10 @@ pub use types::*;
 pub use jiff::Timestamp;
 
 // Public modules, they will be accessed like `opendal::layers::Xxxx`
-#[cfg(feature = "blocking")]
-pub mod blocking;
 pub mod docs;
 pub mod layers;
 pub mod raw;
 pub mod services;
-
-/// Re-export of the [`reqsign_core`] crate that services sign requests with.
-///
-/// Service builders that accept custom credentials use the `ProvideCredential`
-/// trait in their `credential_provider` methods. Implement providers against
-/// this re-export so their types match those used by the services.
-#[cfg(feature = "reqsign")]
-pub use reqsign_core;
 
 #[cfg(test)]
 mod tests {
@@ -85,12 +75,6 @@ mod tests {
 
         assert_stream::<BufferStream>();
         assert_sync_adapter::<Reader>();
-        #[cfg(feature = "blocking")]
-        {
-            assert_sync_adapter::<blocking::StdBytesIterator>();
-            assert_sync_adapter::<blocking::StdReader>();
-            assert_sync_adapter::<blocking::StdWriter>();
-        }
         #[cfg(feature = "futures")]
         {
             assert_sync_adapter::<FuturesAsyncReader>();

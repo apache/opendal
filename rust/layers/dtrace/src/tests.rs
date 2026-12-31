@@ -202,11 +202,9 @@ async fn handles_paths_with_nul_bytes() -> Result<()> {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].path(), nested);
 
-    let error = op.copy(source, destination).await.unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Unsupported);
-
-    let error = op.rename(source, destination).await.unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Unsupported);
+    op.copy(source, destination).await?;
+    op.rename(destination, "e\0f").await?;
+    assert_eq!(op.read("e\0f").await?.to_vec(), b"data");
 
     op.create_dir("created\0/").await?;
 

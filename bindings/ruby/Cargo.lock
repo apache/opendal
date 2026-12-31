@@ -1269,6 +1269,7 @@ name = "opendal"
 version = "0.60.0"
 dependencies = [
  "ctor",
+ "opendal-blocking",
  "opendal-core",
  "opendal-executor-tokio",
  "opendal-http-transport-reqwest",
@@ -1277,6 +1278,7 @@ dependencies = [
  "opendal-layer-retry",
  "opendal-layer-throttle",
  "opendal-layer-timeout",
+ "opendal-reqsign",
  "opendal-service-azblob",
  "opendal-service-azdls",
  "opendal-service-azfile",
@@ -1293,6 +1295,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "opendal-blocking"
+version = "0.60.0"
+dependencies = [
+ "bytes",
+ "opendal-core",
+ "tokio",
+]
+
+[[package]]
 name = "opendal-core"
 version = "0.60.0"
 dependencies = [
@@ -1305,11 +1316,8 @@ dependencies = [
  "http",
  "jiff",
  "percent-encoding",
- "reqsign",
- "reqsign-core",
  "serde",
  "serde_json",
- "tokio",
  "url",
  "uuid",
 ]
@@ -1378,6 +1386,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "opendal-reqsign"
+version = "0.60.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "http",
+ "opendal-core",
+ "reqsign",
+ "reqsign-core",
+]
+
+[[package]]
 name = "opendal-ruby"
 version = "0.2.0"
 dependencies = [
@@ -1399,6 +1419,7 @@ dependencies = [
  "http",
  "log",
  "opendal-core",
+ "opendal-reqsign",
  "opendal-service-azure-common",
  "quick-xml 0.43.0",
  "reqsign-azure-storage",
@@ -1420,6 +1441,7 @@ dependencies = [
  "http",
  "log",
  "opendal-core",
+ "opendal-reqsign",
  "opendal-service-azure-common",
  "quick-xml 0.43.0",
  "reqsign-azure-storage",
@@ -1438,6 +1460,7 @@ dependencies = [
  "http",
  "log",
  "opendal-core",
+ "opendal-reqsign",
  "opendal-service-azure-common",
  "quick-xml 0.43.0",
  "reqsign-azure-storage",
@@ -1464,6 +1487,7 @@ dependencies = [
  "http",
  "log",
  "opendal-core",
+ "opendal-reqsign",
  "quick-xml 0.43.0",
  "reqsign-core",
  "reqsign-file-read-tokio",
@@ -1496,6 +1520,7 @@ dependencies = [
  "http",
  "log",
  "opendal-core",
+ "opendal-reqsign",
  "percent-encoding",
  "quick-xml 0.43.0",
  "reqsign-command-execute-tokio",
@@ -1517,10 +1542,10 @@ dependencies = [
  "http",
  "log",
  "opendal-core",
+ "opendal-reqsign",
  "opendal-service-azblob",
  "prost",
  "reqsign-azure-storage",
- "reqsign-core",
  "serde",
  "serde_json",
  "sha2",
@@ -1544,6 +1569,7 @@ dependencies = [
  "http",
  "log",
  "opendal-core",
+ "opendal-reqsign",
  "quick-xml 0.43.0",
  "reqsign-core",
  "reqsign-file-read-tokio",
@@ -1560,6 +1586,7 @@ dependencies = [
  "http",
  "log",
  "opendal-core",
+ "opendal-reqsign",
  "percent-encoding",
  "quick-xml 0.43.0",
  "reqsign-aliyun-oss",
@@ -1578,6 +1605,7 @@ dependencies = [
  "http",
  "log",
  "opendal-core",
+ "opendal-reqsign",
  "quick-xml 0.43.0",
  "reqsign-aws-v4",
  "reqsign-command-execute-tokio",

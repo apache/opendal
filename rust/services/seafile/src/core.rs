@@ -35,6 +35,8 @@ use serde::Deserialize;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 
 /// Core of [seafile](https://www.seafile.com) services support.
 pub struct SeafileCore {
@@ -76,8 +78,9 @@ impl SeafileCore {
         let auth_info = auth_cell
             .get_or_try_init(async || {
                 // A failed or cancelled lookup must discard the signer's cached token.
-                let transport = WeakHttpTransporter::downgrade(ctx.http_transport());
-                let sign_ctx = reqsign_context();
+                let transport =
+                    WeakHttpSendAdapter(WeakHttpTransporter::downgrade(ctx.http_transport()));
+                let sign_ctx = opendal_reqsign::context();
                 let signer = match &self.credential_provider {
                     SeafileCredentialProvider::Account(provider) => Signer::new(
                         sign_ctx.with_http_send(AccountTokenTransport(transport)),
@@ -525,7 +528,7 @@ impl ErrorContext {
 // Reqsign's provider does not expose non-200 responses to the caller. Parse
 // them here so the signer's error retains OpenDAL's account exchange diagnostics.
 #[derive(Debug)]
-struct AccountTokenTransport(WeakHttpTransporter);
+struct AccountTokenTransport(WeakHttpSendAdapter);
 
 impl HttpSend for AccountTokenTransport {
     async fn http_send(&self, req: Request<Bytes>) -> reqsign_core::Result<Response<Bytes>> {

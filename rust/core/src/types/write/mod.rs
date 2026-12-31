@@ -25,15 +25,11 @@ pub use resume::WriteResumeToken;
 mod writer;
 pub use writer::Writer;
 
-#[cfg(any(feature = "blocking", feature = "futures"))]
 mod buffer_sink;
 #[cfg(feature = "futures")]
 pub use buffer_sink::BufferSink;
-#[cfg(any(feature = "blocking", feature = "futures"))]
 mod futures_async_writer;
-#[cfg(all(feature = "blocking", not(feature = "futures")))]
-pub(crate) use futures_async_writer::FuturesAsyncWriter;
-#[cfg(feature = "futures")]
+#[cfg_attr(not(feature = "futures"), doc(hidden))]
 pub use futures_async_writer::FuturesAsyncWriter;
 #[cfg(feature = "futures")]
 mod futures_bytes_sink;

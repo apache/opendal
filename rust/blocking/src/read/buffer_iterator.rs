@@ -15,8 +15,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use crate::Buffer;
-use crate::*;
+use opendal_core::Buffer;
+use opendal_core::*;
 
 /// BufferIterator is an iterator of buffers.
 ///

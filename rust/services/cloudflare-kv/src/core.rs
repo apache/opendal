@@ -23,6 +23,7 @@ use http::header;
 use opendal_core::raw::*;
 use opendal_core::*;
 use opendal_core::{Buffer, Result};
+use opendal_reqsign::new_request_sign_error;
 use reqsign_cloudflare::{Credential, RequestSigner, StaticCredentialProvider};
 use reqsign_core::{Context, Signer};
 use serde_json::json;

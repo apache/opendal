@@ -42,6 +42,7 @@ use crate::*;
 /// To use this adapter with a known payload size, set `chunk(size)` with
 /// [`Operator::writer_with`] so the underlying writer buffers the full payload
 /// in one chunk.
+#[cfg_attr(not(feature = "futures"), doc(hidden))]
 pub struct FuturesAsyncWriter {
     sink: BufferSink,
     buf: oio::FlexBuf,
@@ -64,16 +65,13 @@ impl FuturesAsyncWriter {
     }
 
     /// Return whether the underlying sink has been closed.
-    #[cfg(feature = "blocking")]
-    pub(crate) fn is_closed(&self) -> bool {
+    #[doc(hidden)]
+    pub fn is_closed(&self) -> bool {
         self.sink.is_closed()
     }
 
-    pub(crate) fn poll_write(
-        &mut self,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
+    #[doc(hidden)]
+    pub fn poll_write(&mut self, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
         if buf.is_empty() {
             return Poll::Ready(Ok(0));
         }
@@ -118,12 +116,14 @@ impl FuturesAsyncWriter {
         Poll::Ready(Ok(()))
     }
 
-    pub(crate) fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    #[doc(hidden)]
+    pub fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         ready!(self.poll_send_buffer(cx))?;
         self.sink.poll_flush(cx).map_err(format_std_io_error)
     }
 
-    pub(crate) fn poll_close(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    #[doc(hidden)]
+    pub fn poll_close(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         ready!(self.poll_send_buffer(cx))?;
         self.sink.poll_close(cx).map_err(format_std_io_error)
     }

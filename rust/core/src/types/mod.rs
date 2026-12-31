@@ -77,7 +77,7 @@ mod builder;
 pub use builder::Builder;
 pub use builder::Configurator;
 
-mod error;
+pub(crate) mod error;
 pub use error::Error;
 pub use error::ErrorKind;
 pub use error::Result;

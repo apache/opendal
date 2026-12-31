@@ -20,10 +20,9 @@ use std::sync::Mutex;
 
 use bytes::Bytes;
 
-use crate::raw::format_std_io_error;
-use crate::*;
+use opendal_core::*;
 
-/// `StdBytesIterator` adapts a [`crate::blocking::Reader`] into an
+/// `StdBytesIterator` adapts a [`crate::Reader`] into an
 /// [`Iterator`].
 ///
 /// Users can use this adapter in cases where they need to use [`Iterator`] trait.
@@ -69,7 +68,7 @@ impl Iterator for StdBytesIterator {
             self.buf = match self.handle.block_on(inner.next()) {
                 Ok(Some(buf)) => buf,
                 Ok(None) => return None,
-                Err(err) => return Some(Err(format_std_io_error(err))),
+                Err(err) => return Some(Err(err.into())),
             };
         }
     }

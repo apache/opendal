@@ -34,6 +34,7 @@ use reqsign_onedrive::RequestSigner;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::new_request_sign_error;
 
 use super::graph_model::*;
 

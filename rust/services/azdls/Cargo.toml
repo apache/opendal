@@ -37,8 +37,9 @@ base64 = { workspace = true }
 bytes = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "reqsign-azure",
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
+  "azure",
 ] }
 opendal-service-azure-common = { path = "../azure-common", version = "0.60.0" }
 quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
@@ -52,7 +53,7 @@ serde_json = { workspace = true }
 reqsign-command-execute-tokio = { version = "4.0.0", default-features = false }
 
 [dev-dependencies]
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "reqsign-rustcrypto",
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
+  "rustcrypto",
 ] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

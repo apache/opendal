@@ -34,8 +34,6 @@ use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialChain;
 use reqsign_core::ProvideCredentialDyn;
 use reqsign_file_read_tokio::TokioFileRead;
-use sha2::Digest;
-use sha2::Sha256;
 
 use super::AZBLOB_SCHEME;
 use super::config::AzblobConfig;
@@ -222,7 +220,8 @@ impl AzblobBuilder {
     ///
     /// `key`: Raw AES-256 key containing exactly 32 bytes.
     /// Building an operator returns [`ErrorKind::ConfigInvalid`] if the key
-    /// has a different length.
+    /// has a different length or if no reqsign [`CryptoProvider`](reqsign_core::crypto::CryptoProvider)
+    /// is available to compute the key's SHA-256 digest.
     ///
     /// # Note
     ///
@@ -233,8 +232,7 @@ impl AzblobBuilder {
         // Only AES256 is supported for now
         self.config.encryption_algorithm = Some("AES256".to_string());
         self.config.encryption_key = Some(BASE64_STANDARD.encode(key));
-        let key_sha256 = Sha256::digest(key);
-        self.config.encryption_key_sha256 = Some(BASE64_STANDARD.encode(key_sha256));
+        self.config.encryption_key_sha256 = None;
         self
     }
 
@@ -418,8 +416,14 @@ impl AzblobBuilder {
             }
         }
 
-        let encryption_key = match &self.config.encryption_key {
-            None => None,
+        let ctx = opendal_reqsign::context()
+            .with_file_read(TokioFileRead)
+            .with_env(OsEnv);
+        #[cfg(not(target_arch = "wasm32"))]
+        let ctx = ctx.with_command_execute(TokioCommandExecute);
+
+        let (encryption_key, raw_encryption_key) = match &self.config.encryption_key {
+            None => (None, None),
             Some(v) => {
                 let key = BASE64_STANDARD.decode(v).map_err(|_| {
                     Error::new(
@@ -439,17 +443,48 @@ impl AzblobBuilder {
                     .with_context("service", AZBLOB_SCHEME)
                     .with_context("key", "encryption_key"));
                 }
-                Some(build_header_value(v).map_err(|err| {
+                let header = build_header_value(v).map_err(|err| {
                     err.with_context("key", "server_side_encryption_customer_key")
-                })?)
+                })?;
+                (Some(header), Some(key))
             }
         };
 
-        let encryption_key_sha256 = match &self.config.encryption_key_sha256 {
-            None => None,
-            Some(v) => Some(build_header_value(v).map_err(|err| {
+        let encryption_key_sha256 = match (&self.config.encryption_key_sha256, raw_encryption_key) {
+            (Some(v), _) => Some(build_header_value(v).map_err(|err| {
                 err.with_context("key", "server_side_encryption_customer_key_sha256")
             })?),
+            (None, Some(key)) => {
+                let provider = ctx.crypto_provider().map_err(|err| {
+                    opendal_reqsign::new_crypto_provider_missing_error(&err)
+                        .unwrap_or_else(|| {
+                            Error::new(
+                                ErrorKind::ConfigInvalid,
+                                "failed to resolve crypto provider for encryption_key_sha256",
+                            )
+                        })
+                        .with_operation("Builder::build")
+                        .with_context("service", AZBLOB_SCHEME)
+                        .with_context("key", "encryption_key_sha256")
+                        .set_source(err)
+                })?;
+                let digest = provider.sha256(&key).map_err(|err| {
+                    let kind = match err.kind() {
+                        reqsign_core::ErrorKind::ConfigInvalid => ErrorKind::ConfigInvalid,
+                        _ => ErrorKind::Unexpected,
+                    };
+                    Error::new(kind, "failed to compute sha256 for encryption_key")
+                        .with_operation("Builder::build")
+                        .with_context("service", AZBLOB_SCHEME)
+                        .with_context("key", "encryption_key_sha256")
+                        .set_source(err)
+                })?;
+                let encoded = BASE64_STANDARD.encode(digest);
+                Some(build_header_value(&encoded).map_err(|err| {
+                    err.with_context("key", "server_side_encryption_customer_key_sha256")
+                })?)
+            }
+            (None, None) => None,
         };
 
         let encryption_algorithm = match &self.config.encryption_algorithm {
@@ -467,12 +502,6 @@ impl AzblobBuilder {
                 }
             }
         };
-
-        let ctx = opendal_reqsign::context()
-            .with_file_read(TokioFileRead)
-            .with_env(OsEnv);
-        #[cfg(not(target_arch = "wasm32"))]
-        let ctx = ctx.with_command_execute(TokioCommandExecute);
 
         let tenant_id = self.config.tenant_id.as_deref().filter(|v| !v.is_empty());
         let client_id = self.config.client_id.as_deref().filter(|v| !v.is_empty());
@@ -949,24 +978,64 @@ mod tests {
         }
     }
 
-    #[test]
-    fn valid_customer_keys_build() {
+    #[tokio::test]
+    async fn valid_customer_keys_build() {
         let key = [42; 32];
-        let builder = AzblobBuilder::default()
-            .container("test")
-            .endpoint("https://test.blob.core.windows.net")
-            .server_side_encryption_with_customer_key(&key);
-        Operator::new(builder).expect("32-byte raw key must build");
+        // Base64(SHA-256([42; 32]))
+        let expected_sha256 = "VE5izugDNwnjieWydVND0ND6jEhQIVz7YzFxfoDRrqM=";
+        let expiry = Duration::from_secs(60);
+
+        let op = Operator::new(
+            AzblobBuilder::default()
+                .container("test")
+                .endpoint("https://test.blob.core.windows.net")
+                .sas_token("sv=dummy&sig=dummy")
+                .encryption_key_sha256("stale-value")
+                .server_side_encryption_with_customer_key(&key),
+        )
+        .expect("32-byte raw key must build");
+        let req = op.presign_read("file", expiry).await.unwrap();
+        assert_eq!(
+            req.header()
+                .get("x-ms-encryption-key-sha256")
+                .and_then(|v| v.to_str().ok()),
+            Some(expected_sha256)
+        );
+
+        let op = Operator::from_config(AzblobConfig {
+            container: "test".to_string(),
+            endpoint: Some("https://test.blob.core.windows.net".to_string()),
+            sas_token: Some("sv=dummy&sig=dummy".to_string()),
+            encryption_key: Some(BASE64_STANDARD.encode(key)),
+            encryption_algorithm: Some("AES256".to_string()),
+            ..Default::default()
+        })
+        .expect("Base64-encoded 32-byte key without explicit sha256 must build");
+        let req = op.presign_read("file", expiry).await.unwrap();
+        assert_eq!(
+            req.header()
+                .get("x-ms-encryption-key-sha256")
+                .and_then(|v| v.to_str().ok()),
+            Some(expected_sha256)
+        );
 
         let config = AzblobConfig {
             container: "test".to_string(),
             endpoint: Some("https://test.blob.core.windows.net".to_string()),
+            sas_token: Some("sv=dummy&sig=dummy".to_string()),
             encryption_key: Some(BASE64_STANDARD.encode(key)),
-            encryption_key_sha256: Some(BASE64_STANDARD.encode(Sha256::digest(key))),
+            encryption_key_sha256: Some(expected_sha256.to_string()),
             encryption_algorithm: Some("AES256".to_string()),
             ..Default::default()
         };
-        Operator::from_config(config).expect("Base64-encoded 32-byte key must build");
+        let op = Operator::from_config(config).expect("Base64-encoded 32-byte key must build");
+        let req = op.presign_read("file", expiry).await.unwrap();
+        assert_eq!(
+            req.header()
+                .get("x-ms-encryption-key-sha256")
+                .and_then(|v| v.to_str().ok()),
+            Some(expected_sha256)
+        );
     }
 
     #[test]

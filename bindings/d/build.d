@@ -127,6 +127,8 @@ void buildCargoLibrary(BuildConfig config)
     foreach (service; config.services)
     {
         auto scheme = service.strip();
+        if (scheme == "memory")
+            continue;
         if (scheme == "r2" || scheme == "oci" || scheme == "supabase")
             scheme = "s3";
         features ~= "opendal/services-" ~ scheme;

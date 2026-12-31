@@ -34,7 +34,6 @@ opendal = { path = "../../../rust/opendal", features = [
   "services-gcs",
   "services-ghac",
   "services-http",
-  "services-memory",
   "services-obs",
   "services-oss",
   "services-s3",

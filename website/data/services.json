@@ -2878,6 +2878,18 @@
           "language": "go",
           "minimal": "import opendal \"github.com/apache/opendal/bindings/go\"\n\noperator, err := opendal.NewOperator(\"memory\", opendal.OperatorOptions{\n})",
           "full": "import opendal \"github.com/apache/opendal/bindings/go\"\n\noperator, err := opendal.NewOperator(\"memory\", opendal.OperatorOptions{\n\t// root of the backend.\n\t// \"root\": \"...\",\n})"
+        },
+        {
+          "binding": "c",
+          "language": "c",
+          "minimal": "#include \"opendal.h\"\n\nopendal_operator_options *options = opendal_operator_options_new();\nopendal_operator *op = NULL;\nopendal_error *error = opendal_operator_new(\"memory\", options, &op);\nopendal_operator_options_free(options);\nif (error != NULL) {\n    /* ... handle the error ... */\n    opendal_error_free(error);\n} else {\n    /* ... use op ... */\n    opendal_operator_free(op);\n}",
+          "full": "#include \"opendal.h\"\n\nopendal_operator_options *options = opendal_operator_options_new();\n// root of the backend.\n// opendal_operator_options_set(options, \"root\", \"...\");\nopendal_operator *op = NULL;\nopendal_error *error = opendal_operator_new(\"memory\", options, &op);\nopendal_operator_options_free(options);\nif (error != NULL) {\n    /* ... handle the error ... */\n    opendal_error_free(error);\n} else {\n    /* ... use op ... */\n    opendal_operator_free(op);\n}"
+        },
+        {
+          "binding": "cpp",
+          "language": "cpp",
+          "minimal": "#include \"opendal.hpp\"\n\nstd::unordered_map<std::string, std::string> config{\n};\nopendal::Operator op(\"memory\", config);",
+          "full": "#include \"opendal.hpp\"\n\nstd::unordered_map<std::string, std::string> config{\n    // root of the backend.\n    // {\"root\", \"...\"},\n};\nopendal::Operator op(\"memory\", config);"
         }
       ]
     },

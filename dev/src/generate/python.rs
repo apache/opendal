@@ -136,7 +136,7 @@ fn platform_features(workspace_dir: &Path) -> Result<Vec<String>> {
 /// resolved on every host.
 ///
 /// The enabled services are read from the resolve node of the `opendal` facade
-/// crate, whose `services-*` features are exactly one per service, instead of
+/// crate, whose `services-*` features select optional services, instead of
 /// the binding's own feature namespace, which also carries aggregate sets such
 /// as `services-all` and `services-platform-*`.
 fn enabled_facade_features(workspace_dir: &Path) -> Result<Vec<String>> {
@@ -168,7 +168,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
         bail!("no `services-*` feature enabled by the `{PLATFORM_FEATURE_PREFIX}*` features");
     }
     let srvs = sorted_services(services, |srv| {
-        enabled_features.contains(&service_feature(srv))
+        service_feature(srv).is_none_or(|feature| enabled_features.contains(&feature))
     });
     let mut layers = vec!["capability_override"];
     layers.extend(

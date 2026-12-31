@@ -15,15 +15,13 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use opendal::HttpTransporter;
 use opendal::Operator;
 use opendal::services::S3;
-use opendal_http_transport_reqwest::ReqwestTransport;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 pub async fn hello_world() -> String {
-    HttpTransporter::install_default(ReqwestTransport::default());
+    opendal::install_default_runtime();
 
     let cfg = S3::default()
         .endpoint("http://127.0.0.1:9000")

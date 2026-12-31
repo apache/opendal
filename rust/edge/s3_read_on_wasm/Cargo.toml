@@ -32,7 +32,6 @@ opendal = { path = "../../opendal", default-features = false, features = [
   "http-transport-reqwest",
   "services-s3",
 ] }
-opendal-http-transport-reqwest = { path = "../../http-transports/reqwest", default-features = false }
 opendal-reqsign = { path = "../../reqsign", default-features = false, features = [
   "default-crypto",
 ] }

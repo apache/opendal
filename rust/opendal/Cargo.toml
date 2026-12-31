@@ -62,7 +62,7 @@ default = [
   "layers-timeout",
   "reqsign-default-crypto",
 ]
-# Install Tokio as the process-wide default executor through install_default().
+# Install Tokio as the process-wide default executor through install_default_runtime() and install_default().
 executors-tokio = ["dep:opendal-executor-tokio"]
 futures = ["opendal-core/futures"]
 # Default http-transport-reqwest transport feature, used for:

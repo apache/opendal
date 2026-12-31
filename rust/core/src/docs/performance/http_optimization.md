@@ -8,7 +8,10 @@ enabled.
 The default `auto-register-services` feature calls `opendal::install_default()`
 before `main`. Applications that need a different process-wide default must
 disable `auto-register-services`, initialize the service registry when needed,
-and install their transport before another default is installed.
+and install their transport before another default is installed. Applications
+that only use typed builders (`Operator::new`) can disable
+`auto-register-services` and call `opendal::install_default_runtime()` to
+install the enabled runtime defaults without initializing `OperatorRegistry`.
 
 To replace the transport for one operator, add `opendal`,
 `opendal-http-transport-reqwest`, and `reqwest` 0.13 as direct dependencies.

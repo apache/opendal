@@ -57,19 +57,25 @@ export function selectRelease(coordinate, index) {
   const active = versions.filter((v) => !v.yanked)
     .sort((a, b) => semver.rcompare(a.vers, b.vers));
   const latest = active.find((v) => !semver.prerelease(v.vers)) ?? active[0];
-  if (!Array.isArray(latest?.deps)) return null;
+  if (!latest) return { allYanked: true };
 
-  const normal = latest.deps.filter((d) => d.kind === "normal");
+  // Keep yank evidence even when the active release lacks a usable requirement.
+  const yankedVersions = versions.filter((v) => v.yanked).map((v) => v.vers);
+  const info = { published: true, version: latest.vers, yankedVersions };
+  const normal = Array.isArray(latest.deps)
+    ? latest.deps.filter((d) => d?.kind === "normal")
+    : [];
   for (const crate of ["opendal-core", "opendal"]) {
     const deps = normal.filter((d) => (d.package ?? d.name) === crate);
     if (!deps.length) continue;
     // Different target-specific bounds cannot be represented by one requirement.
     const req = deps[0].req;
-    if (deps.some((d) => d.req !== req)) return null;
-    const info = { published: true, version: latest.vers, opendalDep: { crate, req } };
-    return isRegistryRelease(info) ? info : null;
+    if (deps.some((d) => d.req !== req)) break;
+    const release = { ...info, opendalDep: { crate, req } };
+    if (isRegistryRelease(release)) return release;
+    break;
   }
-  return null;
+  return yankedVersions.length ? info : null;
 }
 
 function collectCratesIoCoordinates(websiteDir = WEBSITE_DIR) {

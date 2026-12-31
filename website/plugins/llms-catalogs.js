@@ -140,7 +140,17 @@ function communityBlocks(blocks) {
 }
 
 function packageLabel(pkg) {
-  return `${REGISTRIES[pkg.ecosystem]} \`${pkg.coordinate}\` ${pkg.version}`;
+  return `${REGISTRIES[pkg.ecosystem]} \`${pkg.coordinate}\` ${pkg.version ?? "(all releases yanked)"}`;
+}
+
+function communityRelease({ package: pkg, compatibleOpendal, verifiedVersion }) {
+  const release = packageLabel(pkg);
+  if (pkg.allYanked) return `${release}. Examples unavailable`;
+  const requirement = compatibleOpendal ? `requires ${compatibleOpendal}` : "has an unknown OpenDAL requirement";
+  const examples = pkg.examplesUnavailable
+    ? `Examples unavailable (verified release ${verifiedVersion} yanked)`
+    : `Examples verified with ${verifiedVersion}`;
+  return `${release} ${requirement}. ${examples}`;
 }
 
 function communityMarkdown(entry, url, category) {
@@ -158,20 +168,22 @@ function communityMarkdown(entry, url, category) {
   return [
     `# ${scheme ?? name} — ${title}`,
     `> Maintained by ${maintainer} outside the Apache Software Foundation. Community releases are not ASF releases, and the Apache OpenDAL PMC does not maintain, endorse, support, or handle security issues for this project.`,
-    scheme &&
+    scheme && !pkg.examplesUnavailable &&
       "Install this service separately. The `opendal` crate does not include it as a `services-*` feature.",
     entry.summary,
     [
       scheme ? `- Category: ${category}` : `- Kind: ${KINDS[kind].label}`,
       `- Language: ${languages[language].label}`,
       `- Package: ${packageLabel(pkg)}`,
-      `- Installation and quickstart verified with: ${entry.verifiedVersion}`,
-      `- OpenDAL requirement for ${pkg.version}: ${entry.compatibleOpendal}`,
+      pkg.examplesUnavailable
+        ? "- Installation and quickstart unavailable"
+        : `- Installation and quickstart verified with: ${entry.verifiedVersion}`,
+      pkg.version && `- OpenDAL requirement for ${pkg.version}: ${entry.compatibleOpendal ?? "Unknown"}`,
       `- Maintainer: ${maintainer}`,
       `- Repository: ${links.repo}`,
       `- Links: [HTML](${url}), ${related.join(", ")}`,
       `- Upstream files: ${links.files.map((f) => `[${f.label}](${f.url})`).join(", ")}`,
-    ].join("\n"),
+    ].filter(Boolean).join("\n"),
     pkg.note,
     "## Installation",
     communityBlocks(entry.installation),
@@ -264,7 +276,7 @@ function writeServices(services, base, page, write) {
     for (const s of backends.filter((s) => s.category === id)) {
       const source =
         s.source === "community"
-          ? `Community-maintained by ${s.maintainer}. ${packageLabel(s.package)} requires ${s.compatibleOpendal}. Examples verified with ${s.verifiedVersion}`
+          ? `Community-maintained by ${s.maintainer}. ${communityRelease(s)}`
           : `Built-in${s.feature ? ` (Cargo feature \`${s.feature}\`)` : ""}. Options: ${s.configs.length}`;
       serviceIndex.push(`- [${s.scheme}](${s.markdownUrl}): ${s.title}. ${source}. HTML: ${s.url}`);
     }
@@ -317,7 +329,7 @@ function writeEcosystem(ecosystem, base, page, write) {
     const url = `${base}${route}/`;
     const markdownUrl = page(route, communityMarkdown(entry, url));
     projectIndex.push(
-      `- [${entry.name}](${markdownUrl}): ${languages[entry.language].label} ${entry.kind}. ${packageLabel(entry.package)} requires ${entry.compatibleOpendal}. Examples verified with ${entry.verifiedVersion}. ${entry.summary} [Repository](${entry.links.repo})`,
+      `- [${entry.name}](${markdownUrl}): ${languages[entry.language].label} ${entry.kind}. ${communityRelease(entry)}. ${entry.summary} [Repository](${entry.links.repo})`,
     );
     return { ...toCard(entry), links: entry.links, url, markdownUrl };
   });
@@ -325,4 +337,4 @@ function writeEcosystem(ecosystem, base, page, write) {
   write("llms-ecosystem.txt", projectIndex.join("\n"));
 }
 
-module.exports = { writeCatalogs };
+module.exports = { communityRelease, writeCatalogs };

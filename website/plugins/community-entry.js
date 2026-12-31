@@ -179,7 +179,26 @@ function applyRegistryOverlay(entry, overlay) {
   const pkg = entry?.package;
   if (!pkg || pkg.ecosystem !== "crates.io") return entry;
   const live = overlay?.packages?.[pkg.coordinate];
-  if (!isRegistryRelease(live)) return entry;
+  const allYanked = live?.allYanked === true;
+  const verifiedYanked = Array.isArray(live?.yankedVersions) &&
+    live.yankedVersions.includes(entry.verifiedVersion);
+  const complete = isRegistryRelease(live);
+  if (allYanked || verifiedYanked) {
+    const version = !allYanked && semver.valid(live.version) ? live.version : null;
+    const examplesUnavailable = allYanked
+      ? "All releases have been yanked from crates.io."
+      : `The verified release ${entry.verifiedVersion} was yanked from crates.io.`;
+    return {
+      ...entry,
+      package: { ...pkg, version, allYanked, examplesUnavailable },
+      compatibleOpendal: version && complete
+        ? `${live.opendalDep.crate} ${live.opendalDep.req}`
+        : null,
+      installation: [examplesUnavailable],
+      quickstart: ["No verified quickstart is available for an active release."],
+    };
+  }
+  if (!complete) return entry;
 
   // The index cannot verify the quickstart, its prose or its other crates.
   // Keep them together and prevent Cargo from floating to a newer patch.

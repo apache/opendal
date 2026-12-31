@@ -127,13 +127,15 @@ export default function CommunityPage({
               </dd>
             </div>
             <div>
-              <dt>Examples verified with</dt>
-              <dd>{entry.verifiedVersion}</dd>
+              <dt>{pkg.examplesUnavailable ? "Examples" : "Examples verified with"}</dt>
+              <dd>{pkg.examplesUnavailable ? "Unavailable" : entry.verifiedVersion}</dd>
             </div>
-            <div>
-              <dt>OpenDAL requirement for {pkg.version}</dt>
-              <dd>{entry.compatibleOpendal}</dd>
-            </div>
+            {pkg.version && (
+              <div>
+                <dt>OpenDAL requirement for {pkg.version}</dt>
+                <dd>{entry.compatibleOpendal ?? "Unknown"}</dd>
+              </div>
+            )}
             <div>
               <dt>Maintainer</dt>
               <dd>{entry.maintainer}</dd>
@@ -145,7 +147,7 @@ export default function CommunityPage({
             Maintained by {entry.maintainer} outside the Apache Software
             Foundation. Community releases are not ASF releases, and the Apache
             OpenDAL PMC does not maintain, endorse, support, or handle security
-            issues for this project. {children}
+            issues for this project. {!pkg.examplesUnavailable && children}
           </p>
         </header>
 

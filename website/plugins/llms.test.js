@@ -173,7 +173,13 @@ async function checkGuides(t, publication) {
       assert.ok(md.startsWith(`# ${id} `), route);
       assert.ok(links(`${route}.md`, md).includes(`${publication}${route}/`), route);
       assert.ok(full.includes(md.trim()), route);
-      assert.match(md, /^```\w+$/m);
+      if (source.package?.examplesUnavailable) {
+        assert.doesNotMatch(md, /^```/m);
+        assert.ok(md.includes(source.package.examplesUnavailable));
+        assert.match(md, /Installation and quickstart unavailable/);
+      } else {
+        assert.match(md, /^```\w+$/m);
+      }
       if (source.package) {
         assert.match(md, /outside the Apache Software Foundation.*not ASF releases/);
         assert.match(md, /^## Installation$/m);
@@ -182,8 +188,15 @@ async function checkGuides(t, publication) {
         assert.deepEqual(entry.package, source.package);
         assert.equal(entry.compatibleOpendal, source.compatibleOpendal);
         assert.equal(entry.verifiedVersion, source.verifiedVersion);
-        assert.ok(md.includes(`OpenDAL requirement for ${source.package.version}: ${source.compatibleOpendal}`));
-        assert.ok(md.includes(`Installation and quickstart verified with: ${source.verifiedVersion}`));
+        if (source.package.allYanked) {
+          assert.match(md, /all releases yanked/);
+          assert.doesNotMatch(md, /OpenDAL requirement for/);
+        } else {
+          assert.ok(md.includes(`OpenDAL requirement for ${source.package.version}: ${source.compatibleOpendal ?? "Unknown"}`));
+        }
+        if (!source.package.examplesUnavailable) {
+          assert.ok(md.includes(`Installation and quickstart verified with: ${source.verifiedVersion}`));
+        }
       } else if (source.scheme) {
         assert.equal(entry.configs.length, source.configs.length);
         for (const c of source.configs) {

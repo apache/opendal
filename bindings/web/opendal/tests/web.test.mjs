@@ -356,6 +356,31 @@ test("bounded reads settle reader.closed after delivering the final chunk", asyn
   }
 });
 
+test("an abort after staging a single chunk stops the write before close", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const controller = new AbortController();
+  const reason = new Error("cancelled after staging");
+  const openWriter = adapter.write.bind(adapter);
+  adapter.write = async (...args) => {
+    const writer = await openWriter(...args);
+    return {
+      async write(bytes) {
+        await writer.write(bytes);
+        controller.abort(reason);
+      },
+      close: () => writer.close(),
+      abort: () => writer.abort(),
+    };
+  };
+  await using op = new Operator(adapter, instance);
+  await assert.rejects(
+    op.write("file", Uint8Array.of(1), { maxSingleWriteBytes: 1n, signal: controller.signal }),
+    (error) => error === reason,
+  );
+  await assert.rejects(op.stat("file"), { kind: "NotFound" });
+});
+
 test("an abort during writer creation stops the write and cleans up the writer", async () => {
   const instance = await memory.instantiate({});
   const adapter = await instance.createAdapter("memory", [], fetch);

@@ -205,6 +205,7 @@ export class Operator implements AsyncDisposable {
         }
       } else {
         await writer.write(bytes, signal);
+        signal?.throwIfAborted();
       }
       return await writer.close(signal);
     } catch (error) {

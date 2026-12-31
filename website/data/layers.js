@@ -120,7 +120,7 @@ exports.categories = [
   {
     id: "data",
     label: "Data & Compatibility",
-    slugs: ["checksum", "mime-guess", "simulate", "capability-override", "sanity-check", "chaos"],
+    slugs: ["checksum", "mime-guess", "capability-override", "sanity-check", "chaos"],
   },
 ];
 
@@ -339,12 +339,6 @@ try (AsyncOperator base = AsyncOperator.of("memory", Collections.emptyMap());
     note: "The layer remembers entries until the listing ends. Memory use grows with the number and length of paths.",
     rust: "let op = op.layer(SanityCheckLayer);",
     java: java("new SanityCheckLayer()"),
-  },
-  {
-    slug: "simulate",
-    description: "Provide fallbacks for missing service operations.",
-    note: "The default auto-simulate feature installs this layer automatically. Apply it manually only when that feature is disabled.",
-    rust: "let op = op.layer(SimulateLayer::default());",
   },
   {
     slug: "tail-cut",

@@ -380,7 +380,7 @@ jobs:
           LD_LIBRARY_PATH: /tmp/rocksdb/lib:${{ env.JAVA_HOME }}/lib/server:${{ env.LD_LIBRARY_PATH }}
 
   # Catches regressions that only appear without default features, such as
-  # the `not(feature = "auto-simulate")` tests in opendal-core.
+  # explicit HTTP context initialization and reqwest provider selection.
   unit_no_default_features:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest

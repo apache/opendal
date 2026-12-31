@@ -621,9 +621,7 @@ mod protocol_tests {
         }
 
         let (endpoint, server) = spawn_mock_ftp(state).await;
-        let op = Operator::new(FtpBuilder::default().endpoint(&endpoint).root("/"))
-            .unwrap()
-            .layer(layers::SimulateLayer::default());
+        let op = Operator::new(FtpBuilder::default().endpoint(&endpoint).root("/")).unwrap();
 
         let entries = op.list_with("dir/").recursive(true).await.unwrap();
         let mut paths: Vec<String> = entries.into_iter().map(|e| e.path().to_string()).collect();

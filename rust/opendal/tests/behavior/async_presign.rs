@@ -32,18 +32,22 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     tests.extend([
         case!(
             test_presign_write,
+            covers(presign_write),
             cap.presign_write() && cap.stat() && cap.delete()
         ),
         case!(
             test_presign_read,
+            covers(presign_read),
             cap.write() && cap.presign_read() && cap.delete()
         ),
         case!(
             test_presign_stat,
+            covers(presign_stat),
             cap.write() && cap.presign_stat() && cap.delete()
         ),
         case!(
             test_presign_delete,
+            covers(presign_delete),
             cap.write() && cap.presign_delete() && cap.stat()
         ),
         case!(

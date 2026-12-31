@@ -302,7 +302,7 @@ mod tests {
             } else {
                 builder.root(root)
             };
-            let op = Operator::new(builder)?.layer(layers::SimulateLayer::default());
+            let op = Operator::new(builder)?;
 
             op.create_dir("/").await?;
 
@@ -371,9 +371,8 @@ mod tests {
             } else {
                 builder.root(root)
             };
-            let srv: Servicer = Arc::new(builder.build()?);
-            let op = Operator::from_parts(OperationContext::default(), srv)
-                .layer(layers::SimulateLayer::default().with_stat_dir(false));
+            let op =
+                Operator::new(builder)?.with_fallbacks(Fallbacks::default().with_dir_stat(false));
 
             op.create_dir("a/").await?;
             assert_eq!(op.stat("a/").await?.mode(), EntryMode::DIR, "root {root}");

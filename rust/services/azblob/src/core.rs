@@ -145,18 +145,47 @@ impl AzblobCore {
         &self,
         ctx: &OperationContext,
         req: Request<T>,
-        duration: Duration,
+        args: &OpPresign,
     ) -> Result<Request<T>> {
         if self.skip_signature {
             return Ok(req);
         }
 
         let (mut parts, body) = req.into_parts();
-
-        self.signer(ctx)
-            .sign(&mut parts, Some(duration))
-            .await
-            .map_err(|e| new_request_sign_error(e.into()))?;
+        let signer = self.signer(ctx);
+        let expires_in = Some(args.expire());
+        let (content_type, cache_control) = match args.operation() {
+            PresignOperation::Read(_, op) => {
+                (op.override_content_type(), op.override_cache_control())
+            }
+            PresignOperation::Stat(op) => (op.override_content_type(), op.override_cache_control()),
+            _ => (None, None),
+        };
+        if content_type.is_some() || cache_control.is_some() {
+            // These fields are part of the Service SAS signature. A supplied SAS is already signed.
+            let credential = signer
+                .credential_for(expires_in)
+                .await
+                .map_err(|e| new_request_sign_error(e.into()))?;
+            if matches!(credential, Credential::SharedKey { .. }) {
+                let mut uri = parts.uri.to_string();
+                for (key, value) in [("rsct", content_type), ("rscc", cache_control)] {
+                    if let Some(value) = value {
+                        uri.push(if uri.contains('?') { '&' } else { '?' });
+                        uri.push_str(key);
+                        uri.push('=');
+                        uri.push_str(&percent_encode_path(value));
+                    }
+                }
+                parts.uri = uri.parse().map_err(new_http_uri_invalid_error)?;
+            }
+            signer
+                .sign_with_credential(&mut parts, &credential, expires_in)
+                .await
+        } else {
+            signer.sign(&mut parts, expires_in).await
+        }
+        .map_err(|e| new_request_sign_error(e.into()))?;
 
         Ok(Request::from_parts(parts, body))
     }

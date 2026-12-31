@@ -25,12 +25,12 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use opendal::layers::{ConcurrentLimitLayer, RetryLayer, SimulateLayer, TimeoutLayer};
+use opendal::layers::{ConcurrentLimitLayer, RetryLayer, TimeoutLayer};
 use opendal::raw::{oio, *};
 use opendal::*;
 use opendal_executor_tokio::TokioExecutor;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Fixture;
 
 impl Service for Fixture {
@@ -164,6 +164,14 @@ impl HttpTransport for Transport {
     }
 }
 
+impl opendal::Builder for Fixture {
+    type Config = ();
+
+    fn build(self) -> opendal::Result<impl Service> {
+        Ok(self)
+    }
+}
+
 fn operator(second_page: SecondPage) -> (Operator, Requests) {
     let requests = Requests::default();
     let transport = Transport {
@@ -173,7 +181,7 @@ fn operator(second_page: SecondPage) -> (Operator, Requests) {
     let ctx = OperationContext::default()
         .with_http_transport(HttpTransporter::new(transport))
         .with_executor(Executor::with(TokioExecutor::default()));
-    let op = Operator::from_parts(ctx, Arc::new(Fixture)).layer(SimulateLayer::default());
+    let op = Operator::new(Fixture).unwrap().with_context(ctx);
     (op, requests)
 }
 

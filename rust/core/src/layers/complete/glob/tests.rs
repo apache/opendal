@@ -19,7 +19,6 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use super::*;
-use crate::layers::SimulateLayer;
 use crate::services::Memory;
 
 mod paging;
@@ -28,8 +27,12 @@ mod scan;
 #[tokio::test]
 async fn glob_simulation_can_be_disabled_and_reenabled() -> Result<()> {
     let service = Arc::new(Memory::default().build()?) as Servicer;
-    let op = Operator::from_parts(OperationContext::default(), service)
-        .layer(SimulateLayer::default().with_list_glob(false));
+    let op = Operator::assemble(
+        service,
+        OperationContext::default(),
+        Fallbacks::default().with_glob_list(false),
+        vec![],
+    );
     assert!(!op.info().capability().list_with_glob());
     op.write("a.jpg", "jpg").await?;
     op.write("b.png", "png").await?;
@@ -38,7 +41,7 @@ async fn glob_simulation_can_be_disabled_and_reenabled() -> Result<()> {
     assert!(err.message().contains("glob"));
     assert_eq!(op.list("/").await?.len(), 2);
 
-    let op = op.layer(SimulateLayer::default());
+    let op = op.with_fallbacks(Fallbacks::default());
     assert!(op.info().capability().list_with_glob());
     let entries = op.list_with("/").glob("*.jpg").await?;
     assert_eq!(entries.len(), 1);
@@ -48,7 +51,7 @@ async fn glob_simulation_can_be_disabled_and_reenabled() -> Result<()> {
 
 #[tokio::test]
 async fn guided_listing_with_overlapping_recursive_segments() -> Result<()> {
-    let op = Operator::new(Memory::default())?.layer(SimulateLayer::default());
+    let op = Operator::new(Memory::default())?;
     for path in ["a/b/c", "a/b/b/c", "a/b/x/c", "a/x/b/c", "a/c", "b/b/c"] {
         op.write(path, "data").await?;
     }
@@ -61,7 +64,7 @@ async fn guided_listing_with_overlapping_recursive_segments() -> Result<()> {
 
 #[tokio::test]
 async fn literal_patterns_preserve_list_prefix_semantics() -> Result<()> {
-    let op = Operator::new(Memory::default())?.layer(SimulateLayer::default());
+    let op = Operator::new(Memory::default())?;
     op.write("a/b/é.jpg", "data").await?;
     assert_eq!(
         op.list_with("/").glob("a/b/é.jpg").await?[0].path(),
@@ -93,8 +96,12 @@ async fn guided_listing_skips_literal_parents_and_keeps_page_size() -> Result<()
         "a/b/bad.png",
         "a/b/é.jpg",
     ]));
-    let op = Operator::from_parts(OperationContext::default(), inner.clone())
-        .layer(SimulateLayer::default());
+    let op = Operator::assemble(
+        inner.clone(),
+        OperationContext::default(),
+        Fallbacks::default(),
+        vec![],
+    );
     let entries = op.list_with("/").glob("a/b/?.jpg").limit(1).await?;
     assert_eq!(
         entries.iter().map(Entry::path).collect::<Vec<_>>(),
@@ -120,8 +127,12 @@ async fn guided_listing_skips_unreadable_discovered_directories() -> Result<()> 
         denied: Some("locked/"),
         ..ListFixture::new(&[])
     });
-    let op = Operator::from_parts(OperationContext::default(), inner.clone())
-        .layer(SimulateLayer::default());
+    let op = Operator::assemble(
+        inner.clone(),
+        OperationContext::default(),
+        Fallbacks::default(),
+        vec![],
+    );
     let entries = op.list_with("/").glob("*/*.jpg").await?;
     assert_eq!(
         entries.iter().map(Entry::path).collect::<Vec<_>>(),
@@ -170,7 +181,7 @@ async fn guided_listing_visits_siblings_in_service_order() -> Result<()> {
             ..ListFixture::tree(&paths)
         });
         let ctx = OperationContext::default().with_executor(Executor::with(NoBackgroundTasks));
-        let op = Operator::from_parts(ctx, inner.clone()).layer(SimulateLayer::default());
+        let op = Operator::assemble(inner.clone(), ctx, Fallbacks::default(), vec![]);
         let entries = op.list_with("/").glob(pattern).await?;
         assert_eq!(
             entries.iter().map(Entry::path).collect::<Vec<_>>(),
@@ -194,8 +205,12 @@ async fn guided_listing_returns_entries_before_an_error() -> Result<()> {
         fail_after: Some(("b/", 1)),
         ..ListFixture::tree(&["a/", "a/1.jpg", "b/", "b/1.jpg", "b/2.jpg"])
     };
-    let op = Operator::from_parts(OperationContext::default(), Arc::new(fixture))
-        .layer(SimulateLayer::default());
+    let op = Operator::assemble(
+        Arc::new(fixture),
+        OperationContext::default(),
+        Fallbacks::default(),
+        vec![],
+    );
     let err = op.list_with("/").glob("*/*.jpg").await.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Unexpected);
     let mut lister = op.lister_with("/").glob("*/*.jpg").await?;
@@ -214,8 +229,12 @@ async fn guided_listing_skips_an_unreadable_sibling_after_a_match() -> Result<()
         denied: Some("b/"),
         ..ListFixture::tree(&["a/", "a/1.jpg", "b/"])
     };
-    let op = Operator::from_parts(OperationContext::default(), Arc::new(fixture))
-        .layer(SimulateLayer::default());
+    let op = Operator::assemble(
+        Arc::new(fixture),
+        OperationContext::default(),
+        Fallbacks::default(),
+        vec![],
+    );
     let entries = op.list_with("/").glob("*/*.jpg").await?;
     assert_eq!(
         entries.iter().map(Entry::path).collect::<Vec<_>>(),
@@ -242,8 +261,12 @@ async fn filtering_preserves_versions_and_delete_markers_at_the_same_path() -> R
         entries: entries.to_vec(),
         ..ListFixture::new(&[])
     });
-    let op = Operator::from_parts(OperationContext::default(), inner.clone())
-        .layer(SimulateLayer::default());
+    let op = Operator::assemble(
+        inner.clone(),
+        OperationContext::default(),
+        Fallbacks::default(),
+        vec![],
+    );
     let got = op
         .list_with("/")
         .glob("a/**/*.jpg")
@@ -277,8 +300,12 @@ async fn native_glob_receives_the_original_list_options() -> Result<()> {
         native_glob: true,
         ..ListFixture::new(&[])
     });
-    let op = Operator::from_parts(OperationContext::default(), inner.clone())
-        .layer(SimulateLayer::default());
+    let op = Operator::assemble(
+        inner.clone(),
+        OperationContext::default(),
+        Fallbacks::default(),
+        vec![],
+    );
     op.list_with("prefix")
         .glob("**/*.jpg")
         .recursive(true)
@@ -307,8 +334,12 @@ async fn recursive_services_filter_one_listing() -> Result<()> {
             "t/q=3/d.parquet",
         ])
     });
-    let op = Operator::from_parts(OperationContext::default(), inner.clone())
-        .layer(SimulateLayer::default());
+    let op = Operator::assemble(
+        inner.clone(),
+        OperationContext::default(),
+        Fallbacks::default(),
+        vec![],
+    );
 
     let entries = op.list_with("/").glob("t/*/**/*.parquet").limit(2).await?;
     assert_eq!(
@@ -357,8 +388,12 @@ async fn recursive_listing_returns_each_directory_once() -> Result<()> {
         ],
         ..ListFixture::new(&[])
     });
-    let op =
-        Operator::from_parts(OperationContext::default(), inner).layer(SimulateLayer::default());
+    let op = Operator::assemble(
+        inner,
+        OperationContext::default(),
+        Fallbacks::default(),
+        vec![],
+    );
     let entries = op.list_with("/").glob("**/").await?;
     assert_eq!(
         entries.iter().map(Entry::path).collect::<Vec<_>>(),
@@ -381,9 +416,12 @@ async fn services_without_recursive_listing_keep_the_walk() -> Result<()> {
         capability = capability.with_list_with_recursive(false);
         capability
     });
-    let op = Operator::from_parts(OperationContext::default(), inner.clone())
-        .layer(no_recursion)
-        .layer(SimulateLayer::default());
+    let op = Operator::assemble(
+        no_recursion.apply_service(inner.clone()),
+        OperationContext::default(),
+        Fallbacks::default(),
+        vec![],
+    );
     op.list_with("/").glob("t/**/*.parquet").await?;
     op.list_with("/").glob("t/**").await?;
     let requests = inner.requests.lock().unwrap();
@@ -402,8 +440,12 @@ async fn walk_filters_one_recursive_listing_below_a_matched_directory() -> Resul
         ],
         ..ListFixture::new(&[])
     });
-    let op = Operator::from_parts(OperationContext::default(), inner.clone())
-        .layer(SimulateLayer::default());
+    let op = Operator::assemble(
+        inner.clone(),
+        OperationContext::default(),
+        Fallbacks::default(),
+        vec![],
+    );
     let entries = op.list_with("/").glob("logs/**").await?;
     assert_eq!(
         entries.iter().map(Entry::path).collect::<Vec<_>>(),
@@ -425,8 +467,12 @@ async fn services_without_start_after_walk_patterns_that_skip_directories() -> R
         start_after: false,
         ..ListFixture::new(&["t/a.parquet", "t/b.json"])
     });
-    let op = Operator::from_parts(OperationContext::default(), inner.clone())
-        .layer(SimulateLayer::default());
+    let op = Operator::assemble(
+        inner.clone(),
+        OperationContext::default(),
+        Fallbacks::default(),
+        vec![],
+    );
     let entries = op.list_with("t/").glob("*.parquet").await?;
     assert_eq!(entries[0].path(), "t/a.parquet");
     for pattern in ["t/*", "t/*/*.parquet", "t/p=*/**", "t/*/x/**"] {
@@ -444,7 +490,7 @@ async fn services_without_start_after_walk_patterns_that_skip_directories() -> R
 
 #[tokio::test]
 async fn recursive_listing_keeps_the_entry_named_by_a_prefix() -> Result<()> {
-    let op = Operator::new(Memory::default())?.layer(SimulateLayer::default());
+    let op = Operator::new(Memory::default())?;
     for path in ["t/a", "t/ab/c", "v/a/b"] {
         op.write(path, "data").await?;
     }
@@ -463,7 +509,7 @@ async fn recursive_listing_keeps_the_entry_named_by_a_prefix() -> Result<()> {
 
 #[tokio::test]
 async fn start_after_preserves_implied_directories_for_recursive_globs() -> Result<()> {
-    let op = Operator::new(Memory::default())?.layer(SimulateLayer::default());
+    let op = Operator::new(Memory::default())?;
     for path in [
         "t/a/1.txt",
         "t/a/x/1.txt",
@@ -562,8 +608,12 @@ async fn start_after_with_explicit_directory_markers_returns_each_directory_once
         ],
         ..ListFixture::new(&[])
     });
-    let op =
-        Operator::from_parts(OperationContext::default(), inner).layer(SimulateLayer::default());
+    let op = Operator::assemble(
+        inner,
+        OperationContext::default(),
+        Fallbacks::default(),
+        vec![],
+    );
     let entries = op.list_with("/").glob("**/").start_after("t/a/").await?;
     assert_eq!(
         entries.iter().map(Entry::path).collect::<Vec<_>>(),
@@ -581,8 +631,12 @@ async fn start_after_with_versions_does_not_synthesize_implied_directories() -> 
         entries: vec![oio::Entry::new("t/b/1.txt", meta.build())],
         ..ListFixture::new(&[])
     });
-    let op =
-        Operator::from_parts(OperationContext::default(), inner).layer(SimulateLayer::default());
+    let op = Operator::assemble(
+        inner,
+        OperationContext::default(),
+        Fallbacks::default(),
+        vec![],
+    );
     let entries = op
         .list_with("/")
         .glob("**")
@@ -612,8 +666,12 @@ async fn start_after_glob_uses_simulated_recursive_listing_on_non_recursive_serv
         ],
         ..ListFixture::new(&[])
     });
-    let op = Operator::from_parts(OperationContext::default(), inner.clone())
-        .layer(SimulateLayer::default());
+    let op = Operator::assemble(
+        inner.clone(),
+        OperationContext::default(),
+        Fallbacks::default(),
+        vec![],
+    );
     let entries = op.list_with("/").glob("*/*.jpg").start_after("a/").await?;
     assert_eq!(
         entries.iter().map(Entry::path).collect::<Vec<_>>(),
@@ -637,8 +695,12 @@ async fn filtered_recursive_glob_rejects_non_recursive_service_when_list_recursi
         ],
         ..ListFixture::new(&[])
     });
-    let op = Operator::from_parts(OperationContext::default(), inner.clone())
-        .layer(SimulateLayer::default().with_list_recursive(false));
+    let op = Operator::assemble(
+        inner.clone(),
+        OperationContext::default(),
+        Fallbacks::default().with_recursive_list(false),
+        vec![],
+    );
 
     for err in [
         op.list_with("/")

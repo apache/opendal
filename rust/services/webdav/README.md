@@ -25,11 +25,12 @@ WebDAV uses `Depth: infinity` for recursive listings by default. Nextcloud and
 nginx and ownCloud configurations reject infinity depth with HTTP 403 and 412,
 respectively. Jianguoyun has been reported to return only one level.
 
-Set `disable_depth_infinity = true` for those endpoints. The default
-`auto-simulate` feature installs `SimulateLayer`, which walks the directory
-tree with `Depth: 1` `PROPFIND` requests for recursive listing. If you disable
-`auto-simulate` in Rust, apply `SimulateLayer::default()` to the operator to
-enable the walk. Collection deletion still uses one native `DELETE` request.
+Set `disable_depth_infinity = true` for those endpoints. OpenDAL's default
+`Fallbacks::recursive_list` fallback walks the directory tree with `Depth: 1`
+`PROPFIND` requests for recursive listing. Disable it with
+`Operator::with_fallbacks(Fallbacks::default().with_recursive_list(false))` or
+`fallbacks.recursive_list=false` to fail fast instead. Collection deletion still
+uses one native `DELETE` request.
 
 ## Use through `opendal`
 

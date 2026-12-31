@@ -24,7 +24,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let rename = cap.read() && cap.write() && cap.rename();
 
     tests.extend([
-        case!(test_rename_file, rename),
+        case!(test_rename_file, covers(rename), rename),
         case!(test_rename_non_existing_source, rename),
         case!(test_rename_source_dir, rename && cap.create_dir()),
         case!(test_rename_target_dir, rename && cap.create_dir()),
@@ -33,6 +33,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         case!(test_rename_overwrite, rename),
         case!(
             test_rename_with_if_not_exists,
+            covers(rename_with_if_not_exists),
             rename && cap.rename_with_if_not_exists(),
             "conditional-operations"
         ),

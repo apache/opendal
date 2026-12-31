@@ -589,15 +589,11 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
         ],
         unmirrored: &[],
         docs: &[],
-        // Python cannot turn off recursive list simulation, so the
-        // `list_with_recursive` requirement never applies to it. Its place
-        // keeps what the dropped `SimulateLayer` sentence says.
+        // Replace Rust-specific `Fallbacks::glob_list` wording with plain client-side wording.
         rewrites: &[(
-            "Combining a multi-directory pattern with `start_after`, `versions`, \
-             or `deleted` during client-side simulation also requires \
-             `op.capability().list_with_recursive`.",
-            "Services with native glob support handle patterns directly; \
-             otherwise OpenDAL evaluates patterns client-side.",
+            "otherwise OpenDAL evaluates patterns\n\
+             client-side when `Fallbacks::glob_list` is enabled.",
+            "otherwise OpenDAL evaluates patterns\nclient-side.",
         )],
     },
     PyOptions {
@@ -2651,9 +2647,14 @@ print(json.dumps(docs))
                 ("recursive", "Option<bool>", "list_with_recursive", ""),
                 ("versions", "Option<bool>", "list_with_versions", ""),
                 ("deleted", "Option<bool>", "list_with_deleted", ""),
-                ("glob", "Option<String>", "list_with_glob", "ConfigInvalid"),
+                (
+                    "glob",
+                    "Option<String>",
+                    "list_with_glob list_with_recursive",
+                    "ConfigInvalid",
+                ),
             ],
-            &["Self::", "SimulateLayer", "auto-simulate"],
+            &["Self::", "SimulateLayer", "auto-simulate", "Fallbacks"],
         );
     }
 
@@ -5880,13 +5881,13 @@ print(json.dumps(docs))
             r#"Needs [`Capability::list_with_deleted`](crate::Capability::list_with_deleted) and \ "x""#
                 .to_string(),
         ];
-        // The Python rewrite replaces the dropped `SimulateLayer` sentence
-        // and the `list_with_recursive` requirement.
+        // The Python rewrite drops the Rust-specific `Fallbacks::glob_list` reference.
         *field(list, "glob") = [
             "Reworded glob doc, independent of [`Self::recursive`].",
             "",
-            "Needs [`Capability::list_with_glob`](crate::Capability::list_with_glob). Uses",
-            "[`crate::layers::SimulateLayer`] otherwise. Combining a multi-directory pattern",
+            "Needs [`Capability::list_with_glob`](crate::Capability::list_with_glob). Services with native glob",
+            "support handle patterns directly; otherwise OpenDAL evaluates patterns",
+            "client-side when [`Fallbacks::glob_list`](crate::Fallbacks::glob_list) is enabled. Combining a multi-directory pattern",
             "with `start_after`, `versions`, or `deleted` during client-side simulation also",
             "requires `Capability::list_with_recursive`. Malformed or empty patterns fail with",
             "[`crate::ErrorKind::ConfigInvalid`].",
@@ -5909,9 +5910,12 @@ print(json.dumps(docs))
             [
                 "Reworded glob doc, independent of `recursive`.",
                 "",
-                "Needs `op.capability().list_with_glob`. Services with native glob support \
-                 handle patterns directly; otherwise OpenDAL evaluates patterns client-side. \
-                 Malformed or empty patterns fail with `opendal.exceptions.ConfigInvalid`.",
+                "Needs `op.capability().list_with_glob`. Services with native glob",
+                "support handle patterns directly; otherwise OpenDAL evaluates patterns",
+                "client-side. Combining a multi-directory pattern",
+                "with `start_after`, `versions`, or `deleted` during client-side simulation also",
+                "requires `op.capability().list_with_recursive`. Malformed or empty patterns fail with",
+                "`opendal.exceptions.ConfigInvalid`.",
             ]
         );
 
@@ -6866,6 +6870,7 @@ print(json.dumps(docs))
                     "list_with_versions",
                     "list_with_deleted",
                     "list_with_glob",
+                    "list_with_recursive",
                 ][..],
                 &["ConfigInvalid", "Unsupported"][..],
             ),

@@ -87,6 +87,9 @@ pub use capability::Capability;
 pub use capability::Hints;
 pub(crate) use capability::{OverrideField, override_field};
 
+mod fallbacks;
+pub use fallbacks::Fallbacks;
+
 mod checksum;
 pub use checksum::Checksum;
 pub use checksum::ChecksumAlgo;

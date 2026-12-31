@@ -123,6 +123,13 @@ fn registry_diagnostics_identify_invalid_options_without_echoing_input() {
         ("layers", "alpha,private\x1b[31m", "entry: 2"),
         ("layers", "alpha,beta,", "entry: 3"),
         ("layers", "alpha,beta, ALPHA", "duplicate: alpha"),
+        ("fallbacks", "private\x1b[31m", "option: fallbacks"),
+        ("fallbacks.private\x1b[31m", "true", "fallbacks.dir_stat"),
+        (
+            "fallbacks.dir_stat",
+            "private\x1b[31m",
+            "option: fallbacks.dir_stat",
+        ),
     ] {
         let err = registry.load(("missing", [(key, value)])).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
@@ -168,10 +175,21 @@ fn validates_reserved_namespaces_and_layer_list() -> Result<()> {
         ("layers", "alpha, ALPHA"),
         ("layers", "alpha!"),
         ("layers", "alpha\u{a0}"),
+        ("fallbacks", "dummy-preset"),
+        ("fallbacks.", "dummy-value"),
+        ("fallbacks.unknown", "dummy-value"),
+        ("fallbacks.dir_stat.extra", "dummy-value"),
+        ("fallbacks.dir_stat", "dummy-bool"),
+        ("fallbacks.suffix_read", "1"),
+        ("fallbacks.recursive_list", "0"),
     ] {
         let err = registry.load(("memory", [(key, value)])).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid, "{key}={value}");
         assert!(!format!("{err:?}").contains(value));
+    }
+    for key in ["fallbacks", "fallbacks.dir_stat"] {
+        let err = registry.load(("memory", [(key, "")])).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid, "{key}=");
     }
     for empty in ["", " \t\n"] {
         // Unregistered layer options are valid when the layer is inactive.
@@ -417,4 +435,55 @@ async fn markers(ctx: &OperationContext) -> Result<String> {
         .send(Request::new(Buffer::new()))
         .await?;
     Ok(String::from_utf8(response.into_body().to_vec()).unwrap())
+}
+
+#[test]
+fn fallbacks_config_applies_preset_before_overrides() -> Result<()> {
+    let registry = memory_registry();
+
+    // Preset and overrides apply regardless of key order, and extra options win.
+    let none = registry.load("memory:///?fallbacks=none")?;
+    assert!(!none.info().hints().dir_stat());
+    assert!(!none.info().capability().list_with_glob());
+
+    for uri in [
+        "memory:///?fallbacks=none&fallbacks.glob_list=true&fallbacks.dir_stat=yes",
+        "memory:///?fallbacks.dir_stat=on&fallbacks.glob_list=TRUE&fallbacks=none",
+    ] {
+        let op = registry.load(uri)?;
+        assert!(op.info().hints().dir_stat(), "{uri}");
+        assert!(op.info().capability().list_with_glob(), "{uri}");
+    }
+
+    let op = registry.load((
+        "memory:///?fallbacks=all&fallbacks.glob_list=true",
+        [("fallbacks.glob_list", "off"), ("FALLBACKS.DIR_STAT", "no")],
+    ))?;
+    assert!(!op.info().hints().dir_stat());
+    assert!(!op.info().capability().list_with_glob());
+
+    // Every supported field maps to its Fallbacks toggle.
+    let mut all_off = Fallbacks::all();
+    for field in [
+        "dir_stat",
+        "suffix_read",
+        "recursive_list",
+        "glob_list",
+        "recursive_delete",
+    ] {
+        let (setter, enabled) = parse_fallback_override(field, "false")?;
+        all_off = setter(all_off, enabled);
+    }
+    assert_eq!(all_off, Fallbacks::none());
+
+    // Extracted `fallbacks*` keys are stripped before service construction.
+    registry.register::<UriFixture>("fixture");
+    let _ = registry.load((
+        "fixture://dummy-user:dummy%2Dpass@host:8123/uri-root?root=query-root\
+         &service.option=query&Service.Option=query-last&fallbacks=none\
+         &fallbacks.suffix_read=on&fallbacks.recursive_list=off",
+        [("Root", "extra-root")],
+    ))?;
+
+    Ok(())
 }

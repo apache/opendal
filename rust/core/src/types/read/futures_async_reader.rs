@@ -1662,9 +1662,7 @@ mod tests {
                 )),
             }) as Servicer;
             let ctx = OperationContext::default().with_executor(crate::test_executor());
-            Operator::from_parts(ctx, srv)
-                .layer(crate::layers::SimulateLayer::default())
-                .layer(crate::layers::CompleteLayer)
+            Operator::assemble(srv, ctx, Fallbacks::default(), vec![])
         };
 
         // Growth (8 -> 12) without chunk: returns b"89AB" and updates seek bounds to 8..12.

@@ -613,8 +613,8 @@ const OPTIONS: &[OptionsSpec] = {
             cpp_doc: &[],
             cpp_member_docs: &[],
             cpp_rewrites: &[(
-                "otherwise [`crate::layers::SimulateLayer`] (installed automatically by the \
-                 default `auto-simulate` feature) evaluates patterns client-side.",
+                "otherwise OpenDAL evaluates patterns client-side when \
+                 [`Fallbacks::glob_list`](crate::Fallbacks::glob_list) is enabled.",
                 "otherwise OpenDAL evaluates patterns client-side.",
             )],
         },
@@ -2377,6 +2377,7 @@ mod tests {
             "crate::",
             "SimulateLayer",
             "auto-simulate",
+            "Fallbacks",
             "ErrorKind::",
             "`Capability::",
             "`WriteChecksum::",
@@ -3409,7 +3410,10 @@ class Operator {
                 );
             }
         };
-        check("ListOptions", &[(&["glob"], "auto-simulate", "simulation")]);
+        check(
+            "ListOptions",
+            &[(&["glob"], "Fallbacks::glob_list", "simulation")],
+        );
         check(
             "ReadOptions",
             &[

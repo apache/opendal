@@ -50,11 +50,9 @@ reqsign-default-crypto = ["opendal-reqsign?/default-crypto"]
 # configured, install the default HTTP transport. Disable this feature when the
 # application needs to install its own process-wide HTTP transport.
 auto-register-services = ["dep:ctor"]
-auto-simulate = ["opendal-core/auto-simulate"]
 blocking = ["dep:opendal-blocking"]
 default = [
   "auto-register-services",
-  "auto-simulate",
   "futures",
   "http-transport-reqwest",
   "executors-tokio",

@@ -354,7 +354,6 @@ mod tests {
             .with_context(ctx.clone());
         let simulated_op = Operator::new(test_builder())
             .unwrap()
-            .layer(layers::SimulateLayer::default())
             .with_context(ctx.clone());
 
         for (path, expected) in [
@@ -439,7 +438,6 @@ mod tests {
         let srv = test_builder().build().unwrap();
         let simulated_op = Operator::new(test_builder())
             .unwrap()
-            .layer(layers::SimulateLayer::default())
             .with_context(ctx.clone());
 
         for (path, expected) in [

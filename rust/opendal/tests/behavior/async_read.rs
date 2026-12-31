@@ -33,7 +33,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
 
     tests.extend([
         case!(test_read_not_exist, cap.read()),
-        case!(test_read_full, writable),
+        case!(test_read_full, covers(read), writable),
         case!(test_read_range, writable),
         case!(test_read_limit, writable),
         case!(test_reader, writable),
@@ -61,26 +61,31 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_read_with_if_match,
+            covers(read_with_if_match),
             writable && cap.read_with_if_match(),
             "conditional-operations"
         ),
         case!(
             test_read_with_if_none_match,
+            covers(read_with_if_none_match),
             writable && cap.read_with_if_none_match(),
             "conditional-operations"
         ),
         case!(
             test_read_with_version_conditions,
+            covers(read_with_if_version_match, read_with_if_version_not_match),
             writable && cap.read_with_if_version_match() && cap.read_with_if_version_not_match(),
             "conditional-operations"
         ),
         case!(
             test_read_with_if_modified_since,
+            covers(read_with_if_modified_since),
             writable && cap.read_with_if_modified_since(),
             "conditional-operations"
         ),
         case!(
             test_read_with_if_unmodified_since,
+            covers(read_with_if_unmodified_since),
             writable && cap.read_with_if_unmodified_since(),
             "conditional-operations"
         ),
@@ -101,12 +106,20 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
             writable && cap.presign_read(),
             "metadata#presentation-headers"
         ),
-        case!(test_read_with_version, writable && cap.read_with_version()),
+        case!(
+            test_read_with_version,
+            covers(read_with_version),
+            writable && cap.read_with_version()
+        ),
         case!(
             test_read_with_not_existing_version,
             writable && cap.read_with_version()
         ),
-        case!(test_read_suffix, writable && cap.read_with_suffix()),
+        case!(
+            test_read_suffix,
+            covers(read_with_suffix),
+            writable && cap.read_with_suffix()
+        ),
         case!(
             test_read_suffix_with_limit,
             writable && cap.read_with_suffix()

@@ -825,12 +825,10 @@ mod glob_tests {
     use std::fs;
     use std::sync::Arc;
 
-    use opendal_core::layers::SimulateLayer;
     use opendal_core::options::ListOptions;
     use opendal_core::raw::{
-        GlobPattern, Layer, OpCompose, OpCopy, OpCreateDir, OpList, OpPresign, OpRead, OpRename,
-        OpStat, OpWrite, RpCreateDir, RpPresign, RpRename, RpStat, Service, ServiceInfo, Servicer,
-        oio,
+        GlobPattern, OpCompose, OpCopy, OpCreateDir, OpList, OpPresign, OpRead, OpRename, OpStat,
+        OpWrite, RpCreateDir, RpPresign, RpRename, RpStat, Service, ServiceInfo, Servicer, oio,
     };
     use opendal_core::{
         Builder, Capability, EntryMode, ErrorKind, Hints, OperationContext, Operator, Result,
@@ -847,8 +845,7 @@ mod glob_tests {
 
         fn build(self) -> Result<impl Service> {
             let inner = Arc::new(self.0.build()?) as Servicer;
-            let stripped = Arc::new(StripGlobService { inner }) as Servicer;
-            Ok(SimulateLayer::default().apply_service(stripped))
+            Ok(StripGlobService { inner })
         }
     }
 

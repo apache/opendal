@@ -619,14 +619,14 @@ mod tests {
         let requests = transport.requests.clone();
         let deletes = transport.deletes.clone();
         let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(transport));
-        let backend = CloudflareKvBuilder::default()
-            .api_token("test-token")
-            .account_id("acc123")
-            .namespace_id("ns456")
-            .root("/base/")
-            .build()?;
-        let op = Operator::from_parts(ctx, Arc::new(backend))
-            .layer(opendal_core::layers::SimulateLayer::default());
+        let op = Operator::new(
+            CloudflareKvBuilder::default()
+                .api_token("test-token")
+                .account_id("acc123")
+                .namespace_id("ns456")
+                .root("/base/"),
+        )?
+        .with_context(ctx);
         op.delete_with("/").recursive(true).await?;
         let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), 2);

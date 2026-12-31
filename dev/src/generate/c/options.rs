@@ -132,9 +132,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         binding_note: None,
         docs: &[],
         rewrites: &[Rewrite {
-            core: "otherwise [`crate::layers::SimulateLayer`]\n\
-                   (installed automatically by the default `auto-simulate` feature) evaluates\n\
-                   patterns client-side.",
+            core: "otherwise OpenDAL evaluates patterns\n\
+                   client-side when [`Fallbacks::glob_list`](crate::Fallbacks::glob_list) is enabled.",
             c: "otherwise OpenDAL evaluates patterns\nclient-side.",
             go: "otherwise OpenDAL evaluates patterns\nclient-side.",
         }],

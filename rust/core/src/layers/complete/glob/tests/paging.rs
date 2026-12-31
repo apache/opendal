@@ -87,7 +87,7 @@ fn operator(
         ..ListFixture::tree(paths)
     };
     let ctx = OperationContext::default().with_executor(Executor::with(NoBackgroundTasks));
-    let op = Operator::from_parts(ctx, Arc::new(fixture)).layer(SimulateLayer::default());
+    let op = Operator::assemble(Arc::new(fixture), ctx, Fallbacks::default(), vec![]);
     (op, receiver)
 }
 

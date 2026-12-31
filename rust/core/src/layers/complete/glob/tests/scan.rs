@@ -59,9 +59,12 @@ impl ObjectStore {
     }
 
     fn operator(self: &Arc<Self>) -> Operator {
-        Operator::from_parts(OperationContext::default(), self.clone())
-            .layer(crate::layers::ErrorContextLayer)
-            .layer(SimulateLayer::default())
+        Operator::assemble(
+            self.clone(),
+            OperationContext::default(),
+            Fallbacks::default(),
+            vec![],
+        )
     }
 
     fn take_requests(&self) -> Vec<Request> {

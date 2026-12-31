@@ -95,14 +95,6 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
                 && cap.list_with_recursive()
                 && cap.list_with_start_after()
         ),
-        case!(
-            test_redis_list_literal_prefix,
-            cap.write() && cap.list() && op.info().scheme() == "redis"
-        ),
-        case!(
-            test_etcd_recursive_list_without_simulation,
-            op.info().scheme() == "etcd"
-        ),
         case!(test_list_only, cap.read() && !cap.write() && cap.list()),
     ]);
 }
@@ -328,74 +320,6 @@ pub async fn test_list_with_glob_at_any_page_size(
         assert_eq!(paths, expected, "limit {limit}");
     }
 
-    Ok(())
-}
-
-/// Listing uses literal prefixes and keeps the same paths across scan pages.
-pub async fn test_redis_list_literal_prefix(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    let base = format!("{}/", uuid::Uuid::new_v4());
-    let prefix = format!("{base}literal[*]?\\/");
-    let paths = ["a.jpg", "empty", "nested/猫.jpg", "nested/other.jpg"];
-    for path in paths {
-        let value = if path == "empty" { "" } else { "data" };
-        op.write(&fixture.track(format!("{prefix}{path}")), value)
-            .await?;
-    }
-    let sibling = fixture.track(format!("{base}literal-other/a.jpg"));
-    op.write(&sibling, "data").await?;
-
-    let entries = op.list_with(&prefix).limit(1).await?;
-    let mut actual: Vec<_> = entries
-        .iter()
-        .map(|entry| {
-            (
-                entry.path().strip_prefix(&prefix).unwrap(),
-                entry.metadata().mode(),
-                entry.metadata().content_length(),
-            )
-        })
-        .collect();
-    actual.sort_unstable_by_key(|entry| entry.0);
-    assert_eq!(
-        actual,
-        [
-            ("a.jpg", EntryMode::FILE, 4),
-            ("empty", EntryMode::FILE, 0),
-            ("nested/", EntryMode::DIR, 0),
-        ]
-    );
-
-    let entries = op.list_with(&prefix).limit(1).glob("**/?.jpg").await?;
-    let mut actual: Vec<_> = entries
-        .iter()
-        .map(|entry| entry.path().strip_prefix(&prefix).unwrap())
-        .collect();
-    actual.sort_unstable();
-    assert_eq!(actual, ["a.jpg", "nested/猫.jpg"]);
-
-    Ok(())
-}
-
-/// Native etcd listings include descendants and stored directory markers.
-pub async fn test_etcd_recursive_list_without_simulation(
-    op: Operator,
-    fixture: &mut Fixture,
-) -> Result<()> {
-    let native = Operator::from_parts(op.base_context().clone(), op.base_service().clone());
-    let prefix = format!("{}/", uuid::Uuid::new_v4());
-    let empty_dir = fixture.track(format!("{prefix}empty/"));
-    let nested_file = fixture.track(format!("{prefix}implicit/file.txt"));
-    op.create_dir(&empty_dir).await?;
-    op.write(&nested_file, "data").await?;
-
-    let mut entries = native.list_with(&prefix).recursive(true).await?;
-    entries.sort_unstable_by(|left, right| left.path().cmp(right.path()));
-    assert_eq!(
-        entries.iter().map(Entry::path).collect::<Vec<_>>(),
-        [empty_dir.as_str(), nested_file.as_str()]
-    );
-    assert_eq!(entries[0].metadata().mode(), EntryMode::DIR);
-    assert!(native.info().capability().list_with_recursive());
     Ok(())
 }
 

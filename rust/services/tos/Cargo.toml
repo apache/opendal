@@ -45,8 +45,17 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+anyhow = "1"
 futures = { workspace = true }
+libtest-mimic = "0.8"
+opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
+opendal-http-transport-reqwest = { path = "../../http-transports/reqwest", version = "0.60.0" }
 opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
   "default-crypto",
 ] }
 tokio = { workspace = true, features = ["macros", "rt"] }
+uuid = { workspace = true, features = ["v4"] }
+
+[[test]]
+harness = false
+name = "live"

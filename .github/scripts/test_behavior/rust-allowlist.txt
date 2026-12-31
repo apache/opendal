@@ -18,35 +18,24 @@
 # Remove one entry per migrated occurrence. Do not add new exceptions.
 
 async_compose.rs:test_compose_with_content_type scheme()
-async_copy.rs:tests scheme()
-async_copy.rs:tests BAIDU_NETDISK_SCHEME
 async_copy.rs:test_copy_with_if_match_match return Ok(())
-async_delete.rs:tests scheme()
-async_delete.rs:tests OPENDAL_TEST_GCS_VERSION_HISTORY
-async_list.rs:tests scheme()
-async_list.rs:tests scheme()
 async_list.rs:tests scheme()
 async_list.rs:test_list_file_with_recursive scheme()
 async_list.rs:test_list_files_with_deleted scheme()
 async_presign.rs:tests scheme()
 async_presign.rs:tests scheme()
-async_read.rs:tests scheme()
-async_read.rs:tests OPENDAL_TEST_REMOTESTORAGE_IGNORES_RANGE
 async_read.rs:test_read_with_override_cache_control scheme()
 async_read.rs:test_read_with_override_cache_control return Ok(())
 async_read.rs:test_read_with_override_content_disposition scheme()
 async_read.rs:test_read_with_override_content_disposition return Ok(())
 async_read.rs:test_read_with_override_content_type scheme()
 async_read.rs:test_read_with_override_content_type return Ok(())
-async_restore.rs:tests scheme()
 async_stat.rs:test_stat_with_override_cache_control scheme()
 async_stat.rs:test_stat_with_override_cache_control return Ok(())
 async_stat.rs:test_stat_with_override_content_disposition scheme()
 async_stat.rs:test_stat_with_override_content_disposition return Ok(())
 async_stat.rs:test_stat_with_override_content_type scheme()
 async_stat.rs:test_stat_with_override_content_type return Ok(())
-async_write.rs:tests scheme()
-async_write.rs:tests OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME
 async_write.rs:check_write_presentation_header scheme()
 async_write.rs:test_write_with_content_language_multipart scheme()
 async_write.rs:test_writer_abort return Ok(())
@@ -55,11 +44,8 @@ async_write.rs:test_writer_abort return Ok(())
 async_write.rs:test_writer_abort_with_concurrent return Ok(())
 async_write.rs:test_writer_abort_with_concurrent return Ok(())
 async_write.rs:test_writer_abort_with_concurrent return Ok(())
-async_write.rs:s3_default_write_checksum scheme()
 main.rs:apply_setup_skips OPENDAL_TEST_SKIP
 main.rs:apply_setup_skips OPENDAL_TEST_SKIP
 main.rs:apply_setup_skips OPENDAL_TEST_SKIP
 main.rs:main return Ok(())
-utils.rs:aws_s3_checksum_fixture scheme()
-utils.rs:aws_s3_checksum_fixture OPENDAL_TEST_AWS_S3_CHECKSUMS
 utils.rs:uses_s3_presign scheme()

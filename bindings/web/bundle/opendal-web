@@ -1,0 +1,94 @@
+#!/usr/bin/env node
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+import { execFileSync } from "node:child_process";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const { values, positionals, tokens } = parseArgs({
+  allowPositionals: true,
+  tokens: true,
+  options: {
+    layers: { type: "string" },
+    services: { type: "string" },
+    target: { type: "string", default: "browser" },
+    "out-dir": { type: "string", short: "o" },
+  },
+});
+const flags = tokens.filter(t => t.kind === "option").map(t => t.name);
+const schemes = values.services?.split(",") ?? [];
+const layers = values.layers?.split(",") ?? [];
+const workers = values.target === "workers";
+const supported = workers ? ["memory"] : ["memory", "opfs"];
+if (positionals.length !== 1 || positionals[0] !== "build" || (!workers && values.target !== "browser") ||
+    !values["out-dir"] || flags.length !== new Set(flags).size || !schemes.length ||
+    layers.length !== new Set(layers).size || layers.some(l => !["retry", "timeout"].includes(l)) ||
+    schemes.length !== new Set(schemes).size || schemes.some(s => !supported.includes(s))) {
+  console.error("Usage: opendal-web build --services memory,opfs [--layers retry,timeout] --target browser -o <empty-directory>");
+  console.error("       opendal-web build --services memory [--layers retry,timeout] --target workers -o <empty-directory>");
+  process.exit(1);
+}
+
+const out = resolve(values["out-dir"]);
+mkdirSync(out, { recursive: true });
+if (readdirSync(out).length) throw new Error("Output directory must be empty");
+
+const cwd = fileURLToPath(new URL(".", import.meta.url));
+const target = "wasm32-unknown-unknown";
+execFileSync("cargo", [
+  "build", "--locked", "--release", "--target", target,
+  "--features", [...schemes.map(s => "services-" + s), ...layers.map(l => "layers-" + l)].join(","),
+], { cwd, stdio: "inherit" });
+const metadata = execFileSync("cargo", ["metadata", "--locked", "--no-deps", "--format-version=1"], { cwd });
+const wasm = join(JSON.parse(metadata).target_directory, target, "release", "opendal_web_bundle.wasm");
+
+// Type-check against this build's generated declarations and the workspace host.
+const stage = mkdtempSync(join(cwd, ".build-"));
+try {
+  execFileSync("wasm-bindgen", [wasm, "--target", "web", "--out-name", "opendal", "--out-dir", "pkg"],
+    { cwd: stage, stdio: "inherit" });
+  // Entry URLs with different queries must share initialization and trap state,
+  // just as they share the relative wasm-bindgen module.
+  copyFileSync(join(cwd, "src/index.ts"), join(stage, "bundle.ts"));
+  writeFileSync(join(stage, "index.ts"), 'export { default } from "./bundle.js";\n');
+  writeFileSync(join(stage, "tsconfig.json"), JSON.stringify({
+    extends: "../../opendal/tsconfig.json", compilerOptions: { outDir: "dist" }, include: ["*.ts"],
+  }));
+  const name = values.services === "opfs" ? "@opendal/wasm-opfs" : "@opendal/wasm-custom";
+  if (workers) {
+    writeFileSync(join(stage, "workers.d.ts"),
+      'declare module "*.wasm" { const module: WebAssembly.Module; export default module; }\n');
+  }
+  writeFileSync(join(stage, "manifest.ts"),
+    `export const name = "${name}";\nexport const schemes = ${JSON.stringify(schemes)};\n` +
+    (workers
+      ? 'import module from "./pkg/opendal_bg.wasm";\nexport const wasm: WebAssembly.Module = module;\n'
+      : 'export const wasm: WebAssembly.Module | null = null;\n'));
+  execFileSync(process.execPath, [fileURLToPath(import.meta.resolve("typescript/bin/tsc"))],
+    { cwd: stage, stdio: "inherit" });
+  cpSync(join(stage, "dist"), out, { recursive: true });
+  cpSync(join(stage, "pkg"), join(out, "pkg"), { recursive: true });
+  writeFileSync(join(out, "package.json"), JSON.stringify({
+    name, version: "0.1.0", private: true, type: "module", exports: "./index.js",
+    peerDependencies: { "@opendal/web": "0.1.0" },
+  }, null, 2) + "\n");
+} finally {
+  rmSync(stage, { recursive: true, force: true });
+}

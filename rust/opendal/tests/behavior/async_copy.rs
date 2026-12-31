@@ -49,11 +49,6 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         case!(test_copier_file, copy),
         case!(test_copier_completion, copy),
         case!(test_copier_abort, copy),
-        #[cfg(feature = "services-baidu-netdisk")]
-        case!(
-            test_baidu_netdisk_filename_copy,
-            op.info().scheme() == services::BAIDU_NETDISK_SCHEME
-        ),
         case!(test_copy_with_chunk, multipart),
         case!(test_copy_with_chunk_and_concurrent, multipart),
         case!(
@@ -189,23 +184,6 @@ pub async fn test_copy_file_with_non_ascii_name(op: Operator, fixture: &mut Fixt
         sha256_digest(&source_content),
     );
 
-    Ok(())
-}
-
-#[cfg(feature = "services-baidu-netdisk")]
-pub async fn test_baidu_netdisk_filename_copy(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    for name in ["🐂🍺中文.docx", "😈🐅Français.docx"] {
-        let name = fixture.track(format!("{}-{name}", uuid::Uuid::new_v4()));
-        let err = op.write(&name, "filename probe").await.unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-        assert!(err.to_string().contains("errno: 31023"), "{err}");
-    }
-
-    let source = &fixture.track(format!("{}-中文.docx", uuid::Uuid::new_v4()));
-    let target = &fixture.track(format!("{}-Français.docx", uuid::Uuid::new_v4()));
-    op.write(source, "copy contents").await?;
-    op.copy(source, target).await?;
-    assert_eq!(op.read(target).await?.to_bytes().as_ref(), b"copy contents");
     Ok(())
 }
 

@@ -125,7 +125,12 @@ OPTIONS = {
     },
     "python": {
         "capability-override": [("overrides", "overrides", "str", None)],
-        "concurrent-limit": [("permits", "limit", "int", None)],
+        "concurrent-limit": [
+            ("permits", "limit", "int", None),
+            ("read_permits", "read_permits", "int", None),
+            ("write_permits", "write_permits", "int", None),
+            ("list_permits", "list_permits", "int", None),
+        ],
         "mime-guess": [],
         "retry": [
             ("max_times", "max_times", "int", None),

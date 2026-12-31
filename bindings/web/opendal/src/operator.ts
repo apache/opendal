@@ -241,9 +241,15 @@ export class Operator implements AsyncDisposable {
       .then(async () => {
         try {
           await this.#adapter[Symbol.asyncDispose]();
-        } finally {
-          await this.#instance[Symbol.asyncDispose]();
+        } catch (error) {
+          try {
+            await this.#instance[Symbol.asyncDispose]();
+          } catch {
+            // Keep the adapter failure if instance cleanup also fails.
+          }
+          throw error;
         }
+        await this.#instance[Symbol.asyncDispose]();
       })
       .finally(() => {
         this.#disposal = "disposed";

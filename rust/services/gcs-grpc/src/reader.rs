@@ -21,7 +21,7 @@ use opendal_core::raw::*;
 use opendal_core::*;
 
 use crate::core::{ErrorContext, GcsGrpcCore, parse_generation, parse_status};
-use crate::generated::google::storage::v2::{ReadObjectRequest, ReadObjectResponse};
+use crate::proto::{ReadObjectRequest, ReadObjectResponse};
 
 pub(super) struct GcsGrpcReader {
     core: Arc<GcsGrpcCore>,

@@ -35,7 +35,7 @@ Lints are written primarily for coding agents and maintainers to diagnose and fi
 
 - **All lints run by default:** Every registered lint executes on plain `just lint`. Callers can still filter by passing one or more lint names (`just lint <name>...`).
 - **Always check current state, read-only:** Lints inspect the current working tree without mutating repository files. Generated-code lints compare generated output against tracked files in memory or temporary directories rather than modifying the checkout.
-- **Fail loudly on missing prerequisites:** If a lint requires an external binary (such as `protoc` for `generated_gcs_grpc_up_to_date`), emit a clear diagnostic telling the caller to install it instead of silently skipping.
+- **Fail loudly on missing prerequisites:** If a lint requires an external binary (such as `rustfmt` for `generated_bindings_up_to_date`), emit a clear diagnostic telling the caller to install it instead of silently skipping.
 - **What stays outside `odev lint`:**
   - Generic external tools with their own configurations (`clippy`, `rustfmt`, `taplo`, `typos`, `hawkeye`, `zizmor`, `cargo-deny`, `cargo-semver-checks`, per-binding linters).
   - PR-diff / release-flow policy checks requiring a git base commit (`dev/scripts/release_impact.py`).

@@ -86,10 +86,6 @@ jobs:
         with:
           tool: just
       - uses: ./.github/actions/setup
-      - name: Install protoc
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y protobuf-compiler
       - name: Check repository policies
         run: just lint
       - name: Test repository lints

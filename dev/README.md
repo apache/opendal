@@ -6,7 +6,7 @@ The root justfile runs the Rust tools in `dev/src/` and the [maintenance scripts
 | Command | Purpose |
 | --- | --- |
 | `just generate python` | Regenerate Python bindings. See `just --list` for other targets. |
-| `just lint` | Check repository policies without changing files. Requires `rustfmt` and `protoc`. Use `just lint --list` to find individual checks. |
+| `just lint` | Check repository policies without changing files. Requires `rustfmt`. Use `just lint --list` to find individual checks. |
 | `just fmt` | Format Rust packages under `rust/` and `bindings/`. |
 | `just fmt --check` | Check the same packages without writing changes. |
 | `just dependencies check` | Check package licenses with cargo-deny. |

@@ -38,8 +38,8 @@ use crate::config::GcsGrpcConfig;
 use crate::copier::new_gcs_grpc_copier;
 use crate::core::{ErrorContext, GcsGrpcCore, parse_generation, parse_object, parse_status};
 use crate::deleter::GcsGrpcDeleter;
-use crate::generated::google::storage::v2::GetObjectRequest;
 use crate::lister::GcsGrpcLister;
+use crate::proto::GetObjectRequest;
 use crate::reader::GcsGrpcReader;
 use crate::writer::GcsGrpcWriter;
 

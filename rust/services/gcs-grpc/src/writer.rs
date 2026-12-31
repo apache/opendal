@@ -26,7 +26,7 @@ use opendal_core::raw::*;
 use opendal_core::*;
 
 use crate::core::{ErrorContext, GcsGrpcCore, parse_object, parse_status};
-use crate::generated::google::storage::v2::*;
+use crate::proto::*;
 
 const WRITE_CHUNK_ALIGNMENT: usize = 256 * 1024;
 const MAX_WRITE_CHUNK_SIZE: usize = 2 * 1024 * 1024;
@@ -207,7 +207,8 @@ impl GcsGrpcWriter {
     async fn write_once(&mut self, body: Buffer) -> Result<Metadata> {
         let size = body.len();
         let crc32c = self.crc32c.as_ref().map(WriteCrc32c::value);
-        let first_message = write_object_request::FirstMessage::WriteObjectSpec(self.write_spec());
+        let first_message =
+            write_object_request::FirstMessage::WriteObjectSpec(Box::new(self.write_spec()));
         let requests = write_object_requests(body, 0, true, crc32c, first_message)?;
         let bucket = self.core.bucket_resource();
         let request = self
@@ -235,7 +236,7 @@ impl GcsGrpcWriter {
         match response.write_status {
             Some(write_object_response::WriteStatus::Resource(object)) => {
                 let size = i64::try_from(size).expect("validated GCS write size must fit in i64");
-                self.finish_write(object, size, crc32c)
+                self.finish_write(*object, size, crc32c)
             }
             _ => Err(Error::new(
                 ErrorKind::Unexpected,
@@ -410,7 +411,7 @@ impl GcsGrpcWriter {
                     }
                 }
                 Some(write_object_response::WriteStatus::Resource(object)) => {
-                    return Ok(UploadOutcome::Finalized(Box::new(object)));
+                    return Ok(UploadOutcome::Finalized(object));
                 }
                 None => {
                     return Err(Error::new(
@@ -452,7 +453,7 @@ impl GcsGrpcWriter {
                 Ok(QueryOutcome::Persisted(size))
             }
             Some(query_write_status_response::WriteStatus::Resource(object)) => {
-                Ok(QueryOutcome::Finalized(Box::new(object)))
+                Ok(QueryOutcome::Finalized(object))
             }
             None => Err(Error::new(
                 ErrorKind::Unexpected,
@@ -819,7 +820,7 @@ mod tests {
                 0,
                 true,
                 Some(0x1234_5678),
-                write_object_request::FirstMessage::WriteObjectSpec(WriteObjectSpec::default()),
+                write_object_request::FirstMessage::WriteObjectSpec(Box::default()),
             )
             .unwrap(),
         )
@@ -867,7 +868,7 @@ mod tests {
                 0,
                 true,
                 Some(0),
-                write_object_request::FirstMessage::WriteObjectSpec(WriteObjectSpec::default()),
+                write_object_request::FirstMessage::WriteObjectSpec(Box::default()),
             )
             .unwrap(),
         )

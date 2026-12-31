@@ -24,7 +24,6 @@ mod cpp;
 mod docs;
 mod dotnet;
 mod facade;
-pub(crate) mod gcs_grpc;
 mod java;
 mod layer_parser;
 mod layers_docs;
@@ -108,9 +107,6 @@ impl Output {
 
 pub fn run(language: &str) -> Result<()> {
     let root = crate::workspace_dir();
-    if language == "gcs-grpc" {
-        return gcs_grpc::generate(&root, &root.join(gcs_grpc::GENERATED));
-    }
     bindings(root, language, &mut Output::Write)
 }
 

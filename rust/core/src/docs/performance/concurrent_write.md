@@ -71,6 +71,10 @@ destination.write_with("backup.bin", (reader, 0..size))
 # }
 ```
 
+Swift sends one PUT for a range up to the effective `chunk` size. For larger
+ranges, `concurrent` controls how many segments Swift can stream in parallel
+before it commits the Static Large Object (SLO) manifest.
+
 WebDAV and remoteStorage use one PUT for reader input and ignore `chunk`
 and `concurrent`. OneDrive streams up to 4 MiB in one PUT and larger inputs
 as sequential upload-session fragments, also ignoring `chunk` and `concurrent`.

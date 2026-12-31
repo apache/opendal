@@ -1169,6 +1169,9 @@ impl Io {
                             }
                             buf.extend_from_slice(&unit);
                             if consecutive_lf == 2 {
+                                if chomp {
+                                    buf.truncate(buf.len() - 2 * lf_bytes.len());
+                                }
                                 // Consume any additional trailing blank lines so the next paragraph
                                 // begins at non-newline content.
                                 while let Some(next_unit) = handle.read_unit(ruby, mbminlen)? {
@@ -1237,18 +1240,8 @@ impl Io {
                 }
                 if chomp {
                     match sep_bytes.as_deref() {
-                        Some(b"") => {
-                            // Paragraph mode chomp strips trailing blank lines / newlines.
-                            loop {
-                                if buf.ends_with(&crlf_bytes) {
-                                    buf.truncate(buf.len() - crlf_bytes.len());
-                                } else if buf.ends_with(&lf_bytes) {
-                                    buf.truncate(buf.len() - lf_bytes.len());
-                                } else {
-                                    break;
-                                }
-                            }
-                        }
+                        // Paragraph mode handles chomp when it matches both newlines.
+                        Some(b"") => {}
                         Some(_) if is_default_newline => {
                             if buf.ends_with(&crlf_bytes) {
                                 buf.truncate(buf.len() - crlf_bytes.len());
@@ -1275,9 +1268,11 @@ impl Io {
     /// @def gets(sep = $/, limit = nil, chomp: false)
     /// Reads the next line or record from the stream, returning `nil` at end of file.
     ///
-    /// Supports the standard Ruby `IO#gets` forms (`gets`, `gets(sep)`, `gets(limit)`,
-    /// `gets(sep, limit)`, and `chomp: true`) and updates {#lineno} when a record completes.
-    /// Sets `$_` to the result, including `nil` at EOF. Completed records update `$.`.
+    /// Uses `$/` when the separator is omitted, including in `gets(limit)`.
+    /// Sets the caller's `$_` to the returned string or `nil` at EOF.
+    /// A complete record increments {#lineno} and sets `$.` to that number.
+    /// A byte limit that cuts a record short leaves both numbers unchanged.
+    /// A zero limit returns an empty string without advancing the stream.
     /// @param sep [String, Integer, nil] record separator, byte limit, or `nil` to read to EOF
     /// @param limit [Integer, nil] maximum bytes per read
     /// @param chomp [Boolean] strip the trailing record separator when true
@@ -1294,7 +1289,9 @@ impl Io {
     /// @def readline(sep = $/, limit = nil, chomp: false)
     /// Reads the next line or record from the stream, raising `EOFError` at end of file.
     ///
-    /// Accepts the same arguments and updates `$_`, `$.`, and {#lineno} as {#gets} does.
+    /// Uses the same separator, limit, and line tracking as {#gets}.
+    /// Sets the caller's `$_` to the returned string. At EOF, clears `$_`
+    /// before raising `EOFError` and leaves `$.` unchanged.
     /// @param sep [String, Integer, nil] record separator, byte limit, or `nil` to read to EOF
     /// @param limit [Integer, nil] maximum bytes per read
     /// @param chomp [Boolean] strip the trailing record separator when true
@@ -1375,26 +1372,37 @@ impl Io {
 
     /// @yard
     /// @def print(*objects)
-    /// Writes the objects separated by `$,` and appends `$\` when set.
-    /// With no arguments, writes the last line read (`$_`).
+    /// Writes each object with {#write}. With no arguments, writes the caller's `$_`.
+    /// Reads `$,` between objects and `$\` after the last object.
     /// @return [nil]
-    fn print(ruby: &Ruby, rb_self: &Self, args: &[Value]) -> Result<(), Error> {
-        let separator: Option<Value> = ruby.gv_get("$,")?;
-        let terminator: Option<Value> = ruby.gv_get("$\\")?;
-        if args.is_empty() {
-            Self::write(ruby, rb_self, &[ruby.lastline_get()?])?;
-        } else if let Some(separator) = separator {
-            for (index, &arg) in args.iter().enumerate() {
-                if index > 0 {
-                    Self::write(ruby, rb_self, &[separator])?;
-                }
-                Self::write(ruby, rb_self, &[arg])?;
+    /// @raise [IOError] if the stream is closed or read-only
+    fn print(ruby: &Ruby, rb_self: Obj<Self>, args: &[Value]) -> Result<(), Error> {
+        match rb_self.0.borrow().state {
+            FileState::Closed => return Err(closed_stream_error(ruby)),
+            FileState::Reader(_) => {
+                return Err(Error::new(
+                    ruby.exception_io_error(),
+                    "not opened for writing",
+                ));
             }
-        } else {
-            Self::write(ruby, rb_self, args)?;
+            FileState::Writer(_) => {}
         }
-        if let Some(terminator) = terminator {
-            Self::write(ruby, rb_self, &[terminator])?;
+
+        // Ruby dispatches each write separately. An object's #to_s can change the separators.
+        let write = |value: Value| rb_self.funcall::<_, _, Value>("write", (value,));
+        if args.is_empty() {
+            write(ruby.lastline_get()?)?;
+        }
+        for (index, &arg) in args.iter().enumerate() {
+            if index > 0
+                && let Some(separator) = ruby.gv_get("$,")?
+            {
+                write(separator)?;
+            }
+            write(arg)?;
+        }
+        if let Some(terminator) = ruby.gv_get("$\\")? {
+            write(terminator)?;
         }
         Ok(())
     }

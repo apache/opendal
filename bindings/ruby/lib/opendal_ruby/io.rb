@@ -19,9 +19,10 @@
 
 module OpenDal
   class IO
-    # Reads all remaining lines from the stream into an array.
+    # Reads all remaining records into an array. Returns an empty array at EOF.
     #
-    # Accepts the same arguments as {#gets} and updates {#lineno} on completed records.
+    # Accepts the same arguments as {#gets} and defaults to `$/`.
+    # Each complete record updates {#lineno} and `$.`. Leaves `$_` unchanged.
     #
     # @param chomp [Boolean] strip the trailing record separator when true
     # @raise [ArgumentError] when `limit` is `0`
@@ -38,9 +39,11 @@ module OpenDal
       results
     end
 
-    # Yields each line from the stream, or returns an `Enumerator` when no block is given.
+    # Yields each record and returns the stream at EOF, or returns an `Enumerator` without a block.
     #
-    # Accepts the same arguments as {#gets} and updates {#lineno} on completed records.
+    # Accepts the same arguments as {#gets}. Reads the default separator `$/`
+    # when iteration starts. Each complete record updates {#lineno} and `$.`
+    # before yielding. Leaves `$_` unchanged.
     #
     # @param chomp [Boolean] strip the trailing record separator when true
     # @raise [ArgumentError] when `limit` is `0`

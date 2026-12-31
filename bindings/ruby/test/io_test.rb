@@ -463,6 +463,9 @@ class IOTest < ActiveSupport::TestCase
     $/ = " "
     $. = 42
 
+    assert_equal "", @io_read.gets(0)
+    assert_equal "", $_
+    assert_equal 42, $.
     assert_equal "Sam", @io_read.gets(3)
     assert_equal "Sam", $_
     assert_equal 42, $.
@@ -477,6 +480,10 @@ class IOTest < ActiveSupport::TestCase
     assert_raise(EOFError) { @io_read.readline }
     assert_nil $_
     assert_equal 4, $.
+    $_ = "previous"
+    assert_nil @io_read.gets
+    assert_nil $_
+    assert_equal 4, $.
   ensure
     $/, $. = separator, number
   end
@@ -487,13 +494,39 @@ class IOTest < ActiveSupport::TestCase
     $/ = " testing\n"
     assert_equal ["Sample data for", "A line after title\n"], @io_read.readlines(100, chomp: true)
     assert_equal 2, $.
+    assert_empty @io_read.readlines
     assert_equal "previous", $_
 
     @io_read.rewind
+    lines = @io_read.each_line
     $/ = nil
-    assert_equal [File.read("#{@root}/sample")], @io_read.each_line.to_a
+    assert_equal [File.read("#{@root}/sample")], lines.to_a
     assert_equal 1, $.
     assert_equal "previous", $_
+    assert_same @io_read, @io_read.each_line { flunk "unexpected record at EOF" }
+
+    @io_read.rewind
+    $/ = " testing\n"
+    records = []
+    @io_read.each_line do |line|
+      records << [line, $., $_]
+      $/ = " "
+    end
+    assert_equal [["Sample data for testing\n", 1, "previous"], ["A line after title\n", 2, "previous"]], records
+  ensure
+    $/, $. = separator, number
+  end
+
+  test "paragraph mode only chomps a complete paragraph separator" do
+    separator, number = $/, $.
+    $/ = ""
+    File.binwrite("#{@root}/paragraphs", "one\n\ntwo\n")
+    @op.open("paragraphs", "rb") do |io|
+      assert_equal ["one", "two\n"], io.readlines(chomp: true)
+      io.rewind
+      assert_equal "one\n", io.gets(4, chomp: true)
+      assert_equal 0, io.lineno
+    end
   ensure
     $/, $. = separator, number
   end
@@ -816,8 +849,17 @@ class IOTest < ActiveSupport::TestCase
     $\ = "!"
     assert_nil @io_write.print
     assert_nil @io_write.print("a", nil, 3)
+    custom = Object.new
+    def custom.to_s
+      $, = "+"
+      $\ = "?"
+      "value"
+    end
+    assert_nil @io_write.print(custom, "item")
     @io_write.close
-    assert_equal "one2last!a||3!", File.read("#{@root}/sample_write")
+    assert_equal "one2last!a||3!value+item?", File.read("#{@root}/sample_write")
+    assert_raise(IOError) { @io_write.print("closed") }
+    assert_raise(IOError) { @io_read.print("read-only") }
   ensure
     $,, $\ = field, record
   end

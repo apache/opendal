@@ -16,4 +16,6 @@
 # under the License.
 
 packages:
+  - bundle
   - opendal
+  - services/*

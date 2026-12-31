@@ -23,11 +23,10 @@
 use std::cell::LazyCell;
 use std::ffi::CString;
 use std::sync::Arc;
+use std::task::Context;
 use std::task::Poll;
 
 use bytes::Buf;
-use futures::StreamExt;
-use futures::stream::poll_fn;
 use opendal_core::raw::*;
 use opendal_core::*;
 use probe::probe;
@@ -206,26 +205,30 @@ impl DtraceHttpTransport {
         })?;
         http_probe!(http_request_ok, response.status().as_u16());
 
-        Ok(response.map(|body| {
-            body.map_inner(|mut stream| {
-                Box::new(poll_fn(move |cx| {
-                    let result = stream.poll_next_unpin(cx);
-                    match &result {
-                        Poll::Ready(Some(Ok(chunk))) => {
-                            http_probe!(http_response_body_chunk, chunk.len());
-                        }
-                        Poll::Ready(Some(Err(_))) => {
-                            http_probe!(http_response_body_error);
-                        }
-                        Poll::Ready(None) => {
-                            http_probe!(http_response_body_end);
-                        }
-                        Poll::Pending => {}
-                    }
-                    result
-                }))
-            })
-        }))
+        Ok(response.map(|body| body.map_inner(|inner| Box::new(DtraceHttpStream { inner }))))
+    }
+}
+
+struct DtraceHttpStream {
+    inner: Box<dyn HttpBodyStream>,
+}
+
+impl HttpBodyStream for DtraceHttpStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        let result = self.inner.poll_next(cx);
+        match &result {
+            Poll::Ready(Some(Ok(chunk))) => {
+                http_probe!(http_response_body_chunk, chunk.len());
+            }
+            Poll::Ready(Some(Err(_))) => {
+                http_probe!(http_response_body_error);
+            }
+            Poll::Ready(None) => {
+                http_probe!(http_response_body_end);
+            }
+            Poll::Pending => {}
+        }
+        result
     }
 }
 

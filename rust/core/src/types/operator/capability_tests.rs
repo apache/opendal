@@ -33,7 +33,6 @@ struct MockService {
     capability: Capability,
     calls: Arc<AtomicUsize>,
     checksum_hints: Arc<Mutex<Vec<(Operation, bool)>>>,
-    list: Option<fn(OpList) -> Result<MockLister>>,
 }
 
 impl Builder for MockService {
@@ -47,7 +46,7 @@ impl Builder for MockService {
 impl Service for MockService {
     type Reader = MockReader;
     type Writer = MockWriter;
-    type Lister = MockLister;
+    type Lister = ();
     type Deleter = MockDeleter;
     type Copier = MockCopier;
     type Composer = MockComposer;
@@ -99,12 +98,9 @@ impl Service for MockService {
         Ok(MockWriter)
     }
 
-    fn list(&self, _ctx: &OperationContext, _: &str, args: OpList) -> Result<Self::Lister> {
+    fn list(&self, _ctx: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        match self.list {
-            Some(list) => list(args),
-            None => Ok(MockLister(None)),
-        }
+        Ok(())
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
@@ -711,7 +707,7 @@ async fn test_list() {
         stream.resume_token().unwrap_err().kind(),
         ErrorKind::Unsupported
     );
-    assert!(futures::StreamExt::next(&mut stream).await.is_none());
+    assert!(stream.next().await.unwrap().is_none());
     assert_eq!(
         stream.resume_token().unwrap_err().kind(),
         ErrorKind::Unsupported
@@ -770,56 +766,6 @@ async fn test_list() {
     assert!(op.list_with("path/").start_after("path/key").await.is_ok());
     assert!(op.list_with("path/").versions(true).await.is_ok());
     assert!(op.list_with("path/").deleted(true).await.is_ok());
-}
-
-struct MockLister(Option<Result<oio::Entry>>);
-
-impl oio::List for MockLister {
-    async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        self.0.take().transpose()
-    }
-}
-
-#[cfg(feature = "blocking")]
-#[test]
-fn test_blocking_check_list_limit_and_errors() -> Result<()> {
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let check = |list: fn(OpList) -> Result<MockLister>| {
-        let op = Operator::new(MockService {
-            capability: Capability::new().with_list(true),
-            list: Some(list),
-            ..Default::default()
-        })?;
-        let op = {
-            let _guard = rt.enter();
-            blocking::Operator::new(op)?
-        };
-        op.check()
-    };
-
-    let err = check(|args| {
-        assert_eq!(args.limit(), Some(1));
-        Err(Error::new(ErrorKind::NotFound, "opening list"))
-    })
-    .unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::NotFound);
-
-    check(|_| {
-        let err = Error::new(ErrorKind::NotFound, "first entry");
-        Ok(MockLister(Some(Err(err))))
-    })?;
-    let err = check(|_| {
-        let err = Error::new(ErrorKind::PermissionDenied, "first entry");
-        Ok(MockLister(Some(Err(err))))
-    })
-    .unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::PermissionDenied);
-
-    check(|_| Ok(MockLister(None)))?;
-    check(|_| {
-        let entry = oio::Entry::new("file", MetadataBuilder::file(1).build());
-        Ok(MockLister(Some(Ok(entry))))
-    })
 }
 
 /// `limit` is a backend hint, so it is not gated on a capability.
@@ -894,53 +840,6 @@ async fn test_compose() {
     .content_type("text/plain")
     .await
     .expect("supported compose options must be forwarded");
-}
-
-#[cfg(feature = "blocking")]
-#[test]
-fn test_blocking_compose_forwards_inputs_and_options() {
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let op = {
-        let _guard = rt.enter();
-        crate::blocking::Operator::new(new_test_operator(Capability::new().with_compose(true)))
-            .unwrap()
-    };
-
-    let metadata = op
-        .compose(["a", "a", "b"], "to")
-        .expect("compose capability must compose");
-    assert_eq!(
-        metadata.etag(),
-        Some("a,a,b"),
-        "mock lists sources in order"
-    );
-
-    let err = op
-        .compose(
-            [(
-                "a",
-                options::ComposeSourceOptions {
-                    version: Some("version".to_string()),
-                    ..Default::default()
-                },
-            )],
-            "to",
-        )
-        .expect_err("source version must require a capability");
-    assert_eq!(err.kind(), ErrorKind::Unsupported);
-
-    op.compose_options(
-        ["a"],
-        "to",
-        options::ComposeOptions {
-            content_type: Some("text/plain".to_string()),
-            ..Default::default()
-        },
-    )
-    .expect("presentation headers are accepted as best-effort options");
 }
 
 #[tokio::test]

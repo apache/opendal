@@ -19,13 +19,11 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
-use std::future::Future;
-use std::pin::pin;
+use std::future::{Future, poll_fn};
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
-use futures::future::{Either, select};
-use futures::stream::{FuturesUnordered, StreamExt};
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -369,46 +367,46 @@ async fn hedge<T, F: Future<Output = Result<T>>>(
     mut remaining_hedges: usize,
     attempt: impl Fn() -> F,
 ) -> Result<T> {
-    let mut attempts = FuturesUnordered::new();
-    attempts.push(attempt());
-
-    loop {
-        let result = if remaining_hedges == 0 {
-            attempts.next().await
-        } else {
-            // Poll attempts before creating or polling the timer so that a
-            // ready response takes precedence. Each launch gets a fresh delay.
-            let timer = pin!(async {
-                let timer = executor.sleep(delay);
-                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-                let timer = timer.or_else(|| Some(Box::pin(tokio::time::sleep(delay))));
-                let timer = timer.ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::ConfigInvalid,
-                        "HedgeLayer requires Execute::sleep to return a timer on wasm32-unknown-unknown",
-                    )
-                })?;
-                timer.await;
-                Ok::<_, Error>(())
-            });
-            match select(attempts.next(), timer).await {
-                Either::Left((result, _)) => result,
-                Either::Right((elapsed, _)) => {
-                    elapsed?;
-                    attempts.push(attempt());
-                    remaining_hedges -= 1;
-                    continue;
+    let mut attempts = vec![Box::pin(attempt())];
+    let mut timer = None;
+    poll_fn(|cx| {
+        let mut index = 0;
+        loop {
+            // Poll each attempt before the timer, including any newly launched hedge.
+            while index < attempts.len() {
+                match attempts[index].as_mut().poll(cx) {
+                    Poll::Pending => index += 1,
+                    Poll::Ready(Err(err)) if err.is_temporary() && attempts.len() > 1 => {
+                        drop(attempts.remove(index));
+                        remaining_hedges = 0;
+                        timer = None;
+                    }
+                    Poll::Ready(result) => return Poll::Ready(result),
                 }
             }
-        };
-
-        let result = result.expect("at least one attempt is in flight");
-        if matches!(&result, Err(err) if err.is_temporary()) && !attempts.is_empty() {
-            remaining_hedges = 0;
-        } else {
-            return result;
+            if remaining_hedges == 0 {
+                return Poll::Pending;
+            }
+            if timer.is_none() {
+                timer = executor.sleep(delay);
+                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+                if timer.is_none() {
+                    timer = Some(Box::pin(tokio::time::sleep(delay)));
+                }
+            }
+            let Some(deadline) = timer.as_mut() else {
+                return Poll::Ready(Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "HedgeLayer requires Execute::sleep to return a timer on wasm32-unknown-unknown",
+                )));
+            };
+            std::task::ready!(deadline.as_mut().poll(cx));
+            timer = None;
+            attempts.push(Box::pin(attempt()));
+            remaining_hedges -= 1;
         }
-    }
+    })
+    .await
 }
 
 #[cfg(test)]

@@ -37,4 +37,3 @@ runs:
       shell: bash
       run: |
         echo "OPENDAL_TEST_CAPABILITY_OVERRIDES=write_can_append=false" >> $GITHUB_ENV
-        echo "OPENDAL_TEST_AWS_S3_CHECKSUMS=true" >> $GITHUB_ENV

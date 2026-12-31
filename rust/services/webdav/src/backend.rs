@@ -431,7 +431,6 @@ mod tests {
     use std::sync::Mutex;
 
     use bytes::Bytes;
-    use futures::stream;
     use http::Request;
     use http::Response;
 
@@ -492,13 +491,9 @@ mod tests {
             };
 
             let data = Bytes::from_static(body.as_bytes());
-            let size = data.len() as u64;
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from(data))]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(data)))
                 .unwrap())
         }
     }
@@ -669,13 +664,9 @@ mod tests {
             let (method, status, body) = self.0.lock().unwrap().pop_front().unwrap();
             assert_eq!(req.method(), method);
             let data = Bytes::from_static(body.as_bytes());
-            let size = data.len() as u64;
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from(data))]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(data)))
                 .unwrap())
         }
     }

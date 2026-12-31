@@ -175,7 +175,7 @@ impl GcsBuilder {
     /// service tries the configured token, inline credentials, credentials file,
     /// and default credential discovery in that order.
     ///
-    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_google`].
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and [`crate::reqsign_google`].
     pub fn credential_provider(
         mut self,
         provider: impl ProvideCredential<Credential = Credential> + 'static,
@@ -307,7 +307,7 @@ impl GcsBuilder {
             .clone()
             .unwrap_or_else(|| DEFAULT_GCS_SCOPE.to_string());
 
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
@@ -796,7 +796,7 @@ mod tests {
             ),
         ] {
             let backend = builder.build_backend().unwrap();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(StaticEnv::default())
                 .with_http_send(MockHttpSend::default());
             let (mut parts, ()) = http::Request::get("https://storage.googleapis.com")
@@ -840,11 +840,7 @@ mod tests {
             self.0.lock().unwrap().push((parts.method, parts.uri));
 
             let body = Buffer::from(r#"{"size":"1","generation":"44"}"#);
-            let size = body.len() as u64;
-            Ok(http::Response::new(HttpBody::new(
-                futures::stream::iter([Ok(body)]),
-                Some(size),
-            )))
+            Ok(http::Response::new(HttpBody::from_buffer(body)))
         }
     }
 
@@ -1075,7 +1071,7 @@ mod tests {
         );
 
         let http = MockHttpSend::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv::default())
             .with_http_send(http.clone());
         let (mut parts, ()) =
@@ -1135,7 +1131,7 @@ mod tests {
                 paths: Arc::default(),
             };
             let http = MockHttpSend::default();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(StaticEnv {
                     home_dir: None,
                     envs: HashMap::from([(env_key.to_string(), env_value.to_string())]),
@@ -1192,7 +1188,7 @@ mod tests {
             paths: Arc::default(),
         };
         let http = MockHttpSend::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([

@@ -157,10 +157,7 @@ mod tests {
                 }
             }
             Ok(response
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from("{}"))]),
-                    None,
-                ))
+                .body(HttpBody::from_buffer(Buffer::from("{}")))
                 .unwrap())
         }
     }

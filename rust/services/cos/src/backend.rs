@@ -188,7 +188,7 @@ impl Builder for CosBuilder {
         debug!("backend use endpoint {}", endpoint);
 
         let os_env = OsEnv;
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(os_env);
 

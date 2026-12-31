@@ -231,8 +231,6 @@ impl Service for MimeGuessService {
 mod tests {
     use std::sync::Mutex;
 
-    use futures::TryStreamExt;
-
     use super::*;
 
     const DATA: &str = "<html>test</html>";
@@ -421,15 +419,11 @@ mod tests {
             .await?;
         assert_eq!(op.stat("test2.html").await?.content_type(), Some(CUSTOM));
 
-        let entries = op
-            .lister_with("")
-            .await?
-            .and_then(|entry| {
-                let op = op.clone();
-                async move { op.stat(entry.path()).await }
-            })
-            .try_collect::<Vec<_>>()
-            .await?;
+        let mut lister = op.lister_with("").await?;
+        let mut entries = Vec::new();
+        while let Some(entry) = lister.next().await? {
+            entries.push(op.stat(entry.path()).await?);
+        }
         assert_eq!(entries[0].content_type(), Some(HTML));
         assert_eq!(entries[1].content_type(), None);
         assert_eq!(entries[2].content_type(), Some(CUSTOM));

@@ -15,6 +15,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#[cfg(test)]
+mod behavior;
 mod c;
 mod capabilities_docs;
 mod capability;

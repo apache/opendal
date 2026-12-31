@@ -35,8 +35,8 @@ use super::reader::*;
 use super::writer::KoofrWriter;
 use super::writer::KoofrWriters;
 use opendal_core::raw::*;
-use opendal_core::reqsign_core::Context;
 use opendal_core::*;
+use opendal_reqsign::reqsign_core::Context;
 use reqsign_koofr::Credential;
 
 /// [Koofr](https://app.koofr.net/) services support.

@@ -23,11 +23,15 @@
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     use std::fmt::{Debug, Display, Formatter};
+    use std::pin::Pin;
+    use std::task::{Context, Poll, ready};
 
     use http::header::{HeaderName, HeaderValue};
     use http::{HeaderMap, Request, Response, StatusCode};
     use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
-    use opendal_core::{Buffer, Error, ErrorKind, HttpBody, HttpTransport, HttpUri, Result};
+    use opendal_core::{
+        Buffer, Error, ErrorKind, HttpBody, HttpBodyStream, HttpTransport, HttpUri, Result,
+    };
     use wasm_bindgen::JsCast;
     use wasm_bindgen::JsValue;
     use wasm_bindgen_futures::JsFuture;
@@ -164,7 +168,7 @@ mod wasm {
 
             let Some(stream) = resp.body() else {
                 abort_guard.disarm();
-                let bs = HttpBody::new(futures::stream::empty(), content_length);
+                let bs = HttpBody::new(EmptyStream, content_length);
                 return Ok(hr.body(bs).expect("response must build succeed"));
             };
 
@@ -179,89 +183,14 @@ mod wasm {
                     )
                 })?;
 
-            let state = BodyState {
-                reader,
-                abort_guard,
-                uri,
+            let body_stream = WebBodyStream {
+                state: Some(BodyState {
+                    reader,
+                    pending: None,
+                    abort_guard,
+                    uri,
+                }),
             };
-
-            let body_stream = Box::pin(futures::stream::unfold(Some(state), |state| async move {
-                let mut state = state?;
-                loop {
-                    let read_result = match JsFuture::from(state.reader.read()).await {
-                        Ok(value) => value,
-                        Err(err) => {
-                            let temporary = is_temporary_js_error(&err);
-                            let err = request_error(
-                                "read data from http response",
-                                "web::fetch",
-                                &state.uri,
-                                temporary,
-                                err,
-                            );
-                            return Some((Err(err), None));
-                        }
-                    };
-
-                    let done = match Reflect::get(&read_result, &JsValue::from_str("done")) {
-                        Ok(value) => value.as_bool().unwrap_or(false),
-                        Err(err) => {
-                            let err = request_error(
-                                "read response stream state",
-                                "web::fetch",
-                                &state.uri,
-                                false,
-                                err,
-                            );
-                            return Some((Err(err), None));
-                        }
-                    };
-                    if done {
-                        state.abort_guard.disarm();
-                        state.reader.release_lock();
-                        return None;
-                    }
-
-                    let value = match Reflect::get(&read_result, &JsValue::from_str("value")) {
-                        Ok(value) => value,
-                        Err(err) => {
-                            let err = request_error(
-                                "read response stream chunk",
-                                "web::fetch",
-                                &state.uri,
-                                false,
-                                err,
-                            );
-                            return Some((Err(err), None));
-                        }
-                    };
-                    if value.is_undefined() || value.is_null() {
-                        continue;
-                    }
-
-                    let chunk = match value.dyn_into::<Uint8Array>() {
-                        Ok(chunk) => chunk,
-                        Err(err) => {
-                            let err = request_error(
-                                "response chunk is not Uint8Array",
-                                "web::fetch",
-                                &state.uri,
-                                false,
-                                err,
-                            );
-                            return Some((Err(err), None));
-                        }
-                    };
-                    let len = chunk.byte_length() as usize;
-                    if len == 0 {
-                        continue;
-                    }
-                    let mut buf = vec![0u8; len];
-                    chunk.copy_to(&mut buf);
-                    return Some((Ok(Buffer::from(buf)), Some(state)));
-                }
-            }));
-
             let bs = HttpBody::new(body_stream, content_length);
             Ok(hr.body(bs).expect("response must build succeed"))
         }
@@ -291,10 +220,99 @@ mod wasm {
         }
     }
 
+    struct EmptyStream;
+
+    impl HttpBodyStream for EmptyStream {
+        fn poll_next(&mut self, _: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+            Poll::Ready(None)
+        }
+    }
+
+    struct WebBodyStream {
+        state: Option<BodyState>,
+    }
+
+    impl HttpBodyStream for WebBodyStream {
+        fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+            let Some(state) = &mut self.state else {
+                return Poll::Ready(None);
+            };
+            let next = ready!(state.poll_chunk(cx));
+            if !matches!(next, Ok(Some(_))) {
+                // Drop the guard immediately on failure. EOF disarms it first.
+                self.state = None;
+            }
+            Poll::Ready(next.transpose())
+        }
+    }
+
     struct BodyState {
         reader: ReadableStreamDefaultReader,
+        pending: Option<JsFuture>,
         abort_guard: AbortOnDrop,
         uri: http::Uri,
+    }
+
+    impl BodyState {
+        fn poll_chunk(&mut self, cx: &mut Context<'_>) -> Poll<Result<Option<Buffer>>> {
+            loop {
+                let read = self
+                    .pending
+                    .get_or_insert_with(|| JsFuture::from(self.reader.read()));
+                let result = ready!(Pin::new(read).poll(cx));
+                self.pending = None;
+                let result = result.map_err(|err| {
+                    request_error(
+                        "read data from http response",
+                        "web::fetch",
+                        &self.uri,
+                        is_temporary_js_error(&err),
+                        err,
+                    )
+                })?;
+
+                let done = Reflect::get(&result, &JsValue::from_str("done")).map_err(|err| {
+                    request_error(
+                        "read response stream state",
+                        "web::fetch",
+                        &self.uri,
+                        false,
+                        err,
+                    )
+                })?;
+                if done.as_bool().unwrap_or(false) {
+                    self.abort_guard.disarm();
+                    self.reader.release_lock();
+                    return Poll::Ready(Ok(None));
+                }
+
+                let value = Reflect::get(&result, &JsValue::from_str("value")).map_err(|err| {
+                    request_error(
+                        "read response stream chunk",
+                        "web::fetch",
+                        &self.uri,
+                        false,
+                        err,
+                    )
+                })?;
+                if value.is_undefined() || value.is_null() {
+                    continue;
+                }
+                let chunk = value.dyn_into::<Uint8Array>().map_err(|err| {
+                    request_error(
+                        "response chunk is not Uint8Array",
+                        "web::fetch",
+                        &self.uri,
+                        false,
+                        err,
+                    )
+                })?;
+                if chunk.byte_length() == 0 {
+                    continue;
+                }
+                return Poll::Ready(Ok(Some(Buffer::from(chunk.to_vec()))));
+            }
+        }
     }
 
     #[derive(Debug)]

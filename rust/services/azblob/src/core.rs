@@ -49,6 +49,8 @@ use uuid::Uuid;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 
 pub mod constants {
     pub const AZBLOB_COPY_MIN_BLOCK_SIZE: usize = 1;
@@ -121,7 +123,9 @@ impl AzblobCore {
     fn signer(&self, ctx: &OperationContext) -> Signer<Credential> {
         self.signers.get_or_init(ctx.http_transport(), |transport| {
             Signer::new(
-                self.sign_ctx.clone().with_http_send(transport),
+                self.sign_ctx
+                    .clone()
+                    .with_http_send(WeakHttpSendAdapter(transport)),
                 self.credential_provider.clone(),
                 self.request_signer.clone(),
             )
@@ -141,18 +145,47 @@ impl AzblobCore {
         &self,
         ctx: &OperationContext,
         req: Request<T>,
-        duration: Duration,
+        args: &OpPresign,
     ) -> Result<Request<T>> {
         if self.skip_signature {
             return Ok(req);
         }
 
         let (mut parts, body) = req.into_parts();
-
-        self.signer(ctx)
-            .sign(&mut parts, Some(duration))
-            .await
-            .map_err(|e| new_request_sign_error(e.into()))?;
+        let signer = self.signer(ctx);
+        let expires_in = Some(args.expire());
+        let (content_type, cache_control) = match args.operation() {
+            PresignOperation::Read(_, op) => {
+                (op.override_content_type(), op.override_cache_control())
+            }
+            PresignOperation::Stat(op) => (op.override_content_type(), op.override_cache_control()),
+            _ => (None, None),
+        };
+        if content_type.is_some() || cache_control.is_some() {
+            // These fields are part of the Service SAS signature. A supplied SAS is already signed.
+            let credential = signer
+                .credential_for(expires_in)
+                .await
+                .map_err(|e| new_request_sign_error(e.into()))?;
+            if matches!(credential, Credential::SharedKey { .. }) {
+                let mut uri = parts.uri.to_string();
+                for (key, value) in [("rsct", content_type), ("rscc", cache_control)] {
+                    if let Some(value) = value {
+                        uri.push(if uri.contains('?') { '&' } else { '?' });
+                        uri.push_str(key);
+                        uri.push('=');
+                        uri.push_str(&percent_encode_path(value));
+                    }
+                }
+                parts.uri = uri.parse().map_err(new_http_uri_invalid_error)?;
+            }
+            signer
+                .sign_with_credential(&mut parts, &credential, expires_in)
+                .await
+        } else {
+            signer.sign(&mut parts, expires_in).await
+        }
+        .map_err(|e| new_request_sign_error(e.into()))?;
 
         Ok(Request::from_parts(parts, body))
     }
@@ -184,7 +217,9 @@ impl AzblobCore {
                     let operation = UserDelegationSasGranter::new(account, grant.clone())
                         .with_trusted_endpoint(&self.endpoint);
                     let granter = Granter::new(
-                        self.sign_ctx.clone().with_http_send(transport),
+                        self.sign_ctx
+                            .clone()
+                            .with_http_send(WeakHttpSendAdapter(transport)),
                         self.credential_provider.clone(),
                         operation.clone(),
                     );
@@ -1182,7 +1217,7 @@ mod tests {
             encryption_key_sha256: None,
             encryption_algorithm: None,
             skip_signature: true,
-            sign_ctx: opendal_core::raw::reqsign_context(),
+            sign_ctx: opendal_reqsign::context(),
             credential_provider: Arc::new(StaticCredentialProvider::new_shared_key("acc", "a2V5")),
             request_signer: Arc::new(RequestSigner::new()),
             user_delegation_account: None,
@@ -1250,20 +1285,13 @@ mod tests {
                 assert_eq!(auth, "Bearer dummy-bearer");
                 assert!(auth.is_sensitive());
                 assert_eq!(req.headers()[http::header::AUTHORIZATION], auth);
-                return Ok(Response::new(HttpBody::new(
-                    futures::stream::empty(),
-                    Some(0),
-                )));
+                return Ok(Response::new(HttpBody::empty()));
             }
             assert_eq!(req.method(), http::Method::POST);
             assert_eq!(req.uri().host(), Some("login.example.invalid"));
             assert_eq!(req.uri().path(), "/dummy-tenant/oauth2/v2.0/token");
             let token = Buffer::from(r#"{"access_token":"dummy-bearer","expires_in":3600}"#);
-            let size = token.len() as u64;
-            Ok(Response::new(HttpBody::new(
-                futures::stream::iter([Ok(token)]),
-                Some(size),
-            )))
+            Ok(Response::new(HttpBody::from_buffer(token)))
         }
     }
 

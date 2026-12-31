@@ -44,7 +44,6 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 base64 = { workspace = true }
-futures = { workspace = true }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
 opendal-http-transport-reqwest = { path = "../../http-transports/reqwest", version = "0.60.0" }
 serde_json = { workspace = true }

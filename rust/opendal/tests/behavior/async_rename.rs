@@ -19,41 +19,50 @@ use anyhow::Result;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
+    let rename = cap.read() && cap.write() && cap.rename();
 
-    if cap.read() && cap.write() && cap.rename() {
-        tests.extend(async_trials!(
-            op,
-            test_rename_file,
-            test_rename_non_existing_source,
-            test_rename_source_dir,
-            test_rename_target_dir,
-            test_rename_self,
-            test_rename_nested,
-            test_rename_overwrite
-        ))
-    }
-
-    if cap.read() && cap.write() && cap.rename() && cap.rename_with_if_not_exists() {
-        tests.extend(async_trials!(
-            op,
+    tests.extend([
+        case!(test_rename_file, covers(rename), rename),
+        case!(test_rename_non_existing_source, rename),
+        case!(test_rename_source_dir, rename && cap.create_dir()),
+        case!(test_rename_target_dir, rename && cap.create_dir()),
+        case!(test_rename_self, rename),
+        case!(test_rename_nested, rename),
+        case!(test_rename_overwrite, rename),
+        case!(
             test_rename_with_if_not_exists,
+            covers(rename_with_if_not_exists),
+            rename && cap.rename_with_if_not_exists(),
+            "conditional-operations"
+        ),
+        case!(
             test_rename_with_if_not_exists_nested,
+            rename && cap.rename_with_if_not_exists(),
+            "conditional-operations"
+        ),
+        case!(
             test_rename_with_if_not_exists_returns_condition_not_match,
-            test_rename_with_if_not_exists_race
-        ))
-    }
+            rename && cap.rename_with_if_not_exists(),
+            "conditional-operations"
+        ),
+        case!(
+            test_rename_with_if_not_exists_race,
+            rename && cap.rename_with_if_not_exists(),
+            "conditional-operations"
+        ),
+    ]);
 }
 
 /// Rename a file and test with stat.
-pub async fn test_rename_file(op: Operator) -> Result<()> {
-    let source_path = uuid::Uuid::new_v4().to_string();
+pub async fn test_rename_file(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let source_path = fixture.new_file_path();
     let (source_content, _) = gen_bytes(op.info().capability());
 
     op.write(&source_path, source_content.clone()).await?;
 
-    let target_path = uuid::Uuid::new_v4().to_string();
+    let target_path = fixture.new_file_path();
 
     op.rename(&source_path, &target_path).await?;
 
@@ -70,15 +79,13 @@ pub async fn test_rename_file(op: Operator) -> Result<()> {
         sha256_digest(&source_content),
     );
 
-    op.delete(&source_path).await.expect("delete must succeed");
-    op.delete(&target_path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// Rename a nonexistent source should return an error.
-pub async fn test_rename_non_existing_source(op: Operator) -> Result<()> {
-    let source_path = uuid::Uuid::new_v4().to_string();
-    let target_path = uuid::Uuid::new_v4().to_string();
+pub async fn test_rename_non_existing_source(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let source_path = fixture.new_file_path();
+    let target_path = fixture.new_file_path();
 
     let err = op
         .rename(&source_path, &target_path)
@@ -89,13 +96,9 @@ pub async fn test_rename_non_existing_source(op: Operator) -> Result<()> {
 }
 
 /// Rename a dir as source should return an error.
-pub async fn test_rename_source_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir() {
-        return Ok(());
-    }
-
-    let source_path = format!("{}/", uuid::Uuid::new_v4());
-    let target_path = uuid::Uuid::new_v4().to_string();
+pub async fn test_rename_source_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let source_path = fixture.new_dir_path();
+    let target_path = fixture.new_file_path();
 
     op.create_dir(&source_path).await?;
 
@@ -108,17 +111,13 @@ pub async fn test_rename_source_dir(op: Operator) -> Result<()> {
 }
 
 /// Rename to a dir should return an error.
-pub async fn test_rename_target_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir() {
-        return Ok(());
-    }
-
-    let source_path = uuid::Uuid::new_v4().to_string();
+pub async fn test_rename_target_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let source_path = fixture.new_file_path();
     let (content, _) = gen_bytes(op.info().capability());
 
     op.write(&source_path, content).await?;
 
-    let target_path = format!("{}/", uuid::Uuid::new_v4());
+    let target_path = fixture.new_dir_path();
 
     op.create_dir(&target_path).await?;
 
@@ -128,14 +127,12 @@ pub async fn test_rename_target_dir(op: Operator) -> Result<()> {
         .expect_err("rename must fail");
     assert_eq!(err.kind(), ErrorKind::IsADirectory);
 
-    op.delete(&source_path).await.expect("delete must succeed");
-    op.delete(&target_path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// Rename a file to self should return an error.
-pub async fn test_rename_self(op: Operator) -> Result<()> {
-    let source_path = uuid::Uuid::new_v4().to_string();
+pub async fn test_rename_self(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let source_path = fixture.new_file_path();
     let (content, _) = gen_bytes(op.info().capability());
 
     op.write(&source_path, content).await?;
@@ -146,23 +143,22 @@ pub async fn test_rename_self(op: Operator) -> Result<()> {
         .expect_err("rename must fail");
     assert_eq!(err.kind(), ErrorKind::IsSameFile);
 
-    op.delete(&source_path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// Rename to a nested path, parent path should be created successfully.
-pub async fn test_rename_nested(op: Operator) -> Result<()> {
-    let source_path = uuid::Uuid::new_v4().to_string();
+pub async fn test_rename_nested(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let source_path = fixture.new_file_path();
     let (source_content, _) = gen_bytes(op.info().capability());
 
     op.write(&source_path, source_content.clone()).await?;
 
-    let target_path = format!(
+    let target_path = fixture.track(format!(
         "{}/{}/{}",
         uuid::Uuid::new_v4(),
         uuid::Uuid::new_v4(),
         uuid::Uuid::new_v4()
-    );
+    ));
 
     op.rename(&source_path, &target_path).await?;
 
@@ -179,19 +175,17 @@ pub async fn test_rename_nested(op: Operator) -> Result<()> {
         sha256_digest(&source_content),
     );
 
-    op.delete(&source_path).await.expect("delete must succeed");
-    op.delete(&target_path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// Rename to a exist path should overwrite successfully.
-pub async fn test_rename_overwrite(op: Operator) -> Result<()> {
-    let source_path = uuid::Uuid::new_v4().to_string();
+pub async fn test_rename_overwrite(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let source_path = fixture.new_file_path();
     let (source_content, _) = gen_bytes(op.info().capability());
 
     op.write(&source_path, source_content.clone()).await?;
 
-    let target_path = uuid::Uuid::new_v4().to_string();
+    let target_path = fixture.new_file_path();
     let (target_content, _) = gen_bytes(op.info().capability());
     assert_ne!(source_content, target_content);
 
@@ -212,19 +206,17 @@ pub async fn test_rename_overwrite(op: Operator) -> Result<()> {
         sha256_digest(&source_content),
     );
 
-    op.delete(&source_path).await.expect("delete must succeed");
-    op.delete(&target_path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// Rename to a non-exist path should succeed when if_not_exists is set.
-pub async fn test_rename_with_if_not_exists(op: Operator) -> Result<()> {
-    let source_path = uuid::Uuid::new_v4().to_string();
+pub async fn test_rename_with_if_not_exists(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let source_path = fixture.new_file_path();
     let (source_content, _) = gen_bytes(op.info().capability());
 
     op.write(&source_path, source_content.clone()).await?;
 
-    let target_path = uuid::Uuid::new_v4().to_string();
+    let target_path = fixture.new_file_path();
 
     op.rename_with(&source_path, &target_path)
         .if_not_exists(true)
@@ -243,24 +235,25 @@ pub async fn test_rename_with_if_not_exists(op: Operator) -> Result<()> {
         sha256_digest(&source_content),
     );
 
-    op.delete(&source_path).await.expect("delete must succeed");
-    op.delete(&target_path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// Rename to a nested path should succeed when if_not_exists is set.
-pub async fn test_rename_with_if_not_exists_nested(op: Operator) -> Result<()> {
-    let source_path = uuid::Uuid::new_v4().to_string();
+pub async fn test_rename_with_if_not_exists_nested(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let source_path = fixture.new_file_path();
     let (source_content, _) = gen_bytes(op.info().capability());
 
     op.write(&source_path, source_content.clone()).await?;
 
-    let target_path = format!(
+    let target_path = fixture.track(format!(
         "{}/{}/{}",
         uuid::Uuid::new_v4(),
         uuid::Uuid::new_v4(),
         uuid::Uuid::new_v4()
-    );
+    ));
 
     op.rename_with(&source_path, &target_path)
         .if_not_exists(true)
@@ -279,20 +272,19 @@ pub async fn test_rename_with_if_not_exists_nested(op: Operator) -> Result<()> {
         sha256_digest(&source_content),
     );
 
-    op.delete(&source_path).await.expect("delete must succeed");
-    op.delete(&target_path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// Rename to an existing path should return ConditionNotMatch when if_not_exists is set.
 pub async fn test_rename_with_if_not_exists_returns_condition_not_match(
     op: Operator,
+    fixture: &mut Fixture,
 ) -> Result<()> {
-    let source_path = uuid::Uuid::new_v4().to_string();
+    let source_path = fixture.new_file_path();
     let (source_content, _) = gen_bytes(op.info().capability());
     op.write(&source_path, source_content.clone()).await?;
 
-    let target_path = uuid::Uuid::new_v4().to_string();
+    let target_path = fixture.new_file_path();
     let (target_content, _) = gen_bytes(op.info().capability());
     assert_ne!(source_content, target_content);
     op.write(&target_path, target_content.clone()).await?;
@@ -324,17 +316,18 @@ pub async fn test_rename_with_if_not_exists_returns_condition_not_match(
         sha256_digest(&target_content),
     );
 
-    op.delete(&source_path).await.expect("delete must succeed");
-    op.delete(&target_path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// Concurrent conditional renames preserve the winner and the losing source.
-pub async fn test_rename_with_if_not_exists_race(op: Operator) -> Result<()> {
+pub async fn test_rename_with_if_not_exists_race(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     for _ in 0..8 {
-        let first_path = uuid::Uuid::new_v4().to_string();
-        let second_path = uuid::Uuid::new_v4().to_string();
-        let target_path = uuid::Uuid::new_v4().to_string();
+        let first_path = fixture.new_file_path();
+        let second_path = fixture.new_file_path();
+        let target_path = fixture.new_file_path();
         let first_content = first_path.as_bytes().to_vec();
         let second_content = second_path.as_bytes().to_vec();
         op.write(&first_path, first_content.clone()).await?;
@@ -369,10 +362,6 @@ pub async fn test_rename_with_if_not_exists_race(op: Operator) -> Result<()> {
         assert!(!op.exists(winner).await?);
         assert_eq!(&op.read(loser).await?.to_vec(), loser_content);
         assert_eq!(&op.read(&target_path).await?.to_vec(), winner_content);
-
-        op.delete(&first_path).await?;
-        op.delete(&second_path).await?;
-        op.delete(&target_path).await?;
     }
     Ok(())
 }

@@ -51,10 +51,7 @@ mod tests {
     use crate::*;
 
     fn memory_with_directory_markers(builder: services::Memory) -> Result<Operator> {
-        let op = Operator::new(builder)?;
-        #[cfg(not(feature = "auto-simulate"))]
-        let op = op.layer(crate::layers::SimulateLayer::default());
-        Ok(op)
+        Operator::new(builder)
     }
 
     #[tokio::test]

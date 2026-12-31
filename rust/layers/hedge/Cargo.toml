@@ -32,7 +32,6 @@ version = { workspace = true }
 all-features = true
 
 [dependencies]
-futures = { workspace = true, features = ["alloc"] }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 tokio = { workspace = true, features = ["time"] }
 

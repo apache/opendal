@@ -94,10 +94,8 @@ mod tests {
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::task::{Context, Poll};
 
-    use futures::channel::oneshot;
-    use futures::stream;
-    use futures::task::noop_waker_ref;
     use http::{Method, Request, Response, StatusCode};
+    use tokio::sync::oneshot;
 
     use super::super::backend::WebdavBuilder;
     use super::*;
@@ -110,7 +108,7 @@ mod tests {
         async fn fetch(&self, _req: Request<Buffer>) -> Result<Response<HttpBody>> {
             Ok(Response::builder()
                 .status(self.status)
-                .body(HttpBody::new(stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .unwrap())
         }
     }
@@ -166,7 +164,7 @@ mod tests {
                 .unwrap();
             Ok(Response::builder()
                 .status(status.await.unwrap())
-                .body(HttpBody::new(stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .unwrap())
         }
     }
@@ -196,7 +194,7 @@ mod tests {
 
     impl ManualExecutor {
         fn advance(&self) {
-            let mut cx = Context::from_waker(noop_waker_ref());
+            let mut cx = Context::from_waker(std::task::Waker::noop());
             self.tasks
                 .lock()
                 .unwrap()
@@ -240,7 +238,7 @@ mod tests {
             .unwrap();
         executor.advance();
 
-        let mut cx = Context::from_waker(noop_waker_ref());
+        let mut cx = Context::from_waker(std::task::Waker::noop());
         {
             let mut delete = pin!(deleter.delete("unaccepted"));
             let Poll::Ready(Err(error)) = delete.as_mut().poll(&mut cx) else {
@@ -292,7 +290,7 @@ mod tests {
         }
 
         executor.reject_next.store(true, Ordering::Relaxed);
-        let mut cx = Context::from_waker(noop_waker_ref());
+        let mut cx = Context::from_waker(std::task::Waker::noop());
         {
             let mut close = pin!(deleter.close());
             let Poll::Ready(Err(error)) = close.as_mut().poll(&mut cx) else {
@@ -323,7 +321,7 @@ mod tests {
         executor.advance();
         let first = response_for(&log, "/first");
         let second = response_for(&log, "/second");
-        let mut cx = Context::from_waker(noop_waker_ref());
+        let mut cx = Context::from_waker(std::task::Waker::noop());
         {
             let mut delete = pin!(deleter.delete("unaccepted"));
             assert!(delete.as_mut().poll(&mut cx).is_pending());

@@ -1,11 +1,77 @@
 # Unreleased
 
+## Switch the default Reqsign crypto provider to AWS-LC in Rust 0.61
+
+OpenDAL now uses Reqsign 0.22 (`reqsign-core` 4.1) and selects AWS-LC
+(`reqsign-crypto-aws-lc-rs`) as the default signing `CryptoProvider` on native
+targets (`not(target_arch = "wasm32")`). This reuses the `aws-lc-rs`
+dependency already pulled in by `reqwest`'s default Rustls provider and removes
+RustCrypto crates from default native builds.
+
+- `opendal-reqsign` exposes only `default-crypto` (and the `opendal` facade
+  exposes `reqsign-default-crypto`, included in `default`). Provider-specific
+  features such as `reqsign-rustcrypto` and service-specific features
+  (`reqsign-service`, `reqsign-azure`, `reqsign-google`) are removed.
+- On native targets, `default-crypto` binds AWS-LC (`reqsign-crypto-aws-lc-rs`),
+  which requires 2048–8192-bit RSA keys and does not support MD5, returning
+  `ErrorKind::ConfigInvalid` for MD5 signing such as Upyun (tracked upstream in
+  [apache/reqsign#1241](https://github.com/apache/reqsign/issues/1241)).
+- On `wasm32`, `default-crypto` binds `reqsign-crypto-rustcrypto` with its
+  minimal default algorithms (SHA-1, SHA-256, and HMAC).
+- To use a different provider (for example, `reqsign-crypto-rustcrypto` on
+  native targets, MD5 for Upyun, or `reqsign-crypto-boring`), disable default
+  features and install your provider once at startup with
+  `opendal_reqsign::reqsign_core::crypto::install_default`. An installed
+  provider always takes precedence over `default-crypto`.
+
+## Use the separate blocking crate in Rust 0.61
+
+If you enable the `blocking` feature on `opendal`, keep using
+`opendal::blocking`. The facade now re-exports `opendal-blocking`.
+
+If you depend directly on `opendal-core`, remove its `blocking` feature and
+add `opendal-blocking` at the same version. Replace the old module import
+with `use opendal_blocking as blocking;`. Construct `blocking::Operator`
+while a Tokio runtime is entered and keep the runtime alive during use.
+
+Blocking writes continue to accept `impl Into<opendal_core::WriteInput>`,
+including buffers, async or blocking reader ranges, and `WriteInput`.
+
 ## `FastmetricsLayer` uses `fastmetrics` 0.8 in Rust 0.61
 
 If you pass a `Registry` to `FastmetricsLayerBuilder::register`, update your
 application's `fastmetrics` dependency from 0.7 to 0.8. Keep the same
 `use fastmetrics::registry::Registry;` import. A `Registry` from 0.7 no longer
 matches the method signature.
+
+## Replace `auto-simulate` and `SimulateLayer` with `Fallbacks` in Rust 0.61
+
+The `auto-simulate` Cargo feature in `opendal` and `opendal-core` and the
+public `layers::SimulateLayer` type have been removed. Client-side fallbacks
+are now configured per operator through [`Fallbacks`][crate::Fallbacks] and
+[`Operator::with_fallbacks`][crate::Operator::with_fallbacks], as well as the
+`fallbacks` and `fallbacks.<name>` registry/URI options.
+
+All five client-side fallbacks (`dir_stat`, `suffix_read`, `recursive_list`,
+`glob_list`, and `recursive_delete`) remain enabled by default across Rust and
+language bindings. Core path and prefix-listing contracts (`stat("/")`
+synthesis, rejecting `stat("file/")` with `NotFound`, and non-recursive
+`list("prefix")`) now live in `CompleteLayer` and hold even with
+`Fallbacks::none()`.
+
+- Remove `"auto-simulate"` from `Cargo.toml` feature lists.
+- If you previously disabled default features to turn off simulation, call
+  `op.with_fallbacks(Fallbacks::none())` or pass `fallbacks=none` in URI/map
+  configuration.
+- Replace `.layer(SimulateLayer::default().with_...)` with
+  `.with_fallbacks(Fallbacks::default().with_...)` (renaming `with_stat_dir` to
+  `with_dir_stat`, `with_read_with_suffix` to `with_suffix_read`,
+  `with_list_recursive` to `with_recursive_list`, `with_list_glob` to
+  `with_glob_list`, and `with_delete_recursive` to `with_recursive_delete`).
+- Simulated recursive deletion now returns `ErrorKind::Unsupported` when
+  combined with `version`, `if_match`, `if_none_match`, `if_version_match`, or
+  `if_version_not_match` instead of forwarding that precondition to each listed
+  child.
 
 ## Share asyncband 0.9 semaphores with `ConcurrentLimitLayer` in Rust 0.61
 
@@ -14,6 +80,41 @@ any `with_*_semaphore` method, upgrade your dependency to
 `asyncband = { version = "0.9", features = ["semaphore"] }`. An
 `Arc<Semaphore>` from asyncband 0.8 no longer implements `ConcurrentLimitSemaphore`.
 Calls to `ConcurrentLimitLayer::new(permits)` need no changes.
+
+## Use `opendal-reqsign` for request signing in Rust 0.61
+
+The `opendal` facade no longer re-exports `opendal::reqsign_core`. Add
+`opendal-reqsign` at the same version as `opendal` and import
+`opendal_reqsign::reqsign_core`, or depend directly on `reqsign-core` 4.
+
+With default features, `opendal` supplies the default signing crypto provider
+(AWS-LC on native targets, RustCrypto on `wasm32`) when you enable a signing
+service such as `services-s3`. Builds without signing services no longer pull
+in Reqsign by default. With defaults disabled, enable `reqsign-default-crypto`
+or install a process-wide provider before building the operator.
+
+If you combine default `opendal` with a direct dependency on `opendal-service-s3`,
+the service alone no longer activates the facade's fallback. Enable `services-s3`
+on `opendal`, enable `opendal-reqsign/default-crypto`, or call
+`opendal_reqsign::reqsign_core::crypto::install_default` before building the
+operator.
+
+If your Aliyun Drive build previously left `opendal-core/reqsign` disabled
+(for example, the standalone service or `--no-default-features --features services-aliyun-drive`),
+handle `ConfigInvalid` instead of `Unexpected` when Reqsign rejects a malformed
+access token locally during signing. Server response handling is unchanged.
+
+For split crates, replace `opendal_core::reqsign_core` with
+`opendal_reqsign::reqsign_core`. The new crate provides the former
+`opendal-core/reqsign` support without any features and exposes `default-crypto`
+for OpenDAL's default provider.
+
+Service authors should replace `raw::reqsign_context()` with
+`opendal_reqsign::context()` and import `new_request_sign_error`,
+`new_request_credential_error`, and `new_crypto_provider_missing_error` from
+`opendal_reqsign`. Wrap an `HttpTransporter` in `opendal_reqsign::HttpSendAdapter`
+or a cached signer's `WeakHttpTransporter` in `opendal_reqsign::WeakHttpSendAdapter`
+before passing it to `Context::with_http_send`.
 
 ## Use the community repositories for Rust integrations in 0.61
 
@@ -63,6 +164,22 @@ Direct implementations of `raw::oio::WriteDyn` must implement
 Restore checkpoints in the synchronous write factory. Transparent wrappers
 must forward `resume_token` or clear `write_with_resume_token`. Include the
 saved offset in final size checks and count only new bytes in transfer metrics.
+
+## Choose Rust futures adapters in 0.61
+
+The `opendal` crate enables the `futures` feature by default. If you depend
+directly on `opendal-core` or disable the facade's defaults, enable `futures`
+to use the `Stream`, `Sink`, and asynchronous I/O adapters or stream-based
+deletion methods. Blocking I/O works independently.
+
+`Lister::next` and `BufferStream::next` now return `Result<Option<T>>`.
+Use `while let Some(item) = stream.next().await? { ... }`. For the previous
+`Option<Result<T>>` order, call `StreamExt::next(&mut stream)` explicitly
+with the `futures` feature enabled.
+
+HTTP transports now implement `HttpBodyStream::poll_next` for their body
+streams. `HttpBody::new`, `map_inner`, and `into_stream` use this trait.
+Use `HttpBody::empty()` or `HttpBody::from_buffer(buf)` for fixed bodies.
 
 ## Stream writes from Rust readers
 
@@ -285,12 +402,12 @@ removing its parent. The example buffers all matching paths.
 # use opendal_core::{Operator, Result};
 # async fn example(op: Operator) -> Result<()> {
 use std::cmp::Reverse;
-use futures::TryStreamExt;
-
 let prefix = "events/2026-12-";
-let paths: Vec<_> = op.lister_with(prefix).recursive(true).await?
-    .map_ok(|e| e.path().to_owned())
-    .try_collect().await?;
+let mut lister = op.lister_with(prefix).recursive(true).await?;
+let mut paths = Vec::new();
+while let Some(entry) = lister.next().await? {
+    paths.push(entry.path().to_owned());
+}
 let (mut dirs, files): (Vec<_>, Vec<_>) = paths.into_iter()
     .partition(|path| path.ends_with('/'));
 op.delete_iter(files).await?;
@@ -307,8 +424,9 @@ for dir in dirs {
 Passing an `Entry` directly forwards its metadata version (`meta.version()`) to
 `IntoDeleteInput`. On versioned stores this can permanently delete a specific
 version. Pass path strings to request ordinary deletes of current objects.
-For a fallible stream of file paths from a stable snapshot, you can also use
-`delete_try_stream`. Finish that operation before deleting any directories.
+With the `futures` feature, `delete_try_stream` also accepts a fallible stream
+of file paths from a stable snapshot. Finish that operation before deleting
+any directories.
 
 ## Directory creation accepts either spelling
 
@@ -513,8 +631,9 @@ Import these types from `std::time` on native targets. For browser clocks on
 `wasm32-unknown-unknown`, depend on `web-time` and import them from `web_time`.
 
 Remove `internal-tokio-rt` from the features you request on `opendal-core`
-or `opendal`. Enable `blocking` for the blocking API. If your code uses the
-Tokio runtime directly, add `tokio` with the runtime features you need.
+or `opendal`. For the blocking API, enable `blocking` on `opendal` or add
+`opendal-blocking` if you use `opendal-core` directly. If your code uses
+the Tokio runtime directly, add `tokio` with the runtime features you need.
 
 ## S3 custom endpoints in path-style mode
 
@@ -944,8 +1063,7 @@ If you rely on automatic simulation, add `"auto-simulate"` to your dependency's
 
 To opt out of automatic simulation today, set `default-features = false` and
 ensure that no dependency enables `auto-simulate`. To apply simulation to
-individual operators, see the runnable
-[`SimulateLayer` example][crate::layers::SimulateLayer#examples].
+individual operators, see the `SimulateLayer` examples.
 
 ## Directory operations
 
@@ -987,7 +1105,7 @@ deletion still uses one native `DELETE` request.
 `Capability::list_with_glob()`.
 
 For services without native `list_with_glob`, client-side glob simulation is
-provided by [`SimulateLayer`][crate::layers::SimulateLayer] (controlled by
+provided by `SimulateLayer` (controlled by
 `SimulateLayer::with_list_glob` and installed automatically when the default
 `auto-simulate` feature is enabled).
 
@@ -1305,7 +1423,7 @@ available bytes. Keep using `oio::Read::read` for an exact bounded range.
 
 ### `raw::oio::FlatLister` removed
 
-`raw::oio::FlatLister` has been removed. Recursive listing simulation for services without native recursive listing is provided by [`SimulateLayer`][crate::layers::SimulateLayer] (enabled automatically with the default `auto-simulate` feature). Use `SimulateLayer` instead of constructing `oio::FlatLister` directly.
+`raw::oio::FlatLister` has been removed. Recursive listing simulation for services without native recursive listing is provided by `SimulateLayer` (enabled automatically with the default `auto-simulate` feature). Use `SimulateLayer` instead of constructing `oio::FlatLister` directly.
 
 ### `raw::OpDeleter` removed
 

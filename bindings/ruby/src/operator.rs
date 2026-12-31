@@ -341,8 +341,7 @@ impl Operator {
         let (option_mode, option_permission) = args.optional;
         let kwargs = args.keywords;
 
-        // Ruby handles Qnil safely (will not assign to Qnil)
-        let mode = option_mode.unwrap_or(ruby.str_new("r").as_value());
+        let mode = option_mode.unwrap_or(ruby.qnil().as_value());
         let permission = option_permission.unwrap_or(ruby.qnil().as_value());
 
         let operator = rb_self.blocking_op.clone();

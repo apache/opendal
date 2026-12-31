@@ -309,7 +309,7 @@ impl AzblobBuilder {
     ///
     /// The last call wins. The custom provider replaces shared keys, SAS tokens,
     /// client secrets, and default credential discovery.
-    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and
     /// [`crate::reqsign_azure_storage`].
     pub fn credential_provider(
         mut self,
@@ -468,7 +468,7 @@ impl AzblobBuilder {
             }
         };
 
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
@@ -844,7 +844,7 @@ impl Service for AzblobBackend {
                 .sign_read_with_user_delegation(ctx, req, account, path, args.expire())
                 .await?
         } else {
-            self.core.sign_query(ctx, req, args.expire()).await?
+            self.core.sign_query(ctx, req, &args).await?
         };
 
         let (parts, _) = req.into_parts();
@@ -1004,6 +1004,48 @@ mod tests {
                 Some((k.to_string(), percent_decode_path(v)))
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn presign_response_overrides_use_the_effective_credential() -> Result<()> {
+        let builder = || {
+            AzblobBuilder::default()
+                .container("test")
+                .endpoint("https://account.blob.core.windows.net")
+                .account_name("account")
+                .account_key("a2V5")
+        };
+        let op = Operator::new(builder())?;
+        let expiry = Duration::from_secs(120);
+        let content_type = "application/ld+json";
+        let cache_control = "public, max-age=37";
+        let read = op
+            .presign_read_with("file", expiry)
+            .override_content_disposition("attachment")
+            .override_content_type(content_type)
+            .override_cache_control(cache_control)
+            .await?;
+        let stat = op
+            .presign_stat_with("file", expiry)
+            .override_content_type(content_type)
+            .override_cache_control(cache_control)
+            .await?;
+        for request in [&read, &stat] {
+            let params = parse_query_params(request.uri());
+            assert_eq!(params.get("rsct").map(String::as_str), Some(content_type));
+            assert_eq!(params.get("rscc").map(String::as_str), Some(cache_control));
+            assert!(request.uri().query().unwrap().contains("%20max-age"));
+        }
+        assert_eq!(parse_query_params(read.uri())["rscd"], "attachment");
+
+        let supplied = Operator::new(builder().sas_token("sv=dummy&sig=dummy"))?;
+        let request = supplied
+            .presign_read_with("file", expiry)
+            .override_content_type(content_type)
+            .override_cache_control(cache_control)
+            .await?;
+        assert_eq!(request.uri().query(), Some("sv=dummy&sig=dummy"));
+        Ok(())
     }
 
     #[tokio::test]
@@ -1270,11 +1312,7 @@ mod tests {
                 }
                 host => panic!("unexpected request host: {host:?}"),
             };
-            let size = body.len() as u64;
-            Ok(http::Response::new(HttpBody::new(
-                futures::stream::iter([Ok(body)]),
-                Some(size),
-            )))
+            Ok(http::Response::new(HttpBody::from_buffer(body)))
         }
     }
 
@@ -1324,7 +1362,7 @@ mod tests {
             "",
         ]
         .join("\n");
-        let signing_context = opendal_core::raw::reqsign_context();
+        let signing_context = opendal_reqsign::context();
         let expected_signature = reqsign_core::hash::base64_hmac_sha256(
             signing_context.crypto_provider().unwrap(),
             &transport.key,
@@ -1533,8 +1571,7 @@ mod tests {
             for builder in [separate_key, connection_string] {
                 let backend = builder.build_backend().unwrap();
                 let signer = backend.core.signer_with_context(
-                    opendal_core::raw::reqsign_context()
-                        .with_env(reqsign_core::StaticEnv::default()),
+                    opendal_reqsign::context().with_env(reqsign_core::StaticEnv::default()),
                 );
                 let (mut parts, _) =
                     http::Request::get("https://account.blob.core.windows.net/test/a")
@@ -1620,7 +1657,7 @@ mod tests {
                     .build_backend()?;
                 let capability = backend.capability();
                 let signer = backend.core.signer_with_context(
-                    opendal_core::raw::reqsign_context()
+                    opendal_reqsign::context()
                         .with_env(reqsign_core::StaticEnv::default())
                         .with_http_send(MockTokenHttpSend::default()),
                 );
@@ -1685,7 +1722,7 @@ mod tests {
             assert!(backend.capability().presign_read());
 
             let http = MockTokenHttpSend::default();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv::default())
                 .with_http_send(http.clone());
             let signer = backend.core.signer_with_context(ctx);
@@ -1782,7 +1819,7 @@ mod tests {
             .unwrap();
 
         let az_cli = MockAzCli::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_command_execute(az_cli.clone());
         let signer = backend.core.signer_with_context(ctx);
@@ -1815,7 +1852,7 @@ mod tests {
 
         let http = MockTokenHttpSend::default();
         let az_cli = MockAzCli::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_http_send(http.clone())
             .with_command_execute(az_cli.clone());

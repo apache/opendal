@@ -37,18 +37,17 @@ ghac = { version = "0.3.0", default-features = false }
 http = { workspace = true }
 log = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false }
 opendal-service-azblob = { path = "../azblob", version = "0.60.0", default-features = false }
 prost = { version = "0.14.3", default-features = false }
 reqsign-azure-storage = { version = "4.0.0", default-features = false }
-reqsign-core = { version = "4.0.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]
-futures = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "reqsign-rustcrypto",
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
+  "default-crypto",
 ] }
 tokio = { workspace = true, features = [
   "macros",

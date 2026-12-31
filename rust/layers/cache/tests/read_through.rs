@@ -17,6 +17,8 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread;
 use std::time::Duration;
 
 use opendal_core::options::ReadOptions;
@@ -1181,10 +1183,11 @@ async fn cancelled_close_discards_cached_pointer() -> Result<()> {
     // Refill after write invalidation, while the buffered data is still pending.
     assert_eq!(reader.read(..).await?.to_vec(), b"old");
     let mut close = Box::pin(writer.close());
-    assert!(futures::poll!(&mut close).is_pending());
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(close.as_mut().poll(&mut cx).is_pending());
     // An overlapping read can see old bytes, but must not republish them.
     assert_eq!(reader.read(..).await?.to_vec(), b"old");
-    assert!(futures::poll!(&mut close).is_pending());
+    assert!(close.as_mut().poll(&mut cx).is_pending());
     drop(close);
     assert_eq!(origin.read("object").await?.to_vec(), b"new");
     assert_eq!(reader.read(..).await?.to_vec(), b"new");
@@ -1865,7 +1868,14 @@ async fn abandoning_executor_does_not_hang_or_leak_flight_reservations() -> Resu
 
 #[test]
 fn tokio_executor_falls_back_inline_outside_tokio_runtime() -> Result<()> {
-    futures::executor::block_on(async {
+    struct Caller(thread::Thread);
+    impl Wake for Caller {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    let mut read = std::pin::pin!(async {
         let probe = Probe {
             version: Some(Arc::new(AtomicUsize::new(1))),
             ..Probe::default()
@@ -1894,7 +1904,16 @@ fn tokio_executor_falls_back_inline_outside_tokio_runtime() -> Result<()> {
             "inline fallback outside Tokio runtime must still populate cache"
         );
         Ok(())
-    })
+    });
+
+    let waker = Waker::from(Arc::new(Caller(thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    loop {
+        match read.as_mut().poll(&mut cx) {
+            Poll::Ready(result) => return result,
+            Poll::Pending => thread::park(),
+        }
+    }
 }
 
 #[tokio::test]
@@ -3110,10 +3129,7 @@ async fn full_read_falls_back_when_http_source_rejects_or_ignores_range_probe() 
             if status != 0 {
                 return Ok(Response::builder()
                     .status(StatusCode::from_u16(status as u16).unwrap())
-                    .body(HttpBody::new(
-                        futures::stream::iter([Ok(Buffer::from("unavailable"))]),
-                        Some(11),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from("unavailable")))
                     .unwrap());
             }
             // Ignore `Range` and respond 200 OK like an HTTP endpoint without range support.
@@ -3126,7 +3142,7 @@ async fn full_read_falls_back_when_http_source_rejects_or_ignores_range_probe() 
                         return Ok(Response::builder()
                             .status(StatusCode::RANGE_NOT_SATISFIABLE)
                             .header(http::header::CONTENT_RANGE, "bytes */0")
-                            .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                            .body(HttpBody::empty())
                             .unwrap());
                     }
                     b""
@@ -3135,7 +3151,7 @@ async fn full_read_falls_back_when_http_source_rejects_or_ignores_range_probe() 
                 _ => {
                     return Ok(Response::builder()
                         .status(StatusCode::NOT_FOUND)
-                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .body(HttpBody::empty())
                         .unwrap());
                 }
             };
@@ -3143,10 +3159,7 @@ async fn full_read_falls_back_when_http_source_rejects_or_ignores_range_probe() 
                 .status(StatusCode::OK)
                 .header(http::header::CONTENT_LENGTH, body.len().to_string())
                 .header(http::header::ETAG, "\"v1\"")
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(body.len() as u64),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .unwrap())
         }
     }

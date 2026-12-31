@@ -130,12 +130,9 @@ mod tests {
                     .header("content-length", "10")
                     .header("content-type", "text/plain")
                     .header("etag", "\"fixture\"")
-                    .body(HttpBody::new(
-                        futures::stream::iter([Ok(Buffer::from("0123456789"))]),
-                        Some(10),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from("0123456789")))
             } else {
-                response.body(HttpBody::new(futures::stream::empty(), Some(0)))
+                response.body(HttpBody::empty())
             };
             Ok(response.expect("response must build"))
         }

@@ -35,7 +35,6 @@ all-features = true
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 
 [dev-dependencies]
-futures = { workspace = true }
 log = { workspace = true }
 logforth = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0" }

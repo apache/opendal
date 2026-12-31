@@ -19,7 +19,6 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures::TryStreamExt;
 use opendal_core::raw::oio::{self, ReadStreamDyn};
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -310,9 +309,9 @@ async fn suffix_stream_withholds_corrupt_final_chunk_with_an_unsolicited_checksu
     let op = fixture.operator()?.layer(ChecksumLayer::new());
     let range = BytesRange::suffix(12);
     let mut stream = op.reader("object").await?.into_stream(range).await?;
-    assert_eq!(stream.try_next().await?.unwrap().to_bytes(), "1234");
+    assert_eq!(stream.next().await?.unwrap().to_bytes(), "1234");
     assert_eq!(fixture.requests(), [(ReadMethod::Open, range, false)]);
-    assert_mismatch(stream.try_next().await.unwrap_err());
+    assert_mismatch(stream.next().await.unwrap_err());
     Ok(())
 }
 
@@ -384,11 +383,10 @@ async fn final_chunk_is_withheld_and_mismatch_stays_latched() -> Result<()> {
     let fixture = Fixture::opt_in(CORRUPT);
     let op = fixture.operator()?.layer(ChecksumLayer::new());
     let reader = op.reader("object").await?;
-    let mut stream = reader.into_bytes_stream(0..9).await?;
-    assert_eq!(stream.try_next().await.unwrap().unwrap(), "1234");
+    let mut stream = reader.into_stream(0..9).await?;
+    assert_eq!(stream.next().await?.unwrap().to_bytes(), "1234");
     for _ in 0..2 {
-        let error = stream.try_next().await.unwrap_err().into_inner().unwrap();
-        assert_mismatch(*error.downcast::<Error>().unwrap());
+        assert_mismatch(stream.next().await.unwrap_err());
     }
     Ok(())
 }

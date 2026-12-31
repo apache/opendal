@@ -26,6 +26,7 @@ pub(crate) mod compact;
 
 mod http_transport;
 pub use http_transport::HttpBody;
+pub use http_transport::HttpBodyStream;
 pub use http_transport::HttpRedirect;
 pub use http_transport::HttpTransport;
 pub(crate) use http_transport::HttpTransportDyn;
@@ -76,7 +77,7 @@ mod builder;
 pub use builder::Builder;
 pub use builder::Configurator;
 
-mod error;
+pub(crate) mod error;
 pub use error::Error;
 pub use error::ErrorKind;
 pub use error::Result;
@@ -85,6 +86,9 @@ mod capability;
 pub use capability::Capability;
 pub use capability::Hints;
 pub(crate) use capability::{OverrideField, override_field};
+
+mod fallbacks;
+pub use fallbacks::Fallbacks;
 
 mod checksum;
 pub use checksum::Checksum;

@@ -194,7 +194,6 @@ impl oio::ReadStream for StoredGzipStream {
 mod tests {
     use std::sync::Arc;
 
-    use futures::stream;
     use http::header::CONTENT_RANGE;
     use http::header::ETAG;
     use opendal_core::raw::oio::StreamRead;
@@ -242,7 +241,7 @@ mod tests {
                 .header(CONTENT_RANGE, "bytes 0-3/4")
                 .header(ETAG, self.0)
                 .header(X_GOOG_GENERATION, "7")
-                .body(HttpBody::new(stream::iter([Ok(body)]), Some(4)))
+                .body(HttpBody::from_buffer(body))
                 .map_err(new_request_build_error)
         }
     }
@@ -255,7 +254,7 @@ mod tests {
                 endpoint: "https://storage.googleapis.com".to_string(),
                 bucket: "test-bucket".to_string(),
                 root: "/".to_string(),
-                sign_ctx: opendal_core::raw::reqsign_context(),
+                sign_ctx: opendal_reqsign::context(),
                 credential_provider: Arc::new(
                     ProvideCredentialChain::new().push(TokenCredentialProvider::new("test-token")),
                 ),
@@ -283,6 +282,17 @@ mod tests {
         body: &'static str,
     }
 
+    struct ResponseBody(Option<Buffer>);
+
+    impl opendal_core::HttpBodyStream for ResponseBody {
+        fn poll_next(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<Buffer>>> {
+            std::task::Poll::Ready(self.0.take().map(Ok))
+        }
+    }
+
     impl HttpTransport for ChunkedGzipObject {
         async fn fetch(&self, _: http::Request<Buffer>) -> Result<Response<HttpBody>> {
             let mut response = Response::builder()
@@ -294,7 +304,7 @@ mod tests {
             }
             response
                 .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from(self.body))]),
+                    ResponseBody(Some(Buffer::from(self.body))),
                     None,
                 ))
                 .map_err(new_request_build_error)

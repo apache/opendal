@@ -25,8 +25,9 @@ struct CustomDefault;
 
 impl HttpTransport for CustomDefault {
     async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
-        let stream = futures::stream::iter([Ok(Buffer::from("custom default"))]);
-        Ok(Response::new(HttpBody::new(stream, None)))
+        Ok(Response::new(HttpBody::from_buffer(Buffer::from(
+            "custom default",
+        ))))
     }
 }
 

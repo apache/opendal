@@ -310,7 +310,6 @@ pub(crate) mod test_support {
     use std::sync::Mutex;
 
     use bytes::Bytes;
-    use futures::stream;
     use http::Method;
     use http::Request;
     use http::Response;
@@ -379,10 +378,9 @@ pub(crate) mod test_support {
                 })?;
 
             let payload = Buffer::from(resp_body);
-            let len = payload.len() as u64;
             Response::builder()
                 .status(status)
-                .body(HttpBody::new(stream::iter([Ok(payload)]), Some(len)))
+                .body(HttpBody::from_buffer(payload))
                 .map_err(new_request_build_error)
         }
     }

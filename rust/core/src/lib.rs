@@ -45,20 +45,10 @@ pub use types::*;
 pub use jiff::Timestamp;
 
 // Public modules, they will be accessed like `opendal::layers::Xxxx`
-#[cfg(feature = "blocking")]
-pub mod blocking;
 pub mod docs;
 pub mod layers;
 pub mod raw;
 pub mod services;
-
-/// Re-export of the [`reqsign_core`] crate that services sign requests with.
-///
-/// Service builders that accept custom credentials use the `ProvideCredential`
-/// trait in their `credential_provider` methods. Implement providers against
-/// this re-export so their types match those used by the services.
-#[cfg(feature = "reqsign")]
-pub use reqsign_core;
 
 #[cfg(test)]
 mod tests {
@@ -70,6 +60,7 @@ mod tests {
 
         assert_send_sync::<Entry>();
         assert_send_sync::<Capability>();
+        assert_send_sync::<Fallbacks>();
         assert_send_sync::<Error>();
         assert_send_sync::<Reader>();
         assert_send_sync::<Writer>();
@@ -85,10 +76,13 @@ mod tests {
 
         assert_stream::<BufferStream>();
         assert_sync_adapter::<Reader>();
-        assert_sync_adapter::<FuturesAsyncReader>();
-        assert_sync_adapter::<FuturesBytesStream>();
-        assert_sync_adapter::<BufferSink>();
-        assert_sync_adapter::<FuturesAsyncWriter>();
-        assert_sync_adapter::<FuturesBytesSink>();
+        #[cfg(feature = "futures")]
+        {
+            assert_sync_adapter::<FuturesAsyncReader>();
+            assert_sync_adapter::<FuturesBytesStream>();
+            assert_sync_adapter::<BufferSink>();
+            assert_sync_adapter::<FuturesAsyncWriter>();
+            assert_sync_adapter::<FuturesBytesSink>();
+        }
     }
 }

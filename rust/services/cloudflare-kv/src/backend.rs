@@ -468,7 +468,6 @@ mod tests {
     use std::sync::Mutex;
     use std::time::Duration;
 
-    use futures::stream;
     use http::Response;
 
     use super::*;
@@ -510,10 +509,9 @@ mod tests {
                 .pop_front()
                 .expect("unexpected extra HTTP request");
             let body = Buffer::from(body_str);
-            let len = body.len() as u64;
             Response::builder()
                 .status(status)
-                .body(HttpBody::new(stream::iter([Ok(body)]), Some(len)))
+                .body(HttpBody::from_buffer(body))
                 .map_err(new_request_build_error)
         }
     }
@@ -621,14 +619,14 @@ mod tests {
         let requests = transport.requests.clone();
         let deletes = transport.deletes.clone();
         let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(transport));
-        let backend = CloudflareKvBuilder::default()
-            .api_token("test-token")
-            .account_id("acc123")
-            .namespace_id("ns456")
-            .root("/base/")
-            .build()?;
-        let op = Operator::from_parts(ctx, Arc::new(backend))
-            .layer(opendal_core::layers::SimulateLayer::default());
+        let op = Operator::new(
+            CloudflareKvBuilder::default()
+                .api_token("test-token")
+                .account_id("acc123")
+                .namespace_id("ns456")
+                .root("/base/"),
+        )?
+        .with_context(ctx);
         op.delete_with("/").recursive(true).await?;
         let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), 2);

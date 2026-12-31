@@ -30,3 +30,10 @@ runs:
         OPENDAL_KOOFR_ENDPOINT: op://services/koofr/endpoint
         OPENDAL_KOOFR_EMAIL: op://services/koofr/email
         OPENDAL_KOOFR_PASSWORD: op://services/koofr/password
+    - name: Configure Rust behavior tests
+      shell: bash
+      run: |
+        if [ "${TEST_HARNESS:-rust}" = rust ]; then
+          # Koofr rejects emoji in filenames https://github.com/apache/opendal/issues/4051
+          echo "OPENDAL_TEST_SKIP=test_copy_file_with_non_ascii_name" >> "$GITHUB_ENV"
+        fi

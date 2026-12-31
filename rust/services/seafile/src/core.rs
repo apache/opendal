@@ -35,6 +35,8 @@ use serde::Deserialize;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 
 /// Core of [seafile](https://www.seafile.com) services support.
 pub struct SeafileCore {
@@ -76,8 +78,9 @@ impl SeafileCore {
         let auth_info = auth_cell
             .get_or_try_init(async || {
                 // A failed or cancelled lookup must discard the signer's cached token.
-                let transport = WeakHttpTransporter::downgrade(ctx.http_transport());
-                let sign_ctx = reqsign_context();
+                let transport =
+                    WeakHttpSendAdapter(WeakHttpTransporter::downgrade(ctx.http_transport()));
+                let sign_ctx = opendal_reqsign::context();
                 let signer = match &self.credential_provider {
                     SeafileCredentialProvider::Account(provider) => Signer::new(
                         sign_ctx.with_http_send(AccountTokenTransport(transport)),
@@ -374,19 +377,19 @@ impl SeafileCore {
     /// delete file or dir
     pub async fn delete(&self, ctx: &OperationContext, path: &str) -> Result<()> {
         let path = build_absolute_path(&self.root, path);
-        let path = percent_encode_path(&path);
+        let encoded_path = percent_encode_path(&path);
 
         let auth_info = self.get_auth_info(ctx).await?;
 
         let url = if path.ends_with('/') {
             format!(
                 "{}/api2/repos/{}/dir/?p={}",
-                self.endpoint, auth_info.repo_id, path
+                self.endpoint, auth_info.repo_id, encoded_path
             )
         } else {
             format!(
                 "{}/api2/repos/{}/file/?p={}",
-                self.endpoint, auth_info.repo_id, path
+                self.endpoint, auth_info.repo_id, encoded_path
             )
         };
 
@@ -400,15 +403,7 @@ impl SeafileCore {
 
         let resp = send_api(ctx, &auth_info.signer, req).await?;
 
-        let status = resp.status();
-
-        match status {
-            StatusCode::OK => Ok(()),
-            _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("Delete")),
-                resp,
-            )),
-        }
+        parse_delete_response(&path, resp)
     }
 
     pub async fn list(&self, ctx: &OperationContext, path: &str) -> Result<ListResponse> {
@@ -504,7 +499,6 @@ pub struct ListResponse {
 
 /// the error response of seafile
 #[derive(Default, Debug, Deserialize)]
-#[allow(dead_code)]
 struct SeafileError {
     error_msg: String,
 }
@@ -525,7 +519,7 @@ impl ErrorContext {
 // Reqsign's provider does not expose non-200 responses to the caller. Parse
 // them here so the signer's error retains OpenDAL's account exchange diagnostics.
 #[derive(Debug)]
-struct AccountTokenTransport(WeakHttpTransporter);
+struct AccountTokenTransport(WeakHttpSendAdapter);
 
 impl HttpSend for AccountTokenTransport {
     async fn http_send(&self, req: Request<Bytes>) -> reqsign_core::Result<Response<Bytes>> {
@@ -557,6 +551,26 @@ fn map_sign_error(err: reqsign_core::Error) -> Error {
         .with_temporary(err.is_retryable())
         .with_persistent(source.is_some_and(Error::is_persistent))
         .set_source(err)
+}
+
+fn parse_delete_response(path: &str, resp: Response<Buffer>) -> Result<()> {
+    if resp.status() == StatusCode::OK {
+        return Ok(());
+    }
+
+    // Seafile also returns 404 for a missing library. Only the requested folder may be absent.
+    if resp.status() == StatusCode::NOT_FOUND
+        && path.ends_with('/')
+        && let Ok(error) = serde_json::from_slice::<SeafileError>(&resp.body().to_bytes())
+        && error.error_msg == format!("Folder {path} not found.")
+    {
+        return Ok(());
+    }
+
+    Err(parse_error(
+        ErrorContext::new(ServiceOperation("Delete")),
+        resp,
+    ))
 }
 
 /// Parse an error response using its service request context.
@@ -636,6 +650,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn delete_only_accepts_a_missing_target_directory() {
+        let missing = |body| {
+            Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(Buffer::from(body))
+                .unwrap()
+        };
+        let folder = r#"{"error_msg":"Folder root/a b/ not found."}"#;
+        parse_delete_response("root/a b/", missing(folder)).unwrap();
+
+        for (path, body) in [
+            ("root/other/", folder),
+            ("root/a b/", r#"{"error_msg":"Library repo-id not found."}"#),
+            ("root/a b", r#"{"error_msg":"Folder root/a b not found."}"#),
+        ] {
+            let err = parse_delete_response(path, missing(body)).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotFound);
+        }
+    }
+
+    #[test]
     fn test_parse_error_range_not_satisfiable() {
         let resp = Response::builder()
             .status(StatusCode::RANGE_NOT_SATISFIABLE)
@@ -682,10 +717,9 @@ mod tests {
             }
             let mut response = Response::builder()
                 .status(self.status)
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(Bytes::from_static(body.as_bytes())))]),
-                    Some(body.len() as u64),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(Bytes::from_static(
+                    body.as_bytes(),
+                ))))
                 .unwrap();
             response.headers_mut().clone_from(&self.headers);
             Ok(response)

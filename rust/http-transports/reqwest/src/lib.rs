@@ -22,11 +22,13 @@
 
 use std::error::Error as _;
 use std::fmt::{Debug, Formatter};
-use std::future;
 use std::mem;
+use std::pin::Pin;
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::task::{Context, Poll, ready};
 
-use futures::TryStreamExt;
+use bytes::Bytes;
+use futures_core::Stream;
 use http::Request;
 use http::Response;
 use http::StatusCode;
@@ -34,6 +36,7 @@ use opendal_core::Buffer;
 use opendal_core::Error;
 use opendal_core::ErrorKind;
 use opendal_core::HttpBody;
+use opendal_core::HttpBodyStream;
 use opendal_core::HttpRedirect;
 use opendal_core::HttpTransport;
 use opendal_core::HttpTransporter;
@@ -142,11 +145,10 @@ impl HttpTransport for ReqwestTransport {
         Self::execute(
             client,
             req.map(|body| {
-                Some(reqwest::Body::wrap_stream(
-                    body.into_stream()
-                        .map_ok(|buf| futures::stream::iter(Iterator::map(buf, Ok::<_, Error>)))
-                        .try_flatten(),
-                ))
+                Some(reqwest::Body::wrap_stream(UploadStream {
+                    body: body.into_stream(),
+                    current: Buffer::new(),
+                }))
             }),
         )
         .await
@@ -258,21 +260,69 @@ impl ReqwestTransport {
         mem::swap(hr.headers_mut().unwrap(), resp.headers_mut());
 
         let bs = HttpBody::new(
-            resp.bytes_stream()
-                .try_filter(|v| future::ready(!v.is_empty()))
-                .map_ok(Buffer::from)
-                .map_err(move |err| {
-                    Error::new(ErrorKind::Unexpected, "read data from http response")
-                        .with_operation("reqwest::fetch")
-                        .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
-                        .with_temporary(is_temporary_error(&err))
-                        .set_source(err.without_url())
-                }),
+            ResponseStream {
+                stream: Box::pin(resp.bytes_stream()),
+                uri,
+            },
             content_length,
         );
 
         let resp = hr.body(bs).expect("response must build succeed");
         Ok(resp)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct UploadStream {
+    body: Box<dyn HttpBodyStream>,
+    current: Buffer,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Stream for UploadStream {
+    type Item = Result<Bytes>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        loop {
+            if let Some(chunk) = self.current.next() {
+                return Poll::Ready(Some(Ok(chunk)));
+            }
+            match ready!(self.body.poll_next(cx)) {
+                Some(Ok(buf)) => self.current = buf,
+                Some(Err(err)) => return Poll::Ready(Some(Err(err))),
+                None => return Poll::Ready(None),
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type ByteStream = dyn Stream<Item = reqwest::Result<Bytes>> + Send + Sync;
+#[cfg(target_arch = "wasm32")]
+type ByteStream = dyn Stream<Item = reqwest::Result<Bytes>>;
+
+struct ResponseStream {
+    stream: Pin<Box<ByteStream>>,
+    uri: http::Uri,
+}
+
+impl HttpBodyStream for ResponseStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        loop {
+            match ready!(self.stream.as_mut().poll_next(cx)) {
+                Some(Ok(chunk)) if chunk.is_empty() => continue,
+                Some(Ok(chunk)) => return Poll::Ready(Some(Ok(Buffer::from(chunk)))),
+                Some(Err(err)) => {
+                    let err = Error::new(ErrorKind::Unexpected, "read data from http response")
+                        .with_operation("reqwest::fetch")
+                        .with_context("url", HttpUri::new(self.uri.to_string()).redacted_uri())
+                        .with_temporary(is_temporary_error(&err))
+                        .set_source(err.without_url());
+                    return Poll::Ready(Some(Err(err)));
+                }
+                None => return Poll::Ready(None),
+            }
+        }
     }
 }
 

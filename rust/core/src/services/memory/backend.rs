@@ -78,7 +78,11 @@ impl MemoryBackend {
             .with_stat(true)
             .with_list(true)
             .with_list_with_recursive(true)
-            .with_list_with_start_after(true);
+            .with_list_with_start_after(true)
+            .with_copy(true)
+            .with_copy_with_if_not_exists(true)
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true);
 
         Self {
             info: ServiceInfo::new(MEMORY_SCHEME, "/", format!("{:p}", Arc::as_ptr(&core.data))),
@@ -100,7 +104,7 @@ impl Service for MemoryBackend {
     type Writer = MemoryWriter;
     type Lister = MemoryLister;
     type Deleter = oio::OneShotDeleter<MemoryDeleter>;
-    type Copier = ();
+    type Copier = oio::OneShotCopier;
     type Composer = ();
 
     fn info(&self) -> ServiceInfo {
@@ -172,24 +176,33 @@ impl Service for MemoryBackend {
         Ok(MemoryLister::new(&self.root, keys))
     }
 
-    fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<Self::Copier> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+    fn copy(
+        &self,
+        _: &OperationContext,
+        from: &str,
+        to: &str,
+        args: OpCopy,
+    ) -> Result<Self::Copier> {
+        let core = self.core.clone();
+        let from = build_absolute_path(&self.root, from);
+        let to = build_absolute_path(&self.root, to);
+        let if_not_exists = args.if_not_exists();
+        Ok(oio::OneShotCopier::new_with(move || {
+            std::future::ready(core.copy(&from, &to, if_not_exists))
+        }))
     }
 
     async fn rename(
         &self,
         _: &OperationContext,
-        _: &str,
-        _: &str,
-        _: OpRename,
+        from: &str,
+        to: &str,
+        args: OpRename,
     ) -> Result<RpRename> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        let from = build_absolute_path(&self.root, from);
+        let to = build_absolute_path(&self.root, to);
+        self.core.rename(&from, &to, args.if_not_exists())?;
+        Ok(RpRename::new())
     }
 
     async fn presign(&self, _: &OperationContext, _: &str, _: OpPresign) -> Result<RpPresign> {
@@ -760,8 +773,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_non_recursive_list_preserves_snapshot_and_live_metadata() -> Result<()> {
-        use futures::TryStreamExt;
-
         let op = Operator::new(services::Memory::default())?;
         op.write("dir/a.txt", "123").await?;
         op.write("dir/b.txt", "1234").await?;
@@ -777,28 +788,60 @@ mod tests {
         op.delete("dir/b.txt").await?;
         op.write("dir/c.txt", "late").await?;
 
-        let first = lister.try_next().await?.expect("dir/a.txt");
+        let first = lister.next().await?.expect("dir/a.txt");
         assert_eq!(first.path(), "dir/a.txt");
         assert_eq!(first.metadata().mode(), EntryMode::FILE);
         assert_eq!(first.metadata().content_length(), 10);
 
-        let second = lister.try_next().await?.expect("dir/b.txt");
+        let second = lister.next().await?.expect("dir/b.txt");
         assert_eq!(second.path(), "dir/b.txt");
         assert_eq!(second.metadata().mode(), EntryMode::Unknown);
 
-        let third = lister.try_next().await?.expect("dir/sub/");
+        let third = lister.next().await?.expect("dir/sub/");
         assert_eq!(third.path(), "dir/sub/");
         assert_eq!(third.metadata().mode(), EntryMode::DIR);
         assert_eq!(third.metadata().content_length(), 0);
         assert_eq!(third.metadata().content_type(), None);
         assert!(third.metadata().user_metadata().is_none());
 
-        assert!(lister.try_next().await?.is_none());
+        assert!(lister.next().await?.is_none());
 
         // Exhaustion must stay permanent even after subsequent writes.
         op.write("dir/z.txt", "after-done").await?;
-        assert!(lister.try_next().await?.is_none());
+        assert!(lister.next().await?.is_none());
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_copy_and_rename() -> Result<()> {
+        let op = Operator::new(services::Memory::default().root("/root/"))?;
+        op.write_with("from", "new")
+            .content_type("text/plain")
+            .await?;
+        op.write("to", "old").await?;
+        op.write("to/child", "child").await?;
+
+        let err = op.copy_with("from", "to").if_not_exists(true).await;
+        assert_eq!(err.unwrap_err().kind(), ErrorKind::ConditionNotMatch);
+        let err = op.rename_with("from", "to").if_not_exists(true).await;
+        assert_eq!(err.unwrap_err().kind(), ErrorKind::ConditionNotMatch);
+        assert_eq!(op.read("from").await?.to_vec(), b"new");
+        assert_eq!(op.read("to").await?.to_vec(), b"old");
+
+        let copied = op.copy("from", "to").await?;
+        assert_eq!(copied.content_length(), 3);
+        assert_eq!(op.stat("to").await?.content_type(), Some("text/plain"));
+        assert_eq!(op.read("from").await?.to_vec(), b"new");
+
+        op.rename("from", "to").await?;
+        assert!(!op.exists("from").await?);
+        assert_eq!(op.read("to").await?.to_vec(), b"new");
+        assert_eq!(op.read("to/child").await?.to_vec(), b"child");
+
+        let err = op.rename("from", "to").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert_eq!(op.read("to").await?.to_vec(), b"new");
         Ok(())
     }
 }

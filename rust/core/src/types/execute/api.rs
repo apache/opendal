@@ -15,19 +15,19 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::future::Future;
+use std::future::{Future, IntoFuture, poll_fn};
 use std::panic::AssertUnwindSafe;
 use std::panic::resume_unwind;
 use std::pin::Pin;
+use std::pin::pin;
+use std::sync::Arc;
 use std::task::Context;
 use std::task::Poll;
+use std::task::ready;
 use std::time::Duration;
 
-use futures::FutureExt;
-use futures::channel::oneshot;
-use futures::future::Either;
-use futures::future::poll_fn;
-use futures::future::select;
+use asyncband::event::ManualResetEvent;
+use asyncband::oneshot;
 
 use crate::Error;
 use crate::ErrorKind;
@@ -78,9 +78,69 @@ impl Execute for () {
     }
 }
 
+struct CatchUnwind<F>(F);
+
+impl<F: Future + Unpin> Future for CatchUnwind<F> {
+    type Output = std::thread::Result<F::Output>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        match std::panic::catch_unwind(AssertUnwindSafe(|| Pin::new(&mut self.0).poll(cx))) {
+            Ok(poll) => poll.map(Ok),
+            Err(panic) => Poll::Ready(Err(panic)),
+        }
+    }
+}
+
+/// Dropping the handle cancels the work, including before its first poll.
+pub(crate) struct TaskHandle(Arc<ManualResetEvent>);
+
+impl Drop for TaskHandle {
+    fn drop(&mut self) {
+        self.0.set();
+    }
+}
+
+impl TaskHandle {
+    pub(crate) fn submit<F>(
+        executor: &dyn Execute,
+        f: F,
+        complete: impl FnOnce(std::thread::Result<F::Output>) + MaybeSend + 'static,
+    ) -> Result<Self>
+    where
+        F: Future + MaybeSend + 'static,
+    {
+        let cancel = Arc::new(ManualResetEvent::new());
+        let canceled = cancel.clone();
+        executor.try_execute(Box::pin(async move {
+            let mut canceled = pin!(canceled.wait());
+            let mut work = CatchUnwind(pin!(f));
+            let outcome = poll_fn(|cx| {
+                if canceled.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(None);
+                }
+                Pin::new(&mut work).poll(cx).map(Some)
+            })
+            .await;
+            if let Some(outcome) = outcome {
+                complete(outcome);
+            }
+        }))?;
+        Ok(Self(cancel))
+    }
+
+    pub(crate) fn dropped_error() -> Error {
+        Error::new(
+            ErrorKind::Unexpected,
+            "executor dropped a background task before it completed",
+        )
+    }
+}
+
 /// The result of a background task. Dropping the handle cancels the task.
 pub(crate) struct Task<T> {
-    result: oneshot::Receiver<std::thread::Result<T>>,
+    _handle: TaskHandle,
+    // Recv is Send-only. Polling has exclusive access and never locks.
+    result: std::sync::Mutex<oneshot::Recv<std::thread::Result<T>>>,
 }
 
 impl<T: MaybeSend + 'static> Task<T> {
@@ -88,18 +148,14 @@ impl<T: MaybeSend + 'static> Task<T> {
     where
         F: Future<Output = T> + MaybeSend + 'static,
     {
-        let (mut sender, result) = oneshot::channel();
-        executor.try_execute(Box::pin(async move {
-            let canceled = poll_fn(|cx| sender.poll_canceled(cx));
-            let work = AssertUnwindSafe(f).catch_unwind();
-            futures::pin_mut!(canceled, work);
-            let outcome = match select(canceled, work).await {
-                Either::Left(_) => return,
-                Either::Right((outcome, _)) => outcome,
-            };
+        let (sender, result) = oneshot::channel();
+        let handle = TaskHandle::submit(executor, f, move |outcome| {
             let _ = sender.send(outcome);
-        }))?;
-        Ok(Self { result })
+        })?;
+        Ok(Self {
+            _handle: handle,
+            result: std::sync::Mutex::new(result.into_future()),
+        })
     }
 }
 
@@ -107,20 +163,44 @@ impl<T> Future for Task<T> {
     type Output = Result<T>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        Poll::Ready(match futures::ready!(self.result.poll_unpin(cx)) {
-            Ok(Ok(output)) => Ok(output),
-            Ok(Err(panic)) => resume_unwind(panic),
-            Err(_) => Err(Error::new(
-                ErrorKind::Unexpected,
-                "executor dropped a background task before it completed",
-            )),
-        })
+        Poll::Ready(
+            match ready!(Pin::new(self.result.get_mut().unwrap()).poll(cx)) {
+                Ok(Ok(output)) => Ok(output),
+                Ok(Err(panic)) => resume_unwind(panic),
+                Err(_) => Err(TaskHandle::dropped_error()),
+            },
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn dropping_task_cancels_pending_work() {
+        let (started, wait) = tokio::sync::oneshot::channel();
+        let (mut sender, receiver) = tokio::sync::oneshot::channel::<()>();
+        let task = Task::submit(crate::test_executor().inner(), async move {
+            started.send(()).unwrap();
+            receiver.await.unwrap();
+        })
+        .unwrap();
+        wait.await.unwrap();
+        drop(task);
+        sender.closed().await;
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "background panic")]
+    async fn awaiting_task_resumes_background_panic() {
+        Task::submit(crate::test_executor().inner(), async {
+            panic!("background panic")
+        })
+        .unwrap()
+        .await
+        .unwrap();
+    }
 
     struct AbandoningExecutor;
 

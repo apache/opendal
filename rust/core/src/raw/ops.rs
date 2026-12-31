@@ -336,7 +336,8 @@ pub struct OpList {
     ///
     /// This can be used to control the memory consumption of a list operation.
     limit: usize,
-    fields: ListFields,
+    flags: u8,
+    values: CompactValues,
 }
 
 impl std::fmt::Debug for OpList {
@@ -356,19 +357,6 @@ impl std::fmt::Debug for OpList {
     }
 }
 
-// A simulated prefix is a path, so it must not consume the compact option budget.
-#[derive(Debug, Clone)]
-enum ListFields {
-    Direct(u8, CompactValues),
-    Prefix(u8, std::sync::Arc<(CompactValues, String)>),
-}
-
-impl Default for ListFields {
-    fn default() -> Self {
-        Self::Direct(0, CompactValues::default())
-    }
-}
-
 const OP_LIST_HAS_LIMIT: u8 = 1;
 const OP_LIST_RECURSIVE: u8 = 1 << 1;
 const OP_LIST_VERSIONS: u8 = 1 << 2;
@@ -376,37 +364,15 @@ const OP_LIST_DELETED: u8 = 1 << 3;
 
 impl OpList {
     fn flags(&self) -> u8 {
-        match self.fields {
-            ListFields::Direct(flags, _) | ListFields::Prefix(flags, _) => flags,
-        }
+        self.flags
     }
 
     fn flags_mut(&mut self) -> &mut u8 {
-        match &mut self.fields {
-            ListFields::Direct(flags, _) | ListFields::Prefix(flags, _) => flags,
-        }
+        &mut self.flags
     }
 
     fn values(&self) -> &CompactValues {
-        match &self.fields {
-            ListFields::Direct(_, values) => values,
-            ListFields::Prefix(_, filter) => &filter.0,
-        }
-    }
-
-    pub(crate) fn with_prefix(mut self, path: &str) -> Self {
-        self.fields = ListFields::Prefix(
-            self.flags(),
-            std::sync::Arc::new((self.values().clone(), path.to_owned())),
-        );
-        self
-    }
-
-    pub(crate) fn prefix(&self) -> Option<&str> {
-        match &self.fields {
-            ListFields::Direct(..) => None,
-            ListFields::Prefix(_, filter) => Some(&filter.1),
-        }
+        &self.values
     }
 
     /// Create a new `OpList`.
@@ -506,7 +472,7 @@ impl OpList {
     ///
     /// Panics when the compact value block, including its index, exceeds `u16::MAX` bytes.
     pub fn with_glob(mut self, glob: &str) -> Self {
-        self.fields = ListFields::Direct(self.flags(), self.values().replace(1, glob.as_bytes()));
+        self.values = self.values.replace(1, glob.as_bytes());
         self
     }
 
@@ -516,10 +482,7 @@ impl OpList {
     }
 
     pub(crate) fn clear_glob(&mut self) {
-        self.fields = ListFields::Direct(
-            self.flags(),
-            CompactValues::encode(&[self.values().get(0), None, self.values().get(2)]),
-        );
+        self.values = CompactValues::encode(&[self.values.get(0), None, self.values.get(2)]);
     }
 
     pub(crate) fn set_recursive(&mut self, recursive: bool) {
@@ -564,14 +527,12 @@ impl OpList {
         }
         Ok(Self {
             limit: value.limit.unwrap_or_default(),
-            fields: ListFields::Direct(
-                flags,
-                CompactValues::try_encode(&[
-                    value.start_after.as_deref().map(str::as_bytes),
-                    value.glob.as_deref().map(str::as_bytes),
-                    value.resume_token.as_deref().map(str::as_bytes),
-                ])?,
-            ),
+            flags,
+            values: CompactValues::try_encode(&[
+                value.start_after.as_deref().map(str::as_bytes),
+                value.glob.as_deref().map(str::as_bytes),
+                value.resume_token.as_deref().map(str::as_bytes),
+            ])?,
         })
     }
 }

@@ -15,16 +15,16 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::future::poll_fn;
 use std::mem;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 
 use asyncband::once::OnceCell;
 use bytes::Bytes;
 use bytes::BytesMut;
-use futures::StreamExt;
-use futures::TryStreamExt;
-use futures::stream::BoxStream;
+use futures_core::Stream;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -70,14 +70,12 @@ impl oio::Read for HdfsNativeReader {
             return Ok((RpRead::default(), Box::new(Buffer::new())));
         }
 
-        let stream = file
-            .read_range_stream(range.start, range.len())
-            .fuse()
-            .boxed();
+        let stream = file.read_range_stream(range.start, range.len());
         Ok((
             RpRead::default(),
             Box::new(HdfsNativeReadStream {
-                stream: Mutex::new(stream),
+                stream: Mutex::new(Box::pin(stream)),
+                fused: false,
                 buffer: BytesMut::new(),
                 buffer_size: if read_to_end {
                     range.len().min(READ_TO_END_BUFFER_SIZE)
@@ -106,9 +104,12 @@ impl oio::Read for HdfsNativeReader {
     }
 }
 
+type PacketStream = Pin<Box<dyn Stream<Item = hdfs_native::Result<Bytes>> + Send + 'static>>;
+
 struct HdfsNativeReadStream {
     // The upstream stream is Send. Exclusive access lets us poll it without locking.
-    stream: Mutex<BoxStream<'static, hdfs_native::Result<Bytes>>>,
+    stream: Mutex<PacketStream>,
+    fused: bool,
     buffer: BytesMut,
     buffer_size: usize,
 }
@@ -119,7 +120,12 @@ impl oio::ReadStream for HdfsNativeReadStream {
             .stream
             .get_mut()
             .expect("stream mutex must not be poisoned");
-        while let Some(packet) = stream.try_next().await.map_err(parse_hdfs_error)? {
+        while !self.fused {
+            let Some(packet) = poll_fn(|cx| stream.as_mut().poll_next(cx)).await else {
+                self.fused = true;
+                break;
+            };
+            let packet = packet.map_err(parse_hdfs_error)?;
             if self.buffer.is_empty() {
                 if packet.len() >= self.buffer_size {
                     return Ok(Buffer::from(packet));

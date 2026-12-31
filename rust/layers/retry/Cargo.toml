@@ -41,7 +41,6 @@ opendal-core = { path = "../../core", version = "0.60.0", default-features = fal
 
 [dev-dependencies]
 bytes = { workspace = true }
-futures = { workspace = true }
 http = { workspace = true }
 logforth = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0" }

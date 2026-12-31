@@ -26,8 +26,12 @@ mod writer;
 pub use writer::Writer;
 
 mod buffer_sink;
+#[cfg(feature = "futures")]
 pub use buffer_sink::BufferSink;
 mod futures_async_writer;
+#[cfg_attr(not(feature = "futures"), doc(hidden))]
 pub use futures_async_writer::FuturesAsyncWriter;
+#[cfg(feature = "futures")]
 mod futures_bytes_sink;
+#[cfg(feature = "futures")]
 pub use futures_bytes_sink::FuturesBytesSink;

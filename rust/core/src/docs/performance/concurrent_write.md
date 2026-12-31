@@ -164,12 +164,13 @@ let _metadata = op
 # }
 ```
 
-A configured writer keeps the same chunking and concurrency behavior after it
-is converted with [`Writer::into_sink`][crate::Writer::into_sink],
-[`Writer::into_bytes_sink`][crate::Writer::into_bytes_sink], or
-[`Writer::into_futures_async_write`][crate::Writer::into_futures_async_write].
+With the `futures` feature, a configured writer keeps its chunking and
+concurrency settings after conversion with `Writer::into_sink`,
+`Writer::into_bytes_sink`, or `Writer::into_futures_async_write`.
 
 ```rust
+# #[cfg(feature = "futures")]
+# mod example_with_futures {
 use std::io;
 
 use futures::SinkExt;
@@ -187,6 +188,7 @@ async fn upload_with_sink(op: Operator, data: Buffer) -> io::Result<()> {
     sink.close().await?;
     Ok(())
 }
+# }
 ```
 
 Measure end-to-end throughput and completion latency together with peak memory,

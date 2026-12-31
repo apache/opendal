@@ -70,7 +70,6 @@ const COPIES = [
 ]
 
 describe('CopyOptions keeps its surface', () => {
-  // Memory cannot copy, so these tests copy on `fs`.
   const op = new Operator('fs', { root: mkdtempSync(path.join(tmpdir(), 'opendal-copy-options-')) })
   const source = 'source'
   op.writeSync(source, content)

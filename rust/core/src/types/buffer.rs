@@ -16,6 +16,7 @@
 // under the License.
 
 use std::collections::VecDeque;
+#[cfg(feature = "futures")]
 use std::convert::Infallible;
 use std::fmt::Debug;
 use std::fmt::Formatter;
@@ -29,18 +30,23 @@ use std::iter::FusedIterator;
 use std::mem;
 use std::ops::Bound;
 use std::ops::RangeBounds;
+#[cfg(feature = "futures")]
 use std::pin::Pin;
 use std::sync::Arc;
+#[cfg(feature = "futures")]
 use std::task::Context;
+#[cfg(feature = "futures")]
 use std::task::Poll;
 
 use bytes::Buf;
 use bytes::BufMut;
 use bytes::Bytes;
 use bytes::BytesMut;
-use futures::Stream;
+#[cfg(feature = "futures")]
+use futures_core::Stream;
 
-use crate::*;
+#[cfg(feature = "futures")]
+use crate::Result;
 
 /// Buffer is a wrapper of contiguous `Bytes` and non-contiguous `[Bytes]`.
 ///
@@ -53,7 +59,7 @@ use crate::*;
 ///
 /// ## Features
 ///
-/// - [`Buffer`] can be used as [`Buf`], [`Iterator`], [`Stream`] directly.
+/// - [`Buffer`] implements [`Buf`] and [`Iterator`]. The `futures` feature also enables `Stream`.
 /// - [`Buffer`] is cheap to clone like [`Bytes`], only update reference count, no allocation.
 /// - Convert [`Buffer`] to [`IoSlice`] for vectored writes.
 ///
@@ -86,11 +92,13 @@ use crate::*;
 /// }
 /// ```
 ///
-/// ### As Bytes `Stream`
+/// ### As Bytes `Stream` (requires `futures`)
 ///
 /// `Buffer` implements `Stream<Item=Result<Bytes, Infallible>>` trait:
 ///
 /// ```rust
+/// # #[cfg(feature = "futures")]
+/// # mod example_with_futures {
 /// use bytes::Bytes;
 /// use futures::TryStreamExt;
 /// use opendal_core::Buffer;
@@ -98,6 +106,7 @@ use crate::*;
 /// async fn test(mut buf: Buffer) -> Vec<Bytes> {
 ///     buf.into_iter().try_collect().await.unwrap()
 /// }
+/// # }
 /// ```
 ///
 /// ### As one contiguous Bytes
@@ -325,7 +334,7 @@ impl Buffer {
     ///
     /// This operation is zero copy if the underlying bytes are contiguous.
     /// Otherwise, it will copy all bytes into one single [`Bytes`].
-    /// Please use API from [`Buf`], [`Iterator`] or [`Stream`] whenever possible.
+    /// Please use API from [`Buf`], [`Iterator`] or `Stream` whenever possible.
     #[inline]
     pub fn to_bytes(&self) -> Bytes {
         match &self.0 {
@@ -356,7 +365,7 @@ impl Buffer {
     /// Combine all bytes together into one single [`Vec<u8>`].
     ///
     /// This operation is not zero copy, it will copy all bytes into one single [`Vec<u8>`].
-    /// Please use API from [`Buf`], [`Iterator`] or [`Stream`] whenever possible.
+    /// Please use API from [`Buf`], [`Iterator`] or `Stream` whenever possible.
     #[inline]
     pub fn to_vec(&self) -> Vec<u8> {
         match &self.0 {
@@ -731,6 +740,7 @@ impl Iterator for Buffer {
     }
 }
 
+#[cfg(feature = "futures")]
 impl Stream for Buffer {
     type Item = Result<Bytes, Infallible>;
 

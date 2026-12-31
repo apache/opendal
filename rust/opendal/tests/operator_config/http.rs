@@ -28,7 +28,7 @@ async fn configured_aimd_enforces_the_overridden_burst_per_operator() -> anyhow:
         async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
             Ok(Response::builder()
                 .header(http::header::CONTENT_LENGTH, "0")
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .unwrap())
         }
     }
@@ -79,7 +79,7 @@ async fn configured_timeout_retry_order_matches_typed_layers() -> anyhow::Result
             Ok(Response::builder()
                 .status(status)
                 .header(http::header::CONTENT_LENGTH, "0")
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .unwrap())
         }
     }
@@ -152,6 +152,7 @@ mod proxy_replay {
     use std::pin::pin;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::Waker;
     use std::time::Duration;
 
     use http::{Request, Response};
@@ -232,7 +233,11 @@ mod proxy_replay {
             let mut read = pin!(op.read("after"));
             // Poll once and observe dispatch below the HTTP limiter. The held
             // response keeps its permit until its body is released.
-            assert!(futures::poll!(&mut read).is_pending());
+            assert!(
+                read.as_mut()
+                    .poll(&mut std::task::Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
             assert_eq!(dispatches.load(Ordering::Relaxed), 2);
             assert_eq!(spans.load(Ordering::Relaxed), 3);
             drop(held);

@@ -41,7 +41,7 @@ kms-rustls-tls = ["hdfs-native/kms-rustls-tls"]
 [dependencies]
 asyncband = { workspace = true, features = ["once-cell"] }
 bytes = { workspace = true }
-futures = { workspace = true }
+futures-core = { workspace = true, features = ["alloc"] }
 # Keep `hadoop-native` on the version that `hdfs-native` uses. The service
 # reads the effective Hadoop configuration with it to validate Kerberos settings.
 hadoop-native = { version = "0.2.0" }

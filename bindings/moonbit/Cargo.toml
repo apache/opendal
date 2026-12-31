@@ -33,6 +33,4 @@ name = "opendal_moonbit"
 path = "native/lib.rs"
 
 [dependencies]
-opendal = { version = ">=0", path = "../../rust/opendal", default-features = false, features = [
-  "auto-simulate",
-] }
+opendal = { version = ">=0", path = "../../rust/opendal", default-features = false }

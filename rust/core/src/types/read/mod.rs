@@ -27,7 +27,10 @@ pub use buffer_stream::BufferStream;
 pub(crate) mod test_utils;
 
 mod futures_async_reader;
+#[cfg_attr(not(feature = "futures"), doc(hidden))]
 pub use futures_async_reader::FuturesAsyncReader;
 
+#[cfg(feature = "futures")]
 mod futures_bytes_stream;
+#[cfg(feature = "futures")]
 pub use futures_bytes_stream::FuturesBytesStream;

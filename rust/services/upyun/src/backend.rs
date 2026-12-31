@@ -21,8 +21,8 @@ use std::sync::Arc;
 use http::StatusCode;
 use log::debug;
 use opendal_core::raw::*;
-use opendal_core::reqsign_core::Signer;
 use opendal_core::*;
+use opendal_reqsign::reqsign_core::Signer;
 use reqsign_upyun::{RequestSigner, StaticCredentialProvider};
 
 use super::UPYUN_SCHEME;
@@ -134,7 +134,7 @@ impl Builder for UpyunBuilder {
         }?;
 
         let signer = Signer::new(
-            reqsign_context(),
+            opendal_reqsign::context(),
             StaticCredentialProvider::new(operator.clone(), password),
             RequestSigner::new(),
         );
@@ -336,7 +336,6 @@ impl Service for UpyunBackend {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use futures::stream;
     use http::{Method, Request, Response, StatusCode};
     use opendal_core::raw::oio::Copy;
 
@@ -355,7 +354,7 @@ mod tests {
                     .status(StatusCode::OK)
                     .header(X_UPYUN_FILE_TYPE, "file")
                     .header(X_UPYUN_FILE_SIZE, "9")
-                    .body(HttpBody::new(stream::iter([Ok(Buffer::new())]), Some(0)))
+                    .body(HttpBody::empty())
                     .unwrap());
             }
 
@@ -372,19 +371,18 @@ mod tests {
             } else {
                 (StatusCode::OK, "")
             };
-            let len = body.len() as u64;
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from(body))]),
-                    Some(len),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .unwrap())
         }
     }
 
     #[tokio::test]
     async fn rename_preserves_source_bytes() {
+        let _ = opendal_reqsign::reqsign_core::crypto::install_default(
+            reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+        );
         struct MoveTransport;
 
         impl HttpTransport for MoveTransport {
@@ -393,7 +391,7 @@ mod tests {
                     req.headers()["x-upyun-move-source"].as_bytes(),
                     "/bucket/src/测试.txt".as_bytes()
                 );
-                Ok(Response::new(HttpBody::new(stream::empty(), Some(0))))
+                Ok(Response::new(HttpBody::empty()))
             }
         }
 
@@ -412,6 +410,9 @@ mod tests {
 
     #[tokio::test]
     async fn copy_retries_after_transient_error() {
+        let _ = opendal_reqsign::reqsign_core::crypto::install_default(
+            reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+        );
         tokio::time::timeout(Duration::from_secs(10), async {
             let transport = RetryCopyTransport::default();
             let backend = UpyunBuilder::default()

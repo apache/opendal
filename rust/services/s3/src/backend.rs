@@ -555,7 +555,7 @@ impl S3Builder {
     /// The last call wins. The custom provider replaces explicit access keys,
     /// default credential discovery, and the configured AssumeRole provider.
     /// S3 Express uses the selected credentials to create a session.
-    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_aws_v4`].
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and [`crate::reqsign_aws_v4`].
     pub fn credential_provider(
         mut self,
         provider: impl ProvideCredential<Credential = Credential> + 'static,
@@ -1134,7 +1134,7 @@ impl S3Builder {
         // The base signer context carries local config readers and command
         // execution. HTTP sending is injected from OperationContext when S3Core
         // signs each operation.
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
@@ -1698,9 +1698,7 @@ mod tests {
             if let Some(last_modified) = self.0 {
                 response = response.header(http::header::LAST_MODIFIED, last_modified);
             }
-            Ok(response
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
-                .unwrap())
+            Ok(response.body(HttpBody::empty()).unwrap())
         }
     }
 
@@ -1760,9 +1758,7 @@ mod tests {
                 response = response.header(http::header::LAST_MODIFIED, last_modified);
             }
             let body = Buffer::from(Bytes::from_static(b"123456789"));
-            Ok(response
-                .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(9)))
-                .unwrap())
+            Ok(response.body(HttpBody::from_buffer(body)).unwrap())
         }
     }
 
@@ -1839,10 +1835,7 @@ mod tests {
             let body = Buffer::from(Bytes::from_static(payload));
             Ok(response
                 .header(http::header::CONTENT_LENGTH, length)
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(body)]),
-                    Some(payload.len() as u64),
-                ))
+                .body(HttpBody::from_buffer(body))
                 .unwrap())
         }
     }
@@ -2225,13 +2218,9 @@ mod tests {
 
         fn response(status: StatusCode, body: impl Into<Bytes>) -> Response<HttpBody> {
             let body = Buffer::from(body.into());
-            let size = body.len() as u64;
             Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    futures::stream::iter(vec![Ok(body)]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(body))
                 .expect("mock response must build")
         }
     }
@@ -3718,7 +3707,7 @@ mod tests {
             .disable_ec2_metadata()
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 ..Default::default()
@@ -3844,7 +3833,7 @@ mod tests {
                 .disable_ec2_metadata()
                 .build_inner(S3_SCHEME)
                 .unwrap();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv {
                     home_dir: Some("test-home".into()),
                     envs: HashMap::from([("AWS_PROFILE".to_string(), profile.to_string())]),
@@ -3889,7 +3878,7 @@ mod tests {
                 .disable_ec2_metadata()
                 .build_inner(S3_SCHEME)
                 .unwrap();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv {
                     home_dir: Some("test-home".into()),
                     envs: HashMap::from([("AWS_PROFILE".to_string(), profile.to_string())]),
@@ -3938,7 +3927,7 @@ mod tests {
             .disable_ec2_metadata()
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 envs: env.clone(),
@@ -3976,7 +3965,7 @@ mod tests {
             .disable_ec2_metadata()
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 envs: env,
@@ -4013,7 +4002,7 @@ mod tests {
             .container_credentials_endpoint("http://169.254.170.2/v2/credentials/test")
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 envs: HashMap::from([
@@ -4067,7 +4056,7 @@ mod tests {
                 .region("cn-hangzhou")
                 .build_inner(S3_SCHEME)
                 .unwrap();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv {
                     home_dir: Some("test-home".into()),
                     envs: HashMap::from([
@@ -4117,10 +4106,9 @@ mod tests {
             assert_eq!(request.uri().host(), Some("sts.us-west-2.amazonaws.com"));
             assert!(request.uri().query().unwrap().contains("Action=AssumeRole"));
             let body = Buffer::from(self.body);
-            let size = body.len() as u64;
             Ok(Response::builder()
                 .status(self.status)
-                .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(size)))
+                .body(HttpBody::from_buffer(body))
                 .unwrap())
         }
     }
@@ -4245,7 +4233,7 @@ mod tests {
             Ok(Response::builder()
                 .status(StatusCode::OK)
                 .header(http::header::CONTENT_LENGTH, "0")
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .unwrap())
         }
     }
@@ -4347,10 +4335,9 @@ mod tests {
                 let body = Buffer::from(
                     r#"{"AccessKeyId":"ecs-ak","SecretAccessKey":"ecs-sk","Token":"ecs-token","Expiration":"2099-01-01T00:00:00Z"}"#,
                 );
-                let size = body.len() as u64;
                 return Ok(Response::builder()
                     .status(StatusCode::OK)
-                    .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(size)))
+                    .body(HttpBody::from_buffer(body))
                     .unwrap());
             }
             if host == "sts.us-west-2.amazonaws.com" {
@@ -4376,10 +4363,9 @@ mod tests {
                     self.sts_access_key
                 );
                 let body = Buffer::from(xml);
-                let size = body.len() as u64;
                 return Ok(Response::builder()
                     .status(StatusCode::OK)
-                    .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(size)))
+                    .body(HttpBody::from_buffer(body))
                     .unwrap());
             }
 
@@ -4393,7 +4379,7 @@ mod tests {
             Ok(Response::builder()
                 .status(StatusCode::OK)
                 .header(http::header::CONTENT_LENGTH, "0")
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .unwrap())
         }
     }
@@ -5078,7 +5064,7 @@ mod tests {
                     .status(StatusCode::OK)
                     .header(http::header::CONTENT_LENGTH, "0")
                     .header("x-amz-bucket-region", "us-west-2")
-                    .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                    .body(HttpBody::empty())
                     .unwrap())
             }
         }

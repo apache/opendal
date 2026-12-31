@@ -18,11 +18,20 @@
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 
 use bytes::Buf;
 use http::{header::AUTHORIZATION, HeaderValue, Request, Response, Uri};
 use opendal::raw::{Layer, ServiceOperation, Servicer};
 use opendal::{Buffer, HttpBody, HttpTransport, HttpTransporter, OperationContext, Result};
+
+struct UploadReceipt(Option<Result<Buffer>>);
+
+impl opendal::HttpBodyStream for UploadReceipt {
+    fn poll_next(&mut self, _: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        Poll::Ready(self.0.take())
+    }
+}
 
 pub(crate) fn enabled() -> bool {
     std::env::var_os("OPENDAL_TEST").is_some_and(|service| service == "b2")
@@ -171,8 +180,7 @@ impl ObservedTransport {
         } else {
             eprintln!("B2diag op={op} acquire operation={operation} http=200 invalid=yes fresh=no");
         }
-        let size = body.len() as u64;
-        Ok(response.map(|_| HttpBody::new(futures::stream::iter([Ok(body)]), Some(size))))
+        Ok(response.map(|_| HttpBody::from_buffer(body)))
     }
 
     async fn upload(
@@ -204,7 +212,7 @@ impl ObservedTransport {
             Ok(_) => eprintln!("{prefix} http={status}"),
             Err(err) => eprintln!("{prefix} http={status} transport={:?}", err.kind()),
         }
-        Ok(response.map(|_| HttpBody::new(futures::stream::iter([receipt]), None)))
+        Ok(response.map(|_| HttpBody::new(UploadReceipt(Some(receipt)), None)))
     }
 }
 

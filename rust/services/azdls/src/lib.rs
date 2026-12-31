@@ -49,7 +49,7 @@ pub use config::AzdlsConfig;
 ///
 /// [`Azdls::credential_provider`] takes a provider or chain for
 /// [`reqsign_azure_storage::Credential`]. Implement providers against this
-/// re-export and [`opendal_core::reqsign_core`] rather than depending on the
+/// re-export and [`opendal_reqsign::reqsign_core`] rather than depending on the
 /// `reqsign` crates directly, so that the types always match the ones this
 /// service is built with.
 pub use reqsign_azure_storage;

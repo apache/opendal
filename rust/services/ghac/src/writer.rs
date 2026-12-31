@@ -102,7 +102,7 @@ impl GhacWriter {
                     encryption_key_sha256: None,
                     encryption_algorithm: None,
                     skip_signature: false,
-                    sign_ctx: opendal_core::raw::reqsign_context(),
+                    sign_ctx: opendal_reqsign::context(),
                     credential_provider: Arc::new(StaticCredentialProvider::new_sas_token(query)),
                     request_signer: Arc::new(RequestSigner::new()),
                     user_delegation_account: None,
@@ -392,10 +392,9 @@ mod tests {
             });
 
             let buf = Buffer::from(resp_body);
-            let len = buf.len() as u64;
             Response::builder()
                 .status(status)
-                .body(HttpBody::new(futures::stream::iter([Ok(buf)]), Some(len)))
+                .body(HttpBody::from_buffer(buf))
                 .map_err(new_request_build_error)
         }
     }

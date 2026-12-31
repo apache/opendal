@@ -190,15 +190,37 @@ export class Operator implements AsyncDisposable {
     if (typeof budget !== "bigint" || BigInt(bytes.byteLength) > budget) {
       throw new OpenDALError("ConfigInvalid", "write", "Invalid or exceeded single-write budget");
     }
-    const writer = await this.#service.write(path, undefined, signal);
+    const service = this.#service;
+    const multi = service.capability().writeCanMulti;
+    const writer = await service.write(path, undefined, signal);
+    const chunk = 8 * 1024 * 1024;
+    let offset = 0;
     try {
-      await writer.write(bytes, signal);
+      signal?.throwIfAborted();
+      if (multi && bytes.byteLength > chunk) {
+        while (offset < bytes.byteLength) {
+          await writer.write(bytes.subarray(offset, offset + chunk), signal);
+          offset += chunk;
+          signal?.throwIfAborted();
+        }
+      } else {
+        await writer.write(bytes, signal);
+      }
       return await writer.close(signal);
     } catch (error) {
+      // OPFS may already be closing. Cleanup must not delay cancellation.
+      if (signal?.aborted && error === signal.reason) {
+        void writer.abort().catch(() => {});
+        throw error;
+      }
       try {
         await writer.abort();
       } catch {
         // Keep the original write failure when abort also fails.
+      }
+      if (offset > 0 && offset < bytes.byteLength && error instanceof OpenDALError) {
+        // Rust sees separate writes, but the caller cannot replay just the failed slice.
+        Object.assign(error, { retryStatus: "Persistent" });
       }
       throw error;
     }
@@ -207,6 +229,7 @@ export class Operator implements AsyncDisposable {
   async delete(path: string, { signal }: Options = {}): Promise<void> {
     signal?.throwIfAborted();
     const deleter = await this.#service.delete();
+    signal?.throwIfAborted();
     await deleter.delete(path, undefined, signal);
     await deleter.close(signal);
   }

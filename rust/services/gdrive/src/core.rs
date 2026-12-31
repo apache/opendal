@@ -1222,10 +1222,7 @@ mod tests {
                 } else {
                     r#"{"nextPageToken":"more","files":[{"id":"newer","name":"target","mimeType":"text/plain"}]}"#
                 };
-                Ok(Response::new(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(body.len() as u64),
-                )))
+                Ok(Response::new(HttpBody::from_buffer(Buffer::from(body))))
             }
         }
 
@@ -1269,10 +1266,7 @@ mod tests {
                 };
                 Ok(Response::builder()
                     .status(status)
-                    .body(HttpBody::new(
-                        futures::stream::iter([Ok(Buffer::from(body))]),
-                        Some(body.len() as u64),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from(body)))
                     .unwrap())
             }
         }
@@ -1322,10 +1316,7 @@ mod tests {
                         r#"{"files":[]}"#
                     }
                 };
-                Ok(Response::new(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(body.len() as u64),
-                )))
+                Ok(Response::new(HttpBody::from_buffer(Buffer::from(body))))
             }
         }
 

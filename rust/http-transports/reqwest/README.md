@@ -265,15 +265,16 @@ mode for your deployment.
 
 ### Request signing with a custom crypto provider
 
-Reqsign 0.21 selects a separate crypto provider for request signing. To use S3
+Reqsign selects a separate crypto provider for request signing. To use S3
 with the TLS configuration above, keep OpenDAL's default features disabled,
-enable `services-s3`, and add `reqsign-crypto-boring = "1.0"` under
-`[dependencies]`. Install the signing provider before constructing the operator
+enable `services-s3`, and add `opendal-reqsign` at the same version as `opendal`
+and `reqsign-crypto-boring = "1.0"` under `[dependencies]`.
+Install the signing provider before constructing the operator
 and attach the `OperationContext` containing your configured transport.
 
 ```rust,ignore
 use opendal::Operator;
-use opendal::reqsign_core::crypto::install_default;
+use opendal_reqsign::reqsign_core::crypto::install_default;
 use opendal::services::S3;
 use reqsign_crypto_boring::BoringCryptoProvider;
 
@@ -282,9 +283,10 @@ let op = Operator::new(S3::default().bucket("bucket").region("us-east-1"))?
     .with_context(context);
 ```
 
-With OpenDAL's default features disabled, enable `reqsign-rustcrypto` to use
-OpenDAL's default signing provider. When using a custom provider, inspect your
-resolved dependency graph if you need to exclude `reqsign-crypto-rustcrypto`.
+With OpenDAL's default features disabled, enable `reqsign-default-crypto` to
+use OpenDAL's default signing provider. When using a custom provider, inspect
+your resolved dependency graph if you need to exclude
+`reqsign-crypto-aws-lc-rs` and `reqsign-crypto-rustcrypto`.
 
 With the dependencies shown, Rustls uses its FIPS provider for TLS and BoringSSL
 signs requests with its FIPS mode disabled. In a live AWS S3 test on Linux

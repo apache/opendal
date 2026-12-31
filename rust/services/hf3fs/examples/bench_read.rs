@@ -20,7 +20,6 @@
 use std::time::Instant;
 
 #[cfg(target_os = "linux")]
-use futures::TryStreamExt;
 #[cfg(target_os = "linux")]
 use opendal_core::{Executor, Operator, Result};
 #[cfg(target_os = "linux")]
@@ -80,7 +79,7 @@ async fn read(operator: &Operator, concurrent: usize) -> Result<usize> {
         .into_stream(..)
         .await?;
     let mut size = 0;
-    while let Some(buffer) = stream.try_next().await? {
+    while let Some(buffer) = stream.next().await? {
         size += buffer.len();
         std::hint::black_box(buffer);
     }

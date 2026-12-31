@@ -239,10 +239,7 @@ mod tests {
                 let size = data.len() as u64;
                 Ok(builder
                     .header(http::header::CONTENT_LENGTH, size)
-                    .body(HttpBody::new(
-                        futures::stream::iter(vec![Ok(Buffer::from(data))]),
-                        Some(size),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from(data)))
                     .unwrap())
             }
         }
@@ -323,8 +320,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_bucket_directory_stat_and_list() -> Result<()> {
-        use opendal_core::layers::SimulateLayer;
-
         struct BucketTree;
 
         impl HttpTransport for BucketTree {
@@ -361,10 +356,7 @@ mod tests {
                 let size = entries.len() as u64;
                 Ok(response
                     .header(http::header::CONTENT_LENGTH, size)
-                    .body(HttpBody::new(
-                        futures::stream::iter([Ok(Buffer::from(entries))]),
-                        Some(size),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from(entries)))
                     .unwrap())
             }
         }
@@ -377,8 +369,9 @@ mod tests {
                 .repo_id("org/bucket")
                 .root("fixture"),
         )?
-        .with_context(OperationContext::new().with_http_transport(HttpTransporter::new(BucketTree)))
-        .layer(SimulateLayer::default());
+        .with_context(
+            OperationContext::new().with_http_transport(HttpTransporter::new(BucketTree)),
+        );
 
         let err = op.stat("file/").await.expect_err("file has no children");
         assert_eq!(err.kind(), ErrorKind::NotFound);

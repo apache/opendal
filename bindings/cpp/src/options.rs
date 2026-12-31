@@ -151,6 +151,7 @@ pub mod ffi {
         concurrent: usize,
         chunk: OptionalUsize,
         checksum: OptionalWriteChecksum,
+        content_language: OptionalString,
     }
 
     struct FfiCopyOptions {
@@ -427,8 +428,8 @@ impl TryFrom<ffi::FfiWriteOptions> for opendal::options::WriteOptions {
         options.concurrent = opts.concurrent;
         options.chunk = optional_usize(opts.chunk);
         options.checksum = optional_write_checksum(opts.checksum)?;
+        options.content_language = optional_string(opts.content_language);
         // Not exposed in C++ yet:
-        // - `content_language`
         // - `expires`
         // - `if_version_match`
         // - `if_version_not_match`

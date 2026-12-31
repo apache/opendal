@@ -292,6 +292,7 @@ TEST(OpenDALOptionsTest, WriteOptions) {
   options.content_type = "text/plain";
   options.content_disposition = "inline";
   options.content_encoding = "identity";
+  options.content_language = "fr-CA, en";
   options.user_metadata = std::unordered_map<std::string, std::string>{
       {"owner", "cpp-test"},
   };
@@ -310,6 +311,7 @@ TEST(OpenDALOptionsTest, WriteOptions) {
   EXPECT_EQ(*metadata.content_disposition, "inline");
   ASSERT_TRUE(metadata.content_encoding.has_value());
   EXPECT_EQ(*metadata.content_encoding, "identity");
+  EXPECT_EQ(metadata.ContentLanguage(), "fr-CA, en");
 
   EXPECT_THROW(op.Write("write_options", "overwrite", options), std::exception);
 }
@@ -319,6 +321,7 @@ TEST(OpenDALOptionsTest, WriterOptions) {
 
   opendal::WriteOptions options;
   options.content_type = "application/octet-stream";
+  options.content_language = "es-MX";
   options.chunk = 1024;
 
   auto writer = op.GetWriter("writer_options", options);
@@ -330,6 +333,7 @@ TEST(OpenDALOptionsTest, WriterOptions) {
   auto metadata = op.Stat("writer_options");
   ASSERT_TRUE(metadata.content_type.has_value());
   EXPECT_EQ(*metadata.content_type, "application/octet-stream");
+  EXPECT_EQ(metadata.ContentLanguage(), "es-MX");
 }
 
 TEST(OpenDALOptionsTest, ListOptions) {

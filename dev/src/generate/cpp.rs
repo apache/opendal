@@ -574,7 +574,7 @@ struct OptionsSpec {
     /// Callers may brace-initialize the public struct by position or with
     /// designated initializers, so this order is append-only. A core field
     /// outside the shared kinds, such as `WriteOptions::checksum`, is
-    /// appended by `options_models`.
+    /// inserted at its released position by `options_models`.
     fields: &'static [(&'static str, OptionKind)],
     /// C++-specific paragraphs, in core's doc syntax, that open the struct
     /// doc before core's details. They tell C++ callers when core's struct
@@ -806,6 +806,8 @@ const OPTIONS: &[OptionsSpec] = {
                 ("if_not_exists", Bool),
                 ("concurrent", Usize),
                 ("chunk", OptionUsize),
+                // options_models inserts checksum immediately after chunk.
+                ("content_language", OptionString),
             ],
             cpp_doc: &[],
             cpp_member_docs: &[],
@@ -852,6 +854,11 @@ const OPTIONS: &[OptionsSpec] = {
                     "Append always rejects `opendal::WriteChecksum::Algorithm()` and \
                      `opendal::WriteChecksum::Expected()`. An unknown algorithm name or \
                      an expected digest of the wrong length returns",
+                ),
+                (
+                    "A subsequent stat can retrieve the stored value with [`Metadata::content_language`].",
+                    "Call `opendal::Operator::Stat` and read `opendal::Metadata::ContentLanguage()` \
+                     to retrieve the stored value.",
                 ),
             ],
         },
@@ -974,6 +981,7 @@ const APPENDED_OPTIONALS: &[(&str, &str)] = &[
     ("ReadOptions", "limit"),
     ("ReadOptions", "if_version_match"),
     ("ReadOptions", "if_version_not_match"),
+    ("WriteOptions", "content_language"),
 ];
 
 /// Render model of one options struct.
@@ -985,7 +993,7 @@ struct OptionsModel {
     bridge_name: String,
     /// `@brief` of the public C++ struct.
     brief: &'static str,
-    /// Shared fields in `OptionsSpec::fields` order, then binding-specific fields.
+    /// Shared and binding-specific fields in public C++ declaration order.
     members: Vec<OptionMember>,
     /// Core fields that C++ does not expose, in core order.
     unexposed: Vec<String>,
@@ -1498,7 +1506,7 @@ fn options_models(
             member_docs.push(doc);
         }
         // The shared parser leaves WriteChecksum to each binding. Keep it
-        // last and default-initialized for positional C++ initializers.
+        // immediately after chunk as new fields are appended.
         if spec.name == "WriteOptions" {
             let field = core
                 .unmirrored
@@ -1506,7 +1514,7 @@ fn options_models(
                 .find(|f| f.name == "checksum")
                 .context("missing core WriteOptions::checksum for the C++ binding")?;
             let doc = rewrite_doc(&field.doc, spec.cpp_rewrites, &mut rewritten);
-            members.push(OptionMember {
+            let checksum = OptionMember {
                 name: field.name.clone(),
                 hpp_doc_lines: option_doc_lines(&doc, HPP_DOC_PREFIX, names),
                 hpp_member: "std::optional<WriteChecksum> checksum{};".to_string(),
@@ -1514,8 +1522,13 @@ fn options_models(
                 cpp_value: "ToFfiOptionalWriteChecksum(options.checksum)".to_string(),
                 rust_value: "optional_write_checksum(opts.checksum)?".to_string(),
                 fallible: true,
-            });
-            member_docs.push(doc);
+            };
+            let chunk = members
+                .iter()
+                .position(|m| m.name == "chunk")
+                .context("WriteOptions::checksum must follow WriteOptions::chunk")?;
+            members.insert(chunk + 1, checksum);
+            member_docs.insert(chunk + 1, doc);
         }
         let core_doc = rewrite_doc(&core.doc, spec.cpp_rewrites, &mut rewritten);
         if let Some(i) = rewritten.iter().position(|matched| !matched) {
@@ -1897,6 +1910,7 @@ mod tests {
                     "std::size_t concurrent{0};",
                     "std::optional<std::size_t> chunk;",
                     "std::optional<WriteChecksum> checksum{};",
+                    "std::optional<std::string> content_language{};",
                 ][..],
             ),
             (
@@ -2146,6 +2160,12 @@ mod tests {
                 "WriteOptions",
                 "concurrent",
                 "`opendal::Operator::Write` without `chunk` passes the whole buffer",
+            ),
+            (
+                "WriteOptions",
+                "content_language",
+                "Call `opendal::Operator::Stat` and read `opendal::Metadata::ContentLanguage()` \
+                 to retrieve the stored value. Services can ignore this best-effort option.",
             ),
             (
                 "CopyOptions",
@@ -2952,11 +2972,28 @@ class Operator {
         }
         let write = models.iter().find(|m| m.name == "WriteOptions").unwrap();
         assert!(write.fallible);
-        assert_eq!(write.members.last().unwrap().name, "checksum");
+        let write_fields: Vec<&str> = write.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            write_fields,
+            [
+                "append",
+                "cache_control",
+                "content_type",
+                "content_disposition",
+                "content_encoding",
+                "user_metadata",
+                "if_match",
+                "if_none_match",
+                "if_not_exists",
+                "concurrent",
+                "chunk",
+                "checksum",
+                "content_language",
+            ]
+        );
         assert_eq!(
             write.unexposed,
             [
-                "content_language",
                 "expires",
                 "if_version_match",
                 "if_version_not_match",
@@ -3212,6 +3249,12 @@ class Operator {
             ),
             (
                 "WriteOptions",
+                "content_language",
+                Bool,
+                "core `WriteOptions::content_language` has kind Bool, but OPTIONS lists OptionString",
+            ),
+            (
+                "WriteOptions",
                 "user_metadata",
                 OptionString,
                 "core `WriteOptions::user_metadata` has kind OptionString, but OPTIONS lists OptionStringMap",
@@ -3347,6 +3390,7 @@ class Operator {
             ("ReadOptions", "if_version_not_match"),
             ("ReaderOptions", "prefetch"),
             ("WriteOptions", "user_metadata"),
+            ("WriteOptions", "content_language"),
             ("CopyOptions", "source_version"),
             ("RenameOptions", "if_not_exists"),
             ("DeleterOptions", "concurrent"),
@@ -3540,6 +3584,7 @@ class Operator {
                 (&["checksum"], "WriteChecksum::Fast", "WriteChecksum::Other"),
                 (&["checksum"], "Writer::copy_from", "Writer::copy"),
                 (&["checksum"], "Append always rejects", "Append rejects"),
+                (&["content_language"], "A subsequent stat", "A later stat"),
             ],
         );
         check(

@@ -17,17 +17,60 @@
  * under the License.
  */
 
-#include "../framework/test_framework.hpp"
-#include <thread>
 #include <atomic>
+#include <exception>
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <thread>
+
+#include "../framework/test_framework.hpp"
 
 namespace opendal::test {
 
 class WriteBehaviorTest : public OpenDALTest {
-protected:
-    void SetUp() override {
-        OpenDALTest::SetUp();
+ protected:
+  void SetUp() override { OpenDALTest::SetUp(); }
+
+  template <typename Write>
+  void CheckContentLanguage(const std::string& data, const std::string& language,
+                            Write write) {
+    struct ScopedWritePath {
+      const Operator& op;
+      std::string path;
+
+      ~ScopedWritePath() noexcept {
+        try {
+          CleanupPathVersions(op, path);
+        } catch (const std::exception& err) {
+          std::cerr << "Write test cleanup failed for '" << path
+                    << "': " << err.what() << '\n';
+        } catch (...) {
+          std::cerr << "Write test cleanup failed for '" << path
+                    << "': unknown exception\n";
+        }
+      }
+    };
+
+    SCOPED_TRACE(language);
+    const ScopedWritePath target{op_, random_path()};
+    WriteOptions options;
+    options.content_language = language;
+    write(target.path, data, options);
+
+    const auto metadata = op_.Stat(target.path);
+    EXPECT_TRUE(metadata.IsFile());
+    EXPECT_EQ(metadata.ContentLength(), data.size());
+    EXPECT_EQ(op_.Read(target.path), data);
+
+    // Services may omit this best-effort header or return their own default.
+    const auto& stored = metadata.ContentLanguage();
+    if (stored && *stored != language) {
+      const ScopedWritePath control{op_, random_path()};
+      write(control.path, data, WriteOptions{});
+      EXPECT_EQ(stored, op_.Stat(control.path).ContentLanguage());
     }
+  }
 };
 
 // Test writing empty content
@@ -100,6 +143,40 @@ OPENDAL_TEST_F(WriteBehaviorTest, WriteWithChecksum) {
         << err.what();
   }
   EXPECT_EQ(op_.Read(path), expected);
+}
+
+OPENDAL_TEST_F(WriteBehaviorTest, WriteWithContentLanguage) {
+  OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+  OPENDAL_SKIP_IF_UNSUPPORTED_DELETE();
+  if (!capability_.read || !capability_.stat) {
+    GTEST_SKIP() << "Requires reads and stat";
+  }
+
+  CheckContentLanguage("bonjour", "fr-CA, en",
+                       [&](std::string_view path, std::string_view data,
+                           const WriteOptions& options) {
+                         op_.Write(path, data, options);
+                       });
+}
+
+OPENDAL_TEST_F(WriteBehaviorTest, WriteWithContentLanguageMultipart) {
+  OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+  OPENDAL_SKIP_IF_UNSUPPORTED_DELETE();
+  if (!capability_.write_can_multi || !capability_.read || !capability_.stat) {
+    GTEST_SKIP() << "Requires multipart writes, reads and stat";
+  }
+
+  const auto minimum = capability_.write_multi_min_size;
+  const std::size_t chunk = minimum == 0 ? 1024 : minimum;
+  CheckContentLanguage(
+      std::string(chunk, 'a') + "b", "es-MX",
+      [&](std::string_view path, std::string_view data, WriteOptions options) {
+        options.chunk = chunk;
+        auto writer = op_.GetWriter(path, options);
+        writer.Write(data.substr(0, chunk));
+        writer.Write(data.substr(chunk));
+        writer.Close();
+      });
 }
 
 // Test writing large content

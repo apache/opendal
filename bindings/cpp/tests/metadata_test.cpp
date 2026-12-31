@@ -324,8 +324,7 @@ TEST(MetadataConversionTest, OwnsChecksumAlgorithmAndRawDigest) {
 }
 
 TEST_F(MetadataTest, ContentLanguageCrossesBridge) {
-  // C++ WriteOptions cannot set Content-Language, so a testing hook writes it
-  // from Rust. Operator::Stat converts its result with utils::parse_metadata.
+  // Write from Rust to isolate metadata conversion from C++ write options.
   const std::unique_ptr<opendal::ffi::Operator,
                         decltype(&opendal::ffi::delete_operator)>
       language_op(opendal::ffi::new_test_content_language_operator(

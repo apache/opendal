@@ -73,6 +73,8 @@ fn probe_cstring(value: &str) -> CString {
 ///
 /// `delete_start` and `delete_end` surround deleter creation and take no arguments.
 ///
+/// `copy_start` and `copy_end` surround copier creation and take the source path.
+///
 /// ### For Reader
 ///
 /// 1. reader_read_start, arguments: path, range
@@ -104,6 +106,15 @@ fn probe_cstring(value: &str) -> CString {
 ///
 /// `deleter_close_start`, `deleter_close_ok`, and `deleter_close_error` take no
 /// arguments and trace the final flush.
+///
+/// ### For Copier
+///
+/// Each copier probe takes the source path followed by the destination path.
+///
+/// - `copier_next_start`, `copier_next_ok`, and `copier_next_error` trace each
+///   step. `copier_next_ok` covers both progress and completion.
+/// - `copier_close_start`, `copier_close_ok`, and `copier_close_error` trace close.
+/// - `copier_abort_start`, `copier_abort_ok`, and `copier_abort_error` trace abort.
 ///
 /// ### For HTTP Transport
 ///
@@ -233,6 +244,11 @@ impl HttpBodyStream for DtraceHttpStream {
 }
 
 macro_rules! operation_probe {
+    ($name:ident, paths: $($path:expr),+ $(,)?) => {{
+        #[cfg(test)]
+        tests::record_probe_paths(&[$($path.as_c_str()),+]);
+        operation_probe!($name, $($path.as_ptr()),+);
+    }};
     ($name:ident $(, $arg:expr)* $(,)?) => {{
         #[cfg(test)]
         tests::record_probe(stringify!($name), &[$($arg as isize),*]);
@@ -250,7 +266,7 @@ impl Service for DtraceService {
     type Writer = DtraceWrapper<oio::Writer>;
     type Lister = DtraceWrapper<oio::Lister>;
     type Deleter = DtraceWrapper<oio::Deleter>;
-    type Copier = oio::Copier;
+    type Copier = DTraceCopier<oio::Copier>;
     type Composer = oio::Composer;
 
     fn info(&self) -> ServiceInfo {
@@ -313,10 +329,14 @@ impl Service for DtraceService {
         args: OpCopy,
     ) -> Result<Self::Copier> {
         let c_from = probe_cstring(from);
-        operation_probe!(copy_start, c_from.as_ptr());
+        operation_probe!(copy_start, paths: c_from);
         let result = self.inner.copy(ctx, from, to, args);
-        operation_probe!(copy_end, c_from.as_ptr());
-        result
+        operation_probe!(copy_end, paths: c_from);
+        result.map(|inner| DTraceCopier {
+            inner,
+            from: c_from,
+            to: probe_cstring(to),
+        })
     }
 
     async fn rename(
@@ -608,5 +628,153 @@ impl<R: oio::Delete> oio::Delete for DtraceWrapper<R> {
             .inspect_err(|_| {
                 operation_probe!(deleter_close_error);
             })
+    }
+}
+
+struct DTraceCopier<C> {
+    inner: C,
+    from: CString,
+    to: CString,
+}
+
+impl<C: oio::Copy> oio::Copy for DTraceCopier<C> {
+    async fn next(&mut self) -> Result<Option<usize>> {
+        operation_probe!(copier_next_start, paths: self.from, self.to);
+        self.inner
+            .next()
+            .await
+            .inspect(|_| {
+                operation_probe!(copier_next_ok, paths: self.from, self.to);
+            })
+            .inspect_err(|_| {
+                operation_probe!(copier_next_error, paths: self.from, self.to);
+            })
+    }
+
+    async fn close(&mut self) -> Result<Metadata> {
+        operation_probe!(copier_close_start, paths: self.from, self.to);
+        self.inner
+            .close()
+            .await
+            .inspect(|_| {
+                operation_probe!(copier_close_ok, paths: self.from, self.to);
+            })
+            .inspect_err(|_| {
+                operation_probe!(copier_close_error, paths: self.from, self.to);
+            })
+    }
+
+    async fn abort(&mut self) -> Result<()> {
+        operation_probe!(copier_abort_start, paths: self.from, self.to);
+        self.inner
+            .abort()
+            .await
+            .inspect(|_| {
+                operation_probe!(copier_abort_ok, paths: self.from, self.to);
+            })
+            .inspect_err(|_| {
+                operation_probe!(copier_abort_error, paths: self.from, self.to);
+            })
+    }
+}
+
+#[cfg(test)]
+mod copier_tests {
+    use oio::Copy as _;
+
+    use super::tests::assert_copy_probes;
+    use super::*;
+
+    #[tokio::test]
+    async fn traces_copy_through_close() -> Result<()> {
+        let base = Operator::new(services::Memory::default())?;
+        base.write("dir/source", "data").await?;
+        let op = base.clone().layer(DtraceLayer::new());
+
+        let mut copier = op.copier("dir/source", "dir/target").await?;
+        assert_eq!(copier.next().await?, None);
+        let metadata = copier.close().await?;
+        assert_eq!(metadata.content_length(), 4);
+        assert_eq!(base.read("dir/target").await?.to_vec(), b"data");
+        assert_copy_probes(
+            "dir/source",
+            "dir/target",
+            &[
+                "copy_start",
+                "copy_end",
+                "copier_next_start",
+                "copier_next_ok",
+                "copier_close_start",
+                "copier_close_ok",
+            ],
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn traces_abort_after_copy_step_fails() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?.layer(DtraceLayer::new());
+
+        let err = op.copy("missing", "target").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert_copy_probes(
+            "missing",
+            "target",
+            &[
+                "copy_start",
+                "copy_end",
+                "copier_next_start",
+                "copier_next_error",
+                "copier_abort_start",
+                "copier_abort_ok",
+            ],
+        );
+        Ok(())
+    }
+
+    struct FailingCopier(Option<usize>);
+
+    impl oio::Copy for FailingCopier {
+        async fn next(&mut self) -> Result<Option<usize>> {
+            Ok(self.0.take())
+        }
+
+        async fn close(&mut self) -> Result<Metadata> {
+            Err(Error::new(ErrorKind::ConditionNotMatch, "close failed"))
+        }
+
+        async fn abort(&mut self) -> Result<()> {
+            Err(Error::new(ErrorKind::Unexpected, "abort failed").set_temporary())
+        }
+    }
+
+    #[tokio::test]
+    async fn traces_copier_progress_and_preserves_close_and_abort_errors() -> Result<()> {
+        let mut copier = DTraceCopier {
+            inner: FailingCopier(Some(42)),
+            from: probe_cstring("source"),
+            to: probe_cstring("target"),
+        };
+
+        assert_eq!(copier.next().await?, Some(42));
+        assert_eq!(copier.next().await?, None);
+        let err = copier.close().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+        assert!(copier.abort().await.unwrap_err().is_temporary());
+        assert_copy_probes(
+            "source",
+            "target",
+            &[
+                "copier_next_start",
+                "copier_next_ok",
+                "copier_next_start",
+                "copier_next_ok",
+                "copier_close_start",
+                "copier_close_error",
+                "copier_abort_start",
+                "copier_abort_error",
+            ],
+        );
+        Ok(())
     }
 }

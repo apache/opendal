@@ -248,14 +248,13 @@ def test_sync_open_append_creates_file(local_operator, mode):
         with pytest.raises(Unsupported, match="append"):
             op.open("created", mode)
         assert not op.exists("created")
-        return
-
-    with op.open("created", mode) as file:
-        assert file.writable()
-        assert not file.readable()
-        assert not file.seekable()
-        assert file.write(b"data") == 4
-    assert op.read("created") == b"data"
+    else:
+        with op.open("created", mode) as file:
+            assert file.writable()
+            assert not file.readable()
+            assert not file.seekable()
+            assert file.write(b"data") == 4
+        assert op.read("created") == b"data"
 
 
 @pytest.mark.parametrize("mode", CREATE_MODES)
@@ -265,18 +264,17 @@ def test_sync_open_create_mode(local_operator, mode):
         with pytest.raises(Unsupported, match="if_not_exists"):
             op.open("new", mode)
         assert not op.exists("new")
-        return
+    else:
+        with op.open("new", mode) as file:
+            assert file.writable()
+            assert not file.readable()
+            assert not file.seekable()
+            assert file.write(b"first") == 5
+        assert op.read("new") == b"first"
 
-    with op.open("new", mode) as file:
-        assert file.writable()
-        assert not file.readable()
-        assert not file.seekable()
-        assert file.write(b"first") == 5
-    assert op.read("new") == b"first"
-
-    with pytest.raises(ConditionNotMatch), op.open("new", mode) as file:
-        file.write(b"second")
-    assert op.read("new") == b"first"
+        with pytest.raises(ConditionNotMatch), op.open("new", mode) as file:
+            file.write(b"second")
+        assert op.read("new") == b"first"
 
 
 def test_sync_open_create_existing_file_large_write(tmp_path):

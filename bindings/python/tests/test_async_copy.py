@@ -247,35 +247,36 @@ async def test_async_copy_with_metadata(async_operator):
         if not cap.copy_with_replace_metadata:
             with pytest.raises(Unsupported, match="replace_metadata"):
                 await async_operator.copy(source, source, replace_metadata=True)
-            return
-
-        presentation = {
-            key: value for key, value in COPY_METADATA.items() if key != "user_metadata"
-        }
-        if cap.copy_with_user_metadata:
-            await async_operator.copy(
-                source, target, replace_metadata=True, **COPY_METADATA
-            )
         else:
-            with pytest.raises(Unsupported, match="user_metadata"):
+            presentation = {
+                key: value
+                for key, value in COPY_METADATA.items()
+                if key != "user_metadata"
+            }
+            if cap.copy_with_user_metadata:
                 await async_operator.copy(
-                    source, target, replace_metadata=True, user_metadata={}
+                    source, target, replace_metadata=True, **COPY_METADATA
                 )
-            await async_operator.copy(
-                source, target, replace_metadata=True, **presentation
-            )
+            else:
+                with pytest.raises(Unsupported, match="user_metadata"):
+                    await async_operator.copy(
+                        source, target, replace_metadata=True, user_metadata={}
+                    )
+                await async_operator.copy(
+                    source, target, replace_metadata=True, **presentation
+                )
 
-        meta = await async_operator.stat(target)
-        if cap.copy_with_user_metadata:
-            assert meta.user_metadata == COPY_METADATA["user_metadata"]
-        assert await async_operator.read(target) == b"a,b"
+            meta = await async_operator.stat(target)
+            if cap.copy_with_user_metadata:
+                assert meta.user_metadata == COPY_METADATA["user_metadata"]
+            assert await async_operator.read(target) == b"a,b"
 
-        await async_operator.copy(target, target, replace_metadata=True)
-        cleared = await async_operator.stat(target)
-        assert not cleared.user_metadata
-        for key, expected in presentation.items():
-            assert getattr(meta, key) in (None, expected, getattr(cleared, key))
-        assert await async_operator.read(target) == b"a,b"
+            await async_operator.copy(target, target, replace_metadata=True)
+            cleared = await async_operator.stat(target)
+            assert not cleared.user_metadata
+            for key, expected in presentation.items():
+                assert getattr(meta, key) in (None, expected, getattr(cleared, key))
+            assert await async_operator.read(target) == b"a,b"
     finally:
         await async_operator.delete(source)
         await async_operator.delete(target)

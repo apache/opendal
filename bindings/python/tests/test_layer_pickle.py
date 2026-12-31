@@ -255,8 +255,8 @@ def test_legacy_s3_presets(name, base, options, provider, region, host):
         base, options | {"access_key_id": "access", "secret_access_key": "secret"}
     )
     restored = round_trip(restored)
-    scheme, config = restored.__reduce__()[1]
-    assert scheme == "s3"
+    actual_scheme, config = restored.__reduce__()[1]
+    assert actual_scheme == "s3"
     assert config["provider"] == provider
     if isinstance(restored, opendal.AsyncOperator):
         restored = restored.to_operator()

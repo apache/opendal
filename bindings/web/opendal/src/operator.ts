@@ -101,7 +101,7 @@ function checkedStream(stream: ReadableStream<Uint8Array>, size: bigint, exact: 
 }
 
 export class Operator implements AsyncDisposable {
-  #disposed = false;
+  #disposal: Promise<void> | "disposed" | undefined;
   readonly #adapter: ServiceAdapter;
   readonly #instance: ServiceInstance;
 
@@ -111,7 +111,7 @@ export class Operator implements AsyncDisposable {
   }
 
   get #service() {
-    if (this.#disposed) throw new OpenDALError("Unexpected", "operator", "Operator disposed");
+    if (this.#disposal) throw new OpenDALError("Unexpected", "operator", "Operator disposed");
     return this.#adapter;
   }
 
@@ -192,6 +192,7 @@ export class Operator implements AsyncDisposable {
     }
     const writer = await this.#service.write(path, undefined, signal);
     try {
+      signal?.throwIfAborted();
       await writer.write(bytes, signal);
       return await writer.close(signal);
     } catch (error) {
@@ -207,17 +208,25 @@ export class Operator implements AsyncDisposable {
   async delete(path: string, { signal }: Options = {}): Promise<void> {
     signal?.throwIfAborted();
     const deleter = await this.#service.delete();
+    signal?.throwIfAborted();
     await deleter.delete(path, undefined, signal);
     await deleter.close(signal);
   }
 
   async [Symbol.asyncDispose]() {
-    if (this.#disposed) return;
-    this.#disposed = true;
-    try {
-      await this.#adapter[Symbol.asyncDispose]();
-    } finally {
-      await this.#instance[Symbol.asyncDispose]();
-    }
+    if (this.#disposal === "disposed") return;
+    // Record the in-flight cleanup before calling the adapter's hooks.
+    this.#disposal ??= Promise.resolve()
+      .then(async () => {
+        try {
+          await this.#adapter[Symbol.asyncDispose]();
+        } finally {
+          await this.#instance[Symbol.asyncDispose]();
+        }
+      })
+      .finally(() => {
+        this.#disposal = "disposed";
+      });
+    return this.#disposal;
   }
 }

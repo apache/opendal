@@ -308,13 +308,6 @@ impl Service for WebdavBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        if args.if_version_match().is_some() || args.if_version_not_match().is_some() {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "WebDAV does not support write version conditions",
-            ));
-        }
-
         Ok(oio::OneShotWriter::new(WebdavWriter::new(
             self.core.clone(),
             ctx.clone(),

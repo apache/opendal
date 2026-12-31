@@ -24,6 +24,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "bindings/lua/**"
       - ".github/actions/setup/**"
@@ -40,6 +41,7 @@ permissions:
 
 jobs:
   test:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # Ubuntu 26.04's lua-busted installs Lua 5.1, which opendal-lua doesn't support.
     runs-on: ubuntu-24.04
 

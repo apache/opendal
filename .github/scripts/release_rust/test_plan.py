@@ -73,10 +73,22 @@ class ReleaseRustPlanTest(unittest.TestCase):
                 [dependencies]
                 opendal-core = { path = "../core", version = "0.1.0" }
                 opendal-layer-retry = { path = "../layers/retry", version = "0.1.0" }
+                opendal-blocking = { path = "../blocking", version = "0.1.0", optional = true }
                 opendal-testkit = { path = "../testkit", version = "0.1.0", optional = true }
 
                 [target.'cfg(unix)'.build-dependencies]
                 opendal-service-fs = { path = "../services/fs", version = "0.1.0" }
+                """,
+            )
+            write_manifest(
+                root / "rust" / "blocking" / "Cargo.toml",
+                """
+                [package]
+                name = "opendal-blocking"
+                version = "0.1.0"
+
+                [dependencies]
+                opendal-core = { path = "../core", version = "0.1.0" }
                 """,
             )
             write_manifest(
@@ -115,6 +127,7 @@ class ReleaseRustPlanTest(unittest.TestCase):
                 result,
                 [
                     "rust/core",
+                    "rust/blocking",
                     "rust/layers/retry",
                     "rust/services/fs",
                     "rust/testkit",
@@ -141,6 +154,8 @@ class ReleaseRustPlanTest(unittest.TestCase):
         self.assertLess(result.index("rust/http-transports/reqwest"), result.index("rust/opendal"))
         self.assertLess(result.index("rust/core"), result.index("rust/layers/cache"))
         self.assertLess(result.index("rust/layers/cache"), result.index("rust/opendal"))
+        self.assertLess(result.index("rust/core"), result.index("rust/blocking"))
+        self.assertLess(result.index("rust/blocking"), result.index("rust/opendal"))
         self.assertLess(result.index("rust/core"), result.index("rust/reqsign"))
         self.assertLess(result.index("rust/reqsign"), result.index("rust/services/s3"))
         self.assertLess(result.index("rust/services/s3"), result.index("rust/opendal"))

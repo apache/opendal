@@ -19,10 +19,15 @@ use std::time::Duration;
 
 use tokio::runtime::Handle;
 
-use crate::Operator as AsyncOperator;
-use crate::raw::PresignedRequest;
-use crate::types::IntoOperatorUri;
-use crate::*;
+use opendal_core::IntoOperatorUri;
+use opendal_core::Operator as AsyncOperator;
+use opendal_core::raw::PresignedRequest;
+use opendal_core::{
+    Buffer, Entry, Error, ErrorKind, IntoComposeInput, IntoDeleteInput, Metadata, OperatorInfo,
+    Result, WriteInput, options,
+};
+
+use crate::{Copier, Deleter, Lister, Reader, Writer};
 
 /// A blocking wrapper around [`AsyncOperator`].
 ///
@@ -31,10 +36,11 @@ use crate::*;
 /// [`Self::new`] captures the current Tokio runtime. Keep that runtime alive
 /// while using the operator and perform storage operations from a blocking context.
 ///
-/// Presign methods spawn a task on the captured runtime and wait for its result.
+/// One-shot operations such as reads, writes and presigning spawn a task on
+/// the captured runtime and wait for its result.
 /// A multi-thread runtime runs these tasks on its workers. A current-thread
 /// runtime needs [`tokio::runtime::Runtime::block_on`] running on another
-/// thread to drive these tasks while the caller waits. If the presign task is
+/// thread to drive these tasks while the caller waits. If the task is
 /// cancelled or panics, the call returns [`ErrorKind::Unexpected`].
 ///
 /// # Examples
@@ -47,17 +53,15 @@ use crate::*;
 ///
 /// ```rust,no_run
 /// # use opendal_core::services;
-/// # use opendal_core::blocking;
+/// # use opendal_blocking as blocking;
 /// # use opendal_core::Operator;
 /// # use opendal_core::Result;
 ///
 /// #[tokio::main]
 /// async fn main() -> Result<()> {
-///     // Create fs backend builder.
 ///     let builder = services::Memory::default();
 ///     let op = Operator::new(builder)?;
 ///
-///     // Build an `blocking::Operator` with blocking layer to start operating the storage.
 ///     let _: blocking::Operator = blocking::Operator::new(op)?;
 ///
 ///     Ok(())
@@ -71,7 +75,7 @@ use crate::*;
 ///
 /// ```rust,no_run
 /// # use opendal_core::services;
-/// # use opendal_core::blocking;
+/// # use opendal_blocking as blocking;
 /// # use opendal_core::Operator;
 /// # use opendal_core::Result;
 ///
@@ -82,13 +86,11 @@ use crate::*;
 /// }
 ///
 /// fn blocking_fn() -> Result<blocking::Operator> {
-///     // Create fs backend builder.
 ///     let builder = services::Memory::default();
 ///     let op = Operator::new(builder)?;
 ///
 ///     let handle = tokio::runtime::Handle::try_current().unwrap();
 ///     let _guard = handle.enter();
-///     // Build an `blocking::Operator` to start operating the storage.
 ///     let op: blocking::Operator = blocking::Operator::new(op)?;
 ///     Ok(op)
 /// }
@@ -104,7 +106,7 @@ use crate::*;
 /// ```rust,no_run
 /// # use std::sync::LazyLock;
 /// # use opendal_core::services;
-/// # use opendal_core::blocking;
+/// # use opendal_blocking as blocking;
 /// # use opendal_core::Operator;
 /// # use opendal_core::Result;
 ///
@@ -116,13 +118,11 @@ use crate::*;
 /// });
 ///
 /// fn main() -> Result<()> {
-///     // Create fs backend builder.
 ///     let builder = services::Memory::default();
 ///     let op = Operator::new(builder)?;
 ///
 ///     // Fetch the `EnterGuard` from global runtime.
 ///     let _guard = RUNTIME.enter();
-///     // Build an `blocking::Operator` with blocking layer to start operating the storage.
 ///     let _: blocking::Operator = blocking::Operator::new(op)?;
 ///
 ///     Ok(())
@@ -174,10 +174,8 @@ impl Operator {
     /// # Examples
     ///
     /// ```
-    /// # use std::sync::Arc;
-    /// use opendal_core::blocking;
-    /// # use anyhow::Result;
-    /// use opendal_core::blocking::Operator;
+    /// use opendal_blocking as blocking;
+    /// # use opendal_core::Result;
     ///
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// let info = op.info();
@@ -273,7 +271,7 @@ impl Operator {
     ///
     /// When checking for a directory, pass a path with a trailing slash, such as `"dir/"`.
     /// Without the trailing slash, the backend may return metadata with mode
-    /// [`EntryMode::DIR`] or an error with kind [`ErrorKind::NotFound`] for an existing directory.
+    /// [`opendal_core::EntryMode::DIR`] or an error with kind [`ErrorKind::NotFound`] for an existing directory.
     ///
     /// ## Services that support `create_dir`
     ///
@@ -298,10 +296,8 @@ impl Operator {
     /// ## Check if file exists
     ///
     /// ```
-    /// # use anyhow::Result;
-    /// # use futures::io;
-    /// use opendal_core::blocking;
-    /// # use opendal_core::blocking::Operator;
+    /// # use opendal_core::Result;
+    /// use opendal_blocking as blocking;
     /// use opendal_core::ErrorKind;
     /// #
     /// # fn test(op: blocking::Operator) -> Result<()> {
@@ -323,7 +319,7 @@ impl Operator {
     ///
     /// When checking for a directory, pass a path with a trailing slash, such as `"dir/"`.
     /// Without the trailing slash, the backend may return metadata with mode
-    /// [`EntryMode::DIR`] or an error with kind [`ErrorKind::NotFound`] for an existing directory.
+    /// [`opendal_core::EntryMode::DIR`] or an error with kind [`ErrorKind::NotFound`] for an existing directory.
     ///
     /// ## Services that support `create_dir`
     ///
@@ -353,9 +349,8 @@ impl Operator {
     /// # Example
     ///
     /// ```no_run
-    /// use anyhow::Result;
-    /// use opendal_core::blocking;
-    /// use opendal_core::blocking::Operator;
+    /// use opendal_core::Result;
+    /// use opendal_blocking as blocking;
     /// fn test(op: blocking::Operator) -> Result<()> {
     ///     let _ = op.exists("test")?;
     ///
@@ -376,16 +371,14 @@ impl Operator {
     /// Create a directory and any missing parents. Existing directories succeed.
     ///
     /// Both `"a/b"` and `"a/b/"` create `"a/b/"`. Without
-    /// [`crate::Capability::create_dir`], this returns [`ErrorKind::Unsupported`]
+    /// [`opendal_core::Capability::create_dir`], this returns [`ErrorKind::Unsupported`]
     /// even for the root `"/"`.
     ///
     /// # Examples
     ///
     /// ```no_run
     /// # use opendal_core::Result;
-    /// use opendal_core::blocking;
-    /// # use opendal_core::blocking::Operator;
-    /// # use futures::TryStreamExt;
+    /// use opendal_blocking as blocking;
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// op.create_dir("path/to/dir/")?;
     /// # Ok(())
@@ -400,14 +393,13 @@ impl Operator {
     /// Read the whole path into a bytes.
     ///
     /// This function will allocate a new bytes internally. For more precise memory control or
-    /// reading data lazily, please use [`blocking::Operator::reader`]
+    /// reading data lazily, please use [`Operator::reader`]
     ///
     /// # Examples
     ///
     /// ```no_run
     /// # use opendal_core::Result;
-    /// use opendal_core::blocking;
-    /// # use opendal_core::blocking::Operator;
+    /// use opendal_blocking as blocking;
     /// #
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// let bs = op.read("path/to/file")?;
@@ -421,7 +413,7 @@ impl Operator {
     /// Read the selected bytes from a file with extra options.
     ///
     /// See [`options::ReadOptions::limit`] to cap the returned bytes and accept EOF
-    /// after a valid starting byte. Use [`blocking::Operator::reader`] to read lazily.
+    /// after a valid starting byte. Use [`Operator::reader`] to read lazily.
     pub fn read_options(&self, path: &str, opts: options::ReadOptions) -> Result<Buffer> {
         let op = self.op.clone();
         let path = path.to_string();
@@ -434,26 +426,20 @@ impl Operator {
     ///
     /// ```no_run
     /// # use opendal_core::Result;
-    /// use opendal_core::blocking;
-    /// # use opendal_core::blocking::Operator;
-    /// # use futures::TryStreamExt;
+    /// use opendal_blocking as blocking;
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// let r = op.reader("path/to/file")?;
     /// # Ok(())
     /// # }
     /// ```
-    pub fn reader(&self, path: &str) -> Result<blocking::Reader> {
+    pub fn reader(&self, path: &str) -> Result<Reader> {
         self.reader_options(path, options::ReaderOptions::default())
     }
 
     /// Create a new reader with extra options
-    pub fn reader_options(
-        &self,
-        path: &str,
-        opts: options::ReaderOptions,
-    ) -> Result<blocking::Reader> {
+    pub fn reader_options(&self, path: &str, opts: options::ReaderOptions) -> Result<Reader> {
         let r = self.handle.block_on(self.op.reader_options(path, opts))?;
-        Ok(blocking::Reader::new(self.handle.clone(), r))
+        Ok(Reader::new(self.handle.clone(), r))
     }
 
     /// Write bytes into given path.
@@ -469,18 +455,14 @@ impl Operator {
     ///
     /// ```no_run
     /// # use opendal_core::Result;
-    /// # use opendal_core::blocking::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
-    /// use bytes::Bytes;
-    /// use opendal_core::blocking;
+    /// use opendal_blocking as blocking;
     ///
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// op.write("path/to/file", vec![0; 4096])?;
     /// # Ok(())
     /// # }
     /// ```
-    pub fn write(&self, path: &str, bs: impl Into<crate::WriteInput>) -> Result<Metadata> {
+    pub fn write(&self, path: &str, bs: impl Into<WriteInput>) -> Result<Metadata> {
         self.write_options(path, bs, options::WriteOptions::default())
     }
 
@@ -495,7 +477,7 @@ impl Operator {
     pub fn write_options(
         &self,
         path: &str,
-        bs: impl Into<crate::WriteInput>,
+        bs: impl Into<WriteInput>,
         opts: options::WriteOptions,
     ) -> Result<Metadata> {
         let op = self.op.clone();
@@ -514,11 +496,7 @@ impl Operator {
     ///
     /// ```no_run
     /// # use opendal_core::Result;
-    /// # use opendal_core::blocking;
-    /// # use opendal_core::blocking::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
-    /// use bytes::Bytes;
+    /// # use opendal_blocking as blocking;
     ///
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// let mut w = op.writer("path/to/file")?;
@@ -528,18 +506,14 @@ impl Operator {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn writer(&self, path: &str) -> Result<blocking::Writer> {
+    pub fn writer(&self, path: &str) -> Result<Writer> {
         self.writer_options(path, options::WriteOptions::default())
     }
 
     /// Create a new writer with extra options
-    pub fn writer_options(
-        &self,
-        path: &str,
-        opts: options::WriteOptions,
-    ) -> Result<blocking::Writer> {
+    pub fn writer_options(&self, path: &str, opts: options::WriteOptions) -> Result<Writer> {
         let w = self.handle.block_on(self.op.writer_options(path, opts))?;
-        Ok(blocking::Writer::new(self.handle.clone(), w))
+        Ok(Writer::new(self.handle.clone(), w))
     }
 
     /// Copy a file from `from` to `to`.
@@ -555,8 +529,7 @@ impl Operator {
     ///
     /// ```
     /// # use opendal_core::Result;
-    /// use opendal_core::blocking;
-    /// # use opendal_core::blocking::Operator;
+    /// use opendal_blocking as blocking;
     ///
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// op.copy("path/to/file", "path/to/file2")?;
@@ -582,9 +555,9 @@ impl Operator {
 
     /// Create a copier from `from` to `to`.
     ///
-    /// This function creates a new [`blocking::Copier`] that implements
+    /// This function creates a new [`Copier`] that implements
     /// `Iterator<Item = Result<usize>>`.
-    pub fn copier(&self, from: &str, to: &str) -> Result<blocking::Copier> {
+    pub fn copier(&self, from: &str, to: &str) -> Result<Copier> {
         self.copier_options(from, to, options::CopyOptions::default())
     }
 
@@ -594,11 +567,11 @@ impl Operator {
         from: &str,
         to: &str,
         opts: options::CopyOptions,
-    ) -> Result<blocking::Copier> {
+    ) -> Result<Copier> {
         let copier = self
             .handle
             .block_on(self.op.copier_options(from, to, opts))?;
-        Ok(blocking::Copier::new(self.handle.clone(), copier))
+        Ok(Copier::new(self.handle.clone(), copier))
     }
 
     /// Compose complete source objects into `to` in iteration order.
@@ -610,7 +583,7 @@ impl Operator {
     /// # Errors
     ///
     /// - [`ErrorKind::Unsupported`] if the service does not support
-    ///   [`Capability::compose`] or a source option that is set.
+    ///   [`opendal_core::Capability::compose`] or a source option that is set.
     /// - [`ErrorKind::ConfigInvalid`] if `inputs` is empty, or if a source
     ///   `if_not_changed` has no version and no non-weak ETag.
     /// - [`ErrorKind::ConditionNotMatch`] if a source `if_not_changed` conflicts
@@ -622,7 +595,7 @@ impl Operator {
     ///
     /// ```
     /// # use opendal_core::Result;
-    /// use opendal_core::blocking;
+    /// use opendal_blocking as blocking;
     ///
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// let _metadata = op.compose(["parts/0", "parts/1", "parts/2"], "result")?;
@@ -683,8 +656,7 @@ impl Operator {
     ///
     /// ```
     /// # use opendal_core::Result;
-    /// use opendal_core::blocking;
-    /// # use opendal_core::blocking::Operator;
+    /// use opendal_blocking as blocking;
     ///
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// op.rename("path/to/file", "path/to/file2")?;
@@ -704,7 +676,7 @@ impl Operator {
     /// # Examples
     ///
     /// ```
-    /// use opendal_core::blocking;
+    /// use opendal_blocking as blocking;
     /// use opendal_core::options::RenameOptions;
     /// use opendal_core::Result;
     ///
@@ -739,16 +711,14 @@ impl Operator {
     /// # Notes
     ///
     /// - Delete not existing error won't return errors.
-    /// - See [`crate::Operator::delete`] for the `fs` service's symbolic link
+    /// - See [`opendal_core::Operator::delete`] for the `fs` service's symbolic link
     ///   behavior.
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// # use anyhow::Result;
-    /// # use futures::io;
-    /// use opendal_core::blocking;
-    /// # use opendal_core::blocking::Operator;
+    /// # use opendal_core::Result;
+    /// use opendal_blocking as blocking;
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// op.delete("path/to/file")?;
     /// # Ok(())
@@ -767,15 +737,15 @@ impl Operator {
     /// - With recursion enabled, `"a"` removes the exact entry and the entire `"a/"` tree.
     ///   Pass `"a/"` to preserve a coexisting file `"a"`. Neither form deletes `"ab/"`.
     ///   Deleting `"/"` recursively clears the contents of the operator root.
-    ///   Clearing the root requires [`crate::Capability::list`] and returns
+    ///   Clearing the root requires [`opendal_core::Capability::list`] and returns
     ///   [`ErrorKind::Unsupported`] for conditions or a version selector.
-    ///   Without [`crate::Capability::delete_with_recursive`], recursion returns
+    ///   Without [`opendal_core::Capability::delete_with_recursive`], recursion returns
     ///   [`ErrorKind::Unsupported`].
     ///
     /// # Examples
     ///
     /// ```
-    /// # fn example(op: &opendal_core::blocking::Operator) -> opendal_core::Result<()> {
+    /// # fn example(op: &opendal_blocking::Operator) -> opendal_core::Result<()> {
     /// use opendal_core::options::DeleteOptions;
     ///
     /// let mut options = DeleteOptions::default();
@@ -794,7 +764,7 @@ impl Operator {
     ///
     /// Also see:
     ///
-    /// - [`blocking::Operator::delete_try_iter`]: delete an fallible iterator of paths.
+    /// - [`Operator::delete_try_iter`]: delete an fallible iterator of paths.
     pub fn delete_iter<I, D>(&self, iter: I) -> Result<()>
     where
         I: IntoIterator<Item = D>,
@@ -809,7 +779,7 @@ impl Operator {
     ///
     /// Also see:
     ///
-    /// - [`blocking::Operator::delete_iter`]: delete an infallible iterator of paths.
+    /// - [`Operator::delete_iter`]: delete an infallible iterator of paths.
     pub fn delete_try_iter<I, D>(&self, try_iter: I) -> Result<()>
     where
         I: IntoIterator<Item = Result<D>>,
@@ -820,22 +790,22 @@ impl Operator {
         deleter.close()
     }
 
-    /// Create a [`blocking::Deleter`] to continuously remove content from
+    /// Create a [`Deleter`] to continuously remove content from
     /// storage.
     ///
     /// It leverages batch deletion capabilities provided by storage services for efficient removal.
     ///
-    /// Use [`blocking::Deleter`] directly for more control over the deletion
+    /// Use [`Deleter`] directly for more control over the deletion
     /// process.
-    pub fn deleter(&self) -> Result<blocking::Deleter> {
+    pub fn deleter(&self) -> Result<Deleter> {
         self.deleter_options(options::DeleterOptions::default())
     }
 
-    /// Create a [`blocking::Deleter`] with extra options.
+    /// Create a [`Deleter`] with extra options.
     ///
     /// Refer to [`options::DeleterOptions`] for details on each option.
-    pub fn deleter_options(&self, opts: options::DeleterOptions) -> Result<blocking::Deleter> {
-        blocking::Deleter::create(
+    pub fn deleter_options(&self, opts: options::DeleterOptions) -> Result<Deleter> {
+        Deleter::create(
             self.handle.clone(),
             self.handle.block_on(self.op.deleter_options(opts))?,
         )
@@ -851,20 +821,19 @@ impl Operator {
     /// - Set `recursive` in [`options::ListOptions`] via [`list_options`](Self::list_options) to walk all descendants; the default returns only immediate children when delimiter is supported.
     ///
     /// Listing may issue a `stat` for each non-deleted entry with mode
-    /// [`crate::EntryMode::Unknown`], even with a glob filter. An unknown mode
+    /// [`opendal_core::EntryMode::Unknown`], even with a glob filter. An unknown mode
     /// or `NotFound` from `stat` leaves the entry unchanged. Other completion
-    /// errors fail the listing. See [`crate::Lister`] for details.
+    /// errors fail the listing. See [`opendal_core::Lister`] for details.
     ///
     /// ## Streaming List
     ///
-    /// This function materializes the full result in memory. For large listings, prefer [`blocking::Operator::lister`] to stream entries.
+    /// This function materializes the full result in memory. For large listings, prefer [`Operator::lister`] to stream entries.
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// # use anyhow::Result;
-    /// use opendal_core::blocking;
-    /// use opendal_core::blocking::Operator;
+    /// # use opendal_core::Result;
+    /// use opendal_blocking as blocking;
     /// use opendal_core::EntryMode;
     /// #  fn test(op: blocking::Operator) -> Result<()> {
     /// let mut entries = op.list("path/to/dir/")?;
@@ -894,7 +863,7 @@ impl Operator {
     ///
     /// ## Streaming List
     ///
-    /// This function materializes the full result in memory. For large listings, prefer [`blocking::Operator::lister`] to stream entries.
+    /// This function materializes the full result in memory. For large listings, prefer [`Operator::lister`] to stream entries.
     ///
     /// ## Options
     ///
@@ -908,11 +877,11 @@ impl Operator {
     /// Create a streaming lister for entries whose paths start with the given prefix `path`.
     ///
     /// As with [`Self::list`], metadata completion can add per-entry I/O.
-    /// Dropping the [`blocking::Lister`] stops listing.
+    /// Dropping the [`Lister`] stops listing.
     ///
     /// # Semantics
     ///
-    /// Shares the same prefix semantics as [`blocking::Operator::list`]: parent directory is optional; `path` itself is yielded if present; missing parents with deeper objects are accepted.
+    /// Shares the same prefix semantics as [`Operator::list`]: parent directory is optional; `path` itself is yielded if present; missing parents with deeper objects are accepted.
     ///
     /// ## Options
     ///
@@ -921,11 +890,8 @@ impl Operator {
     /// # Examples
     ///
     /// ```no_run
-    /// # use anyhow::Result;
-    /// # use futures::io;
-    /// use futures::TryStreamExt;
-    /// use opendal_core::blocking;
-    /// use opendal_core::blocking::Operator;
+    /// # use opendal_core::Result;
+    /// use opendal_blocking as blocking;
     /// use opendal_core::EntryMode;
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// let mut ds = op.lister("path/to/dir/")?;
@@ -944,24 +910,20 @@ impl Operator {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn lister(&self, path: &str) -> Result<blocking::Lister> {
+    pub fn lister(&self, path: &str) -> Result<Lister> {
         self.lister_options(path, options::ListOptions::default())
     }
 
     /// List entries under a prefix as an iterator with options.
     ///
-    /// This function creates a new handle to stream entries and inherits the prefix semantics of [`blocking::Operator::list`].
+    /// This function creates a new handle to stream entries and inherits the prefix semantics of [`Operator::list`].
     ///
     /// ## Options
     ///
     /// Same as [`lister`](Self::lister); see [`options::ListOptions`] for traversal, pagination, and versioning knobs.
-    pub fn lister_options(
-        &self,
-        path: &str,
-        opts: options::ListOptions,
-    ) -> Result<blocking::Lister> {
+    pub fn lister_options(&self, path: &str, opts: options::ListOptions) -> Result<Lister> {
         let l = self.handle.block_on(self.op.lister_options(path, opts))?;
-        Ok(blocking::Lister::new(self.handle.clone(), l))
+        Ok(Lister::new(self.handle.clone(), l))
     }
 
     /// Check if this operator can work correctly.
@@ -969,10 +931,8 @@ impl Operator {
     /// We will send a `list` request to path and return any errors we met.
     ///
     /// ```
-    /// # use std::sync::Arc;
-    /// # use anyhow::Result;
-    /// use opendal_core::blocking;
-    /// use opendal_core::blocking::Operator;
+    /// # use opendal_core::Result;
+    /// use opendal_blocking as blocking;
     /// use opendal_core::ErrorKind;
     ///
     /// # fn test(op: blocking::Operator) -> Result<()> {
@@ -994,7 +954,7 @@ impl From<Operator> for AsyncOperator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services;
+    use opendal_core::services;
 
     fn new_runtime() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_multi_thread()

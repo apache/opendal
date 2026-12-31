@@ -29,6 +29,7 @@ use jni::jni_str;
 use jni::objects::JByteArray;
 use jni::objects::JClass;
 use jni::objects::JObject;
+use jni::objects::JObjectArray;
 use jni::objects::JString;
 use jni::objects::JValue;
 use jni::sys::jlong;
@@ -38,7 +39,10 @@ use opendal::Operator;
 use opendal::blocking;
 
 use crate::Result;
-use crate::convert::{bytes_to_jbytearray, jmap_to_hashmap, jstring_to_string};
+use crate::convert::{
+    bytes_to_jbytearray, jmap_to_hashmap, jstring_to_string, read_compose_sources,
+    read_string_array,
+};
 use crate::error::{ThrowException, panic_exception};
 use crate::executor::Executor;
 use crate::executor::executor_or_default;
@@ -46,8 +50,8 @@ use crate::make_metadata;
 use crate::make_operator_info;
 use crate::make_presigned_request;
 use crate::{
-    make_copy_options, make_delete_options, make_entry, make_list_options, make_read_options,
-    make_restore_options, make_stat_options, make_write_options,
+    make_compose_options, make_copy_options, make_delete_options, make_entry, make_list_options,
+    make_read_options, make_restore_options, make_stat_options, make_write_options,
 };
 
 #[unsafe(no_mangle)]
@@ -432,6 +436,82 @@ fn intern_copy(
         executor,
         async move { op.copy_options(&source_path, &target_path, options).await },
         |_, _| Ok(JObject::null()),
+    )
+}
+
+/// # Safety
+///
+/// This function should not be called before the Operator is ready.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_apache_opendal_AsyncOperator_compose<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    op: *const Operator,
+    executor: *const Executor,
+    sources: JObjectArray<'local, JString<'local>>,
+    target: JString<'local>,
+    options: JObject<'local>,
+) -> jlong {
+    env.with_env(|env| intern_compose(env, op, executor, sources, target, options))
+        .resolve::<ThrowException>()
+}
+
+fn intern_compose(
+    env: &mut Env,
+    op: *const Operator,
+    executor: *const Executor,
+    sources: JObjectArray<'_, JString<'_>>,
+    target: JString,
+    options: JObject,
+) -> Result<jlong> {
+    let op = unsafe { &*op }.clone();
+    let sources = read_string_array(env, &sources)?;
+    let target = jstring_to_string(env, &target)?;
+    let options = make_compose_options(env, &options)?;
+
+    spawn_operation(
+        env,
+        executor,
+        async move { op.compose_options(sources, &target, options).await },
+        make_metadata,
+    )
+}
+
+/// # Safety
+///
+/// This function should not be called before the Operator is ready.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_apache_opendal_AsyncOperator_composeSources<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    op: *const Operator,
+    executor: *const Executor,
+    sources: JObjectArray<'local>,
+    target: JString<'local>,
+    options: JObject<'local>,
+) -> jlong {
+    env.with_env(|env| intern_compose_sources(env, op, executor, sources, target, options))
+        .resolve::<ThrowException>()
+}
+
+fn intern_compose_sources(
+    env: &mut Env,
+    op: *const Operator,
+    executor: *const Executor,
+    sources: JObjectArray<'_>,
+    target: JString,
+    options: JObject,
+) -> Result<jlong> {
+    let op = unsafe { &*op }.clone();
+    let sources = read_compose_sources(env, &sources)?;
+    let target = jstring_to_string(env, &target)?;
+    let options = make_compose_options(env, &options)?;
+
+    spawn_operation(
+        env,
+        executor,
+        async move { op.compose_options(sources, &target, options).await },
+        make_metadata,
     )
 }
 

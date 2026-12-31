@@ -40,7 +40,7 @@ enum RedirectSlot {
 
 fn reusable_redirect(resp: &Response<HttpBody>) -> Option<HttpRedirect> {
     let redirect = resp.extensions().get::<HttpRedirect>()?;
-    let original = redirect.uri().original_uri();
+    let original = redirect.original_uri();
     if original.len() > REDIRECT_MAX_URI_BYTES {
         return None;
     }
@@ -381,7 +381,7 @@ mod tests {
             if let Some(redirect) = incoming_redirect {
                 state.direct_count += 1;
                 state.seen_direct_auth.push(has_auth);
-                let target = redirect.uri().original_uri().to_string();
+                let target = redirect.original_uri().to_string();
                 let rejected = state
                     .rejected_targets
                     .iter()
@@ -785,7 +785,8 @@ mod tests {
         let err = read_range_bytes(&reader, BytesRange::new(20, Some(4)))
             .await
             .expect_err("out-of-bounds range must fail");
-        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+        assert!(!err.is_temporary());
         assert_eq!(transport.lookup_count(), 1);
         assert_eq!(transport.direct_count(), 2);
 
@@ -818,6 +819,82 @@ mod tests {
             assert_eq!(transport.lookup_count(), 2);
             assert_eq!(transport.direct_count(), 0);
         }
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_reader_full_reads_omit_range_header_and_support_empty_files() -> Result<()> {
+        let transport = ScriptedOneDriveTransport::new(b"0123456789");
+        let (backend, ctx) = test_backend(transport.clone());
+        let reader =
+            OnedriveReader::new(backend.clone(), ctx.clone(), "data.bin", OpRead::default());
+
+        assert_eq!(
+            read_range_bytes(&reader, BytesRange::default()).await?,
+            b"0123456789"
+        );
+        assert_eq!(
+            read_range_bytes(&reader, BytesRange::default()).await?,
+            b"0123456789"
+        );
+        assert_eq!(
+            read_range_bytes(&reader, BytesRange::new(2, Some(4))).await?,
+            b"2345"
+        );
+        let err = read_range_bytes(&reader, BytesRange::new(20, None))
+            .await
+            .expect_err("out-of-bounds open-ended range must fail");
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+        assert!(!err.is_temporary());
+        assert_eq!(transport.lookup_count(), 1);
+        assert_eq!(transport.direct_count(), 3);
+        assert_eq!(
+            transport.seen_ranges(),
+            vec![
+                None,
+                None,
+                Some("bytes=2-5".to_string()),
+                Some("bytes=20-".to_string()),
+            ]
+        );
+
+        let mut opts = options::ReaderOptions::default();
+        opts.if_none_match = Some("\"other-etag\"".to_string());
+        let (cond_args, _) = OpRead::from_reader_options(&backend.core.capability, opts)?;
+        let cond_reader = OnedriveReader::new(backend, ctx, "data.bin", cond_args);
+        assert_eq!(
+            read_range_bytes(&cond_reader, BytesRange::default()).await?,
+            b"0123456789"
+        );
+        assert_eq!(transport.lookup_count(), 2);
+        assert_eq!(transport.seen_ranges().last(), Some(&None));
+
+        let empty_transport = ScriptedOneDriveTransport::new(b"");
+        let (empty_backend, empty_ctx) = test_backend(empty_transport.clone());
+        let empty_reader =
+            OnedriveReader::new(empty_backend, empty_ctx, "empty.bin", OpRead::default());
+
+        assert_eq!(
+            read_range_bytes(&empty_reader, BytesRange::default()).await?,
+            b""
+        );
+        assert_eq!(
+            read_range_bytes(&empty_reader, BytesRange::suffix(4)).await?,
+            b""
+        );
+        let err = read_range_bytes(&empty_reader, BytesRange::new(0, Some(1)))
+            .await
+            .expect_err("non-empty range on empty file must fail");
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+        assert!(!err.is_temporary());
+        assert_eq!(empty_transport.stat_count(), 1);
+        assert_eq!(empty_transport.lookup_count(), 1);
+        assert_eq!(empty_transport.direct_count(), 2);
+        assert_eq!(
+            empty_transport.seen_ranges(),
+            vec![None, None, Some("bytes=0-0".to_string())]
+        );
 
         Ok(())
     }

@@ -251,6 +251,7 @@ Repository-wide format checks run from the repository root:
 ```bash
 just fmt --check
 taplo format --check
+just lint
 ```
 
 Code generation and release helpers also run from the repository root:
@@ -345,7 +346,7 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 
 - Behavior tests in `rust/opendal/tests/behavior/` verify only portable contracts defined in `rust/core/src/docs/specs/`, gated strictly by `Capability` and `Hints`.
 - In [Java behavior tests](bindings/java/CONTRIBUTING.md#run-behavior-tests), use JUnit assumptions for capability and hint gates. Keep service regressions in the `service` package and local JNI assertions in ordinary tests with explicit operators.
-- Apply the same rules to [shared Python binding tests](bindings/python/CONTRIBUTING.md#running-tests) and [C++ behavior tests](bindings/cpp/CONTRIBUTING.md#test). Use explicit local operators for binding-only contracts and keep backend polling out of shared cases. Run `just lint` and shrink the allowlists as cases migrate.
+- Apply the same rules to [shared Python binding tests](bindings/python/CONTRIBUTING.md#running-tests) and [C++ behavior tests](bindings/cpp/CONTRIBUTING.md#test). Use explicit local operators for binding-only contracts and keep backend polling out of shared cases. Run `just lint` and remove obsolete entries from `dev/src/lint/allowlists/` as cases migrate.
 - Apply these rules to [shared Go binding tests](bindings/go/CONTRIBUTING.md#behavior-tests). Register stable subtest names before filtering. Use `t.Skip` or `t.Skipf` for unmet prerequisites and keep service-specific cases separate.
 - Keep [C behavior cases](bindings/c/tests/README.md#setup-skips) portable. Declare required capabilities in the suite and keep service configuration in the runner. Use ordinary native tests for local ABI contracts.
 - Apply the same rules to [Ruby service tests](bindings/ruby/CONTRIBUTING.md#service-tests). Use explicit Minitest skips for missing capabilities and keep local binding tests in `bindings/ruby/test/*_test.rb`.

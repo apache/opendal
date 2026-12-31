@@ -934,7 +934,7 @@ mod tests {
 
             if let Some(redirect) = incoming_redirect {
                 state.direct_count += 1;
-                let target = redirect.uri().original_uri().to_string();
+                let target = redirect.original_uri().to_string();
                 if let Some((_, status)) = state
                     .rejected_targets
                     .iter()

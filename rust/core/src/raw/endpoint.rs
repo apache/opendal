@@ -15,9 +15,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::borrow::Cow;
 use std::fmt::{self, Debug};
+use std::net::Ipv6Addr;
 
-use url::Url;
+use http::Uri;
+use http::uri::Scheme;
 
 use crate::{Error, ErrorKind, Result};
 
@@ -33,145 +36,145 @@ pub struct RedactedEndpoint<'a>(pub &'a str);
 impl Debug for RedactedEndpoint<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let input = self.0;
-        if input.contains(|c: char| c.is_control() || c.is_whitespace()) {
+        if input.contains([',', '\\'])
+            || input.contains(|c: char| c.is_control() || c.is_whitespace())
+        {
             return Debug::fmt("[REDACTED]", f);
         }
-        if !input.contains(['?', '#']) {
-            if !input.contains('@') {
-                return Debug::fmt(input, f);
-            }
-            if let Some(path) = input
-                .strip_prefix("unix:")
-                .or_else(|| input.strip_prefix("redis+unix:"))
-                && path.starts_with('/')
-                && (!path.starts_with("//") || path.starts_with("///"))
-                && !path.contains([',', '\\'])
-                && !path.contains("://")
-            {
-                return Debug::fmt(input, f);
-            }
+        if let Some(path) = input
+            .strip_prefix("unix:")
+            .or_else(|| input.strip_prefix("redis+unix:"))
+            && path.starts_with('/')
+            && (!path.starts_with("//") || path.starts_with("///"))
+            && !path.contains(['?', '#'])
+            && !path.contains("://")
+        {
+            return Debug::fmt(input, f);
         }
-        Debug::fmt(&redact_url(input).unwrap_or_else(|| "[REDACTED]".into()), f)
+        Debug::fmt(
+            &redact_endpoint(input).as_deref().unwrap_or("[REDACTED]"),
+            f,
+        )
     }
 }
 
-fn redact_url(input: &str) -> Option<String> {
-    // Check boundaries before URL parsing can normalize slashes or dot segments.
+fn redact_endpoint(input: &str) -> Option<Cow<'_, str>> {
     let (base, fragment) = input
         .split_once('#')
         .map_or((input, ""), |(s, _)| (s, "#[REDACTED]"));
     let (base, query) = base
         .split_once('?')
         .map_or((base, ""), |(s, _)| (s, "?[REDACTED]"));
-    let (prefix, rest, url) = if let Some(rest) = base.strip_prefix("//") {
-        ("//", rest, Url::parse(&format!("http:{input}")))
+    let (prefix, rest) = if let Some(rest) = base.strip_prefix("//") {
+        ("//", rest)
     } else if let Some((scheme, rest)) = base.split_once("://") {
-        (&base[..scheme.len() + 3], rest, Url::parse(input))
+        if !valid_scheme(scheme) {
+            return None;
+        }
+        (&base[..scheme.len() + 3], rest)
     } else {
-        ("", base, Url::parse(&format!("http://{input}")))
+        ("", base)
     };
-    let url = url.ok()?;
-    let authority = rest.split('/').next()?;
-    if !url.has_host()
-        || authority.is_empty()
-        || rest.contains([',', '\\'])
-        || rest.contains("://")
-        || input[prefix.len() + authority.len()..].contains('@')
-    {
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    if rest.contains("://") || input[prefix.len() + authority.len()..].contains('@') {
         return None;
     }
-    let credentials = if authority.contains('@') {
-        "[REDACTED]@"
+    let (credentials, host) = authority
+        .split_once('@')
+        .map_or(("", authority), |(_, host)| ("[REDACTED]@", host));
+    parse_host_port(host)?;
+    if credentials.is_empty() && query.is_empty() && fragment.is_empty() {
+        return Some(input.into());
+    }
+    Some(format!("{prefix}{credentials}{host}{path}{query}{fragment}").into())
+}
+
+pub(crate) fn valid_scheme(scheme: &str) -> bool {
+    scheme
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphabetic)
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+// http::Uri accepts opaque authorities, including ports it cannot return as u16.
+pub(crate) fn parse_host_port(authority: &str) -> Option<(&str, Option<u16>)> {
+    let (host, suffix) = if let Some(literal) = authority.strip_prefix('[') {
+        let (ip, suffix) = literal.split_once(']')?;
+        ip.parse::<Ipv6Addr>().ok()?;
+        (&authority[..ip.len() + 2], suffix)
     } else {
-        ""
-    };
-    let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
-    let path = if rest.contains('/') { url.path() } else { "" };
-    Some(format!(
-        "{prefix}{credentials}{}{port}{path}{query}{fragment}",
-        url.host_str()?
-    ))
-}
-
-/// Checks an HTTP service base endpoint without changing its spelling.
-///
-/// Accepts a host with optional port and base path, optionally prefixed by
-/// http:// or https://. The service chooses its own default scheme. Rejects
-/// userinfo, queries, fragments, whitespace, controls and backslashes with
-/// `ConfigInvalid`. Errors never include the input or parser diagnostics.
-pub fn validate_http_endpoint(endpoint: &str) -> Result<()> {
-    if endpoint
-        .split_once("://")
-        .is_some_and(|(scheme, _)| !scheme.contains('/'))
-    {
-        parse_http_endpoint(endpoint)?;
-    } else {
-        parse_http_endpoint(&format!("http://{endpoint}"))?;
-    }
-    Ok(())
-}
-
-/// Parses an HTTP base URL for services that require an explicit scheme.
-///
-/// Applies the same checks as [`validate_http_endpoint`] and preserves the
-/// original port and path. A missing scheme yields `ConfigInvalid`.
-pub fn parse_http_endpoint(endpoint: &str) -> Result<http::Uri> {
-    checked_http_url(endpoint)?;
-    let invalid = || Error::new(ErrorKind::ConfigInvalid, "invalid HTTP endpoint");
-    let uri = endpoint.parse::<http::Uri>().map_err(|_| invalid())?;
-    if uri
-        .authority()
-        .is_some_and(|authority| authority.as_str().contains('%'))
-    {
-        return Err(invalid());
-    }
-    Ok(uri)
-}
-
-/// Validates an absolute HTTP base URL before applying URL normalization.
-///
-/// Use this only for services that construct requests from a normalized URL,
-/// including IDNA conversion of internationalized hosts. Use [`parse_http_endpoint`]
-/// when the service forwards the original URI spelling.
-pub fn parse_http_endpoint_url(endpoint: &str) -> Result<Url> {
-    let url = checked_http_url(endpoint)?;
-    // URL parsing can leave characters such as braces in a host that HTTP rejects.
-    url.as_str()
-        .parse::<http::Uri>()
-        .map_err(|_| Error::new(ErrorKind::ConfigInvalid, "invalid HTTP endpoint"))?;
-    Ok(url)
-}
-
-fn checked_http_url(endpoint: &str) -> Result<Url> {
-    let invalid = || Error::new(ErrorKind::ConfigInvalid, "invalid HTTP endpoint");
-    let (scheme, rest) = endpoint.split_once("://").ok_or_else(invalid)?;
-    let authority = rest.split('/').next().unwrap_or_default();
-    if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
-        || endpoint.contains(['?', '#', '\\'])
-        || endpoint.contains(|c: char| c.is_control() || c.is_whitespace())
-        || authority.is_empty()
-        || authority.ends_with(':')
-        || authority.contains(['@', ','])
-    {
-        return Err(invalid());
-    }
-    // Allow RFC 3986 unreserved ASCII and leave UTF-8 validation and IDNA
-    // normalization to the URL parser. Escaped delimiters must stay invalid.
-    for escape in authority.split('%').skip(1) {
-        let hex = escape.get(..2).ok_or_else(invalid)?;
-        let byte = u8::from_str_radix(hex, 16).map_err(|_| invalid())?;
-        if byte.is_ascii()
-            && !byte.is_ascii_alphanumeric()
-            && !matches!(byte, b'-' | b'.' | b'_' | b'~')
+        let (host, suffix) = authority.split_at(authority.find(':').unwrap_or(authority.len()));
+        if host.is_empty()
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'))
         {
-            return Err(invalid());
+            return None;
         }
-    }
-    let url = Url::parse(endpoint).map_err(|_| invalid())?;
-    if !url.has_host() {
+        (host, suffix)
+    };
+    let port = if suffix.is_empty() {
+        None
+    } else {
+        let digits = suffix.strip_prefix(':')?;
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some(digits.parse().ok()?)
+    };
+    Some((host, port))
+}
+
+/// Parse an HTTP(S) base endpoint with an optional default for bare authorities.
+///
+/// Hosts must be ASCII. Encode internationalized names as Punycode first.
+/// Reject userinfo, queries, fragments and malformed authorities with
+/// `ConfigInvalid` without exposing the input. Remove trailing slashes from
+/// base paths and keep `/` for the root.
+pub fn parse_http_endpoint(input: &str, default_scheme: Option<Scheme>) -> Result<Uri> {
+    let invalid = || Error::new(ErrorKind::ConfigInvalid, "invalid HTTP endpoint");
+    if input.contains(['?', '#', '\\'])
+        || input.contains(|c: char| c.is_control() || c.is_whitespace())
+    {
         return Err(invalid());
     }
-    Ok(url)
+    let (scheme, rest) = match input.split_once("://") {
+        Some((scheme, rest)) if !scheme.contains('/') => (scheme, rest),
+        _ => (default_scheme.as_ref().ok_or_else(invalid)?.as_str(), input),
+    };
+    let scheme = if scheme.eq_ignore_ascii_case("https") {
+        Scheme::HTTPS
+    } else if scheme.eq_ignore_ascii_case("http") {
+        Scheme::HTTP
+    } else {
+        return Err(invalid());
+    };
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    parse_host_port(authority).ok_or_else(invalid)?;
+    let path = path.trim_end_matches('/');
+    Uri::builder()
+        .scheme(scheme)
+        .authority(authority.to_ascii_lowercase())
+        .path_and_query(if path.is_empty() { "/" } else { path })
+        .build()
+        .map_err(|_| invalid())
+}
+
+/// Format a base URI returned by [`parse_http_endpoint`] without a trailing slash.
+///
+/// # Panics
+///
+/// Panics if the URI lacks a scheme or authority.
+pub fn format_http_endpoint(uri: &Uri) -> String {
+    format!(
+        "{}://{}{}",
+        uri.scheme_str().unwrap(),
+        uri.authority().unwrap(),
+        uri.path().trim_end_matches('/')
+    )
 }
 
 #[cfg(test)]
@@ -180,23 +183,21 @@ mod tests {
 
     #[test]
     fn normalized_endpoint_must_be_usable_as_an_http_uri() {
-        let input = "https://例子.example/base";
-        assert!(parse_http_endpoint(input).is_err());
-        assert!(parse_http_endpoint("https://%E4%BE%8B%E5%AD%90.example").is_err());
+        let uri = parse_http_endpoint("HTTPS://xn--fsqu00a.example:9443/base/", None).unwrap();
+        assert_eq!(uri.path(), "/base");
         assert_eq!(
-            parse_http_endpoint_url(input).unwrap().host_str(),
-            Some("xn--fsqu00a.example")
-        );
-        let encoded = "https://%61%31%2d%5F%7e%2Eexample";
-        assert_eq!(
-            parse_http_endpoint_url(encoded).unwrap().host_str(),
-            Some("a1-_~.example")
-        );
-        assert_eq!(
-            parse_http_endpoint(encoded).unwrap_err().kind(),
-            ErrorKind::ConfigInvalid
+            format_http_endpoint(&uri),
+            "https://xn--fsqu00a.example:9443/base"
         );
         for invalid in [
+            "https://例子.example/base",
+            "https://%E4%BE%8B%E5%AD%90.example",
+            "https://%61%31%2d%5F%7e%2Eexample",
+            "https://[abcd]",
+            "https://[::1]extra",
+            "https://host:+80",
+            "https://host:abc",
+            "https://host,other",
             "https://{bad}.example",
             "https://bad%00.example",
             "https://bad%20.example",
@@ -216,7 +217,7 @@ mod tests {
             "https://例子.example\\path",
         ] {
             assert_eq!(
-                parse_http_endpoint_url(invalid).unwrap_err().kind(),
+                parse_http_endpoint(invalid, None).unwrap_err().kind(),
                 ErrorKind::ConfigInvalid
             );
         }
@@ -320,7 +321,19 @@ mod tests {
     #[test]
     fn http_endpoint_accepts_optional_scheme_port_and_path() {
         let endpoint = "https://host:443/dav%3Fpart%23name/alice@example.org/";
-        assert_eq!(parse_http_endpoint(endpoint).unwrap().to_string(), endpoint);
+        assert_eq!(
+            format_http_endpoint(&parse_http_endpoint(endpoint, None).unwrap()),
+            endpoint.trim_end_matches('/')
+        );
+        let uri = parse_http_endpoint("https://example.org/dav/Smith,Jane/", None).unwrap();
+        assert_eq!(uri.path(), "/dav/Smith,Jane");
+        assert!(parse_http_endpoint("host", None).is_err());
+        assert!(parse_http_endpoint("host", Some("ftp".parse().unwrap())).is_err());
+        for input in ["host", "https://host", "https://host/"] {
+            let uri = parse_http_endpoint(input, Some(Scheme::HTTPS)).unwrap();
+            assert_eq!(uri.path(), "/");
+            assert_eq!(format_http_endpoint(&uri), "https://host");
+        }
         for input in [
             "host",
             "localhost:9000/base",
@@ -328,9 +341,10 @@ mod tests {
             "[::1]:9000",
             "http://host:80",
             "https://host:443/base/%2F/",
+            "https://host/path,other",
             "https://host/remote.php/dav/files/alice@example.org/",
         ] {
-            validate_http_endpoint(input).unwrap();
+            parse_http_endpoint(input, Some(Scheme::HTTP)).unwrap();
         }
     }
 
@@ -360,7 +374,7 @@ mod tests {
             "cos://test-user:{{PASSWORD_5pjqqgs9}}@[malformed-ipv6?q-signature=secret",
             "not_a_scheme://test-user:{{PASSWORD_5pjqqgs9}}@host?token=secret",
         ] {
-            let err = validate_http_endpoint(input).unwrap_err();
+            let err = parse_http_endpoint(input, Some(Scheme::HTTP)).unwrap_err();
             assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
             assert!(!format!("{err} {err:?}").contains("secret"));
         }

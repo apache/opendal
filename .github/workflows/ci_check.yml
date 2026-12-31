@@ -85,10 +85,13 @@ jobs:
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: just
-      - name: Check behavior tests and service policies
+      - uses: ./.github/actions/setup
+        with:
+          need-protoc: true
+      - name: Check repository policies
         run: just lint
-      - name: Test service policy lint
-        run: cargo test --locked --manifest-path dev/Cargo.toml services_lint
+      - name: Test repository lints
+        run: cargo test --locked --manifest-path dev/Cargo.toml lint
       - name: Test behavior planner, fork CI planner, and nightly reporter
         run: |
           python3 -m unittest discover -s .github/scripts/test_behavior -p 'test_*.py'

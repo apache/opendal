@@ -113,7 +113,7 @@ impl Builder for HttpBuilder {
             }
         };
 
-        parse_http_endpoint(endpoint)?;
+        parse_http_endpoint(endpoint, None)?;
 
         let root = normalize_root(&self.config.root.unwrap_or_default());
         debug!("backend use root {root}");

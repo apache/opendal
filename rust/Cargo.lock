@@ -4271,8 +4271,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
- "url",
- "uuid",
 ]
 
 [[package]]
@@ -4417,6 +4415,7 @@ dependencies = [
 name = "opendal-layer-chaos"
 version = "0.60.0"
 dependencies = [
+ "getrandom 0.4.4",
  "opendal-core",
  "rand 0.10.5",
 ]
@@ -4477,6 +4476,7 @@ dependencies = [
  "dotenvy",
  "fastrace",
  "fastrace-jaeger",
+ "getrandom 0.4.4",
  "http 1.6.0",
  "opendal-core",
  "opendal-service-http",
@@ -5165,6 +5165,7 @@ dependencies = [
  "opendal-core",
  "serde",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -5350,7 +5351,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "url",
  "uuid",
 ]
 

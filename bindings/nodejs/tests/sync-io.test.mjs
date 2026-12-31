@@ -18,7 +18,11 @@
  */
 
 import { once } from 'node:events'
-import { finished } from 'node:stream/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { finished, pipeline } from 'node:stream/promises'
 import { test } from 'vitest'
 import { Operator } from '../index.mjs'
 
@@ -92,6 +96,183 @@ describe('sync I/O', () => {
     expect(ws.destroyed).toBe(true)
     expect(closeCalled).toBe(false)
     expect(memory.existsSync('aborted.bin')).toBe(false)
+    expect(() => originalClose()).toThrow(/^Unexpected\b.*\bafter abort has started\b/)
+  })
+
+  test('blocking write stream aborts staged fs writes on destroy, pipeline error, and write failure', async ({
+    onTestFinished,
+  }) => {
+    const root = await mkdtemp(join(tmpdir(), 'opendal-blocking-ws-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const stage = join(root, 'stage')
+    const op = new Operator('fs', { root, atomic_write_dir: stage })
+
+    // Explicit destroy after a partial write removes the staged file and aborts the writer.
+    {
+      const writer = op.writerSync('destroy.bin')
+      const ws = writer.createWriteStream()
+      ws.write('partial')
+      expect((await readdir(stage)).length).toBe(1)
+
+      const closed = once(ws, 'close')
+      ws.destroy()
+      await closed
+
+      expect(await readdir(stage)).toEqual([])
+      expect(op.existsSync('destroy.bin')).toBe(false)
+      expect(() => writer.close()).toThrow(/^Unexpected\b.*\bafter abort has started\b/)
+    }
+
+    // Upstream pipeline failure after a partial write aborts the writer and preserves the upstream error.
+    {
+      const writer = op.writerSync('pipeline.bin')
+      const ws = writer.createWriteStream()
+      const upstreamError = new Error('upstream boom')
+      const source = Readable.from(
+        (async function* () {
+          yield Buffer.from('partial')
+          throw upstreamError
+        })(),
+      )
+
+      await expect(pipeline(source, ws)).rejects.toBe(upstreamError)
+      expect(await readdir(stage)).toEqual([])
+      expect(op.existsSync('pipeline.bin')).toBe(false)
+      expect(() => writer.write('more')).toThrow(/^Unexpected\b.*\bafter abort has started\b/)
+    }
+
+    // A write failure after a partial write aborts the writer and preserves the write error.
+    {
+      const writer = op.writerSync('write-fail.bin')
+      const originalWrite = writer.write.bind(writer)
+      const writeError = new Error('write boom')
+      let calls = 0
+      writer.write = (chunk) => {
+        calls += 1
+        if (calls === 2) throw writeError
+        return originalWrite(chunk)
+      }
+
+      const ws = writer.createWriteStream()
+      const done = finished(ws)
+      ws.write('first')
+      ws.write('second')
+      await expect(done).rejects.toBe(writeError)
+      expect(await readdir(stage)).toEqual([])
+      expect(op.existsSync('write-fail.bin')).toBe(false)
+      expect(() => writer.close()).toThrow(/^Unexpected\b.*\bafter abort has started\b/)
+    }
+  })
+
+  test('blocking write stream preserves lifecycle and abort invariants across state combinations', async () => {
+    const memory = new Operator('memory')
+    let index = 0
+
+    for (const autoDestroy of [true, false]) {
+      for (const writeCount of [0, 1, 2]) {
+        for (const endMode of ['end', 'destroy', 'destroyWithError']) {
+          for (const failAt of ['none', 'write', 'close']) {
+            for (const failAbort of [false, true]) {
+              if (failAt === 'write' && writeCount === 0) continue
+              if (failAt === 'close' && endMode !== 'end') continue
+
+              index += 1
+              const path = `prop_${index}.bin`
+              const writer = memory.writerSync(path)
+              const originalWrite = writer.write.bind(writer)
+              const originalClose = writer.close.bind(writer)
+              const originalAbort = writer.abort.bind(writer)
+
+              const writeError = new Error(`write-error-${index}`)
+              const closeError = new Error(`close-error-${index}`)
+              const abortError = new Error(`abort-error-${index}`)
+              const destroyError = new Error(`destroy-error-${index}`)
+
+              let writeCalls = 0
+              let committed = false
+              let abortCalls = 0
+
+              writer.write = (chunk) => {
+                writeCalls += 1
+                if (failAt === 'write' && writeCalls === writeCount) throw writeError
+                return originalWrite(chunk)
+              }
+              writer.close = () => {
+                if (failAt === 'close') throw closeError
+                const meta = originalClose()
+                committed = true
+                return meta
+              }
+              writer.abort = () => {
+                abortCalls += 1
+                if (failAbort) {
+                  // Still exercise the real writer abort so subsequent operations fail.
+                  originalAbort()
+                  throw abortError
+                }
+                return originalAbort()
+              }
+
+              const ws = writer.createWriteStream({ autoDestroy })
+              const done = finished(ws).then(
+                () => ({ ok: true }),
+                (error) => ({ ok: false, error }),
+              )
+
+              for (let i = 0; i < writeCount; i += 1) {
+                ws.write(`c${i}`)
+              }
+
+              if (endMode === 'end' && failAt !== 'write') {
+                ws.end()
+              } else if (endMode === 'destroyWithError') {
+                if (!ws.destroyed) ws.destroy(destroyError)
+              } else if (!ws.destroyed) {
+                ws.destroy()
+              }
+
+              if (!autoDestroy && !ws.destroyed) {
+                expect(abortCalls).toBe(0)
+                if (endMode === 'end' && failAt === 'none') {
+                  await expect(done).resolves.toEqual({ ok: true })
+                  ws.destroy()
+                } else {
+                  ws.destroy()
+                }
+              }
+
+              const outcome = await done
+              if (!ws.closed) {
+                await once(ws, 'close')
+              }
+
+              expect(abortCalls).toBe(committed ? 0 : 1)
+              expect(memory.existsSync(path)).toBe(committed)
+
+              let expectedError = null
+              if (endMode === 'destroyWithError') expectedError = destroyError
+              else if (failAt === 'write') expectedError = writeError
+              else if (failAt === 'close') expectedError = closeError
+              else if (!committed && failAbort) expectedError = abortError
+
+              if (expectedError) {
+                expect(outcome.ok).toBe(false)
+                expect(outcome.error).toBe(expectedError)
+              } else if (!committed && endMode === 'destroy') {
+                expect(outcome.ok).toBe(false)
+                expect(outcome.error?.code).toBe('ERR_STREAM_PREMATURE_CLOSE')
+              } else {
+                expect(outcome.ok).toBe(true)
+              }
+
+              if (!committed) {
+                expect(() => originalClose()).toThrow(/^Unexpected\b.*\bafter abort has started\b/)
+              }
+            }
+          }
+        }
+      }
+    }
   })
 
   test('blocking write stream aborts the writer after a failed close', async () => {

@@ -352,7 +352,10 @@ impl OneDriveCore {
         // We can't "select" the OneDrive API response fields when reading because "select" shadows not found error
         let url: String = format!("{}:/content", self.onedrive_item_url(path));
 
-        let mut request = Request::get(&url).header(header::RANGE, range.to_header());
+        let mut request = Request::get(&url);
+        if !range.is_full() {
+            request = request.header(header::RANGE, range.to_header());
+        }
         if let Some(etag) = args.if_none_match() {
             request = request.header(header::IF_NONE_MATCH, etag);
         }
@@ -381,8 +384,11 @@ impl OneDriveCore {
     ) -> Result<Response<HttpBody>> {
         let url: String = format!("{}:/content", self.onedrive_item_url(path));
 
-        let request = Request::get(&url)
-            .header(header::RANGE, range.to_header())
+        let mut request = Request::get(&url);
+        if !range.is_full() {
+            request = request.header(header::RANGE, range.to_header());
+        }
+        let request = request
             .extension(Operation::Read)
             .extension(ServiceOperation("DownloadContent"))
             .extension(redirect)
@@ -390,6 +396,57 @@ impl OneDriveCore {
             .map_err(new_request_build_error)?;
 
         ctx.http_transport().fetch(request).await
+    }
+
+    pub(crate) fn onedrive_upload_simple_uri(&self, path: &str) -> Result<http::Uri> {
+        format!(
+            "{}:/content?@microsoft.graph.conflictBehavior={}&{}",
+            self.onedrive_item_url(path),
+            REPLACE_EXISTING_ITEM_WHEN_CONFLICT,
+            GENERAL_SELECT_PARAM
+        )
+        .parse()
+        .map_err(|err| {
+            Error::new(ErrorKind::ConfigInvalid, "invalid OneDrive upload URI").set_source(err)
+        })
+    }
+
+    pub(crate) async fn onedrive_upload_simple_request(
+        &self,
+        ctx: &OperationContext,
+        uri: http::Uri,
+        credentials: bool,
+        args: &OpWrite,
+        size: u64,
+        body: Buffer,
+    ) -> Result<Request<Buffer>> {
+        // OneDrive upload API documentation requires "text/plain" as the content type.
+        // In practice, OneDrive ignores the content type,
+        // but decides the type (when stating) based on the extension name.
+        // Also, when the extension name is unknown to OneDrive,
+        // OneDrive sets the content type as "application/octet-stream".
+        // We keep the content type according to the documentation.
+        let mut request = Request::put(uri)
+            .header(header::CONTENT_LENGTH, size)
+            .header(header::CONTENT_TYPE, "text/plain");
+
+        // when creating a new file, `IF-Match` has no effect.
+        // when updating a file with the `If-Match`, and if the ETag mismatched,
+        // OneDrive will return 412 Precondition Failed
+        if let Some(if_match) = args.if_match() {
+            request = request.header(header::IF_MATCH, if_match);
+        }
+
+        let request = request
+            .extension(Operation::Write)
+            .extension(ServiceOperation("UploadContent"))
+            .body(body)
+            .map_err(new_request_build_error)?;
+        if credentials {
+            self.sign(ctx, request).await
+        } else {
+            Ok(request)
+        }
     }
 
     /// Upload a file
@@ -410,38 +467,42 @@ impl OneDriveCore {
         args: &OpWrite,
         body: Buffer,
     ) -> Result<Response<Buffer>> {
-        let url = format!(
-            "{}:/content?@microsoft.graph.conflictBehavior={}&{}",
-            self.onedrive_item_url(path),
-            REPLACE_EXISTING_ITEM_WHEN_CONFLICT,
-            GENERAL_SELECT_PARAM
-        );
-
-        // OneDrive upload API documentation requires "text/plain" as the content type.
-        // In practice, OneDrive ignores the content type,
-        // but decides the type (when stating) based on the extension name.
-        // Also, when the extension name is unknown to OneDrive,
-        // OneDrive sets the content type as "application/octet-stream".
-        // We keep the content type according to the documentation.
-        let mut request = Request::put(&url)
-            .header(header::CONTENT_LENGTH, body.len())
-            .header(header::CONTENT_TYPE, "text/plain");
-
-        // when creating a new file, `IF-Match` has no effect.
-        // when updating a file with the `If-Match`, and if the ETag mismatched,
-        // OneDrive will return 412 Precondition Failed
-        if let Some(if_match) = args.if_match() {
-            request = request.header(header::IF_MATCH, if_match);
-        }
-
-        let request = request
-            .extension(Operation::Write)
-            .extension(ServiceOperation("UploadContent"))
-            .body(body)
-            .map_err(new_request_build_error)?;
-        let request = self.sign(ctx, request).await?;
+        let uri = self.onedrive_upload_simple_uri(path)?;
+        let size = body.len() as u64;
+        let request = self
+            .onedrive_upload_simple_request(ctx, uri, true, args, size, body)
+            .await?;
 
         ctx.http_transport().send(request).await
+    }
+
+    pub(crate) fn onedrive_chunked_upload_request(
+        &self,
+        uri: http::Uri,
+        args: &OpWrite,
+        offset: u64,
+        chunk_end: u64,
+        total_len: u64,
+        body: Buffer,
+    ) -> Result<Request<Buffer>> {
+        let mut request = Request::put(uri);
+
+        let range = format!("bytes {offset}-{chunk_end}/{total_len}");
+        request = request.header(header::CONTENT_RANGE, range);
+
+        let size = chunk_end - offset + 1;
+        request = request.header(header::CONTENT_LENGTH, size);
+
+        if let Some(mime) = args.content_type() {
+            request = request.header(header::CONTENT_TYPE, mime);
+        }
+
+        // OneDrive documentation requires not sending the `Authorization` header
+        request
+            .extension(Operation::Write)
+            .extension(ServiceOperation("UploadFragment"))
+            .body(body)
+            .map_err(new_request_build_error)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -455,24 +516,17 @@ impl OneDriveCore {
         total_len: usize,
         body: Buffer,
     ) -> Result<Response<Buffer>> {
-        let mut request = Request::put(url);
-
-        let range = format!("bytes {offset}-{chunk_end}/{total_len}");
-        request = request.header(header::CONTENT_RANGE, range);
-
-        let size = chunk_end - offset + 1;
-        request = request.header(header::CONTENT_LENGTH, size);
-
-        if let Some(mime) = args.content_type() {
-            request = request.header(header::CONTENT_TYPE, mime)
-        }
-
-        let request = request
-            .extension(Operation::Write)
-            .extension(ServiceOperation("UploadFragment"))
-            .body(body)
-            .map_err(new_request_build_error)?;
-        // OneDrive documentation requires not sending the `Authorization` header
+        let uri: http::Uri = url.parse().map_err(|err| {
+            Error::new(ErrorKind::Unexpected, "invalid OneDrive upload session URI").set_source(err)
+        })?;
+        let request = self.onedrive_chunked_upload_request(
+            uri,
+            args,
+            offset as u64,
+            chunk_end as u64,
+            total_len as u64,
+            body,
+        )?;
 
         ctx.http_transport().send(request).await
     }
@@ -733,6 +787,7 @@ pub(crate) fn parse_error(ctx: ErrorContext, response: Response<Buffer>) -> Erro
         }
         StatusCode::CONFLICT => (ErrorKind::Unexpected, false),
         StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
+        StatusCode::RANGE_NOT_SATISFIABLE => (ErrorKind::RangeNotSatisfied, false),
         StatusCode::TOO_MANY_REQUESTS => (ErrorKind::RateLimited, true),
         StatusCode::INTERNAL_SERVER_ERROR
         | StatusCode::BAD_GATEWAY
@@ -882,6 +937,22 @@ mod tests {
         assert_eq!(entries[0].mode(), EntryMode::DIR);
         assert_eq!(entries[1].path(), "test.txt");
         assert_eq!(entries[1].mode(), EntryMode::FILE);
+    }
+
+    #[test]
+    fn range_not_satisfiable_is_permanent_range_not_satisfied() {
+        let response = Response::builder()
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .body(Buffer::new())
+            .unwrap();
+
+        let err = parse_error(
+            ErrorContext::new(ServiceOperation("DownloadContent")),
+            response,
+        );
+
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+        assert!(!err.is_temporary());
     }
 
     #[test]

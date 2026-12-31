@@ -118,69 +118,6 @@ jobs:
         working-directory: rust
         run: cargo +${OPENDAL_MSRV} clippy --locked --features services-fs -- -D warnings
 
-  check_tls_features:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup Rust toolchain
-        uses: ./.github/actions/setup
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Fetch locked dependencies
-        working-directory: rust
-        run: cargo fetch --locked --target x86_64-unknown-linux-gnu
-
-      - name: Check that core and filesystem builds exclude Reqsign
-        shell: bash
-        working-directory: rust
-        run: |
-          core=$(cargo tree --frozen -p opendal-core --all-features --prefix none)
-          fs=$(cargo tree --frozen -p opendal --features services-fs --prefix none)
-          if printf '%s\n' "$core" "$fs" | grep -E '^reqsign-core( |$)'; then
-            echo "::error::Unexpected Reqsign dependency in a non-signing build"
-            exit 1
-          fi
-
-      - name: Check TLS and signing providers with default features disabled
-        shell: bash
-        working-directory: rust
-        run: |
-          feature=http-transport-reqwest-rustls-no-provider
-          tree=$(cargo tree --frozen -p opendal \
-            --no-default-features \
-            --features "services-s3,services-azblob,services-gcs,services-upyun,$feature" \
-            --edges normal,build \
-            --prefix none)
-          if grep -E '^(ring|aws-lc-rs|aws-lc-sys)( |$)' <<< "$tree"; then
-            echo "::error::Unexpected TLS crypto provider for $feature"
-            exit 1
-          fi
-          if grep -E '^(reqsign-crypto-aws-lc-rs|reqsign-crypto-rustcrypto)( |$)' <<< "$tree"; then
-            echo "::error::Unexpected Reqsign crypto provider for $feature"
-            exit 1
-          fi
-
-      - name: Check default native signing builds reuse AWS-LC without RustCrypto
-        shell: bash
-        working-directory: rust
-        run: |
-          tree=$(cargo tree --frozen -p opendal \
-            --features "services-s3,services-azblob,services-gcs,services-upyun" \
-            --target x86_64-unknown-linux-gnu \
-            --edges normal,build \
-            --prefix none)
-          if ! grep -E '^reqsign-crypto-aws-lc-rs( |$)' <<< "$tree"; then
-            echo "::error::Expected reqsign-crypto-aws-lc-rs in default native signing build"
-            exit 1
-          fi
-          if grep -E '^(reqsign-crypto-rustcrypto|md-5|sha2)( |$)' <<< "$tree"; then
-            echo "::error::Unexpected RustCrypto dependency in default native signing build"
-            exit 1
-          fi
-
   build_default_features:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
@@ -311,6 +248,13 @@ jobs:
           )
           rustup target add wasm32-unknown-unknown
           cargo build --target wasm32-unknown-unknown --no-default-features --features="${FEATURES[*]}" --locked
+      - name: Check Wasm randomness providers in isolation
+        working-directory: rust
+        run: |
+          # A combined build lets unrelated services supply uuid/js and getrandom/wasm_js.
+          for feature in layers-chaos layers-fastrace services-moka; do
+            cargo check --locked --target wasm32-unknown-unknown -p opendal --no-default-features --features "$feature"
+          done
 
   unit:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft

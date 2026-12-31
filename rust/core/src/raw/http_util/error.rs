@@ -20,7 +20,7 @@ use http::response::Parts;
 
 use crate::Error;
 use crate::ErrorKind;
-use crate::HttpUri;
+use crate::raw::RedactedHttpUri;
 
 /// Create a new error happened during building request.
 pub fn new_request_build_error(err: http::Error) -> Error {
@@ -37,7 +37,7 @@ pub fn new_request_build_error(err: http::Error) -> Error {
 /// - include a redacted URI if the response extensions contain `Uri`.
 pub fn with_error_response_context(mut err: Error, mut parts: Parts) -> Error {
     if let Some(uri) = parts.extensions.get::<Uri>() {
-        err = err.with_context("uri", HttpUri::new(uri.to_string()).redacted_uri());
+        err = err.with_context("uri", RedactedHttpUri::new(uri.to_string()).redacted_uri());
     }
 
     // The following headers may contains sensitive information.
@@ -46,7 +46,7 @@ pub fn with_error_response_context(mut err: Error, mut parts: Parts) -> Error {
     parts.headers.remove("Proxy-Authenticate");
 
     if parts.headers.contains_key(http::header::LOCATION) {
-        let location = HttpUri::from_response_location(&mut parts)
+        let location = RedactedHttpUri::from_response_location(&mut parts)
             .map(|uri| uri.redacted_uri())
             .unwrap_or("<invalid URL>")
             .parse()

@@ -164,15 +164,17 @@ struct ConstDef {
     expr: Expr,
 }
 
-pub fn generate(workspace_dir: &Path, services: &Services) -> Result<()> {
+pub fn generate(
+    out: &mut crate::generate::Output,
+    workspace_dir: &Path,
+    services: &Services,
+) -> Result<()> {
     let output = extract_all(workspace_dir, services)?;
 
     let path = workspace_dir.join("website/data/capabilities.json");
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+
     let json = serde_json::to_string_pretty(&output)?;
-    fs::write(&path, format!("{json}\n"))
+    out.write(&path, format!("{json}\n"))
         .with_context(|| format!("failed to write {}", path.display()))?;
     log::info!(
         "generated {} with {} services and {} capability fields",

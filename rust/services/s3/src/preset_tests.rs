@@ -17,13 +17,13 @@
 
 use std::time::Duration;
 
-use http::{Method, Request, Response, StatusCode};
+use http::{Method, Request, Response, StatusCode, Uri};
 use opendal_core::Configurator;
 use opendal_core::ErrorKind;
+use opendal_core::IntoOperatorUri;
 use opendal_core::Operator;
 use opendal_core::OperatorRegistry;
 use opendal_core::{Buffer, HttpBody, HttpTransport, HttpTransporter, OperationContext, Result};
-use url::Url;
 
 use super::*;
 
@@ -42,7 +42,7 @@ fn registry() -> &'static OperatorRegistry {
     registry
 }
 
-async fn presign(uri: &str, options: &[(&str, &str)]) -> (Url, String) {
+async fn presign(uri: &str, options: &[(&str, &str)]) -> (Uri, String) {
     let credentials = [
         ("access_key_id", "test-access"),
         ("secret_access_key", "test-secret"),
@@ -50,23 +50,20 @@ async fn presign(uri: &str, options: &[(&str, &str)]) -> (Url, String) {
     registry();
     let op = Operator::from_uri((uri, options.iter().copied().chain(credentials)))
         .unwrap_or_else(|error| panic!("{uri}: {error}"));
-    let provider_uri = Url::parse(uri).unwrap();
-    assert_eq!(op.info().scheme(), provider_uri.scheme());
+    let provider_uri = uri.parse::<Uri>().unwrap();
+    assert_eq!(op.info().scheme(), provider_uri.scheme_str().unwrap());
     assert_eq!(op.info().root(), format!("{}/", provider_uri.path()));
 
     presign_read(&op).await
 }
 
-async fn presign_read(op: &Operator) -> (Url, String) {
+async fn presign_read(op: &Operator) -> (Uri, String) {
     let request = op
         .presign_read("file", Duration::from_secs(60))
         .await
         .unwrap();
-    let url = Url::parse(&request.uri().to_string()).unwrap();
-    let credential = url
-        .query_pairs()
-        .find_map(|(key, value)| (key == "X-Amz-Credential").then(|| value.into_owned()))
-        .unwrap();
+    let url = request.uri().clone();
+    let credential = crate::tests::signed_query_value(&url, "X-Amz-Credential");
     let scope: Vec<_> = credential.split('/').collect();
     assert_eq!(scope[0], "test-access");
     assert_eq!(scope[3], "s3");
@@ -74,7 +71,7 @@ async fn presign_read(op: &Operator) -> (Url, String) {
 }
 
 #[tokio::test]
-async fn signing_preserves_internationalized_hosts_and_routed_paths() {
+async fn signing_requires_ascii_hosts_and_preserves_routed_paths() {
     let endpoint = "https://例子.example:9443/base";
     let encoded = "https://%E4%BE%8B%E5%AD%90.example:9443/base";
     let mixed = "https://%E4%BE%8B%E5%AD%90%2E%65xample:9443/base";
@@ -103,6 +100,14 @@ async fn signing_preserves_internationalized_hosts_and_routed_paths() {
         Operator::new(s3(endpoint)),
         Operator::new(s3("例子.example:9443/base")),
     ] {
+        assert_eq!(op.unwrap_err().kind(), ErrorKind::ConfigInvalid);
+    }
+    let ascii = "https://xn--fsqu00a.example:9443/base";
+    for op in [
+        Operator::new(minio(ascii)),
+        Operator::new(s3(ascii)),
+        Operator::new(s3("xn--fsqu00a.example:9443/base")),
+    ] {
         let request = op
             .unwrap()
             .presign_read("file", Duration::from_secs(60))
@@ -115,6 +120,17 @@ async fn signing_preserves_internationalized_hosts_and_routed_paths() {
     }
 
     let route = "proxy.example:9443/route/https://origin.example";
+    let virtual_op = Operator::new(s3(route).enable_virtual_host_style()).unwrap();
+    let signed = virtual_op
+        .presign_read("file", Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(
+        signed.uri().authority().unwrap(),
+        "bucket.proxy.example:9443"
+    );
+    assert_eq!(signed.uri().path(), "/route/https://origin.example/file");
+
     let op = Operator::new(s3(route)).unwrap();
     let request = op
         .presign_read("file", Duration::from_secs(60))
@@ -155,9 +171,9 @@ async fn minio_builder_presigns_with_selected_addressing() {
             ),
         };
         let (url, region) = presign_read(&Operator::new(builder).unwrap()).await;
-        assert_eq!(url.scheme(), "http", "{virtual_host_style:?}");
-        assert_eq!(url.host_str(), Some(host), "{virtual_host_style:?}");
-        assert_eq!(url.port(), Some(9000), "{virtual_host_style:?}");
+        assert_eq!(url.scheme_str(), Some("http"), "{virtual_host_style:?}");
+        assert_eq!(url.host(), Some(host), "{virtual_host_style:?}");
+        assert_eq!(url.port_u16(), Some(9000), "{virtual_host_style:?}");
         assert_eq!(url.path(), path, "{virtual_host_style:?}");
         assert_eq!(region, expected_region, "{virtual_host_style:?}");
     }
@@ -188,9 +204,12 @@ async fn r2_endpoints_use_path_style_and_sign_in_auto_region() {
         ),
     ];
     for &(options, expected) in cases {
-        let (mut url, region) = presign("r2://account/root", options).await;
-        url.set_query(None);
-        assert_eq!(url.as_str(), expected, "{options:?}");
+        let (url, region) = presign("r2://account/root", options).await;
+        assert_eq!(
+            url.to_string().split_once('?').unwrap().0,
+            expected,
+            "{options:?}"
+        );
         assert_eq!(region, "auto", "{options:?}");
     }
 }
@@ -444,7 +463,7 @@ async fn provider_uris_use_documented_endpoints_and_signing_regions() {
 
     for &(uri, options, expected_host, expected_path, expected_region) in cases {
         let (url, region) = presign(uri, options).await;
-        assert_eq!(url.host_str(), Some(expected_host), "{uri}");
+        assert_eq!(url.host(), Some(expected_host), "{uri}");
         assert_eq!(url.path(), expected_path, "{uri}");
         assert_eq!(region, expected_region, "{uri}");
     }
@@ -457,7 +476,7 @@ async fn explicit_endpoint_addressing_and_signing_options_take_precedence() {
         &[],
     )
     .await;
-    assert_eq!(url.host_str(), Some("s3.oss-cn-hangzhou.aliyuncs.com"));
+    assert_eq!(url.host(), Some("s3.oss-cn-hangzhou.aliyuncs.com"));
     assert_eq!(url.path(), "/bucket/root/file");
 
     let (url, region) = presign(
@@ -482,8 +501,8 @@ async fn explicit_endpoint_addressing_and_signing_options_take_precedence() {
     )
     .unwrap();
     for (url, region) in [(url, region), presign_read(&spaces).await] {
-        assert_eq!(url.host_str(), Some("127.0.0.1"));
-        assert_eq!(url.port(), Some(9000));
+        assert_eq!(url.host(), Some("127.0.0.1"));
+        assert_eq!(url.port_u16(), Some(9000));
         assert_eq!(url.path(), "/proxy/bucket/root/file");
         assert_eq!(region, "custom-region");
     }
@@ -496,7 +515,7 @@ async fn explicit_endpoint_addressing_and_signing_options_take_precedence() {
         ],
     )
     .await;
-    assert_eq!(url.host_str(), Some("s3.example.test"));
+    assert_eq!(url.host(), Some("s3.example.test"));
     assert_eq!(region, "custom-region");
 
     let (url, region) = presign(
@@ -504,8 +523,8 @@ async fn explicit_endpoint_addressing_and_signing_options_take_precedence() {
         &[("endpoint", "https://obs.example.test:8443")],
     )
     .await;
-    assert_eq!(url.host_str(), Some("bucket.obs.example.test"));
-    assert_eq!(url.port(), Some(8443));
+    assert_eq!(url.host(), Some("bucket.obs.example.test"));
+    assert_eq!(url.port_u16(), Some(8443));
     assert_eq!(url.path(), "/root/file");
     assert_eq!(region, "cn-north-4");
 }
@@ -521,8 +540,8 @@ async fn deployment_options_override_signing_region_and_addressing() {
         ],
     )
     .await;
-    assert_eq!(url.host_str(), Some("bucket.rgw.example.com"));
-    assert_eq!(url.port(), Some(8443));
+    assert_eq!(url.host(), Some("bucket.rgw.example.com"));
+    assert_eq!(url.port_u16(), Some(8443));
     assert_eq!(url.path(), "/root/file");
     assert_eq!(region, "my-zonegroup");
 
@@ -539,7 +558,7 @@ async fn deployment_options_override_signing_region_and_addressing() {
     )
     .await;
     assert_eq!(
-        url.host_str(),
+        url.host(),
         Some("bucket.s3.eu-de.cloud-object-storage.appdomain.cloud")
     );
     assert_eq!(url.path(), "/root/file");
@@ -553,7 +572,7 @@ async fn deployment_options_override_signing_region_and_addressing() {
         ],
     )
     .await;
-    assert_eq!(url.host_str(), Some("proxy.example.com"));
+    assert_eq!(url.host(), Some("proxy.example.com"));
     assert_eq!(url.path(), "/neon/bucket/root/file");
     assert_eq!(region, "eu-west-1");
 
@@ -565,7 +584,7 @@ async fn deployment_options_override_signing_region_and_addressing() {
         ],
     )
     .await;
-    assert_eq!(url.host_str(), Some("s3.example.test"));
+    assert_eq!(url.host(), Some("s3.example.test"));
     assert_eq!(region, "custom-region");
 
     let (url, region) = presign(
@@ -573,7 +592,7 @@ async fn deployment_options_override_signing_region_and_addressing() {
         &[("region", "eu-central-4")],
     )
     .await;
-    assert_eq!(url.host_str(), Some("s3.eu-central-4.ionoscloud.com"));
+    assert_eq!(url.host(), Some("s3.eu-central-4.ionoscloud.com"));
     assert_eq!(url.path(), "/bucket/root/file");
     assert_eq!(region, "eu-central-4");
 
@@ -589,7 +608,7 @@ async fn deployment_options_override_signing_region_and_addressing() {
     )
     .await;
     assert_eq!(
-        url.host_str(),
+        url.host(),
         Some("bucket.s3.oss-cn-hangzhou-internal.aliyuncs.com")
     );
     assert_eq!(url.path(), "/root/file");
@@ -604,7 +623,7 @@ async fn deployment_options_override_signing_region_and_addressing() {
         ],
     )
     .await;
-    assert_eq!(url.host_str(), Some("container.s3.swift.example.com"));
+    assert_eq!(url.host(), Some("container.s3.swift.example.com"));
     assert_eq!(url.path(), "/root/file");
     assert_eq!(region, "swift-local");
 
@@ -618,7 +637,7 @@ async fn deployment_options_override_signing_region_and_addressing() {
     )
     .await;
     assert_eq!(
-        url.host_str(),
+        url.host(),
         Some("team-a--example-repo.s3.lakefs.example.com")
     );
     assert_eq!(url.path(), "/dev/file");
@@ -684,10 +703,11 @@ async fn presets_presign_with_the_supplied_session_token() {
         ]);
         let (url, region) = presign(uri, &options).await;
         assert_eq!(region, expected_region, "{uri}");
-        assert!(
-            url.query_pairs().any(|(key, value)| {
-                key.eq_ignore_ascii_case("x-amz-security-token") && value == "test-token"
-            }),
+        assert_eq!(
+            url.into_operator_uri()
+                .unwrap()
+                .option("x-amz-security-token"),
+            Some("test-token"),
             "{uri}"
         );
     }

@@ -20,13 +20,14 @@
 use super::capability::{self, CapabilityField};
 use super::checksum::{self, WriteChecksumForm};
 use super::core_options::{self, OptionKind, OptionsStruct};
+use super::layer_parser::{self, Layer, LayerConfigType};
 use super::metadata::{self, MetadataKind};
 use super::parser::{Config, ConfigType, Services, service_feature, sorted_services};
 use super::rustdoc::{
     ServiceDocTarget, error_kind_variants, resolve_service_code_span, rewrite_code_spans,
     rewrite_service_doc,
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use heck::ToLowerCamelCase;
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
@@ -71,6 +72,13 @@ struct TsServiceConfig {
 struct TsLayerConfig {
     name: String,
     interface_name: String,
+    fields: Vec<TsConfigField>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct LayerFieldList {
+    name: String,
+    fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -284,6 +292,7 @@ fn build_service_configs(
 
 fn render_config_files(
     layers: &[TsLayerConfig],
+    layer_duration_fields: &[LayerFieldList],
     services: &[TsServiceConfig],
     map_fields: &[ServiceFieldList],
     duration_fields: &[ServiceFieldList],
@@ -309,12 +318,81 @@ fn render_config_files(
     let mut schema = env.get_template("config_schema_rs")?.render(context! {
         map_fields => Serde(map_fields),
         duration_fields => Serde(duration_fields),
+        layer_duration_fields => Serde(layer_duration_fields),
     })?;
     if !schema.ends_with('\n') {
         schema.push('\n');
     }
 
     Ok((dts, schema))
+}
+
+fn build_ts_layer_configs(
+    parsed_layers: &[Layer],
+    layer_names: &[&str],
+) -> Result<(Vec<TsLayerConfig>, Vec<LayerFieldList>)> {
+    let mut layer_configs = Vec::with_capacity(layer_names.len());
+    let mut layer_duration_fields = Vec::new();
+
+    for &reg_name in layer_names {
+        let layer = parsed_layers
+            .iter()
+            .find(|l| l.registry_name.as_deref() == Some(reg_name))
+            .with_context(|| format!("parsed layer not found for registry name `{reg_name}`"))?;
+        let mut fields = Vec::new();
+        let mut durations = Vec::new();
+        for c in layer.configs.iter().filter(|c| c.registry_key.is_some()) {
+            let key = c.registry_key.as_deref().unwrap();
+            let ts_type = match c.value_type {
+                LayerConfigType::Bool => "boolean",
+                LayerConfigType::Integer | LayerConfigType::Float | LayerConfigType::Duration => {
+                    "number"
+                }
+                _ => "string",
+            };
+            if c.value_type == LayerConfigType::Duration {
+                durations.push(key.to_string());
+            }
+            let summary = c
+                .comments
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .map(str::trim)
+                .unwrap_or("")
+                .replace("*/", "*\\/");
+            let doc = if c.value_type == LayerConfigType::Duration
+                && !summary.to_ascii_lowercase().contains("millisecond")
+            {
+                if summary.is_empty() {
+                    "Duration in milliseconds.".to_string()
+                } else {
+                    format!("{summary} In milliseconds.")
+                }
+            } else {
+                summary
+            };
+            fields.push(TsConfigField {
+                js_name: key.to_lower_camel_case(),
+                ts_type,
+                required: c.required,
+                doc,
+                deprecated: None,
+            });
+        }
+        if !durations.is_empty() {
+            layer_duration_fields.push(LayerFieldList {
+                name: reg_name.to_string(),
+                fields: durations,
+            });
+        }
+        layer_configs.push(TsLayerConfig {
+            name: reg_name.to_string(),
+            interface_name: format!("{}LayerConfig", service_to_pascal(reg_name)),
+            fields,
+        });
+    }
+
+    Ok((layer_configs, layer_duration_fields))
 }
 
 fn generate_config(
@@ -343,16 +421,13 @@ fn generate_config(
             .copied()
             .filter(|name| features.contains(&format!("layers-{}", snake_to_kebab_case(name)))),
     );
-    let layer_configs: Vec<TsLayerConfig> = layer_names
-        .into_iter()
-        .map(|name| TsLayerConfig {
-            name: name.to_string(),
-            interface_name: format!("{}LayerConfig", service_to_pascal(name)),
-        })
-        .collect();
+    let parsed_layers = layer_parser::parse(workspace_dir)?;
+    let (layer_configs, layer_duration_fields) =
+        build_ts_layer_configs(&parsed_layers, &layer_names)?;
 
     let (dts, schema) = render_config_files(
         &layer_configs,
+        &layer_duration_fields,
         &service_configs,
         &map_fields,
         &duration_fields,
@@ -3532,21 +3607,21 @@ mod tests {
         let error_kinds = vec!["ConfigInvalid".to_string()];
         let (service_configs, map_fields, duration_fields) =
             build_service_configs(services, &enabled, &error_kinds).unwrap();
-        let layer_configs: Vec<TsLayerConfig> = [
-            "capability_override",
-            "concurrent_limit",
-            "retry",
-            "throttle",
-            "timeout",
-        ]
-        .into_iter()
-        .map(|name| TsLayerConfig {
-            name: name.to_string(),
-            interface_name: format!("{}LayerConfig", service_to_pascal(name)),
-        })
-        .collect();
+        let parsed_layers = layer_parser::parse(&crate::workspace_dir()).unwrap();
+        let (layer_configs, layer_duration_fields) = build_ts_layer_configs(
+            &parsed_layers,
+            &[
+                "capability_override",
+                "concurrent_limit",
+                "retry",
+                "throttle",
+                "timeout",
+            ],
+        )
+        .unwrap();
         let (dts, schema) = render_config_files(
             &layer_configs,
+            &layer_duration_fields,
             &service_configs,
             &map_fields,
             &duration_fields,

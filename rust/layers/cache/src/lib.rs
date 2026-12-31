@@ -169,6 +169,8 @@ impl CacheLayer {
     /// Zero restores the default of 1 MiB. Positive sizes are used without
     /// rounding. The cache operator's advertised maximum total write size
     /// caps both the default and explicit sizes.
+    ///
+    /// <!-- @default 1048576 -->
     pub fn with_chunk_size(mut self, size: usize) -> Self {
         let size = if size == 0 { DEFAULT_CHUNK_SIZE } else { size };
         self.chunk_size = size.min(self.max_chunk_size);
@@ -180,6 +182,8 @@ impl CacheLayer {
     /// [`Duration::ZERO`] revalidates before serving a reader.
     /// [`Duration::MAX`] disables periodic revalidation. Reads of an explicitly
     /// selected immutable version skip periodic revalidation regardless of TTL.
+    ///
+    /// <!-- @default 60s -->
     pub fn with_ttl(mut self, ttl: Duration) -> Self {
         self.ttl = ttl;
         self

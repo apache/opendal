@@ -73,42 +73,12 @@ export interface ContextConfig {
 export interface {{ layer.interface_name }} {
   /** The layer name; fixed to `'{{ layer.name }}'`. */
   name: '{{ layer.name }}'
-{%- if layer.name == "capability_override" %}
-  /** Comma-separated capability and storage hint assignments. */
-  overrides: string
-{%- elif layer.name == "concurrent_limit" %}
-  /** Default number of permits. All configured limits must be positive. */
-  permits: number
-  /** Dedicated concurrency limit for reads. */
-  readPermits?: number
-  /** Dedicated concurrency limit for writes. */
-  writePermits?: number
-  /** Dedicated concurrency limit for listing. */
-  listPermits?: number
-  /** Dedicated concurrency limit for HTTP requests. */
-  httpPermits?: number
-{%- elif layer.name == "retry" %}
-  /** Add randomness to retry delays. */
-  jitter?: boolean
-  /** Backoff multiplier. Must be finite and at least 1. */
-  factor?: number
-  /** Positive initial delay before a retry, in milliseconds. */
-  minDelay?: number
-  /** Positive upper bound for retry delays before jitter, in milliseconds. */
-  maxDelay?: number
-  /** Maximum retries after the initial attempt. Zero disables retries. */
-  maxTimes?: number
-{%- elif layer.name == "throttle" %}
-  /** Maximum sustained throughput in bytes per second. Must be a positive 32-bit integer. */
-  bandwidth: number
-  /** Maximum bytes for a single quota acquisition. Must be a positive 32-bit integer. */
-  burst: number
-{%- elif layer.name == "timeout" %}
-  /** Positive deadline for a service operation, such as `stat()`, in milliseconds. */
-  timeout?: number
-  /** Positive deadline for an I/O step, such as reading a chunk, in milliseconds. */
-  ioTimeout?: number
+{%- for field in layer.fields %}
+{%- if field.doc %}
+  /** {{ field.doc }} */
 {%- endif %}
+  {{ field.js_name }}{% if not field.required %}?{% endif %}: {{ field.ts_type }}
+{%- endfor %}
 }
 {% endfor %}
 /**

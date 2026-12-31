@@ -30,7 +30,7 @@ const llms = require("./llms");
 const { loadEcosystem } = require("./ecosystem-docs-plugin");
 const { loadCommunityServices } = require("./services-docs-plugin");
 const { services: builtins } = require("../data/services.json");
-const { layers } = require("../data/layers");
+const { layers } = require("../data/layers.json");
 const capabilities = require("../data/capabilities.json");
 
 for (const publication of [
@@ -198,9 +198,27 @@ async function checkGuides(t, publication) {
           assert.ok(md.includes(`\`\`\`${language}\n${minimal.trimEnd()}\n\`\`\``), route);
         }
       } else {
-        const { slug, description, note, ...snippets } = source;
-        assert.deepEqual([...entry.bindings].sort(), Object.keys(snippets).sort());
-        for (const code of Object.values(snippets)) assert.ok(md.includes(code.trimEnd()), route);
+        assert.deepEqual(
+          entry.bindings,
+          source.examples.map((e) => e.binding),
+        );
+        if (source.deprecated?.note) {
+          assert.ok(md.includes(source.deprecated.note), `${route} deprecated note`);
+        }
+        for (const { language, minimal, note, extra_configs: extraConfigs } of source.examples) {
+          assert.ok(md.includes(`\`\`\`${language}\n${minimal.trimEnd()}\n\`\`\``), route);
+          if (note) {
+            assert.ok(md.includes(note), `${route} example note`);
+          }
+          for (const extra of extraConfigs ?? []) {
+            assert.ok(md.includes(`\`${extra.name}\``), `${route} extra config ${extra.name}`);
+          }
+        }
+        for (const c of source.configs) {
+          for (const val of c.values ?? []) {
+            assert.ok(md.includes(`\`${val}\``), `${route} ${c.name} value ${val}`);
+          }
+        }
       }
     }
   }

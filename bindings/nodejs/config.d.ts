@@ -55,7 +55,7 @@ export interface ContextConfig {
 export interface CapabilityOverrideLayerConfig {
   /** The layer name; fixed to `'capability_override'`. */
   name: 'capability_override'
-  /** Comma-separated capability and storage hint assignments. */
+  /** Create a layer from a comma-separated list of `key=value` assignments. */
   overrides: string
 }
 
@@ -65,15 +65,15 @@ export interface CapabilityOverrideLayerConfig {
 export interface ConcurrentLimitLayerConfig {
   /** The layer name; fixed to `'concurrent_limit'`. */
   name: 'concurrent_limit'
-  /** Default number of permits. All configured limits must be positive. */
+  /** Create a layer with the specified number of default operation permits. */
   permits: number
-  /** Dedicated concurrency limit for reads. */
+  /** Set a dedicated concurrency limit for reads. */
   readPermits?: number
-  /** Dedicated concurrency limit for writes. */
+  /** Set a dedicated concurrency limit for writes. */
   writePermits?: number
-  /** Dedicated concurrency limit for listing. */
+  /** Set a dedicated concurrency limit for lists. */
   listPermits?: number
-  /** Dedicated concurrency limit for HTTP requests. */
+  /** Set a concurrent limit for HTTP requests. */
   httpPermits?: number
 }
 
@@ -83,15 +83,15 @@ export interface ConcurrentLimitLayerConfig {
 export interface RetryLayerConfig {
   /** The layer name; fixed to `'retry'`. */
   name: 'retry'
-  /** Add randomness to retry delays. */
+  /** Set jitter of current backoff. */
   jitter?: boolean
-  /** Backoff multiplier. Must be finite and at least 1. */
+  /** Set factor of current backoff. */
   factor?: number
-  /** Positive initial delay before a retry, in milliseconds. */
+  /** Set min_delay of current backoff. In milliseconds. */
   minDelay?: number
-  /** Positive upper bound for retry delays before jitter, in milliseconds. */
+  /** Set max_delay of current backoff. In milliseconds. */
   maxDelay?: number
-  /** Maximum retries after the initial attempt. Zero disables retries. */
+  /** Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer. */
   maxTimes?: number
 }
 
@@ -113,9 +113,9 @@ export interface ThrottleLayerConfig {
 export interface TimeoutLayerConfig {
   /** The layer name; fixed to `'timeout'`. */
   name: 'timeout'
-  /** Positive deadline for a service operation, such as `stat()`, in milliseconds. */
+  /** Set the default timeout for control operations such as `stat` and `rename`. In milliseconds. */
   timeout?: number
-  /** Positive deadline for an I/O step, such as reading a chunk, in milliseconds. */
+  /** Set the default timeout for I/O body methods and concurrent I/O tasks. In milliseconds. */
   ioTimeout?: number
 }
 

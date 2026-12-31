@@ -73,8 +73,9 @@ pub(crate) fn context_duration_fields(name: &str) -> &'static [&'static str] {
 /// Return the core snake_case duration fields for a declarative layer.
 pub(crate) fn layer_duration_fields(name: &str) -> &'static [&'static str] {
     match name {
-        "retry" => &["min_delay", "max_delay"],
-        "timeout" => &["timeout", "io_timeout"],
+{%- for entry in layer_duration_fields %}
+        "{{ entry.name }}" => &[{% for field in entry.fields %}"{{ field }}"{% if not loop.last %}, {% endif %}{% endfor %}],
+{%- endfor %}
         _ => &[],
     }
 }

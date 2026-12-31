@@ -1,0 +1,2747 @@
+{
+  "bindings": [
+    {
+      "id": "rust",
+      "label": "Rust",
+      "language": "rust"
+    },
+    {
+      "id": "java",
+      "label": "Java",
+      "language": "java"
+    },
+    {
+      "id": "python",
+      "label": "Python",
+      "language": "python"
+    },
+    {
+      "id": "nodejs",
+      "label": "Node.js",
+      "language": "javascript"
+    },
+    {
+      "id": "ruby",
+      "label": "Ruby",
+      "language": "ruby"
+    },
+    {
+      "id": "go",
+      "label": "Go",
+      "language": "go"
+    },
+    {
+      "id": "c",
+      "label": "C",
+      "language": "c"
+    },
+    {
+      "id": "cpp",
+      "label": "C++",
+      "language": "cpp"
+    },
+    {
+      "id": "dotnet",
+      "label": ".NET",
+      "language": "csharp"
+    }
+  ],
+  "categories": [
+    {
+      "id": "resilience",
+      "label": "Resilience & Traffic",
+      "slugs": [
+        "retry",
+        "timeout",
+        "concurrent-limit",
+        "throttle",
+        "aimd",
+        "hedge",
+        "tail-cut"
+      ]
+    },
+    {
+      "id": "observability",
+      "label": "Observability",
+      "slugs": [
+        "logging",
+        "metrics",
+        "tracing",
+        "otel-metrics",
+        "otel-trace",
+        "prometheus",
+        "prometheus-client",
+        "fastmetrics",
+        "fastrace",
+        "dtrace",
+        "await-tree",
+        "hotpath"
+      ]
+    },
+    {
+      "id": "caching",
+      "label": "Caching & Routing",
+      "slugs": [
+        "cache",
+        "foyer",
+        "route",
+        "immutable-index"
+      ]
+    },
+    {
+      "id": "data",
+      "label": "Data & Compatibility",
+      "slugs": [
+        "checksum",
+        "mime-guess",
+        "capability-override",
+        "sanity-check",
+        "chaos"
+      ]
+    }
+  ],
+  "layers": [
+    {
+      "slug": "aimd",
+      "name": "AimdLayer",
+      "feature": "layers-aimd",
+      "registry_name": "aimd",
+      "description": "Adaptively pace HTTP storage requests using additive increase and multiplicative decrease (AIMD).",
+      "note": "Each request carrying an OpenDAL `Operation` consumes one token from its read, write, delete, or list budget. Read and stat share the read budget; create_dir, write, copy, compose, rename, and restore share the write budget. Unmarked requests, presigning, and non-HTTP I/O are not paced.",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "initial_rate",
+          "type": "float",
+          "required": false,
+          "group": "General",
+          "default": "2000",
+          "registry_key": "initial_rate",
+          "rust_method": "initial_rate",
+          "rust_only": false,
+          "comments": "Set the initial requests per second for each budget. Defaults to 2000, limited to the configured range. An explicit value must be in range."
+        },
+        {
+          "name": "min_rate",
+          "type": "float",
+          "required": false,
+          "group": "General",
+          "default": "1",
+          "registry_key": "min_rate",
+          "rust_method": "min_rate",
+          "rust_only": false,
+          "comments": "Set the minimum requests per second for each budget. Defaults to 1."
+        },
+        {
+          "name": "max_rate",
+          "type": "float",
+          "required": false,
+          "group": "General",
+          "default": "5000",
+          "registry_key": "max_rate",
+          "rust_method": "max_rate",
+          "rust_only": false,
+          "comments": "Set the maximum requests per second for each budget. Defaults to 5000."
+        },
+        {
+          "name": "decrease_factor",
+          "type": "float",
+          "required": false,
+          "group": "General",
+          "default": "0.5",
+          "registry_key": "decrease_factor",
+          "rust_method": "decrease_factor",
+          "rust_only": false,
+          "comments": "Set the rate multiplier after a throttled window. Defaults to 0.5."
+        },
+        {
+          "name": "additive_increment",
+          "type": "float",
+          "required": false,
+          "group": "General",
+          "default": "300",
+          "registry_key": "additive_increment",
+          "rust_method": "additive_increment",
+          "rust_only": false,
+          "comments": "Set the requests per second added after an active window without throttling. Defaults to 300."
+        },
+        {
+          "name": "window",
+          "type": "duration",
+          "required": false,
+          "group": "General",
+          "default": "1s",
+          "registry_key": "window",
+          "rust_method": "window",
+          "rust_only": false,
+          "comments": "Set the feedback window duration. Defaults to one second."
+        },
+        {
+          "name": "burst",
+          "type": "integer",
+          "required": false,
+          "group": "General",
+          "default": "100",
+          "registry_key": "burst",
+          "rust_method": "burst",
+          "rust_only": false,
+          "comments": "Set the token capacity for each budget. Buckets start full. Defaults to 100."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::AimdLayer;\n\nlet op = op.layer(AimdLayer::default());",
+          "full": "use std::time::Duration;\nuse opendal::layers::AimdLayer;\n\nlet layer = AimdLayer::builder()\n    // Set the initial requests per second for each budget. Defaults to 2000, limited to the configured range. An explicit value must be in range.\n    // .initial_rate(2000.0)\n    // Set the minimum requests per second for each budget. Defaults to 1.\n    // .min_rate(1.0)\n    // Set the maximum requests per second for each budget. Defaults to 5000.\n    // .max_rate(5000.0)\n    // Set the rate multiplier after a throttled window. Defaults to 0.5.\n    // .decrease_factor(0.5)\n    // Set the requests per second added after an active window without throttling. Defaults to 300.\n    // .additive_increment(300.0)\n    // Set the feedback window duration. Defaults to one second.\n    // .window(Duration::from_secs(1))\n    // Set the token capacity for each budget. Buckets start full. Defaults to 100.\n    // .burst(100)\n    .build()?;\nlet op = op.layer(layer);",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"aimd\".to_string()),\n    // Set the initial requests per second for each budget. Defaults to 2000, limited to the configured range. An explicit value must be in range.\n    // (\"layer.aimd.initial_rate\".to_string(), \"2000\".to_string()),\n    // Set the minimum requests per second for each budget. Defaults to 1.\n    // (\"layer.aimd.min_rate\".to_string(), \"1\".to_string()),\n    // Set the maximum requests per second for each budget. Defaults to 5000.\n    // (\"layer.aimd.max_rate\".to_string(), \"5000\".to_string()),\n    // Set the rate multiplier after a throttled window. Defaults to 0.5.\n    // (\"layer.aimd.decrease_factor\".to_string(), \"0.5\".to_string()),\n    // Set the requests per second added after an active window without throttling. Defaults to 300.\n    // (\"layer.aimd.additive_increment\".to_string(), \"300\".to_string()),\n    // Set the feedback window duration. Defaults to one second.\n    // (\"layer.aimd.window\".to_string(), \"1s\".to_string()),\n    // Set the token capacity for each budget. Buckets start full. Defaults to 100.\n    // (\"layer.aimd.burst\".to_string(), \"100\".to_string()),\n])?;",
+          "configs": {
+            "additive_increment": {
+              "name": "additive_increment",
+              "type": "f64",
+              "default": "300"
+            },
+            "burst": {
+              "name": "burst",
+              "type": "u32",
+              "default": "100"
+            },
+            "decrease_factor": {
+              "name": "decrease_factor",
+              "type": "f64",
+              "default": "0.5"
+            },
+            "initial_rate": {
+              "name": "initial_rate",
+              "type": "f64",
+              "default": "2000"
+            },
+            "max_rate": {
+              "name": "max_rate",
+              "type": "f64",
+              "default": "5000"
+            },
+            "min_rate": {
+              "name": "min_rate",
+              "type": "f64",
+              "default": "1"
+            },
+            "window": {
+              "name": "window",
+              "type": "Duration",
+              "default": "Duration::from_secs(1)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "await-tree",
+      "name": "AwaitTreeLayer",
+      "feature": "layers-await-tree",
+      "description": "Instruments service operations, HTTP requests and response bodies, and background tasks for actor-based applications.",
+      "note": "When a registry is available at task submission, the layer gives the background task its own anonymous tree in that registry.",
+      "groups": [],
+      "configs": [],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::AwaitTreeLayer;\n\nlet op = op.layer(AwaitTreeLayer::new());"
+        }
+      ]
+    },
+    {
+      "slug": "cache",
+      "name": "CacheLayer",
+      "feature": "layers-cache",
+      "description": "Cache aligned source read chunks in another OpenDAL operator.",
+      "note": "The default chunk size is 1 MiB, capped by the cache operator's advertised maximum total write size. The default metadata TTL is 60 seconds. Use a cache backend with capacity eviction to reclaim chunks from old object identities.",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "cache",
+          "type": "operator",
+          "required": true,
+          "group": "General",
+          "rust_method": "new",
+          "rust_only": false,
+          "comments": "Create a layer backed by `cache`.\n\nReturns `ErrorKind::ConfigInvalid` if the cache operator's full capabilities do not include read, write, and delete."
+        },
+        {
+          "name": "chunk_size",
+          "type": "integer",
+          "required": false,
+          "group": "General",
+          "default": "1048576",
+          "rust_method": "with_chunk_size",
+          "rust_only": false,
+          "comments": "Set the aligned chunk size in bytes.\n\nZero restores the default of 1 MiB. Positive sizes are used without rounding. The cache operator's advertised maximum total write size caps both the default and explicit sizes."
+        },
+        {
+          "name": "ttl",
+          "type": "duration",
+          "required": false,
+          "group": "General",
+          "default": "60s",
+          "rust_method": "with_ttl",
+          "rust_only": false,
+          "comments": "Set the default metadata freshness window.\n\n`Duration::ZERO` revalidates before serving a reader. `Duration::MAX` disables periodic revalidation. Reads of an explicitly selected immutable version skip periodic revalidation regardless of TTL."
+        },
+        {
+          "name": "policy",
+          "type": "custom",
+          "required": false,
+          "group": "General",
+          "rust_method": "with_policy",
+          "rust_only": true,
+          "comments": "Set a custom per-read admission and TTL policy.\n\nThe default policy returns `CacheDecision::Cache` for all reads."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::CacheLayer;\n\nlet cache = opendal::Operator::new(opendal::services::Memory::default())?;\nlet op = op.layer(CacheLayer::new(cache)?);",
+          "full": "use std::time::Duration;\nuse opendal::layers::CacheLayer;\n\nlet cache = opendal::Operator::new(opendal::services::Memory::default())?;\nlet layer = CacheLayer::new(cache)?\n    // Set the aligned chunk size in bytes.\n    // .with_chunk_size(1_048_576)\n    // Set the default metadata freshness window.\n    // .with_ttl(Duration::from_secs(60))\n    ;\nlet op = op.layer(layer);",
+          "configs": {
+            "cache": {
+              "name": "new(cache: ...)",
+              "type": "Operator"
+            },
+            "chunk_size": {
+              "name": "with_chunk_size",
+              "type": "usize",
+              "default": "1048576"
+            },
+            "policy": {
+              "name": "with_policy",
+              "type": "impl CachePolicy"
+            },
+            "ttl": {
+              "name": "with_ttl",
+              "type": "Duration",
+              "default": "Duration::from_secs(60)"
+            }
+          }
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.CacheLayer;\nimport java.util.Collections;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", Collections.emptyMap());\n     AsyncOperator cache = AsyncOperator.of(\"memory\", Collections.emptyMap());\n     CacheLayer layer = CacheLayer.builder(cache).build();\n     AsyncOperator op = base.layer(layer)) {\n    // Read through op.\n}",
+          "configs": {
+            "cache": {
+              "name": "cache",
+              "type": "AsyncOperator / Operator"
+            },
+            "chunk_size": {
+              "name": "chunkSize",
+              "type": "long",
+              "unit": "bytes",
+              "default": "1048576"
+            },
+            "ttl": {
+              "name": "ttl",
+              "type": "java.time.Duration",
+              "default": "Duration.ofSeconds(60)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "capability-override",
+      "name": "CapabilityOverrideLayer",
+      "registry_name": "capability_override",
+      "description": "Layer for overriding an operator's effective capability and hints.",
+      "note": "Use this layer to describe the capabilities and hints of a specific endpoint or test setup. `OperatorInfo::capability` and `OperatorInfo::hints` report the overridden values.",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "overrides",
+          "type": "string",
+          "required": true,
+          "group": "General",
+          "example": "write_with_if_not_exists=false",
+          "registry_key": "overrides",
+          "rust_method": "from_overrides",
+          "rust_only": false,
+          "comments": "Create a layer from a comma-separated list of `key=value` assignments.\n\nAssignments apply from left to right. Boolean capabilities and hints accept `true` or `false`. Limits accept a non-negative integer, `none`, `null`, or `unset`. Zero clears the limit. `presign=false` clears all operation-specific presign capabilities.\n\nReturns `ErrorKind::ConfigInvalid` for unknown keys or invalid values, including `presign=true`. To enable presigning, set the relevant operation-specific capability instead."
+        },
+        {
+          "name": "apply",
+          "type": "custom",
+          "required": true,
+          "group": "General",
+          "rust_method": "new",
+          "rust_only": true,
+          "comments": "Create a new `CapabilityOverrideLayer`."
+        },
+        {
+          "name": "hints",
+          "type": "custom",
+          "required": false,
+          "group": "General",
+          "rust_method": "with_hints",
+          "rust_only": true,
+          "comments": "Set the function that updates the reported `Hints`."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::CapabilityOverrideLayer;\n\nlet op = op.layer(CapabilityOverrideLayer::from_overrides(\"write_with_if_not_exists=false\")?);",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"capability_override\".to_string()),\n    // Create a layer from a comma-separated list of `key=value` assignments.\n    (\"layer.capability_override.overrides\".to_string(), \"write_with_if_not_exists=false\".to_string()),\n])?;",
+          "configs": {
+            "apply": {
+              "name": "new(apply: ...)",
+              "type": "impl Fn(Capability) -> Capability"
+            },
+            "hints": {
+              "name": "with_hints",
+              "type": "impl Fn(Hints) -> Hints"
+            },
+            "overrides": {
+              "name": "from_overrides",
+              "type": "&str"
+            }
+          }
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n     AsyncOperator op = base.layer(new CapabilityOverrideLayer(\"write_with_if_not_exists=false\"))) {\n    // Use op here.\n}",
+          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"capability_override\");\n// Create a layer from a comma-separated list of `key=value` assignments.\nconfig.put(\"layer.capability_override.overrides\", \"write_with_if_not_exists=false\");\nOperator op = Operator.of(\"memory\", config);",
+          "configs": {
+            "overrides": {
+              "name": "overrides",
+              "type": "String"
+            }
+          }
+        },
+        {
+          "binding": "python",
+          "language": "python",
+          "minimal": "import opendal\n\nop = opendal.Operator(\"memory\")\nop = op.layer(opendal.layers.CapabilityOverrideLayer(\"write_with_if_not_exists=false\"))",
+          "registry": "import opendal\n\nop = opendal.Operator(\n    \"memory\",\n    **{\n        \"layers\": \"capability_override\",\n        # Create a layer from a comma-separated list of `key=value` assignments.\n        \"layer.capability_override.overrides\": \"write_with_if_not_exists=false\",\n    },\n)",
+          "configs": {
+            "overrides": {
+              "name": "overrides",
+              "type": "str"
+            }
+          }
+        },
+        {
+          "binding": "nodejs",
+          "language": "javascript",
+          "minimal": "import { Operator, layers } from \"opendal\";\n\nconst layer = new layers.CapabilityOverrideLayer(\"write_with_if_not_exists=false\");\nconst op = new Operator(\"memory\").layer(layer.build());",
+          "registry": "import { Operator } from \"opendal\";\n\nconst op = new Operator(\"memory\", {\n  \"layers\": \"capability_override\",\n  // Create a layer from a comma-separated list of `key=value` assignments.\n  \"layer.capability_override.overrides\": \"write_with_if_not_exists=false\",\n});",
+          "configs": {
+            "overrides": {
+              "name": "overrides",
+              "type": "string"
+            }
+          }
+        },
+        {
+          "binding": "c",
+          "language": "c",
+          "minimal": "#include \"opendal.h\"\n\nopendal_operator_options *opts = opendal_operator_options_new();\nopendal_operator_options_set(opts, \"layers\", \"capability_override\");\nopendal_operator_options_set(opts, \"layer.capability_override.overrides\", \"write_with_if_not_exists=false\");\n\nopendal_operator *op = NULL;\nopendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\nopendal_operator_options_free(opts);\nif (err) {\n    opendal_error_free(err);\n    return 1;\n}\n// Use op here.\nopendal_operator_free(op);",
+          "full": "#include \"opendal.h\"\n\nopendal_operator_options *opts = opendal_operator_options_new();\nopendal_operator_options_set(opts, \"layers\", \"capability_override\");\n// Create a layer from a comma-separated list of `key=value` assignments.\nopendal_operator_options_set(opts, \"layer.capability_override.overrides\", \"write_with_if_not_exists=false\");\n\nopendal_operator *op = NULL;\nopendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\nopendal_operator_options_free(opts);\nif (err) {\n    opendal_error_free(err);\n    return 1;\n}\n// Use op here.\nopendal_operator_free(op);",
+          "configs": {
+            "overrides": {
+              "name": "layer.capability_override.overrides",
+              "type": "string (string)"
+            }
+          }
+        },
+        {
+          "binding": "dotnet",
+          "language": "csharp",
+          "minimal": "using OpenDAL;\nusing OpenDAL.Layer;\n\nusing var baseOp = new Operator(\"memory\");\nusing var op = baseOp.WithLayer(new CapabilityOverrideLayer(\"write_with_if_not_exists=false\"));",
+          "registry": "using OpenDAL;\n\nusing var op = new Operator(\"memory\", new Dictionary<string, string>\n{\n    [\"layers\"] = \"capability_override\",\n    // Create a layer from a comma-separated list of `key=value` assignments.\n    [\"layer.capability_override.overrides\"] = \"write_with_if_not_exists=false\",\n});",
+          "configs": {
+            "overrides": {
+              "name": "Overrides",
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "chaos",
+      "name": "ChaosLayer",
+      "feature": "layers-chaos",
+      "registry_name": "chaos",
+      "description": "Injects errors into services to test robustness.",
+      "note": "For now, ChaosLayer only injects read operations. More operations may be added in the future.",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "error_ratio",
+          "type": "float",
+          "required": true,
+          "group": "General",
+          "example": "0.1",
+          "registry_key": "error_ratio",
+          "rust_method": "new",
+          "rust_only": false,
+          "comments": "Create a new `ChaosLayer` with specified error ratio."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::ChaosLayer;\n\nlet op = op.layer(ChaosLayer::new(0.1));",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"chaos\".to_string()),\n    // Create a new `ChaosLayer` with specified error ratio.\n    (\"layer.chaos.error_ratio\".to_string(), \"0.1\".to_string()),\n])?;",
+          "configs": {
+            "error_ratio": {
+              "name": "new(error_ratio: ...)",
+              "type": "f64"
+            }
+          }
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n     AsyncOperator op = base.layer(new ChaosLayer(0.1))) {\n    // Use op here.\n}",
+          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"chaos\");\n// Create a new `ChaosLayer` with specified error ratio.\nconfig.put(\"layer.chaos.error_ratio\", \"0.1\");\nOperator op = Operator.of(\"memory\", config);",
+          "configs": {
+            "error_ratio": {
+              "name": "errorRatio",
+              "type": "double"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "checksum",
+      "name": "ChecksumLayer",
+      "feature": "layers-checksum",
+      "registry_name": "checksum",
+      "description": "Request native write checksums and verify stored full-object checksums during reads.",
+      "note": "By default the layer requests `WriteChecksum::Fast` on writes without an explicit checksum. In best-effort mode, the layer uses the original write arguments if validation or writer selection rejects the policy as unsupported. Explicit per-write checksums, including `WriteChecksum::Expected`, take precedence. The layer uses streaming `Writer::copy_from` when a write policy is configured and the inner service advertises write checksums.",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "write",
+          "type": "enum",
+          "required": false,
+          "group": "General",
+          "default": "fast",
+          "values": [
+            "none",
+            "any",
+            "fast",
+            "crc32c",
+            "crc64nvme",
+            "crc64ecma",
+            "md5",
+            "sha1",
+            "sha256"
+          ],
+          "registry_key": "write",
+          "rust_method": "with_write_algo",
+          "rust_only": false,
+          "comments": "Request a full-file checksum with `algo` on writes without an explicit checksum.\n\nThis applies `WriteChecksum::Algo`."
+        },
+        {
+          "name": "require_write",
+          "type": "bool",
+          "required": false,
+          "group": "General",
+          "default": "false",
+          "registry_key": "require_write",
+          "rust_method": "with_require_write",
+          "rust_only": false,
+          "comments": "Require support for the configured write checksum policy.\n\nWhen the policy is active, writes using it return `Unsupported` if the service cannot apply it."
+        },
+        {
+          "name": "verify_read",
+          "type": "bool",
+          "required": false,
+          "group": "General",
+          "default": "true",
+          "registry_key": "verify_read",
+          "rust_method": "with_verify_read",
+          "rust_only": false,
+          "comments": "Enable or disable read verification.\n\nDisabling verification also disables automatic checksum requests and the requirement configured by `with_require_read`."
+        },
+        {
+          "name": "require_read",
+          "type": "bool",
+          "required": false,
+          "group": "General",
+          "default": "false",
+          "registry_key": "require_read",
+          "rust_method": "with_require_read",
+          "rust_only": false,
+          "comments": "Require a supported checksum for recognizable whole-object reads.\n\nIf verification is enabled and the response has no supported checksum, the read returns `Unsupported`."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::ChecksumLayer;\n\nlet op = op.layer(ChecksumLayer::new());",
+          "full": "use opendal::layers::ChecksumLayer;\n\nlet layer = ChecksumLayer::new()\n    // Request a full-file checksum with `algo` on writes without an explicit checksum.\n    // .with_write_fast()\n    // Require support for the configured write checksum policy.\n    // .with_require_write(false)\n    // Enable or disable read verification.\n    // .with_verify_read(true)\n    // Require a supported checksum for recognizable whole-object reads.\n    // .with_require_read(false)\n    ;\nlet op = op.layer(layer);",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"checksum\".to_string()),\n    // Request a full-file checksum with `algo` on writes without an explicit checksum.\n    // (\"layer.checksum.write\".to_string(), \"fast\".to_string()),\n    // Require support for the configured write checksum policy.\n    // (\"layer.checksum.require_write\".to_string(), \"false\".to_string()),\n    // Enable or disable read verification.\n    // (\"layer.checksum.verify_read\".to_string(), \"true\".to_string()),\n    // Require a supported checksum for recognizable whole-object reads.\n    // (\"layer.checksum.require_read\".to_string(), \"false\".to_string()),\n])?;",
+          "configs": {
+            "require_read": {
+              "name": "with_require_read",
+              "type": "bool",
+              "default": "false"
+            },
+            "require_write": {
+              "name": "with_require_write",
+              "type": "bool",
+              "default": "false"
+            },
+            "verify_read": {
+              "name": "with_verify_read",
+              "type": "bool",
+              "default": "true"
+            },
+            "write": {
+              "name": "with_write_algo",
+              "type": "ChecksumAlgo",
+              "default": "fast"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "concurrent-limit",
+      "name": "ConcurrentLimitLayer",
+      "feature": "layers-concurrent-limit",
+      "registry_name": "concurrent_limit",
+      "description": "Limits concurrent storage operations.",
+      "note": "Each operation kind with a dedicated limit (`read`, `write`, or `list`) uses only its dedicated semaphore. Operations without a dedicated limit share the default semaphore. With dedicated limits, total concurrency across operations can exceed the default limit.",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "permits",
+          "type": "integer",
+          "required": true,
+          "group": "General",
+          "example": "16",
+          "registry_key": "permits",
+          "rust_method": "new",
+          "rust_only": false,
+          "comments": "Create a layer with the specified number of default operation permits.\n\nOperations without a dedicated semaphore share these permits."
+        },
+        {
+          "name": "read_permits",
+          "type": "integer",
+          "required": false,
+          "group": "General",
+          "registry_key": "read_permits",
+          "rust_method": "with_read_concurrent_limit",
+          "rust_only": false,
+          "comments": "Set a dedicated concurrency limit for reads."
+        },
+        {
+          "name": "write_permits",
+          "type": "integer",
+          "required": false,
+          "group": "General",
+          "registry_key": "write_permits",
+          "rust_method": "with_write_concurrent_limit",
+          "rust_only": false,
+          "comments": "Set a dedicated concurrency limit for writes."
+        },
+        {
+          "name": "list_permits",
+          "type": "integer",
+          "required": false,
+          "group": "General",
+          "registry_key": "list_permits",
+          "rust_method": "with_list_concurrent_limit",
+          "rust_only": false,
+          "comments": "Set a dedicated concurrency limit for lists."
+        },
+        {
+          "name": "http_permits",
+          "type": "integer",
+          "required": false,
+          "group": "General",
+          "registry_key": "http_permits",
+          "rust_method": "with_http_concurrent_limit",
+          "rust_only": false,
+          "comments": "Set a concurrent limit for HTTP requests.\n\nThis convenience helper constructs a new semaphore with the specified number of permits and calls `ConcurrentLimitLayer::with_http_semaphore`. Use `ConcurrentLimitLayer::with_http_semaphore` directly when reusing a shared semaphore."
+        },
+        {
+          "name": "semaphore",
+          "type": "custom",
+          "required": false,
+          "group": "General",
+          "rust_method": "with_semaphore",
+          "rust_only": true,
+          "comments": "Create a layer with a custom default operation semaphore.\n\nOperations without a dedicated semaphore share this semaphore."
+        },
+        {
+          "name": "read_semaphore",
+          "type": "custom",
+          "required": false,
+          "group": "General",
+          "rust_method": "with_read_semaphore",
+          "rust_only": true,
+          "comments": "Set the dedicated semaphore for reads."
+        },
+        {
+          "name": "write_semaphore",
+          "type": "custom",
+          "required": false,
+          "group": "General",
+          "rust_method": "with_write_semaphore",
+          "rust_only": true,
+          "comments": "Set the dedicated semaphore for writes."
+        },
+        {
+          "name": "list_semaphore",
+          "type": "custom",
+          "required": false,
+          "group": "General",
+          "rust_method": "with_list_semaphore",
+          "rust_only": true,
+          "comments": "Set the dedicated semaphore for lists."
+        },
+        {
+          "name": "http_semaphore",
+          "type": "custom",
+          "required": false,
+          "group": "General",
+          "rust_method": "with_http_semaphore",
+          "rust_only": true,
+          "comments": "Provide a custom HTTP concurrency semaphore instance."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::ConcurrentLimitLayer;\n\nlet op = op.layer(ConcurrentLimitLayer::new(16));",
+          "full": "use opendal::layers::ConcurrentLimitLayer;\n\nlet layer = ConcurrentLimitLayer::new(16)\n    // Set a dedicated concurrency limit for reads.\n    // .with_read_concurrent_limit(16)\n    // Set a dedicated concurrency limit for writes.\n    // .with_write_concurrent_limit(16)\n    // Set a dedicated concurrency limit for lists.\n    // .with_list_concurrent_limit(16)\n    // Set a concurrent limit for HTTP requests.\n    // .with_http_concurrent_limit(16)\n    ;\nlet op = op.layer(layer);",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"concurrent_limit\".to_string()),\n    // Create a layer with the specified number of default operation permits.\n    (\"layer.concurrent_limit.permits\".to_string(), \"16\".to_string()),\n    // Set a dedicated concurrency limit for reads.\n    // (\"layer.concurrent_limit.read_permits\".to_string(), \"16\".to_string()),\n    // Set a dedicated concurrency limit for writes.\n    // (\"layer.concurrent_limit.write_permits\".to_string(), \"16\".to_string()),\n    // Set a dedicated concurrency limit for lists.\n    // (\"layer.concurrent_limit.list_permits\".to_string(), \"16\".to_string()),\n    // Set a concurrent limit for HTTP requests.\n    // (\"layer.concurrent_limit.http_permits\".to_string(), \"16\".to_string()),\n])?;",
+          "configs": {
+            "http_permits": {
+              "name": "with_http_concurrent_limit",
+              "type": "usize"
+            },
+            "http_semaphore": {
+              "name": "with_http_semaphore",
+              "type": "impl ConcurrentLimitSemaphore"
+            },
+            "list_permits": {
+              "name": "with_list_concurrent_limit",
+              "type": "usize"
+            },
+            "list_semaphore": {
+              "name": "with_list_semaphore",
+              "type": "impl ConcurrentLimitSemaphore"
+            },
+            "permits": {
+              "name": "new(permits: ...)",
+              "type": "usize"
+            },
+            "read_permits": {
+              "name": "with_read_concurrent_limit",
+              "type": "usize"
+            },
+            "read_semaphore": {
+              "name": "with_read_semaphore",
+              "type": "impl ConcurrentLimitSemaphore"
+            },
+            "semaphore": {
+              "name": "with_semaphore",
+              "type": "impl ConcurrentLimitSemaphore"
+            },
+            "write_permits": {
+              "name": "with_write_concurrent_limit",
+              "type": "usize"
+            },
+            "write_semaphore": {
+              "name": "with_write_semaphore",
+              "type": "impl ConcurrentLimitSemaphore"
+            }
+          }
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n     AsyncOperator op = base.layer(new ConcurrentLimitLayer(16))) {\n    // Use op here.\n}",
+          "full": "import java.util.Collections;\nimport org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.ConcurrentLimitLayer;\n\nConcurrentLimitLayer layer = ConcurrentLimitLayer.builder(16)\n    // Set a dedicated concurrency limit for reads.\n    // .readPermits(16)\n    // Set a dedicated concurrency limit for writes.\n    // .writePermits(16)\n    // Set a dedicated concurrency limit for lists.\n    // .listPermits(16)\n    // Set a concurrent limit for HTTP requests.\n    // .httpPermits(16)\n    .build();\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", Collections.emptyMap());\n     AsyncOperator op = base.layer(layer)) {\n    // Use op here.\n}",
+          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"concurrent_limit\");\n// Create a layer with the specified number of default operation permits.\nconfig.put(\"layer.concurrent_limit.permits\", \"16\");\n// Set a dedicated concurrency limit for reads.\n// config.put(\"layer.concurrent_limit.read_permits\", \"16\");\n// Set a dedicated concurrency limit for writes.\n// config.put(\"layer.concurrent_limit.write_permits\", \"16\");\n// Set a dedicated concurrency limit for lists.\n// config.put(\"layer.concurrent_limit.list_permits\", \"16\");\n// Set a concurrent limit for HTTP requests.\n// config.put(\"layer.concurrent_limit.http_permits\", \"16\");\nOperator op = Operator.of(\"memory\", config);",
+          "configs": {
+            "http_permits": {
+              "name": "httpPermits",
+              "type": "long"
+            },
+            "list_permits": {
+              "name": "listPermits",
+              "type": "long"
+            },
+            "permits": {
+              "name": "permits",
+              "type": "long"
+            },
+            "read_permits": {
+              "name": "readPermits",
+              "type": "long"
+            },
+            "write_permits": {
+              "name": "writePermits",
+              "type": "long"
+            }
+          }
+        },
+        {
+          "binding": "python",
+          "language": "python",
+          "minimal": "import opendal\n\nop = opendal.Operator(\"memory\")\nop = op.layer(opendal.layers.ConcurrentLimitLayer(16))",
+          "registry": "import opendal\n\nop = opendal.Operator(\n    \"memory\",\n    **{\n        \"layers\": \"concurrent_limit\",\n        # Create a layer with the specified number of default operation permits.\n        \"layer.concurrent_limit.permits\": \"16\",\n        # Set a dedicated concurrency limit for reads.\n        # \"layer.concurrent_limit.read_permits\": \"16\",\n        # Set a dedicated concurrency limit for writes.\n        # \"layer.concurrent_limit.write_permits\": \"16\",\n        # Set a dedicated concurrency limit for lists.\n        # \"layer.concurrent_limit.list_permits\": \"16\",\n        # Set a concurrent limit for HTTP requests.\n        # \"layer.concurrent_limit.http_permits\": \"16\",\n    },\n)",
+          "configs": {
+            "permits": {
+              "name": "limit",
+              "type": "int"
+            }
+          }
+        },
+        {
+          "binding": "nodejs",
+          "language": "javascript",
+          "minimal": "import { Operator, layers } from \"opendal\";\n\nconst layer = new layers.ConcurrentLimitLayer(16);\nconst op = new Operator(\"memory\").layer(layer.build());",
+          "full": "import { Operator, layers } from \"opendal\";\n\nconst layer = new layers.ConcurrentLimitLayer(16);\n// Set a concurrent limit for HTTP requests.\n// layer.httpPermits = 16;\nconst op = new Operator(\"memory\").layer(layer.build());",
+          "registry": "import { Operator } from \"opendal\";\n\nconst op = new Operator(\"memory\", {\n  \"layers\": \"concurrent_limit\",\n  // Create a layer with the specified number of default operation permits.\n  \"layer.concurrent_limit.permits\": \"16\",\n  // Set a dedicated concurrency limit for reads.\n  // \"layer.concurrent_limit.read_permits\": \"16\",\n  // Set a dedicated concurrency limit for writes.\n  // \"layer.concurrent_limit.write_permits\": \"16\",\n  // Set a dedicated concurrency limit for lists.\n  // \"layer.concurrent_limit.list_permits\": \"16\",\n  // Set a concurrent limit for HTTP requests.\n  // \"layer.concurrent_limit.http_permits\": \"16\",\n});",
+          "configs": {
+            "http_permits": {
+              "name": "httpPermits",
+              "type": "number"
+            },
+            "permits": {
+              "name": "permits",
+              "type": "number"
+            }
+          }
+        },
+        {
+          "binding": "ruby",
+          "language": "ruby",
+          "minimal": "require \"opendal\"\n\nop = OpenDal::Operator.new(\"memory\", {})\nop = op.middleware(OpenDal::Middleware::ConcurrentLimit.new(16))",
+          "registry": "require \"opendal\"\n\nop = OpenDal::Operator.new(\"memory\", {\n  \"layers\" => \"concurrent_limit\",\n  # Create a layer with the specified number of default operation permits.\n  \"layer.concurrent_limit.permits\" => \"16\",\n  # Set a dedicated concurrency limit for reads.\n  # \"layer.concurrent_limit.read_permits\" => \"16\",\n  # Set a dedicated concurrency limit for writes.\n  # \"layer.concurrent_limit.write_permits\" => \"16\",\n  # Set a dedicated concurrency limit for lists.\n  # \"layer.concurrent_limit.list_permits\" => \"16\",\n  # Set a concurrent limit for HTTP requests.\n  # \"layer.concurrent_limit.http_permits\" => \"16\",\n})",
+          "configs": {
+            "permits": {
+              "name": "permits",
+              "type": "Integer"
+            }
+          }
+        },
+        {
+          "binding": "c",
+          "language": "c",
+          "minimal": "#include \"opendal.h\"\n\nopendal_operator_options *opts = opendal_operator_options_new();\nopendal_operator_options_set(opts, \"layers\", \"concurrent_limit\");\nopendal_operator_options_set(opts, \"layer.concurrent_limit.permits\", \"16\");\n\nopendal_operator *op = NULL;\nopendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\nopendal_operator_options_free(opts);\nif (err) {\n    opendal_error_free(err);\n    return 1;\n}\n// Use op here.\nopendal_operator_free(op);",
+          "full": "#include \"opendal.h\"\n\nopendal_operator_options *opts = opendal_operator_options_new();\nopendal_operator_options_set(opts, \"layers\", \"concurrent_limit\");\n// Create a layer with the specified number of default operation permits.\nopendal_operator_options_set(opts, \"layer.concurrent_limit.permits\", \"16\");\n// Set a dedicated concurrency limit for reads.\n// opendal_operator_options_set(opts, \"layer.concurrent_limit.read_permits\", \"16\");\n// Set a dedicated concurrency limit for writes.\n// opendal_operator_options_set(opts, \"layer.concurrent_limit.write_permits\", \"16\");\n// Set a dedicated concurrency limit for lists.\n// opendal_operator_options_set(opts, \"layer.concurrent_limit.list_permits\", \"16\");\n// Set a concurrent limit for HTTP requests.\n// opendal_operator_options_set(opts, \"layer.concurrent_limit.http_permits\", \"16\");\n\nopendal_operator *op = NULL;\nopendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\nopendal_operator_options_free(opts);\nif (err) {\n    opendal_error_free(err);\n    return 1;\n}\n// Use op here.\nopendal_operator_free(op);",
+          "configs": {
+            "http_permits": {
+              "name": "layer.concurrent_limit.http_permits",
+              "type": "string (integer)"
+            },
+            "list_permits": {
+              "name": "layer.concurrent_limit.list_permits",
+              "type": "string (integer)"
+            },
+            "permits": {
+              "name": "layer.concurrent_limit.permits",
+              "type": "string (integer)"
+            },
+            "read_permits": {
+              "name": "layer.concurrent_limit.read_permits",
+              "type": "string (integer)"
+            },
+            "write_permits": {
+              "name": "layer.concurrent_limit.write_permits",
+              "type": "string (integer)"
+            }
+          }
+        },
+        {
+          "binding": "dotnet",
+          "language": "csharp",
+          "minimal": "using OpenDAL;\nusing OpenDAL.Layer;\n\nusing var baseOp = new Operator(\"memory\");\nusing var op = baseOp.WithLayer(new ConcurrentLimitLayer(16));",
+          "registry": "using OpenDAL;\n\nusing var op = new Operator(\"memory\", new Dictionary<string, string>\n{\n    [\"layers\"] = \"concurrent_limit\",\n    // Create a layer with the specified number of default operation permits.\n    [\"layer.concurrent_limit.permits\"] = \"16\",\n    // Set a dedicated concurrency limit for reads.\n    // [\"layer.concurrent_limit.read_permits\"] = \"16\",\n    // Set a dedicated concurrency limit for writes.\n    // [\"layer.concurrent_limit.write_permits\"] = \"16\",\n    // Set a dedicated concurrency limit for lists.\n    // [\"layer.concurrent_limit.list_permits\"] = \"16\",\n    // Set a concurrent limit for HTTP requests.\n    // [\"layer.concurrent_limit.http_permits\"] = \"16\",\n});",
+          "configs": {
+            "http_permits": {
+              "name": "HttpPermits",
+              "type": "nuint?"
+            },
+            "permits": {
+              "name": "Permits",
+              "type": "nuint"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "dtrace",
+      "name": "DtraceLayer",
+      "feature": "layers-dtrace",
+      "description": "Supports User Statically-Defined Tracing (USDT) on Linux.",
+      "note": "Enable this experimental layer with `features = [\"layers-dtrace\"]` in `Cargo.toml`.",
+      "groups": [],
+      "configs": [],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::DtraceLayer;\n\nlet op = op.layer(DtraceLayer::new());"
+        }
+      ]
+    },
+    {
+      "slug": "fastmetrics",
+      "name": "FastmetricsLayer",
+      "feature": "layers-fastmetrics",
+      "description": "Records OpenDAL operation and HTTP fetch metrics with fastmetrics.",
+      "note": "",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "disable_label_root",
+          "type": "bool",
+          "required": false,
+          "group": "General",
+          "rust_method": "disable_label_root",
+          "rust_only": false,
+          "comments": "The 'root' label might have risks of being high cardinality; users can choose to disable it when they found it's not useful for their metrics."
+        },
+        {
+          "name": "bytes_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "bytes_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for bytes related histogram like `operation_bytes`."
+        },
+        {
+          "name": "bytes_rate_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "bytes_rate_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for bytes rate related histogram like `operation_bytes_rate`."
+        },
+        {
+          "name": "entries_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "entries_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for entries related histogram like `operation_entries`."
+        },
+        {
+          "name": "entries_rate_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "entries_rate_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for entries rate related histogram like `operation_entries_rate`."
+        },
+        {
+          "name": "duration_seconds_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "duration_seconds_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for duration seconds related histogram like `operation_duration_seconds`."
+        },
+        {
+          "name": "ttfb_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "ttfb_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for ttfb related histogram like `operation_ttfb_seconds`."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::FastmetricsLayer;\n\nlet metrics = FastmetricsLayer::builder().register_global()?;\nlet op = op.layer(metrics);",
+          "full": "use opendal::layers::FastmetricsLayer;\n\nlet layer = FastmetricsLayer::builder()\n    // The 'root' label might have risks of being high cardinality; users can choose to disable it when they found it's not useful for their metrics.\n    // .disable_label_root(true)\n    // Set buckets for bytes related histogram like `operation_bytes`.\n    // .bytes_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for bytes rate related histogram like `operation_bytes_rate`.\n    // .bytes_rate_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for entries related histogram like `operation_entries`.\n    // .entries_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for entries rate related histogram like `operation_entries_rate`.\n    // .entries_rate_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for duration seconds related histogram like `operation_duration_seconds`.\n    // .duration_seconds_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for ttfb related histogram like `operation_ttfb_seconds`.\n    // .ttfb_buckets(vec![0.1, 1.0, 10.0])\n    .register_global()?;\nlet op = op.layer(layer);",
+          "configs": {
+            "bytes_buckets": {
+              "name": "bytes_buckets",
+              "type": "Vec<f64>"
+            },
+            "bytes_rate_buckets": {
+              "name": "bytes_rate_buckets",
+              "type": "Vec<f64>"
+            },
+            "disable_label_root": {
+              "name": "disable_label_root",
+              "type": "bool"
+            },
+            "duration_seconds_buckets": {
+              "name": "duration_seconds_buckets",
+              "type": "Vec<f64>"
+            },
+            "entries_buckets": {
+              "name": "entries_buckets",
+              "type": "Vec<f64>"
+            },
+            "entries_rate_buckets": {
+              "name": "entries_rate_buckets",
+              "type": "Vec<f64>"
+            },
+            "ttfb_buckets": {
+              "name": "ttfb_buckets",
+              "type": "Vec<f64>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "fastrace",
+      "name": "FastraceLayer",
+      "feature": "layers-fastrace",
+      "description": "Traces OpenDAL operations with fastrace.",
+      "note": "It creates spans for service calls and deferred operation bodies such as readers, writers, listers, deleters, copiers, and composers. It also traces outbound HTTP requests through response body consumption and propagates trace context to tasks spawned through the operation's executor.",
+      "groups": [],
+      "configs": [],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::FastraceLayer;\n\nlet op = op.layer(FastraceLayer::new());"
+        }
+      ]
+    },
+    {
+      "slug": "foyer",
+      "name": "FoyerLayer",
+      "feature": "layers-foyer",
+      "deprecated": {
+        "since": "",
+        "note": "use `CacheLayer` (`layers-cache`) with `services::Foyer` (`services-foyer`) instead"
+      },
+      "description": "Caches OpenDAL data with foyer.",
+      "note": "When object versioning is enabled, `FoyerLayer` treats objects with the same path but different versions as different objects.",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "cache",
+          "type": "custom",
+          "required": true,
+          "group": "General",
+          "rust_method": "new",
+          "rust_only": true,
+          "comments": "Creates a new `FoyerLayer` with the given foyer hybrid cache."
+        },
+        {
+          "name": "size_limit",
+          "type": "custom",
+          "required": false,
+          "group": "General",
+          "rust_method": "with_size_limit",
+          "rust_only": true,
+          "comments": "Set the object-size range eligible for caching.\n\nThe layer reads through or writes through objects outside this range without retaining them in Foyer. The default range accepts every representable object size below `usize::MAX`."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::FoyerLayer;\n\nlet cache = foyer::HybridCacheBuilder::new()\n    .memory(1024)\n    .with_shards(4)\n    .storage()\n    .build()\n    .await?;\nlet op = op.layer(FoyerLayer::new(cache));",
+          "configs": {
+            "cache": {
+              "name": "new(cache: ...)",
+              "type": "HybridCache<FoyerKey, FoyerValue>"
+            },
+            "size_limit": {
+              "name": "with_size_limit",
+              "type": "impl RangeBounds<usize>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "hedge",
+      "name": "HedgeLayer",
+      "feature": "layers-hedge",
+      "registry_name": "hedge",
+      "description": "Issues duplicate attempts for slow stat and read requests.",
+      "note": "By default the layer hedges both operations after five seconds, with at most one additional attempt per request. Use `with_max_hedges` to change the limit or set it to zero to disable hedging and its timers. Use `without_stat_hedge` or `without_read_hedge` to disable hedging for a single operation. If the context executor provides no timer, a pending attempt that needs a hedge delay returns `ErrorKind::ConfigInvalid` on `wasm32-unknown-unknown`. Other targets fall back to Tokio timers.",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "delay",
+          "type": "duration",
+          "required": false,
+          "group": "General",
+          "default": "5s",
+          "registry_key": "delay",
+          "rust_method": "with_delay",
+          "rust_only": false,
+          "comments": "Set the fallback delay between attempts for both operations."
+        },
+        {
+          "name": "stat_delay",
+          "type": "duration",
+          "required": false,
+          "group": "General",
+          "registry_key": "stat_delay",
+          "rust_method": "with_stat_delay",
+          "rust_only": false,
+          "comments": "Override the delay between `stat` attempts."
+        },
+        {
+          "name": "read_delay",
+          "type": "duration",
+          "required": false,
+          "group": "General",
+          "registry_key": "read_delay",
+          "rust_method": "with_read_delay",
+          "rust_only": false,
+          "comments": "Override the delay between attempts to open or read a byte range."
+        },
+        {
+          "name": "max_hedges",
+          "type": "integer",
+          "required": false,
+          "group": "General",
+          "default": "1",
+          "registry_key": "max_hedges",
+          "rust_method": "with_max_hedges",
+          "rust_only": false,
+          "comments": "Set the maximum number of additional attempts per request.\n\nThe default is one additional attempt. Zero disables hedging and its timers. Each additional attempt waits a full delay after the previous launch, even if the runtime was stalled."
+        },
+        {
+          "name": "hedge_stat",
+          "type": "bool",
+          "required": false,
+          "group": "General",
+          "default": "true",
+          "registry_key": "hedge_stat",
+          "rust_method": "without_stat_hedge",
+          "rust_only": false,
+          "comments": "Disable hedging for `stat`."
+        },
+        {
+          "name": "hedge_read",
+          "type": "bool",
+          "required": false,
+          "group": "General",
+          "default": "true",
+          "registry_key": "hedge_read",
+          "rust_method": "without_read_hedge",
+          "rust_only": false,
+          "comments": "Disable hedging for both stream opens and bounded range reads."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::HedgeLayer;\n\nlet op = op.layer(HedgeLayer::new());",
+          "full": "use std::time::Duration;\nuse opendal::layers::HedgeLayer;\n\nlet layer = HedgeLayer::new()\n    // Set the fallback delay between attempts for both operations.\n    // .with_delay(Duration::from_secs(5))\n    // Override the delay between `stat` attempts.\n    // .with_stat_delay(Duration::from_secs(10))\n    // Override the delay between attempts to open or read a byte range.\n    // .with_read_delay(Duration::from_secs(10))\n    // Set the maximum number of additional attempts per request.\n    // .with_max_hedges(1)\n    // Disable hedging for `stat`.\n    // .without_stat_hedge()\n    // Disable hedging for both stream opens and bounded range reads.\n    // .without_read_hedge()\n    ;\nlet op = op.layer(layer);",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"hedge\".to_string()),\n    // Set the fallback delay between attempts for both operations.\n    // (\"layer.hedge.delay\".to_string(), \"5s\".to_string()),\n    // Override the delay between `stat` attempts.\n    // (\"layer.hedge.stat_delay\".to_string(), \"10s\".to_string()),\n    // Override the delay between attempts to open or read a byte range.\n    // (\"layer.hedge.read_delay\".to_string(), \"10s\".to_string()),\n    // Set the maximum number of additional attempts per request.\n    // (\"layer.hedge.max_hedges\".to_string(), \"1\".to_string()),\n    // Disable hedging for `stat`.\n    // (\"layer.hedge.hedge_stat\".to_string(), \"true\".to_string()),\n    // Disable hedging for both stream opens and bounded range reads.\n    // (\"layer.hedge.hedge_read\".to_string(), \"true\".to_string()),\n])?;",
+          "configs": {
+            "delay": {
+              "name": "with_delay",
+              "type": "Duration",
+              "default": "Duration::from_secs(5)"
+            },
+            "hedge_read": {
+              "name": "without_read_hedge()",
+              "type": "bool",
+              "default": "true"
+            },
+            "hedge_stat": {
+              "name": "without_stat_hedge()",
+              "type": "bool",
+              "default": "true"
+            },
+            "max_hedges": {
+              "name": "with_max_hedges",
+              "type": "usize",
+              "default": "1"
+            },
+            "read_delay": {
+              "name": "with_read_delay",
+              "type": "Duration"
+            },
+            "stat_delay": {
+              "name": "with_stat_delay",
+              "type": "Duration"
+            }
+          }
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n     AsyncOperator op = base.layer(HedgeLayer.builder().build())) {\n    // Use op here.\n}",
+          "full": "import java.time.Duration;\nimport java.util.Collections;\nimport org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.HedgeLayer;\n\nHedgeLayer layer = HedgeLayer.builder()\n    // Set the fallback delay between attempts for both operations.\n    // .delay(Duration.ofSeconds(5))\n    // Override the delay between `stat` attempts.\n    // .statDelay(Duration.ofSeconds(10))\n    // Override the delay between attempts to open or read a byte range.\n    // .readDelay(Duration.ofSeconds(10))\n    // Set the maximum number of additional attempts per request.\n    // .maxHedges(1)\n    // Disable hedging for `stat`.\n    // .hedgeStat(true)\n    // Disable hedging for both stream opens and bounded range reads.\n    // .hedgeRead(true)\n    .build();\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", Collections.emptyMap());\n     AsyncOperator op = base.layer(layer)) {\n    // Use op here.\n}",
+          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"hedge\");\n// Set the fallback delay between attempts for both operations.\n// config.put(\"layer.hedge.delay\", \"5s\");\n// Override the delay between `stat` attempts.\n// config.put(\"layer.hedge.stat_delay\", \"10s\");\n// Override the delay between attempts to open or read a byte range.\n// config.put(\"layer.hedge.read_delay\", \"10s\");\n// Set the maximum number of additional attempts per request.\n// config.put(\"layer.hedge.max_hedges\", \"1\");\n// Disable hedging for `stat`.\n// config.put(\"layer.hedge.hedge_stat\", \"true\");\n// Disable hedging for both stream opens and bounded range reads.\n// config.put(\"layer.hedge.hedge_read\", \"true\");\nOperator op = Operator.of(\"memory\", config);",
+          "configs": {
+            "delay": {
+              "name": "delay",
+              "type": "java.time.Duration",
+              "default": "Duration.ofSeconds(5)"
+            },
+            "hedge_read": {
+              "name": "hedgeRead",
+              "type": "boolean",
+              "default": "true"
+            },
+            "hedge_stat": {
+              "name": "hedgeStat",
+              "type": "boolean",
+              "default": "true"
+            },
+            "max_hedges": {
+              "name": "maxHedges",
+              "type": "int",
+              "default": "1"
+            },
+            "read_delay": {
+              "name": "readDelay",
+              "type": "java.time.Duration"
+            },
+            "stat_delay": {
+              "name": "statDelay",
+              "type": "java.time.Duration"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "hotpath",
+      "name": "HotpathLayer",
+      "feature": "layers-hotpath",
+      "description": "Profiles every operation with hotpath.",
+      "note": "When `hotpath` profiling is enabled, initialize a guard via `hotpath::HotpathGuardBuilder` or `#[hotpath::main]` before running operations. Otherwise, hotpath will panic on the first measurement.",
+      "groups": [],
+      "configs": [],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::HotpathLayer;\n\nlet op = op.layer(HotpathLayer::new());"
+        }
+      ]
+    },
+    {
+      "slug": "immutable-index",
+      "name": "ImmutableIndexLayer",
+      "feature": "layers-immutable-index",
+      "description": "Adds an immutable in-memory index to a storage service.",
+      "note": "Especially useful for services without list capability like HTTP.",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "keys",
+          "type": "string",
+          "required": false,
+          "group": "General",
+          "example": "reports/summary.csv",
+          "rust_method": "insert",
+          "rust_only": false,
+          "comments": "Insert a key into index."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::ImmutableIndexLayer;\n\nlet mut index = ImmutableIndexLayer::new();\nindex.insert(\"reports/summary.csv\".to_string());\nlet op = op.layer(index);",
+          "full": "use opendal::layers::ImmutableIndexLayer;\n\nlet mut layer = ImmutableIndexLayer::new();\n// Insert a key into index.\n// layer.insert(\"reports/summary.csv\".to_string());\nlet op = op.layer(layer);",
+          "configs": {
+            "keys": {
+              "name": "insert",
+              "type": "String"
+            }
+          }
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n     AsyncOperator op = base.layer(new ImmutableIndexLayer(\"reports/summary.csv\"))) {\n    // Use op here.\n}",
+          "configs": {
+            "keys": {
+              "name": "keys",
+              "type": "String..."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "logging",
+      "name": "LoggingLayer",
+      "feature": "layers-logging",
+      "registry_name": "logging",
+      "description": "Records OpenDAL operations and outbound HTTP requests with log.",
+      "note": "",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "logger",
+          "type": "custom",
+          "required": true,
+          "group": "General",
+          "rust_method": "new",
+          "rust_only": true,
+          "comments": "Create the layer with specific logging interceptor."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::LoggingLayer;\n\nlet op = op.layer(LoggingLayer::default());",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"logging\".to_string()),\n])?;",
+          "configs": {
+            "logger": {
+              "name": "new(logger: ...)",
+              "type": "impl LoggingInterceptor"
+            }
+          }
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n     AsyncOperator op = base.layer(new LoggingLayer())) {\n    // Use op here.\n}",
+          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"logging\");\nOperator op = Operator.of(\"memory\", config);"
+        },
+        {
+          "binding": "nodejs",
+          "language": "javascript",
+          "minimal": "import { Operator, layers } from \"opendal\";\n\nconst layer = new layers.LoggingLayer({ output: true });\nconst op = new Operator(\"memory\").layer(layer.build());",
+          "full": "import { Operator, layers } from \"opendal\";\n\nconst layer = new layers.LoggingLayer({\n  // Write formatted events to stderr (`true` or `'stderr'`) or append to a `file://` URL.\n  // output: true,\n  // Minimum severity to emit: `debug`, `warn`, or `error`.\n  // level: \"debug\",\n  // Callback invoked on the Node.js event loop for each redacted operation event.\n  // onLog(event) { console.log(event); },\n});\nconst op = new Operator(\"memory\").layer(layer.build());",
+          "registry": "import { Operator } from \"opendal\";\n\nconst op = new Operator(\"memory\", {\n  \"layers\": \"logging\",\n});",
+          "note": "The Node.js example requires a binding built from OpenDAL's main branch. The npm package `opendal@0.50.0` supports neither `output` nor `onLog`.",
+          "extra_configs": [
+            {
+              "name": "output",
+              "type": "boolean | 'stderr' | `file://${string}`",
+              "required": false,
+              "comments": "Write formatted events to stderr (`true` or `'stderr'`) or append to a `file://` URL."
+            },
+            {
+              "name": "level",
+              "type": "'debug' | 'warn' | 'error'",
+              "required": false,
+              "default": "'debug'",
+              "comments": "Minimum severity to emit: `debug`, `warn`, or `error`."
+            },
+            {
+              "name": "onLog",
+              "type": "(event: LogEvent) => void",
+              "required": false,
+              "comments": "Callback invoked on the Node.js event loop for each structured, redacted operation event."
+            }
+          ]
+        },
+        {
+          "binding": "c",
+          "language": "c",
+          "minimal": "#include \"opendal.h\"\n\nopendal_operator_options *opts = opendal_operator_options_new();\nopendal_operator_options_set(opts, \"layers\", \"logging\");\n\nopendal_operator *op = NULL;\nopendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\nopendal_operator_options_free(opts);\nif (err) {\n    opendal_error_free(err);\n    return 1;\n}\n// Use op here.\nopendal_operator_free(op);"
+        }
+      ]
+    },
+    {
+      "slug": "metrics",
+      "name": "MetricsLayer",
+      "feature": "layers-metrics",
+      "description": "Records every operation with metrics.",
+      "note": "Please make sure the exporter has been pulled in regular time. Otherwise, the histogram data collected by `requests_duration_seconds` could result in OOM.",
+      "groups": [],
+      "configs": [],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::MetricsLayer;\n\nlet op = op.layer(MetricsLayer::new());"
+        }
+      ]
+    },
+    {
+      "slug": "mime-guess",
+      "name": "MimeGuessLayer",
+      "feature": "layers-mime-guess",
+      "registry_name": "mime_guess",
+      "description": "Sets Content-Type from a path's file extension.",
+      "note": "",
+      "groups": [],
+      "configs": [],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::MimeGuessLayer;\n\nlet op = op.layer(MimeGuessLayer::new());",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"mime_guess\".to_string()),\n])?;"
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n     AsyncOperator op = base.layer(new MimeGuessLayer())) {\n    // Use op here.\n}",
+          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"mime_guess\");\nOperator op = Operator.of(\"memory\", config);"
+        },
+        {
+          "binding": "python",
+          "language": "python",
+          "minimal": "import opendal\n\nop = opendal.Operator(\"memory\")\nop = op.layer(opendal.layers.MimeGuessLayer())",
+          "registry": "import opendal\n\nop = opendal.Operator(\n    \"memory\",\n    **{\n        \"layers\": \"mime_guess\",\n    },\n)"
+        },
+        {
+          "binding": "dotnet",
+          "language": "csharp",
+          "minimal": "using OpenDAL;\nusing OpenDAL.Layer;\n\nusing var baseOp = new Operator(\"memory\");\nusing var op = baseOp.WithLayer(new MimeGuessLayer());",
+          "registry": "using OpenDAL;\n\nusing var op = new Operator(\"memory\", new Dictionary<string, string>\n{\n    [\"layers\"] = \"mime_guess\",\n});"
+        }
+      ]
+    },
+    {
+      "slug": "otel-metrics",
+      "name": "OtelMetricsLayer",
+      "feature": "layers-otel-metrics",
+      "description": "Records OpenDAL operation and HTTP fetch metrics with opentelemetry::metrics.",
+      "note": "This layer records operation metrics from OpenDAL API calls and HTTP metrics from requests made through OpenDAL's HTTP fetcher.",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "bytes_boundaries",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "bytes_boundaries",
+          "rust_only": true,
+          "comments": "Set boundaries for bytes histograms, including operation bytes and HTTP body sizes."
+        },
+        {
+          "name": "bytes_rate_boundaries",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "bytes_rate_boundaries",
+          "rust_only": true,
+          "comments": "Set boundaries for bytes rate histograms, including operation and HTTP body rates."
+        },
+        {
+          "name": "entries_boundaries",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "entries_boundaries",
+          "rust_only": true,
+          "comments": "Set boundaries for entries related histogram like `operation_entries`."
+        },
+        {
+          "name": "entries_rate_boundaries",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "entries_rate_boundaries",
+          "rust_only": true,
+          "comments": "Set boundaries for entries rate related histogram like `operation_entries_rate`."
+        },
+        {
+          "name": "duration_seconds_boundaries",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "duration_seconds_boundaries",
+          "rust_only": true,
+          "comments": "Set boundaries for duration histograms, including operation and HTTP request/response durations."
+        },
+        {
+          "name": "ttfb_boundaries",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "ttfb_boundaries",
+          "rust_only": true,
+          "comments": "Set boundaries for ttfb related histogram like `operation_ttfb_seconds`."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::OtelMetricsLayer;\n\nlet meter = opentelemetry::global::meter(\"opendal\");\nlet op = op.layer(OtelMetricsLayer::builder().register(&meter));",
+          "full": "use opendal::layers::OtelMetricsLayer;\n\nlet meter = opentelemetry::global::meter(\"opendal\");\nlet layer = OtelMetricsLayer::builder()\n    // Set boundaries for bytes histograms, including operation bytes and HTTP body sizes.\n    // .bytes_boundaries(vec![0.1, 1.0, 10.0])\n    // Set boundaries for bytes rate histograms, including operation and HTTP body rates.\n    // .bytes_rate_boundaries(vec![0.1, 1.0, 10.0])\n    // Set boundaries for entries related histogram like `operation_entries`.\n    // .entries_boundaries(vec![0.1, 1.0, 10.0])\n    // Set boundaries for entries rate related histogram like `operation_entries_rate`.\n    // .entries_rate_boundaries(vec![0.1, 1.0, 10.0])\n    // Set boundaries for duration histograms, including operation and HTTP request/response durations.\n    // .duration_seconds_boundaries(vec![0.1, 1.0, 10.0])\n    // Set boundaries for ttfb related histogram like `operation_ttfb_seconds`.\n    // .ttfb_boundaries(vec![0.1, 1.0, 10.0])\n    .register(&meter);\nlet op = op.layer(layer);",
+          "configs": {
+            "bytes_boundaries": {
+              "name": "bytes_boundaries",
+              "type": "Vec<f64>"
+            },
+            "bytes_rate_boundaries": {
+              "name": "bytes_rate_boundaries",
+              "type": "Vec<f64>"
+            },
+            "duration_seconds_boundaries": {
+              "name": "duration_seconds_boundaries",
+              "type": "Vec<f64>"
+            },
+            "entries_boundaries": {
+              "name": "entries_boundaries",
+              "type": "Vec<f64>"
+            },
+            "entries_rate_boundaries": {
+              "name": "entries_rate_boundaries",
+              "type": "Vec<f64>"
+            },
+            "ttfb_boundaries": {
+              "name": "ttfb_boundaries",
+              "type": "Vec<f64>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "otel-trace",
+      "name": "OtelTraceLayer",
+      "feature": "layers-otel-trace",
+      "description": "Traces OpenDAL operations with OpenTelemetry.",
+      "note": "The layer obtains the `opendal` tracer from OpenTelemetry's global tracer provider. Applications must install that provider before issuing operations.",
+      "groups": [],
+      "configs": [],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::OtelTraceLayer;\n\nlet op = op.layer(OtelTraceLayer::new());"
+        }
+      ]
+    },
+    {
+      "slug": "prometheus",
+      "name": "PrometheusLayer",
+      "feature": "layers-prometheus",
+      "description": "Records OpenDAL operation and HTTP fetch metrics with prometheus.",
+      "note": "",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "bytes_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "bytes_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for bytes related histogram like `operation_bytes`."
+        },
+        {
+          "name": "bytes_rate_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "bytes_rate_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for bytes rate related histogram like `operation_bytes_rate`."
+        },
+        {
+          "name": "entries_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "entries_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for entries related histogram like `operation_entries`."
+        },
+        {
+          "name": "entries_rate_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "entries_rate_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for entries rate related histogram like `operation_entries_rate`."
+        },
+        {
+          "name": "duration_seconds_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "duration_seconds_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for duration seconds related histogram like `operation_duration_seconds`."
+        },
+        {
+          "name": "ttfb_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "ttfb_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for ttfb related histogram like `operation_ttfb_seconds`."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::PrometheusLayer;\n\nlet metrics = PrometheusLayer::builder().register_default()?;\nlet op = op.layer(metrics);",
+          "full": "use opendal::layers::PrometheusLayer;\n\nlet layer = PrometheusLayer::builder()\n    // Set buckets for bytes related histogram like `operation_bytes`.\n    // .bytes_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for bytes rate related histogram like `operation_bytes_rate`.\n    // .bytes_rate_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for entries related histogram like `operation_entries`.\n    // .entries_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for entries rate related histogram like `operation_entries_rate`.\n    // .entries_rate_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for duration seconds related histogram like `operation_duration_seconds`.\n    // .duration_seconds_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for ttfb related histogram like `operation_ttfb_seconds`.\n    // .ttfb_buckets(vec![0.1, 1.0, 10.0])\n    .register_default()?;\nlet op = op.layer(layer);",
+          "configs": {
+            "bytes_buckets": {
+              "name": "bytes_buckets",
+              "type": "Vec<f64>"
+            },
+            "bytes_rate_buckets": {
+              "name": "bytes_rate_buckets",
+              "type": "Vec<f64>"
+            },
+            "duration_seconds_buckets": {
+              "name": "duration_seconds_buckets",
+              "type": "Vec<f64>"
+            },
+            "entries_buckets": {
+              "name": "entries_buckets",
+              "type": "Vec<f64>"
+            },
+            "entries_rate_buckets": {
+              "name": "entries_rate_buckets",
+              "type": "Vec<f64>"
+            },
+            "ttfb_buckets": {
+              "name": "ttfb_buckets",
+              "type": "Vec<f64>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "prometheus-client",
+      "name": "PrometheusClientLayer",
+      "feature": "layers-prometheus-client",
+      "description": "Records OpenDAL operation and HTTP fetch metrics with prometheus-client.",
+      "note": "",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "disable_label_root",
+          "type": "bool",
+          "required": false,
+          "group": "General",
+          "rust_method": "disable_label_root",
+          "rust_only": false,
+          "comments": "The 'root' label might have risks of being high cardinality, users can choose to disable it when they found it's not useful for their metrics."
+        },
+        {
+          "name": "bytes_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "bytes_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for bytes related histogram like `operation_bytes`."
+        },
+        {
+          "name": "bytes_rate_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "bytes_rate_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for bytes rate related histogram like `operation_bytes_rate`."
+        },
+        {
+          "name": "entries_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "entries_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for entries related histogram like `operation_entries`."
+        },
+        {
+          "name": "entries_rate_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "entries_rate_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for entries rate related histogram like `operation_entries_rate`."
+        },
+        {
+          "name": "duration_seconds_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "duration_seconds_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for duration seconds related histogram like `operation_duration_seconds`."
+        },
+        {
+          "name": "ttfb_buckets",
+          "type": "list<float>",
+          "required": false,
+          "group": "General",
+          "rust_method": "ttfb_buckets",
+          "rust_only": true,
+          "comments": "Set buckets for ttfb related histogram like `operation_ttfb_seconds`."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::PrometheusClientLayer;\n\nlet mut registry = prometheus_client::registry::Registry::default();\nlet metrics = PrometheusClientLayer::builder().register(&mut registry);\nlet op = op.layer(metrics);",
+          "full": "use opendal::layers::PrometheusClientLayer;\n\nlet mut registry = prometheus_client::registry::Registry::default();\nlet layer = PrometheusClientLayer::builder()\n    // The 'root' label might have risks of being high cardinality, users can choose to disable it when they found it's not useful for their metrics.\n    // .disable_label_root(true)\n    // Set buckets for bytes related histogram like `operation_bytes`.\n    // .bytes_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for bytes rate related histogram like `operation_bytes_rate`.\n    // .bytes_rate_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for entries related histogram like `operation_entries`.\n    // .entries_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for entries rate related histogram like `operation_entries_rate`.\n    // .entries_rate_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for duration seconds related histogram like `operation_duration_seconds`.\n    // .duration_seconds_buckets(vec![0.1, 1.0, 10.0])\n    // Set buckets for ttfb related histogram like `operation_ttfb_seconds`.\n    // .ttfb_buckets(vec![0.1, 1.0, 10.0])\n    .register(&mut registry);\nlet op = op.layer(layer);",
+          "configs": {
+            "bytes_buckets": {
+              "name": "bytes_buckets",
+              "type": "Vec<f64>"
+            },
+            "bytes_rate_buckets": {
+              "name": "bytes_rate_buckets",
+              "type": "Vec<f64>"
+            },
+            "disable_label_root": {
+              "name": "disable_label_root",
+              "type": "bool"
+            },
+            "duration_seconds_buckets": {
+              "name": "duration_seconds_buckets",
+              "type": "Vec<f64>"
+            },
+            "entries_buckets": {
+              "name": "entries_buckets",
+              "type": "Vec<f64>"
+            },
+            "entries_rate_buckets": {
+              "name": "entries_rate_buckets",
+              "type": "Vec<f64>"
+            },
+            "ttfb_buckets": {
+              "name": "ttfb_buckets",
+              "type": "Vec<f64>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "retry",
+      "name": "RetryLayer",
+      "feature": "layers-retry",
+      "registry_name": "retry",
+      "description": "Retries temporarily failed operations.",
+      "note": "This layer retries an operation when `Error::is_temporary` returns `true`. Permanent and persistent errors keep their status. A temporary error becomes persistent when the retry limit or budget prevents another attempt.",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "jitter",
+          "type": "bool",
+          "required": false,
+          "group": "General",
+          "default": "false",
+          "registry_key": "jitter",
+          "rust_method": "with_jitter",
+          "rust_only": false,
+          "comments": "Set jitter of current backoff.\n\nIf jitter is enabled, each retry adds a random delay between zero and its current base delay. A zero base delay gets no jitter. Jitter applies after the `max_delay` cap, so a wait can exceed `max_delay`."
+        },
+        {
+          "name": "factor",
+          "type": "float",
+          "required": false,
+          "group": "General",
+          "default": "2.0",
+          "registry_key": "factor",
+          "rust_method": "with_factor",
+          "rust_only": false,
+          "comments": "Set factor of current backoff."
+        },
+        {
+          "name": "min_delay",
+          "type": "duration",
+          "required": false,
+          "group": "General",
+          "default": "1s",
+          "registry_key": "min_delay",
+          "rust_method": "with_min_delay",
+          "rust_only": false,
+          "comments": "Set min_delay of current backoff.\n\nThe first retry uses `min_delay` as its base delay, even if `min_delay` is above `max_delay`. Each later retry multiplies the previous base delay by `factor`, up to the cap in `RetryLayer::with_max_delay`.\n\nWith a finite `factor`, a zero `min_delay` keeps every base delay at zero, so every retry requests a zero delay, even with jitter."
+        },
+        {
+          "name": "max_delay",
+          "type": "duration",
+          "required": false,
+          "group": "General",
+          "default": "60s",
+          "registry_key": "max_delay",
+          "rust_method": "with_max_delay",
+          "rust_only": false,
+          "comments": "Set max_delay of current backoff.\n\nFrom the second retry on, `max_delay` caps the base delay before jitter. The cap does not apply to the first retry, which uses `min_delay`.\n\n- If `min_delay` is above `max_delay`, the first retry waits `min_delay` and later retries wait `max_delay`, plus any jitter. - With a zero `max_delay`, every retry after the first requests a zero delay, even with jitter."
+        },
+        {
+          "name": "max_times",
+          "type": "integer",
+          "required": false,
+          "group": "General",
+          "default": "3",
+          "registry_key": "max_times",
+          "rust_method": "with_max_times",
+          "rust_only": false,
+          "comments": "Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n\nWhen a multipart writer collects errors from several parts in one `close()` call, they share this limit. Successfully retrying one part does not reset the count."
+        },
+        {
+          "name": "notify",
+          "type": "custom",
+          "required": false,
+          "group": "General",
+          "rust_method": "with_notify",
+          "rust_only": true,
+          "comments": "Set the retry interceptor as new notify."
+        },
+        {
+          "name": "budget",
+          "type": "custom",
+          "required": false,
+          "group": "General",
+          "rust_method": "with_budget",
+          "rust_only": true,
+          "comments": "Set an optional budget that can limit retries across operations.\n\nBy default, retries are limited by the backoff settings alone. The first attempt is always free. The layer consults the budget only after a temporary failure when the backoff allows another attempt. If the budget denies the retry, the layer returns the failure as a persistent error. A stream whose recovery fails or is cancelled must be reopened by the caller before reading further.\n\nClones of this layer and the operators and handles built from it share the same budget."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::RetryLayer;\n\nlet op = op.layer(RetryLayer::new().with_max_times(3));",
+          "full": "use std::time::Duration;\nuse opendal::layers::RetryLayer;\n\nlet layer = RetryLayer::new()\n    // Set jitter of current backoff.\n    // .with_jitter()\n    // Set factor of current backoff.\n    // .with_factor(2.0)\n    // Set min_delay of current backoff.\n    // .with_min_delay(Duration::from_secs(1))\n    // Set max_delay of current backoff.\n    // .with_max_delay(Duration::from_secs(60))\n    // Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n    // .with_max_times(3)\n    ;\nlet op = op.layer(layer);",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"retry\".to_string()),\n    // Set jitter of current backoff.\n    // (\"layer.retry.jitter\".to_string(), \"false\".to_string()),\n    // Set factor of current backoff.\n    // (\"layer.retry.factor\".to_string(), \"2.0\".to_string()),\n    // Set min_delay of current backoff.\n    // (\"layer.retry.min_delay\".to_string(), \"1s\".to_string()),\n    // Set max_delay of current backoff.\n    // (\"layer.retry.max_delay\".to_string(), \"60s\".to_string()),\n    // Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n    // (\"layer.retry.max_times\".to_string(), \"3\".to_string()),\n])?;",
+          "configs": {
+            "budget": {
+              "name": "with_budget",
+              "type": "impl RetryBudget"
+            },
+            "factor": {
+              "name": "with_factor",
+              "type": "f32",
+              "default": "2.0"
+            },
+            "jitter": {
+              "name": "with_jitter()",
+              "type": "bool",
+              "default": "false"
+            },
+            "max_delay": {
+              "name": "with_max_delay",
+              "type": "Duration",
+              "default": "Duration::from_secs(60)"
+            },
+            "max_times": {
+              "name": "with_max_times",
+              "type": "usize",
+              "default": "3"
+            },
+            "min_delay": {
+              "name": "with_min_delay",
+              "type": "Duration",
+              "default": "Duration::from_secs(1)"
+            },
+            "notify": {
+              "name": "with_notify",
+              "type": "impl RetryInterceptor"
+            }
+          }
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n     AsyncOperator op = base.layer(RetryLayer.builder().maxTimes(3).build())) {\n    // Use op here.\n}",
+          "full": "import java.time.Duration;\nimport java.util.Collections;\nimport org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.RetryLayer;\n\nRetryLayer layer = RetryLayer.builder()\n    // Set jitter of current backoff.\n    // .jitter(false)\n    // Set factor of current backoff.\n    // .factor(2.0f)\n    // Set min_delay of current backoff.\n    // .minDelay(Duration.ofSeconds(1))\n    // Set max_delay of current backoff.\n    // .maxDelay(Duration.ofSeconds(60))\n    // Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n    // .maxTimes(3)\n    .build();\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", Collections.emptyMap());\n     AsyncOperator op = base.layer(layer)) {\n    // Use op here.\n}",
+          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"retry\");\n// Set jitter of current backoff.\n// config.put(\"layer.retry.jitter\", \"false\");\n// Set factor of current backoff.\n// config.put(\"layer.retry.factor\", \"2.0\");\n// Set min_delay of current backoff.\n// config.put(\"layer.retry.min_delay\", \"1s\");\n// Set max_delay of current backoff.\n// config.put(\"layer.retry.max_delay\", \"60s\");\n// Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n// config.put(\"layer.retry.max_times\", \"3\");\nOperator op = Operator.of(\"memory\", config);",
+          "configs": {
+            "factor": {
+              "name": "factor",
+              "type": "float",
+              "default": "2.0"
+            },
+            "jitter": {
+              "name": "jitter",
+              "type": "boolean",
+              "default": "false"
+            },
+            "max_delay": {
+              "name": "maxDelay",
+              "type": "java.time.Duration",
+              "default": "Duration.ofSeconds(60)"
+            },
+            "max_times": {
+              "name": "maxTimes",
+              "type": "long",
+              "default": "3"
+            },
+            "min_delay": {
+              "name": "minDelay",
+              "type": "java.time.Duration",
+              "default": "Duration.ofSeconds(1)"
+            }
+          }
+        },
+        {
+          "binding": "python",
+          "language": "python",
+          "minimal": "import opendal\n\nop = opendal.Operator(\"memory\")\nop = op.layer(opendal.layers.RetryLayer(max_times=3))",
+          "full": "import opendal\n\nop = opendal.Operator(\"memory\")\nop = op.layer(\n    opendal.layers.RetryLayer(\n        # Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n        # max_times=3,\n        # Set factor of current backoff.\n        # factor=2.0,\n        # Set jitter of current backoff.\n        # jitter=False,\n        # Set min_delay of current backoff.\n        # min_delay=1,\n        # Set max_delay of current backoff.\n        # max_delay=60,\n    )\n)",
+          "registry": "import opendal\n\nop = opendal.Operator(\n    \"memory\",\n    **{\n        \"layers\": \"retry\",\n        # Set jitter of current backoff.\n        # \"layer.retry.jitter\": \"false\",\n        # Set factor of current backoff.\n        # \"layer.retry.factor\": \"2.0\",\n        # Set min_delay of current backoff.\n        # \"layer.retry.min_delay\": \"1s\",\n        # Set max_delay of current backoff.\n        # \"layer.retry.max_delay\": \"60s\",\n        # Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n        # \"layer.retry.max_times\": \"3\",\n    },\n)",
+          "configs": {
+            "factor": {
+              "name": "factor",
+              "type": "float",
+              "default": "2.0"
+            },
+            "jitter": {
+              "name": "jitter",
+              "type": "bool",
+              "default": "False"
+            },
+            "max_delay": {
+              "name": "max_delay",
+              "type": "float",
+              "unit": "seconds",
+              "default": "60"
+            },
+            "max_times": {
+              "name": "max_times",
+              "type": "int",
+              "default": "3"
+            },
+            "min_delay": {
+              "name": "min_delay",
+              "type": "float",
+              "unit": "seconds",
+              "default": "1"
+            }
+          }
+        },
+        {
+          "binding": "nodejs",
+          "language": "javascript",
+          "minimal": "import { Operator, layers } from \"opendal\";\n\nconst layer = new layers.RetryLayer();\nlayer.maxTimes = 3;\nconst op = new Operator(\"memory\").layer(layer.build());",
+          "full": "import { Operator, layers } from \"opendal\";\n\nconst layer = new layers.RetryLayer();\n// Set jitter of current backoff.\n// layer.jitter = false;\n// Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n// layer.maxTimes = 3;\n// Set factor of current backoff.\n// layer.factor = 2.0;\n// Set min_delay of current backoff.\n// layer.minDelay = 1000;\n// Set max_delay of current backoff.\n// layer.maxDelay = 60_000;\nconst op = new Operator(\"memory\").layer(layer.build());",
+          "registry": "import { Operator } from \"opendal\";\n\nconst op = new Operator(\"memory\", {\n  \"layers\": \"retry\",\n  // Set jitter of current backoff.\n  // \"layer.retry.jitter\": \"false\",\n  // Set factor of current backoff.\n  // \"layer.retry.factor\": \"2.0\",\n  // Set min_delay of current backoff.\n  // \"layer.retry.min_delay\": \"1s\",\n  // Set max_delay of current backoff.\n  // \"layer.retry.max_delay\": \"60s\",\n  // Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n  // \"layer.retry.max_times\": \"3\",\n});",
+          "configs": {
+            "factor": {
+              "name": "factor",
+              "type": "number",
+              "default": "2.0"
+            },
+            "jitter": {
+              "name": "jitter",
+              "type": "boolean",
+              "default": "false"
+            },
+            "max_delay": {
+              "name": "maxDelay",
+              "type": "number",
+              "unit": "ms",
+              "default": "60_000"
+            },
+            "max_times": {
+              "name": "maxTimes",
+              "type": "number",
+              "default": "3"
+            },
+            "min_delay": {
+              "name": "minDelay",
+              "type": "number",
+              "unit": "ms",
+              "default": "1000"
+            }
+          }
+        },
+        {
+          "binding": "ruby",
+          "language": "ruby",
+          "minimal": "require \"opendal\"\n\nop = OpenDal::Operator.new(\"memory\", {})\nop = op.middleware(OpenDal::Middleware::Retry.new)",
+          "registry": "require \"opendal\"\n\nop = OpenDal::Operator.new(\"memory\", {\n  \"layers\" => \"retry\",\n  # Set jitter of current backoff.\n  # \"layer.retry.jitter\" => \"false\",\n  # Set factor of current backoff.\n  # \"layer.retry.factor\" => \"2.0\",\n  # Set min_delay of current backoff.\n  # \"layer.retry.min_delay\" => \"1s\",\n  # Set max_delay of current backoff.\n  # \"layer.retry.max_delay\" => \"60s\",\n  # Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n  # \"layer.retry.max_times\" => \"3\",\n})"
+        },
+        {
+          "binding": "go",
+          "language": "go",
+          "minimal": "import (\n\t\"log\"\n\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\nop, err := opendal.NewOperator(\n\t\"memory\", opendal.OperatorOptions{},\n\topendal.WithRetry(opendal.RetryMaxTimes(3)),\n)\nif err != nil {\n\tlog.Fatal(err)\n}\ndefer op.Close()",
+          "full": "import (\n\t\"log\"\n\t\"time\"\n\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\nop, err := opendal.NewOperator(\n\t\"memory\", opendal.OperatorOptions{},\n\topendal.WithRetry(\n\t\t// Set jitter of current backoff.\n\t\t// opendal.RetryJitter(),\n\t\t// Set factor of current backoff.\n\t\t// opendal.RetryFactor(2.0),\n\t\t// Set min_delay of current backoff.\n\t\t// opendal.RetryMinDelay(1*time.Second),\n\t\t// Set max_delay of current backoff.\n\t\t// opendal.RetryMaxDelay(60*time.Second),\n\t\t// Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n\t\t// opendal.RetryMaxTimes(3),\n\t),\n)\nif err != nil {\n\tlog.Fatal(err)\n}\ndefer op.Close()",
+          "registry": "import opendal \"github.com/apache/opendal/bindings/go\"\n\nop, err := opendal.NewOperator(\"memory\", opendal.OperatorOptions{\n\t\"layers\": \"retry\",\n\t// Set jitter of current backoff.\n\t// \"layer.retry.jitter\": \"false\",\n\t// Set factor of current backoff.\n\t// \"layer.retry.factor\": \"2.0\",\n\t// Set min_delay of current backoff.\n\t// \"layer.retry.min_delay\": \"1s\",\n\t// Set max_delay of current backoff.\n\t// \"layer.retry.max_delay\": \"60s\",\n\t// Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n\t// \"layer.retry.max_times\": \"3\",\n})",
+          "configs": {
+            "factor": {
+              "name": "RetryFactor",
+              "type": "float64",
+              "default": "2.0"
+            },
+            "jitter": {
+              "name": "RetryJitter()",
+              "type": "RetryOption",
+              "default": "false"
+            },
+            "max_delay": {
+              "name": "RetryMaxDelay",
+              "type": "time.Duration",
+              "default": "60*time.Second"
+            },
+            "max_times": {
+              "name": "RetryMaxTimes",
+              "type": "int",
+              "default": "3"
+            },
+            "min_delay": {
+              "name": "RetryMinDelay",
+              "type": "time.Duration",
+              "default": "1*time.Second"
+            }
+          }
+        },
+        {
+          "binding": "c",
+          "language": "c",
+          "minimal": "#include \"opendal.h\"\n\nopendal_operator_options *opts = opendal_operator_options_new();\nopendal_operator_options_set(opts, \"layers\", \"retry\");\nopendal_operator_options_set(opts, \"layer.retry.max_times\", \"3\");\n\nopendal_operator *op = NULL;\nopendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\nopendal_operator_options_free(opts);\nif (err) {\n    opendal_error_free(err);\n    return 1;\n}\n// Use op here.\nopendal_operator_free(op);",
+          "full": "#include \"opendal.h\"\n\nopendal_operator_options *opts = opendal_operator_options_new();\nopendal_operator_options_set(opts, \"layers\", \"retry\");\n// Set jitter of current backoff.\n// opendal_operator_options_set(opts, \"layer.retry.jitter\", \"false\");\n// Set factor of current backoff.\n// opendal_operator_options_set(opts, \"layer.retry.factor\", \"2.0\");\n// Set min_delay of current backoff.\n// opendal_operator_options_set(opts, \"layer.retry.min_delay\", \"1s\");\n// Set max_delay of current backoff.\n// opendal_operator_options_set(opts, \"layer.retry.max_delay\", \"60s\");\n// Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n// opendal_operator_options_set(opts, \"layer.retry.max_times\", \"3\");\n\nopendal_operator *op = NULL;\nopendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\nopendal_operator_options_free(opts);\nif (err) {\n    opendal_error_free(err);\n    return 1;\n}\n// Use op here.\nopendal_operator_free(op);",
+          "configs": {
+            "factor": {
+              "name": "layer.retry.factor",
+              "type": "string (float)",
+              "default": "2.0"
+            },
+            "jitter": {
+              "name": "layer.retry.jitter",
+              "type": "string (bool)",
+              "default": "false"
+            },
+            "max_delay": {
+              "name": "layer.retry.max_delay",
+              "type": "string (duration)",
+              "default": "60s"
+            },
+            "max_times": {
+              "name": "layer.retry.max_times",
+              "type": "string (integer)",
+              "default": "3"
+            },
+            "min_delay": {
+              "name": "layer.retry.min_delay",
+              "type": "string (duration)",
+              "default": "1s"
+            }
+          }
+        },
+        {
+          "binding": "cpp",
+          "language": "cpp",
+          "minimal": "#include <memory>\n#include <vector>\n#include \"opendal.hpp\"\n\nstd::vector<std::unique_ptr<opendal::OperatorOption>> options;\noptions.push_back(opendal::WithRetry());\nopendal::Operator op(\"memory\", {}, std::move(options));",
+          "full": "#include <chrono>\n#include <memory>\n#include <vector>\n#include \"opendal.hpp\"\n\nopendal::RetryConfig retry;\n// Set jitter of current backoff.\n// retry.jitter = false;\n// Set factor of current backoff.\n// retry.factor = 2.0f;\n// Set min_delay of current backoff.\n// retry.min_delay = std::chrono::seconds(1);\n// Set max_delay of current backoff.\n// retry.max_delay = std::chrono::seconds(60);\n// Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n// retry.max_times = 3;\nstd::vector<std::unique_ptr<opendal::OperatorOption>> options;\noptions.push_back(opendal::WithRetry(retry));\nopendal::Operator op(\"memory\", {}, std::move(options));",
+          "registry": "#include \"opendal.hpp\"\n\nstd::unordered_map<std::string, std::string> config{\n    {\"layers\", \"retry\"},\n    // Set jitter of current backoff.\n    // {\"layer.retry.jitter\", \"false\"},\n    // Set factor of current backoff.\n    // {\"layer.retry.factor\", \"2.0\"},\n    // Set min_delay of current backoff.\n    // {\"layer.retry.min_delay\", \"1s\"},\n    // Set max_delay of current backoff.\n    // {\"layer.retry.max_delay\", \"60s\"},\n    // Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n    // {\"layer.retry.max_times\", \"3\"},\n};\nopendal::Operator op(\"memory\", config);",
+          "configs": {
+            "factor": {
+              "name": "factor",
+              "type": "float",
+              "default": "2.0"
+            },
+            "jitter": {
+              "name": "jitter",
+              "type": "bool",
+              "default": "false"
+            },
+            "max_delay": {
+              "name": "max_delay",
+              "type": "std::chrono::nanoseconds",
+              "default": "std::chrono::seconds(60)"
+            },
+            "max_times": {
+              "name": "max_times",
+              "type": "uint64_t",
+              "default": "3"
+            },
+            "min_delay": {
+              "name": "min_delay",
+              "type": "std::chrono::nanoseconds",
+              "default": "std::chrono::seconds(1)"
+            }
+          }
+        },
+        {
+          "binding": "dotnet",
+          "language": "csharp",
+          "minimal": "using OpenDAL;\nusing OpenDAL.Layer;\n\nusing var baseOp = new Operator(\"memory\");\nusing var op = baseOp.WithLayer(new RetryLayer { MaxTimes = 3 });",
+          "full": "using System;\nusing OpenDAL;\nusing OpenDAL.Layer;\n\nusing var baseOp = new Operator(\"memory\");\nusing var op = baseOp.WithLayer(new RetryLayer\n{\n    // Set jitter of current backoff.\n    // Jitter = false,\n    // Set factor of current backoff.\n    // Factor = 2.0f,\n    // Set min_delay of current backoff.\n    // MinDelay = TimeSpan.FromSeconds(1),\n    // Set max_delay of current backoff.\n    // MaxDelay = TimeSpan.FromSeconds(60),\n    // Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n    // MaxTimes = 3,\n});",
+          "registry": "using OpenDAL;\n\nusing var op = new Operator(\"memory\", new Dictionary<string, string>\n{\n    [\"layers\"] = \"retry\",\n    // Set jitter of current backoff.\n    // [\"layer.retry.jitter\"] = \"false\",\n    // Set factor of current backoff.\n    // [\"layer.retry.factor\"] = \"2.0\",\n    // Set min_delay of current backoff.\n    // [\"layer.retry.min_delay\"] = \"1s\",\n    // Set max_delay of current backoff.\n    // [\"layer.retry.max_delay\"] = \"60s\",\n    // Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n    // [\"layer.retry.max_times\"] = \"3\",\n});",
+          "configs": {
+            "factor": {
+              "name": "Factor",
+              "type": "float",
+              "default": "2.0"
+            },
+            "jitter": {
+              "name": "Jitter",
+              "type": "bool",
+              "default": "false"
+            },
+            "max_delay": {
+              "name": "MaxDelay",
+              "type": "TimeSpan",
+              "default": "TimeSpan.FromSeconds(60)"
+            },
+            "max_times": {
+              "name": "MaxTimes",
+              "type": "nuint",
+              "default": "3"
+            },
+            "min_delay": {
+              "name": "MinDelay",
+              "type": "TimeSpan",
+              "default": "TimeSpan.FromSeconds(1)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "route",
+      "name": "RouteLayer",
+      "feature": "layers-route",
+      "description": "Routes operations to different operators by matching paths against glob patterns.",
+      "note": "Routes are evaluated in insertion order, and the first matching route wins. An unmatched path uses the operator wrapped by this layer. Copy and rename operations select a route from the source path, so this layer does not move data between two routed services. A batched delete routes each path independently.",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "route",
+          "type": "custom",
+          "required": false,
+          "group": "General",
+          "rust_method": "route",
+          "rust_only": false,
+          "comments": "Add a route for paths that match `pattern`.\n\nIf multiple patterns match, the route added first wins. The target operator contributes both its service and its operation context."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::RouteLayer;\n\nlet archive = opendal::Operator::new(opendal::services::Memory::default())?;\nlet routes = RouteLayer::builder().route(\"archive/**\", archive).build()?;\nlet op = op.layer(routes);",
+          "configs": {
+            "route": {
+              "name": "route",
+              "type": "impl AsRef<str>, Operator"
+            }
+          }
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.RouteLayer;\nimport java.util.Collections;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", Collections.emptyMap());\n     AsyncOperator archive = AsyncOperator.of(\"memory\", Collections.emptyMap());\n     RouteLayer routes = RouteLayer.builder().route(\"archive/**\", archive).build();\n     AsyncOperator op = base.layer(routes)) {\n    // Paths under archive/ use the second operator.\n}",
+          "configs": {
+            "route": {
+              "name": "route",
+              "type": "String, AsyncOperator / Operator"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "sanity-check",
+      "name": "SanityCheckLayer",
+      "feature": "layers-sanity-check",
+      "registry_name": "sanity_check",
+      "description": "Detects duplicate entries during a listing.",
+      "note": "A normal listing checks for repeated paths. When the caller requests versions or deleted entries, the layer checks for repeated path and version pairs, treating a missing version ID as a distinct value.",
+      "groups": [],
+      "configs": [],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::SanityCheckLayer;\n\nlet op = op.layer(SanityCheckLayer);",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"sanity_check\".to_string()),\n])?;"
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n     AsyncOperator op = base.layer(new SanityCheckLayer())) {\n    // Use op here.\n}",
+          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"sanity_check\");\nOperator op = Operator.of(\"memory\", config);"
+        }
+      ]
+    },
+    {
+      "slug": "tail-cut",
+      "name": "TailCutLayer",
+      "feature": "layers-tail-cut",
+      "registry_name": "tail_cut",
+      "description": "Monitors request latency and cancels requests that run significantly slower than the historical baseline (for example, slower than P95).",
+      "note": "Active deadlines use the operation context's executor timer. The layer returns `ErrorKind::ConfigInvalid` on `wasm32-unknown-unknown` when `Execute::sleep` returns `None`. Other targets fall back to Tokio timers.",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "percentile",
+          "type": "integer",
+          "required": false,
+          "group": "General",
+          "default": "95",
+          "registry_key": "percentile",
+          "rust_method": "percentile",
+          "rust_only": false,
+          "comments": "Set the percentile threshold (e.g., 95 for P95, 99 for P99).\n\nRequests slower than this percentile × safety_factor will be cancelled."
+        },
+        {
+          "name": "safety_factor",
+          "type": "float",
+          "required": false,
+          "group": "General",
+          "default": "1.3",
+          "registry_key": "safety_factor",
+          "rust_method": "safety_factor",
+          "rust_only": false,
+          "comments": "Set the safety factor multiplier.\n\nThe actual deadline is calculated as: P{percentile} × safety_factor. A higher value reduces false positives but may miss some long tails."
+        },
+        {
+          "name": "window",
+          "type": "duration",
+          "required": false,
+          "group": "General",
+          "default": "60s",
+          "registry_key": "window",
+          "rust_method": "window",
+          "rust_only": false,
+          "comments": "Set the sliding window duration for statistics collection.\n\nLonger windows provide more stable statistics but react slower to changes. Shorter windows adapt faster but may be more noisy."
+        },
+        {
+          "name": "min_samples",
+          "type": "integer",
+          "required": false,
+          "group": "General",
+          "default": "200",
+          "registry_key": "min_samples",
+          "rust_method": "min_samples",
+          "rust_only": false,
+          "comments": "Set the minimum number of samples required before enabling adaptive cancellation.\n\nDuring cold start (when sample count < min_samples), the layer will not cancel any requests to avoid false positives."
+        },
+        {
+          "name": "min_deadline",
+          "type": "duration",
+          "required": false,
+          "group": "General",
+          "default": "500ms",
+          "registry_key": "min_deadline",
+          "rust_method": "min_deadline",
+          "rust_only": false,
+          "comments": "Set the minimum deadline (floor).\n\nEven if calculated deadline is shorter, it will be clamped to this value. This prevents overly aggressive cancellation on very fast backends."
+        },
+        {
+          "name": "max_deadline",
+          "type": "duration",
+          "required": false,
+          "group": "General",
+          "default": "30s",
+          "registry_key": "max_deadline",
+          "rust_method": "max_deadline",
+          "rust_only": false,
+          "comments": "Set the maximum deadline (ceiling).\n\nEven if calculated deadline is longer, it will be clamped to this value. This acts as a safety fallback timeout."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::TailCutLayer;\n\nlet op = op.layer(TailCutLayer::new());",
+          "full": "use std::time::Duration;\nuse opendal::layers::TailCutLayer;\n\nlet layer = TailCutLayer::builder()\n    // Set the percentile threshold (e.g., 95 for P95, 99 for P99).\n    // .percentile(95)\n    // Set the safety factor multiplier.\n    // .safety_factor(1.3)\n    // Set the sliding window duration for statistics collection.\n    // .window(Duration::from_secs(60))\n    // Set the minimum number of samples required before enabling adaptive cancellation.\n    // .min_samples(200)\n    // Set the minimum deadline (floor).\n    // .min_deadline(Duration::from_millis(500))\n    // Set the maximum deadline (ceiling).\n    // .max_deadline(Duration::from_secs(30))\n    .build();\nlet op = op.layer(layer);",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"tail_cut\".to_string()),\n    // Set the percentile threshold (e.g., 95 for P95, 99 for P99).\n    // (\"layer.tail_cut.percentile\".to_string(), \"95\".to_string()),\n    // Set the safety factor multiplier.\n    // (\"layer.tail_cut.safety_factor\".to_string(), \"1.3\".to_string()),\n    // Set the sliding window duration for statistics collection.\n    // (\"layer.tail_cut.window\".to_string(), \"60s\".to_string()),\n    // Set the minimum number of samples required before enabling adaptive cancellation.\n    // (\"layer.tail_cut.min_samples\".to_string(), \"200\".to_string()),\n    // Set the minimum deadline (floor).\n    // (\"layer.tail_cut.min_deadline\".to_string(), \"500ms\".to_string()),\n    // Set the maximum deadline (ceiling).\n    // (\"layer.tail_cut.max_deadline\".to_string(), \"30s\".to_string()),\n])?;",
+          "configs": {
+            "max_deadline": {
+              "name": "max_deadline",
+              "type": "Duration",
+              "default": "Duration::from_secs(30)"
+            },
+            "min_deadline": {
+              "name": "min_deadline",
+              "type": "Duration",
+              "default": "Duration::from_millis(500)"
+            },
+            "min_samples": {
+              "name": "min_samples",
+              "type": "usize",
+              "default": "200"
+            },
+            "percentile": {
+              "name": "percentile",
+              "type": "u8",
+              "default": "95"
+            },
+            "safety_factor": {
+              "name": "safety_factor",
+              "type": "f64",
+              "default": "1.3"
+            },
+            "window": {
+              "name": "window",
+              "type": "Duration",
+              "default": "Duration::from_secs(60)"
+            }
+          }
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n     AsyncOperator op = base.layer(new TailCutLayer())) {\n    // Use op here.\n}",
+          "full": "import java.time.Duration;\nimport java.util.Collections;\nimport org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.TailCutLayer;\n\nTailCutLayer layer = TailCutLayer.builder()\n    // Set the percentile threshold (e.g., 95 for P95, 99 for P99).\n    // .percentile(95)\n    // Set the safety factor multiplier.\n    // .safetyFactor(1.3)\n    // Set the sliding window duration for statistics collection.\n    // .window(Duration.ofSeconds(60))\n    // Set the minimum number of samples required before enabling adaptive cancellation.\n    // .minSamples(200)\n    // Set the minimum deadline (floor).\n    // .minDeadline(Duration.ofMillis(500))\n    // Set the maximum deadline (ceiling).\n    // .maxDeadline(Duration.ofSeconds(30))\n    .build();\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", Collections.emptyMap());\n     AsyncOperator op = base.layer(layer)) {\n    // Use op here.\n}",
+          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"tail_cut\");\n// Set the percentile threshold (e.g., 95 for P95, 99 for P99).\n// config.put(\"layer.tail_cut.percentile\", \"95\");\n// Set the safety factor multiplier.\n// config.put(\"layer.tail_cut.safety_factor\", \"1.3\");\n// Set the sliding window duration for statistics collection.\n// config.put(\"layer.tail_cut.window\", \"60s\");\n// Set the minimum number of samples required before enabling adaptive cancellation.\n// config.put(\"layer.tail_cut.min_samples\", \"200\");\n// Set the minimum deadline (floor).\n// config.put(\"layer.tail_cut.min_deadline\", \"500ms\");\n// Set the maximum deadline (ceiling).\n// config.put(\"layer.tail_cut.max_deadline\", \"30s\");\nOperator op = Operator.of(\"memory\", config);",
+          "configs": {
+            "max_deadline": {
+              "name": "maxDeadline",
+              "type": "java.time.Duration",
+              "default": "Duration.ofSeconds(30)"
+            },
+            "min_deadline": {
+              "name": "minDeadline",
+              "type": "java.time.Duration",
+              "default": "Duration.ofMillis(500)"
+            },
+            "min_samples": {
+              "name": "minSamples",
+              "type": "int",
+              "default": "200"
+            },
+            "percentile": {
+              "name": "percentile",
+              "type": "int",
+              "default": "95"
+            },
+            "safety_factor": {
+              "name": "safetyFactor",
+              "type": "double",
+              "default": "1.3"
+            },
+            "window": {
+              "name": "window",
+              "type": "java.time.Duration",
+              "default": "Duration.ofSeconds(60)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "throttle",
+      "name": "ThrottleLayer",
+      "feature": "layers-throttle",
+      "registry_name": "throttle",
+      "description": "Limits bandwidth for storage services.",
+      "note": "",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "bandwidth",
+          "type": "integer",
+          "required": true,
+          "group": "General",
+          "example": "1048576",
+          "registry_key": "bandwidth",
+          "rust_method": "new",
+          "rust_only": false,
+          "comments": "Maximum sustained throughput in bytes per second. Must be a positive 32-bit integer."
+        },
+        {
+          "name": "burst",
+          "type": "integer",
+          "required": true,
+          "group": "General",
+          "example": "8388608",
+          "registry_key": "burst",
+          "rust_method": "new",
+          "rust_only": false,
+          "comments": "Maximum bytes for a single quota acquisition. Must be a positive 32-bit integer."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::ThrottleLayer;\n\nlet op = op.layer(ThrottleLayer::new(1_048_576, 8_388_608));",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"throttle\".to_string()),\n    // Maximum sustained throughput in bytes per second. Must be a positive 32-bit integer.\n    (\"layer.throttle.bandwidth\".to_string(), \"1048576\".to_string()),\n    // Maximum bytes for a single quota acquisition. Must be a positive 32-bit integer.\n    (\"layer.throttle.burst\".to_string(), \"8388608\".to_string()),\n])?;",
+          "configs": {
+            "bandwidth": {
+              "name": "new(bandwidth: ...)",
+              "type": "u32"
+            },
+            "burst": {
+              "name": "new(burst: ...)",
+              "type": "u32"
+            }
+          }
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n     AsyncOperator op = base.layer(new ThrottleLayer(1_048_576, 8_388_608))) {\n    // Use op here.\n}",
+          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"throttle\");\n// Maximum sustained throughput in bytes per second. Must be a positive 32-bit integer.\nconfig.put(\"layer.throttle.bandwidth\", \"1048576\");\n// Maximum bytes for a single quota acquisition. Must be a positive 32-bit integer.\nconfig.put(\"layer.throttle.burst\", \"8388608\");\nOperator op = Operator.of(\"memory\", config);",
+          "configs": {
+            "bandwidth": {
+              "name": "bandwidth",
+              "type": "long",
+              "unit": "bytes/sec"
+            },
+            "burst": {
+              "name": "burst",
+              "type": "long",
+              "unit": "bytes"
+            }
+          }
+        },
+        {
+          "binding": "nodejs",
+          "language": "javascript",
+          "minimal": "import { Operator, layers } from \"opendal\";\n\nconst layer = new layers.ThrottleLayer(1_048_576, 8_388_608);\nconst op = new Operator(\"memory\").layer(layer.build());",
+          "registry": "import { Operator } from \"opendal\";\n\nconst op = new Operator(\"memory\", {\n  \"layers\": \"throttle\",\n  // Maximum sustained throughput in bytes per second. Must be a positive 32-bit integer.\n  \"layer.throttle.bandwidth\": \"1048576\",\n  // Maximum bytes for a single quota acquisition. Must be a positive 32-bit integer.\n  \"layer.throttle.burst\": \"8388608\",\n});",
+          "configs": {
+            "bandwidth": {
+              "name": "bandwidth",
+              "type": "number",
+              "unit": "bytes/sec"
+            },
+            "burst": {
+              "name": "burst",
+              "type": "number",
+              "unit": "bytes"
+            }
+          }
+        },
+        {
+          "binding": "ruby",
+          "language": "ruby",
+          "minimal": "require \"opendal\"\n\nop = OpenDal::Operator.new(\"memory\", {})\nop = op.middleware(OpenDal::Middleware::Throttle.new(1_048_576, 8_388_608))",
+          "registry": "require \"opendal\"\n\nop = OpenDal::Operator.new(\"memory\", {\n  \"layers\" => \"throttle\",\n  # Maximum sustained throughput in bytes per second. Must be a positive 32-bit integer.\n  \"layer.throttle.bandwidth\" => \"1048576\",\n  # Maximum bytes for a single quota acquisition. Must be a positive 32-bit integer.\n  \"layer.throttle.burst\" => \"8388608\",\n})",
+          "configs": {
+            "bandwidth": {
+              "name": "bandwidth",
+              "type": "Integer",
+              "unit": "bytes/sec"
+            },
+            "burst": {
+              "name": "burst",
+              "type": "Integer",
+              "unit": "bytes"
+            }
+          }
+        },
+        {
+          "binding": "dotnet",
+          "language": "csharp",
+          "minimal": "using OpenDAL;\nusing OpenDAL.Layer;\n\nusing var baseOp = new Operator(\"memory\");\nusing var op = baseOp.WithLayer(new ThrottleLayer(1_048_576, 8_388_608));",
+          "registry": "using OpenDAL;\n\nusing var op = new Operator(\"memory\", new Dictionary<string, string>\n{\n    [\"layers\"] = \"throttle\",\n    // Maximum sustained throughput in bytes per second. Must be a positive 32-bit integer.\n    [\"layer.throttle.bandwidth\"] = \"1048576\",\n    // Maximum bytes for a single quota acquisition. Must be a positive 32-bit integer.\n    [\"layer.throttle.burst\"] = \"8388608\",\n});",
+          "configs": {
+            "bandwidth": {
+              "name": "Bandwidth",
+              "type": "uint"
+            },
+            "burst": {
+              "name": "Burst",
+              "type": "uint"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "timeout",
+      "name": "TimeoutLayer",
+      "feature": "layers-timeout",
+      "registry_name": "timeout",
+      "description": "Adds deadlines to operations so slow or stalled work cannot hang indefinitely.",
+      "note": "For example, a dead connection could stall a database query. `TimeoutLayer` interrupts the operation and returns an error that users can retry or report.",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "timeout",
+          "type": "duration",
+          "required": false,
+          "group": "General",
+          "default": "60s",
+          "example": "10s",
+          "registry_key": "timeout",
+          "rust_method": "with_timeout",
+          "rust_only": false,
+          "comments": "Set the default timeout for control operations such as `stat` and `rename`."
+        },
+        {
+          "name": "io_timeout",
+          "type": "duration",
+          "required": false,
+          "group": "General",
+          "default": "10s",
+          "example": "30s",
+          "registry_key": "io_timeout",
+          "rust_method": "with_io_timeout",
+          "rust_only": false,
+          "comments": "Set the default timeout for I/O body methods and concurrent I/O tasks."
+        },
+        {
+          "name": "operation_timeout",
+          "type": "custom",
+          "required": false,
+          "group": "General",
+          "rust_method": "with_operation_timeout",
+          "rust_only": false,
+          "comments": "Set the timeout for the specified operation.\n\nControl operations use this value in place of `with_timeout`. Operations with I/O bodies such as read, write, list, delete, copy, and compose use it in place of `with_io_timeout` for each async body method and each concurrent I/O task that uses the executor's timeout. For example, a write override applies to each write, close, or abort call and each multipart upload task separately. Synchronous calls such as retrieving operator info and constructing I/O bodies have no deadline.\n\nEach call replaces any previous override for the same operation."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use std::time::Duration;\nuse opendal::layers::TimeoutLayer;\n\nlet op = op.layer(\n    TimeoutLayer::new()\n        .with_timeout(Duration::from_secs(10))\n        .with_io_timeout(Duration::from_secs(30)),\n);",
+          "full": "use std::time::Duration;\nuse opendal::layers::TimeoutLayer;\n\nlet layer = TimeoutLayer::new()\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // .with_timeout(Duration::from_secs(10))\n    // Set the default timeout for I/O body methods and concurrent I/O tasks.\n    // .with_io_timeout(Duration::from_secs(30))\n    ;\nlet op = op.layer(layer);",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"timeout\".to_string()),\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // (\"layer.timeout.timeout\".to_string(), \"10s\".to_string()),\n    // Set the default timeout for I/O body methods and concurrent I/O tasks.\n    // (\"layer.timeout.io_timeout\".to_string(), \"30s\".to_string()),\n])?;",
+          "configs": {
+            "io_timeout": {
+              "name": "with_io_timeout",
+              "type": "Duration",
+              "default": "Duration::from_secs(10)"
+            },
+            "operation_timeout": {
+              "name": "with_operation_timeout",
+              "type": "TimeoutOperation, Duration"
+            },
+            "timeout": {
+              "name": "with_timeout",
+              "type": "Duration",
+              "default": "Duration::from_secs(60)"
+            }
+          }
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n     AsyncOperator op = base.layer(new TimeoutLayer()\n         .withTimeout(java.time.Duration.ofSeconds(10))\n         .withIoTimeout(java.time.Duration.ofSeconds(30)))) {\n    // Use op here.\n}",
+          "full": "import java.time.Duration;\nimport java.util.Collections;\nimport org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.TimeoutLayer;\n\nTimeoutLayer layer = TimeoutLayer.builder()\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // .timeout(Duration.ofSeconds(10))\n    // Set the default timeout for I/O body methods and concurrent I/O tasks.\n    // .ioTimeout(Duration.ofSeconds(30))\n    .build();\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", Collections.emptyMap());\n     AsyncOperator op = base.layer(layer)) {\n    // Use op here.\n}",
+          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"timeout\");\n// Set the default timeout for control operations such as `stat` and `rename`.\n// config.put(\"layer.timeout.timeout\", \"10s\");\n// Set the default timeout for I/O body methods and concurrent I/O tasks.\n// config.put(\"layer.timeout.io_timeout\", \"30s\");\nOperator op = Operator.of(\"memory\", config);",
+          "configs": {
+            "io_timeout": {
+              "name": "ioTimeout",
+              "type": "java.time.Duration",
+              "default": "Duration.ofSeconds(10)"
+            },
+            "operation_timeout": {
+              "name": "operationTimeout",
+              "type": "Operation, java.time.Duration"
+            },
+            "timeout": {
+              "name": "timeout",
+              "type": "java.time.Duration",
+              "default": "Duration.ofSeconds(60)"
+            }
+          }
+        },
+        {
+          "binding": "python",
+          "language": "python",
+          "minimal": "import opendal\n\nop = opendal.Operator(\"memory\")\nop = op.layer(opendal.layers.TimeoutLayer(timeout=10, io_timeout=30))",
+          "full": "import opendal\n\nop = opendal.Operator(\"memory\")\nop = op.layer(\n    opendal.layers.TimeoutLayer(\n        # Set the default timeout for control operations such as `stat` and `rename`.\n        # timeout=10,\n        # Set the default timeout for I/O body methods and concurrent I/O tasks.\n        # io_timeout=30,\n    )\n)",
+          "registry": "import opendal\n\nop = opendal.Operator(\n    \"memory\",\n    **{\n        \"layers\": \"timeout\",\n        # Set the default timeout for control operations such as `stat` and `rename`.\n        # \"layer.timeout.timeout\": \"10s\",\n        # Set the default timeout for I/O body methods and concurrent I/O tasks.\n        # \"layer.timeout.io_timeout\": \"30s\",\n    },\n)",
+          "configs": {
+            "io_timeout": {
+              "name": "io_timeout",
+              "type": "float",
+              "unit": "seconds",
+              "default": "10"
+            },
+            "timeout": {
+              "name": "timeout",
+              "type": "float",
+              "unit": "seconds",
+              "default": "60"
+            }
+          }
+        },
+        {
+          "binding": "nodejs",
+          "language": "javascript",
+          "minimal": "import { Operator, layers } from \"opendal\";\n\nconst layer = new layers.TimeoutLayer();\nlayer.timeout = 10_000;\nlayer.ioTimeout = 30_000;\nconst op = new Operator(\"memory\").layer(layer.build());",
+          "full": "import { Operator, layers } from \"opendal\";\n\nconst layer = new layers.TimeoutLayer();\n// Set the default timeout for control operations such as `stat` and `rename`.\n// layer.timeout = 10_000;\n// Set the default timeout for I/O body methods and concurrent I/O tasks.\n// layer.ioTimeout = 30_000;\nconst op = new Operator(\"memory\").layer(layer.build());",
+          "registry": "import { Operator } from \"opendal\";\n\nconst op = new Operator(\"memory\", {\n  \"layers\": \"timeout\",\n  // Set the default timeout for control operations such as `stat` and `rename`.\n  // \"layer.timeout.timeout\": \"10s\",\n  // Set the default timeout for I/O body methods and concurrent I/O tasks.\n  // \"layer.timeout.io_timeout\": \"30s\",\n});",
+          "configs": {
+            "io_timeout": {
+              "name": "ioTimeout",
+              "type": "number",
+              "unit": "ms",
+              "default": "10_000"
+            },
+            "timeout": {
+              "name": "timeout",
+              "type": "number",
+              "unit": "ms",
+              "default": "60_000"
+            }
+          }
+        },
+        {
+          "binding": "ruby",
+          "language": "ruby",
+          "minimal": "require \"opendal\"\n\nop = OpenDal::Operator.new(\"memory\", {})\nop = op.middleware(OpenDal::Middleware::Timeout.new(10, 30))",
+          "registry": "require \"opendal\"\n\nop = OpenDal::Operator.new(\"memory\", {\n  \"layers\" => \"timeout\",\n  # Set the default timeout for control operations such as `stat` and `rename`.\n  # \"layer.timeout.timeout\" => \"10s\",\n  # Set the default timeout for I/O body methods and concurrent I/O tasks.\n  # \"layer.timeout.io_timeout\" => \"30s\",\n})",
+          "configs": {
+            "io_timeout": {
+              "name": "io_timeout",
+              "type": "Float",
+              "unit": "seconds",
+              "default": "10"
+            },
+            "timeout": {
+              "name": "timeout",
+              "type": "Float",
+              "unit": "seconds",
+              "default": "60"
+            }
+          }
+        },
+        {
+          "binding": "go",
+          "language": "go",
+          "minimal": "import (\n\t\"log\"\n\t\"time\"\n\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\nop, err := opendal.NewOperator(\n\t\"memory\", opendal.OperatorOptions{},\n\topendal.WithTimeout(10*time.Second, 30*time.Second),\n)\nif err != nil {\n\tlog.Fatal(err)\n}\ndefer op.Close()",
+          "registry": "import opendal \"github.com/apache/opendal/bindings/go\"\n\nop, err := opendal.NewOperator(\"memory\", opendal.OperatorOptions{\n\t\"layers\": \"timeout\",\n\t// Set the default timeout for control operations such as `stat` and `rename`.\n\t// \"layer.timeout.timeout\": \"10s\",\n\t// Set the default timeout for I/O body methods and concurrent I/O tasks.\n\t// \"layer.timeout.io_timeout\": \"30s\",\n})",
+          "configs": {
+            "io_timeout": {
+              "name": "ioTimeout",
+              "type": "time.Duration",
+              "default": "10*time.Second"
+            },
+            "timeout": {
+              "name": "timeout",
+              "type": "time.Duration",
+              "default": "60*time.Second"
+            }
+          }
+        },
+        {
+          "binding": "c",
+          "language": "c",
+          "minimal": "#include \"opendal.h\"\n\nopendal_operator_options *opts = opendal_operator_options_new();\nopendal_operator_options_set(opts, \"layers\", \"timeout\");\nopendal_operator_options_set(opts, \"layer.timeout.timeout\", \"10s\");\nopendal_operator_options_set(opts, \"layer.timeout.io_timeout\", \"30s\");\n\nopendal_operator *op = NULL;\nopendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\nopendal_operator_options_free(opts);\nif (err) {\n    opendal_error_free(err);\n    return 1;\n}\n// Use op here.\nopendal_operator_free(op);",
+          "full": "#include \"opendal.h\"\n\nopendal_operator_options *opts = opendal_operator_options_new();\nopendal_operator_options_set(opts, \"layers\", \"timeout\");\n// Set the default timeout for control operations such as `stat` and `rename`.\n// opendal_operator_options_set(opts, \"layer.timeout.timeout\", \"10s\");\n// Set the default timeout for I/O body methods and concurrent I/O tasks.\n// opendal_operator_options_set(opts, \"layer.timeout.io_timeout\", \"30s\");\n\nopendal_operator *op = NULL;\nopendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\nopendal_operator_options_free(opts);\nif (err) {\n    opendal_error_free(err);\n    return 1;\n}\n// Use op here.\nopendal_operator_free(op);",
+          "configs": {
+            "io_timeout": {
+              "name": "layer.timeout.io_timeout",
+              "type": "string (duration)",
+              "default": "10s"
+            },
+            "timeout": {
+              "name": "layer.timeout.timeout",
+              "type": "string (duration)",
+              "default": "60s"
+            }
+          }
+        },
+        {
+          "binding": "cpp",
+          "language": "cpp",
+          "minimal": "#include <chrono>\n#include <memory>\n#include <vector>\n#include \"opendal.hpp\"\n\nstd::vector<std::unique_ptr<opendal::OperatorOption>> options;\noptions.push_back(opendal::WithTimeout(std::chrono::seconds(10), std::chrono::seconds(30)));\nopendal::Operator op(\"memory\", {}, std::move(options));",
+          "registry": "#include \"opendal.hpp\"\n\nstd::unordered_map<std::string, std::string> config{\n    {\"layers\", \"timeout\"},\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // {\"layer.timeout.timeout\", \"10s\"},\n    // Set the default timeout for I/O body methods and concurrent I/O tasks.\n    // {\"layer.timeout.io_timeout\", \"30s\"},\n};\nopendal::Operator op(\"memory\", config);",
+          "configs": {
+            "io_timeout": {
+              "name": "io_timeout",
+              "type": "std::chrono::nanoseconds",
+              "default": "std::chrono::seconds(10)"
+            },
+            "timeout": {
+              "name": "timeout",
+              "type": "std::chrono::nanoseconds",
+              "default": "std::chrono::seconds(60)"
+            }
+          }
+        },
+        {
+          "binding": "dotnet",
+          "language": "csharp",
+          "minimal": "using System;\nusing OpenDAL;\nusing OpenDAL.Layer;\n\nusing var baseOp = new Operator(\"memory\");\nusing var op = baseOp.WithLayer(new TimeoutLayer {\n    Timeout = TimeSpan.FromSeconds(10),\n    IoTimeout = TimeSpan.FromSeconds(30),\n});",
+          "full": "using System;\nusing OpenDAL;\nusing OpenDAL.Layer;\n\nusing var baseOp = new Operator(\"memory\");\nusing var op = baseOp.WithLayer(new TimeoutLayer\n{\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // Timeout = TimeSpan.FromSeconds(10),\n    // Set the default timeout for I/O body methods and concurrent I/O tasks.\n    // IoTimeout = TimeSpan.FromSeconds(30),\n});",
+          "registry": "using OpenDAL;\n\nusing var op = new Operator(\"memory\", new Dictionary<string, string>\n{\n    [\"layers\"] = \"timeout\",\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // [\"layer.timeout.timeout\"] = \"10s\",\n    // Set the default timeout for I/O body methods and concurrent I/O tasks.\n    // [\"layer.timeout.io_timeout\"] = \"30s\",\n});",
+          "configs": {
+            "io_timeout": {
+              "name": "IoTimeout",
+              "type": "TimeSpan",
+              "default": "TimeSpan.FromSeconds(10)"
+            },
+            "timeout": {
+              "name": "Timeout",
+              "type": "TimeSpan",
+              "default": "TimeSpan.FromSeconds(60)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "tracing",
+      "name": "TracingLayer",
+      "feature": "layers-tracing",
+      "registry_name": "tracing",
+      "description": "Traces every operation with tracing.",
+      "note": "",
+      "groups": [],
+      "configs": [],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::layers::TracingLayer;\n\nlet op = op.layer(TracingLayer::new());",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"tracing\".to_string()),\n])?;"
+        }
+      ]
+    }
+  ]
+}

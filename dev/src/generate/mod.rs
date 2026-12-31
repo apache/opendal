@@ -26,6 +26,8 @@ mod dotnet;
 mod facade;
 pub(crate) mod gcs_grpc;
 mod java;
+mod layer_parser;
+mod layers_docs;
 mod metadata;
 mod nodejs;
 mod ocaml;
@@ -139,7 +141,9 @@ pub(crate) fn bindings(workspace_dir: PathBuf, language: &str, out: &mut Output)
         "python" | "py" => python::generate(out, workspace_dir, services),
         "dotnet" | "cs" => dotnet::generate(out, workspace_dir, services),
         "docs" => {
+            let layers = layer_parser::parse(&workspace_dir)?;
             capabilities_docs::generate(out, &workspace_dir, &services)?;
+            layers_docs::generate(out, &workspace_dir, &layers)?;
             docs::generate(out, workspace_dir, services)
         }
         _ => anyhow::bail!("unsupported language: {}", language),

@@ -1019,12 +1019,13 @@ mod tests {
             Some(expected_sha256)
         );
 
+        let explicit_sha256 = "explicit-sha256";
         let config = AzblobConfig {
             container: "test".to_string(),
             endpoint: Some("https://test.blob.core.windows.net".to_string()),
             sas_token: Some("sv=dummy&sig=dummy".to_string()),
             encryption_key: Some(BASE64_STANDARD.encode(key)),
-            encryption_key_sha256: Some(expected_sha256.to_string()),
+            encryption_key_sha256: Some(explicit_sha256.to_string()),
             encryption_algorithm: Some("AES256".to_string()),
             ..Default::default()
         };
@@ -1034,7 +1035,7 @@ mod tests {
             req.header()
                 .get("x-ms-encryption-key-sha256")
                 .and_then(|v| v.to_str().ok()),
-            Some(expected_sha256)
+            Some(explicit_sha256)
         );
     }
 

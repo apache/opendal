@@ -320,10 +320,11 @@ shared `Content-MD5` helpers even with default features disabled.
 - **Optional checksum layer.** Enable `layers-checksum` and attach
   `ChecksumLayer` to request native write checksums and locally verify supported
   digests on single-response whole-object reads. [Checksum layer](https://github.com/apache/opendal/tree/main/rust/layers/checksum)
-- **Customer-provided encryption keys.** The
-  `server_side_encryption_with_customer_key` builder helper computes a digest
-  directly over the raw key for a request header. S3 SSE-C uses MD5 and Azure
-  Blob CPK uses SHA-256.
+- **Customer-provided encryption keys.** S3 SSE-C computes the MD5 digest over
+  the raw key directly in `server_side_encryption_with_customer_key` using
+  `opendal-core`'s built-in MD5. Azure Blob CPK computes the SHA-256 digest in
+  `Builder::build` using the active Reqsign `CryptoProvider` when
+  `encryption_key_sha256` is not supplied explicitly.
 
 Follow the broader Rust source profile work in [#7592](https://github.com/apache/opendal/issues/7592).
 

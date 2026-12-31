@@ -37,10 +37,6 @@ SEMVER_LINT_FAILURE_EXIT_CODE = 100
 SEMVER_FACADE_PACKAGE = "opendal"
 SEMVER_CORE_PACKAGE = "opendal-core"
 SEMVER_WASM_PACKAGE = "opendal-service-opfs"
-SEMVER_PROTOC_PACKAGES = {
-    "opendal-service-etcd",
-    "opendal-service-gcs-grpc",
-}
 SEMVER_JAVA_PACKAGES = {"opendal-service-hdfs"}
 
 # GitHub no longer returns these associations. The archived records identify
@@ -414,7 +410,6 @@ def semver_targets(base_ref, baseline=None, pull=None):
             "core_declared": False,
             "packages": [],
             "should_run": False,
-            "need_protoc": False,
             "need_java": False,
             "need_wasm": False,
         }
@@ -471,7 +466,6 @@ def semver_targets(base_ref, baseline=None, pull=None):
         "core_declared": core_declared,
         "packages": ordered,
         "should_run": should_run,
-        "need_protoc": bool(selected & SEMVER_PROTOC_PACKAGES),
         "need_java": bool(selected & SEMVER_JAVA_PACKAGES),
         "need_wasm": SEMVER_WASM_PACKAGE in selected,
     }

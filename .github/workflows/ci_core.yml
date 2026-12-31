@@ -47,7 +47,6 @@ jobs:
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
         with:
-          need-protoc: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Checkout java env
@@ -80,7 +79,6 @@ jobs:
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
         with:
-          need-protoc: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Checkout java env
@@ -185,7 +183,6 @@ jobs:
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
         with:
-          need-protoc: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build
@@ -195,11 +192,9 @@ jobs:
           FEATURES=(
             services-azblob
             services-azdls
-            services-cacache
             services-cos
             services-dashmap
             services-dropbox
-            services-etcd
             # FIXME this requires a preinstalled fdb library
             services-fs
             services-ftp
@@ -211,21 +206,17 @@ jobs:
             services-http
             services-hf
             services-memcached
-            services-mini-moka
             services-moka
             services-obs
             services-onedrive
             services-oss
-            services-persy
             services-postgresql
             services-redb
             services-redis
             services-s3
             services-seafile
             services-sftp
-            services-sled
             services-swift
-            services-vercel-artifacts
             services-webdav
             services-webhdfs
           )
@@ -301,7 +292,6 @@ jobs:
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
         with:
-          need-protoc: true
           need-nextest: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -395,7 +385,6 @@ jobs:
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
         with:
-          need-protoc: true
           need-nextest: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 

@@ -85,10 +85,6 @@ from `rust/`. Keep the exception local to that invocation.
 # Koofr rejects emoji in filenames https://github.com/apache/opendal/issues/4051
 OPENDAL_TEST=koofr OPENDAL_TEST_SKIP=test_copy_file_with_non_ascii_name \
   cargo test --test behavior --features tests,services-koofr
-
-# The special-character write case failed during Vercel Blob integration.
-OPENDAL_TEST=vercel-blob OPENDAL_TEST_SKIP=test_write_with_special_chars \
-  cargo test --test behavior --features tests,services-vercel-blob
 ```
 
 See the [Baidu Netdisk setup](../../../../.github/services/baidu_netdisk/README.md)

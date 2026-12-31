@@ -53,35 +53,27 @@ services-all = [
   'services-azfile',
   'services-b2',
   'services-baidu-netdisk',
-  'services-cacache',
   'services-dashmap',
   'services-dropbox',
   'services-ftp',
   'services-gcs-grpc',
   'services-gdrive',
-  'services-gridfs',
   'services-hdfs-native',
   'services-hf',
   'services-koofr',
   'services-memcached',
-  'services-mini-moka',
   'services-moka',
-  'services-mongodb',
   'services-mysql',
   'services-onedrive',
-  'services-persy',
   'services-postgresql',
   'services-redb',
   'services-redis',
   'services-remotestorage',
   'services-seafile',
   'services-sftp',
-  'services-sled',
-  'services-sqlite',
   'services-swift',
   'services-upyun',
   'services-tos',
-  'services-vercel-artifacts',
   'services-yandex-disk',
 ]
 
@@ -102,23 +94,9 @@ services-azdls = ["opendal/services-azdls"]
 services-azfile = ["opendal/services-azfile"]
 services-b2 = ["opendal/services-b2"]
 services-baidu-netdisk = ["opendal/services-baidu-netdisk"]
-services-cacache = ["opendal/services-cacache"]
-services-cloudflare-kv = [
-  "opendal/services-cloudflare-kv",
-] # FIXME EXCLUDED: Needs tests/ maintenance
-services-compfs = [
-  "opendal/services-compfs",
-] # FIXME EXCLUDED: Needs tests/ maintenance
 services-cos = ["opendal/services-cos"]
-services-d1 = ["opendal/services-d1"] # FIXME EXCLUDED: Needs tests/ maintenance
 services-dashmap = ["opendal/services-dashmap"]
-services-dbfs = [
-  "opendal/services-dbfs",
-] # FIXME EXCLUDED: Needs tests/ maintenance
 services-dropbox = ["opendal/services-dropbox"]
-services-etcd = [
-  "opendal/services-etcd",
-] # FIXME EXCLUDED: this service needs protoc
 services-foyer = ["opendal/services-foyer"]
 services-fs = ["opendal/services-fs"]
 services-ftp = ["opendal/services-ftp"]
@@ -130,7 +108,6 @@ services-github = ["opendal/services-github"]
 services-goosefs = [
   "opendal/services-goosefs",
 ] # FIXME EXCLUDED: armhf build failure because of tokiofs dependency
-services-gridfs = ["opendal/services-gridfs"]
 services-hdfs = [
   "opendal/services-hdfs",
 ] # FIXME EXCLUDED: how to support HDFS services in bindings?
@@ -139,13 +116,8 @@ services-hf = ["opendal/services-hf"]
 services-http = ["opendal/services-http"]
 services-huggingface = ["services-hf"]
 services-koofr = ["opendal/services-koofr"]
-services-lakefs = [
-  "opendal/services-lakefs",
-] # FIXME EXCLUDED: Needs tests/ maintenance
 services-memcached = ["opendal/services-memcached"]
-services-mini-moka = ["opendal/services-mini-moka"]
 services-moka = ["opendal/services-moka"]
-services-mongodb = ["opendal/services-mongodb"]
 services-mysql = ["opendal/services-mysql"]
 services-obs = ["opendal/services-obs"]
 services-onedrive = ["opendal/services-onedrive"]
@@ -156,7 +128,6 @@ services-oss = ["opendal/services-oss"]
 services-pcloud = [
   "opendal/services-pcloud",
 ] # FIXME EXCLUDED: Needs tests/ maintenance
-services-persy = ["opendal/services-persy"]
 services-postgresql = ["opendal/services-postgresql"]
 services-redb = ["opendal/services-redb"]
 services-redis = ["opendal/services-redis"]
@@ -164,15 +135,9 @@ services-remotestorage = ["opendal/services-remotestorage"]
 services-s3 = ["opendal/services-s3"]
 services-seafile = ["opendal/services-seafile"]
 services-sftp = ["opendal/services-sftp"]
-services-sled = ["opendal/services-sled"]
-services-sqlite = ["opendal/services-sqlite"]
 services-swift = ["opendal/services-swift"]
 services-tos = ["opendal/services-tos"]
 services-upyun = ["opendal/services-upyun"]
-services-vercel-artifacts = ["opendal/services-vercel-artifacts"]
-services-vercel-blob = [
-  "opendal/services-vercel-blob",
-] # FIXME EXCLUDED: Needs tests/ maintenance
 services-webdav = ["opendal/services-webdav"]
 services-webhdfs = ["opendal/services-webhdfs"]
 services-yandex-disk = ["opendal/services-yandex-disk"]

@@ -281,7 +281,6 @@ def _filter_binding_cases(
             for v in cases
             if v["service"]
             not in [
-                "compfs",
                 # FIXME: Re-enable hf after https://github.com/apache/opendal/issues/7367 is fixed.
                 "hf",
                 "hdfs",

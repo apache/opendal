@@ -96,6 +96,33 @@ test("Web reads reject malformed range options", async (t) => {
   }
 });
 
+test("a bounded forward read checks the adapter range before opening the body", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const unsupported = new OpenDALError("Unsupported", "read", "bounded ranges are unsupported");
+  let opens = 0;
+  adapter.read = async () => ({
+    checkRange() {
+      throw unsupported;
+    },
+    async open() {
+      opens++;
+      return { stream: new Blob(["file contents"]).stream() };
+    },
+  });
+  await using op = new Operator(adapter, instance);
+  await assert.rejects(
+    op.readStream("file", { range: { kind: "forward", offset: 0n, size: 1n } }),
+    (error) => error === unsupported,
+  );
+  const empty = await op.readStream("file", { range: { kind: "forward", offset: 0n, size: 0n } });
+  assert.equal(await new Response(empty.stream).text(), "");
+  assert.equal(opens, 0);
+  const full = await op.readStream("file");
+  assert.equal(await new Response(full.stream).text(), "file contents");
+  assert.equal(opens, 1);
+});
+
 test("registration validates ABI and all aliases before installing any", async () => {
   const registry = memoryRegistry();
   assert.throws(() => registry.register({ ...memory, schemes: ["free", "MEMORY"] }), invalid);

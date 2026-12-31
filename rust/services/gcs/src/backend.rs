@@ -295,10 +295,10 @@ impl GcsBuilder {
         let endpoint = self
             .config
             .endpoint
-            .clone()
-            .unwrap_or_else(|| DEFAULT_GCS_ENDPOINT.to_string());
-        parse_http_endpoint(&endpoint, Some(http::uri::Scheme::HTTP))?;
-        let endpoint = endpoint.trim_end_matches('/').to_string();
+            .as_deref()
+            .unwrap_or(DEFAULT_GCS_ENDPOINT);
+        let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
+        let endpoint = format_http_endpoint(&uri);
         debug!("backend use endpoint: {endpoint}");
 
         let scope = self
@@ -361,7 +361,11 @@ impl GcsBuilder {
         let credential_provider = Arc::new(credential_chain);
         let request_signer = Arc::new(RequestSigner::new("storage").with_scope(&scope));
 
-        let authenticated_default_endpoint = endpoint == DEFAULT_GCS_ENDPOINT && !skip_signature;
+        let authenticated_default_endpoint = !skip_signature
+            && uri.scheme() == Some(&http::uri::Scheme::HTTPS)
+            && uri.host() == Some("storage.googleapis.com")
+            && uri.port_u16().unwrap_or(443) == 443
+            && uri.path() == "/";
         let gcs_can_checksum = authenticated_default_endpoint;
         let gcs_can_restore = authenticated_default_endpoint;
         let gcs_can_list_deleted = authenticated_default_endpoint;
@@ -861,25 +865,62 @@ mod tests {
 
     #[tokio::test]
     async fn test_endpoint_trailing_slash_does_not_duplicate_path_separator() {
-        let transport = RecordingComposeTransport::default();
-        let op = Operator::new(
-            GcsBuilder::default()
-                .endpoint("https://gcs.invalid/")
-                .bucket("example-bucket")
-                .skip_signature(),
-        )
-        .unwrap()
-        .with_context(
-            OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone())),
-        );
+        for (endpoint, expected) in [
+            (
+                "https://gcs.invalid/",
+                "https://gcs.invalid/storage/v1/b/example-bucket/o/object",
+            ),
+            (
+                "localhost:9000/Base/",
+                "http://localhost:9000/Base/storage/v1/b/example-bucket/o/object",
+            ),
+        ] {
+            let transport = RecordingComposeTransport::default();
+            let op = Operator::new(
+                GcsBuilder::default()
+                    .endpoint(endpoint)
+                    .bucket("example-bucket")
+                    .skip_signature(),
+            )
+            .unwrap()
+            .with_context(
+                OperationContext::new()
+                    .with_http_transport(HttpTransporter::new(transport.clone())),
+            );
 
-        op.stat("object").await.unwrap();
+            op.stat("object").await.unwrap();
 
-        let requests = transport.0.lock().unwrap();
-        assert_eq!(requests.len(), 1);
-        let (method, uri) = &requests[0];
-        assert_eq!(method, http::Method::GET);
-        assert_eq!(uri.path(), "/storage/v1/b/example-bucket/o/object");
+            let requests = transport.0.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            let (method, uri) = &requests[0];
+            assert_eq!(method, http::Method::GET);
+            assert_eq!(uri, expected);
+        }
+    }
+
+    #[test]
+    fn native_capabilities_require_the_authenticated_default_endpoint() {
+        let anonymous =
+            Operator::new(GcsBuilder::default().bucket("bucket").skip_signature()).unwrap();
+        let cap = anonymous.info().capability();
+        assert!(!cap.write_with_checksum());
+        assert!(!cap.restore());
+        assert!(!cap.list_with_deleted());
+
+        for (endpoint, expected) in [
+            ("HTTPS://STORAGE.GOOGLEAPIS.COM:443/", true),
+            ("https://storage.googleapis.com:8443", false),
+            ("http://storage.googleapis.com", false),
+            ("https://storage.googleapis.com/prefix", false),
+            ("https://storage.googleapis.com.example.org", false),
+        ] {
+            let op =
+                Operator::new(GcsBuilder::default().bucket("bucket").endpoint(endpoint)).unwrap();
+            let cap = op.info().capability();
+            assert_eq!(cap.write_with_checksum(), expected, "{endpoint}");
+            assert_eq!(cap.restore(), expected, "{endpoint}");
+            assert_eq!(cap.list_with_deleted(), expected, "{endpoint}");
+        }
     }
 
     #[test]

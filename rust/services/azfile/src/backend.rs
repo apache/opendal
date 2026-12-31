@@ -45,8 +45,8 @@ use super::writer::AzfileWriter;
 use opendal_core::raw::*;
 use opendal_core::*;
 use opendal_service_azure_common::{
-    AzureStorageConfig as AzureConnectionConfig, AzureStorageService,
-    azure_account_name_from_endpoint, azure_config_from_connection_string,
+    AzureStorageConfig as AzureConnectionConfig, AzureStorageService, azure_account_name_from_uri,
+    azure_config_from_connection_string,
 };
 
 impl From<AzureConnectionConfig> for AzfileConfig {
@@ -98,8 +98,7 @@ impl AzfileBuilder {
     /// Set endpoint of this backend.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         if !endpoint.is_empty() {
-            // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
-            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+            self.config.endpoint = Some(endpoint.to_string());
         }
 
         self
@@ -265,15 +264,13 @@ impl AzfileBuilder {
         let root = normalize_root(&self.config.root.unwrap_or_default());
         debug!("backend use root {root}");
 
-        let endpoint = match &self.config.endpoint {
-            Some(endpoint) => {
-                parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
-                Ok(endpoint.trim_end_matches('/').to_string())
-            }
-            None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
+        let endpoint = self.config.endpoint.as_deref().ok_or_else(|| {
+            Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_operation("Builder::build")
-                .with_context("service", AZFILE_SCHEME)),
-        }?;
+                .with_context("service", AZFILE_SCHEME)
+        })?;
+        let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
+        let endpoint = format_http_endpoint(&uri);
         debug!("backend use endpoint {}", endpoint);
 
         if self.config.share_name.is_empty() {
@@ -286,7 +283,7 @@ impl AzfileBuilder {
             .config
             .account_name
             .filter(|name| !name.is_empty())
-            .or_else(|| azure_account_name_from_endpoint(&endpoint));
+            .or_else(|| azure_account_name_from_uri(&uri));
 
         let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
@@ -318,8 +315,8 @@ impl AzfileBuilder {
             client_secret = client_secret.with_client_secret(v);
         }
         if let Some(v) = authority_host {
-            parse_http_endpoint(v, None)?;
-            client_secret = client_secret.with_authority_host(v);
+            let authority = parse_http_endpoint(v, None)?;
+            client_secret = client_secret.with_authority_host(format_http_endpoint(&authority));
         }
 
         let has_explicit_client_secret =

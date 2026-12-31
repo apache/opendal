@@ -41,6 +41,34 @@ fn unique_path(name: &str) -> String {
 }
 
 #[tokio::test]
+async fn reader_writes_honor_exclusive_create_and_empty_truncation() {
+    let Some(op) = fixture_operator() else {
+        return;
+    };
+    let path = unique_path("reader-write");
+    let source = Operator::new(opendal_core::services::Memory::default()).unwrap();
+    source.write("input", "_abcdef_").await.unwrap();
+    let reader = source.reader("input").await.unwrap();
+
+    op.write_with(&path, (reader.clone(), 1..7))
+        .chunk(2)
+        .if_not_exists(true)
+        .await
+        .unwrap();
+    let err = op
+        .write_with(&path, (reader.clone(), 3..3))
+        .if_not_exists(true)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+    assert_eq!(op.read(&path).await.unwrap().to_vec(), b"abcdef");
+
+    op.write(&path, (reader, 3..3)).await.unwrap();
+    assert_eq!(op.stat(&path).await.unwrap().content_length(), 0);
+    op.delete(&path).await.unwrap();
+}
+
+#[tokio::test]
 async fn conditional_rename_distinguishes_file_and_directory_collisions() {
     let Some(op) = fixture_operator() else {
         return;

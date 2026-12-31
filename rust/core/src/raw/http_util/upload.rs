@@ -143,18 +143,18 @@ pub fn map_upload_stream<R: ReadStream + 'static>(
     reader
 }
 
-impl Reader {
-    pub(crate) async fn open_upload_stream(mut self, range: Range<u64>) -> Result<HttpBody> {
-        let map = self.upload_map.take();
-        let input = HttpBody::new(
-            UploadStream(Mutex::new(self.into_stream(range).await?)),
-            None,
-        );
-        Ok(match map {
-            Some(map) => map(input),
-            None => input,
-        })
-    }
+/// Open one range with all adapters installed by [`map_upload_stream`].
+/// Writers must check the length after the adapters and read through EOF.
+pub async fn open_upload_stream(mut reader: Reader, range: Range<u64>) -> Result<HttpBody> {
+    let map = reader.upload_map.take();
+    let input = HttpBody::new(
+        UploadStream(Mutex::new(reader.into_stream(range).await?)),
+        None,
+    );
+    Ok(match map {
+        Some(map) => map(input),
+        None => input,
+    })
 }
 
 async fn source_body(
@@ -168,7 +168,7 @@ async fn source_body(
     } else {
         // Count bytes after any adapter has split its pending buffer. A successful
         // source read alone does not mean the transport has consumed the request.
-        let input = reader.open_upload_stream(range).await?;
+        let input = open_upload_stream(reader, range).await?;
         Ok(HttpBody::new(
             ExactUpload {
                 input: input.into_stream(),
@@ -476,7 +476,7 @@ mod tests {
         let op = Operator::new(services::Memory::default())?;
         op.write("input", "abc").await?;
         let reader = map_upload_stream(op.reader("input").await?, Delayed);
-        let mut body = reader.open_upload_stream(0..3).await?;
+        let mut body = open_upload_stream(reader, 0..3).await?;
         let mut cx = Context::from_waker(std::task::Waker::noop());
         assert!(std::pin::pin!(body.read()).poll(&mut cx).is_pending());
         assert_eq!(body.read().await?.to_bytes(), "abc");

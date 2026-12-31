@@ -33,6 +33,24 @@ If the server reports a generic failure when opening the copy destination or
 renaming a file, OpenDAL returns `ErrorKind::IsADirectory` when it can confirm
 that the destination is a directory.
 
+## Streaming writes
+
+Pass `(reader, start..end)` as [`opendal_core::WriteInput`] to
+`Operator::write` or `Operator::write_with`. SFTP streams the exact range to
+consecutive file offsets. Set `chunk` to split the input into sequential
+ranges. On a temporary error, `RetryLayer` rereads the failed range and
+writes it at the same offsets on the open handle. Keep the source unchanged
+until the write finishes.
+
+Opening the destination creates or truncates it, even for an empty range.
+Use `if_not_exists(true)` to require a new file. A failed write can leave a
+partial file, so use a destination distinct from the source. If the session
+is lost while opening or writing the file, the writer cannot safely reopen it.
+
+SFTP holds a destination connection while reading the source. For concurrent
+SFTP-to-SFTP transfers, build separate source and destination operators or
+leave enough connections in the shared pool for source reads.
+
 ## Configuration
 
 Use [`crate::SftpConfig`] for serializable configuration and this builder's

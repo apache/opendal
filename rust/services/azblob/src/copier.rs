@@ -225,7 +225,7 @@ mod tests {
                 }
                 Method::HEAD => Ok(http::Response::builder()
                     .header("content-length", 42)
-                    .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                    .body(HttpBody::empty())
                     .unwrap()),
                 Method::PUT if req.uri().path().ends_with("/lost") => {
                     tokio::task::yield_now().await;
@@ -235,7 +235,7 @@ mod tests {
                     assert_eq!(req.headers()["if-none-match"], "*");
                     Ok(http::Response::builder()
                         .status(StatusCode::ACCEPTED)
-                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .body(HttpBody::empty())
                         .unwrap())
                 }
                 _ => panic!("unexpected request"),
@@ -286,15 +286,18 @@ mod tests {
         ] {
             let transport = CopyTransport::default();
             let op = operator(transport.clone());
-            let args = OpCopy::from_options(
-                &op.info().capability(),
-                options::CopyOptions {
-                    source_content_length_hint: hint,
-                    ..Default::default()
-                },
-            )?;
+            let mut options = options::CopyOptions::default();
+            options.source_content_length_hint = hint;
+            let args = OpCopy::from_options(&op.info().capability(), options)?;
             let mut copier = op.service().copy_dyn(op.context(), "src", "lost", args)?;
-            assert!(futures::poll!(Box::pin(copier.next())).is_pending());
+            {
+                let mut next = std::pin::pin!(copier.next());
+                assert!(
+                    next.as_mut()
+                        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                        .is_pending()
+                );
+            }
             assert_eq!(*transport.0.lock().unwrap(), expected);
             let err = copier.close().await.unwrap_err();
             assert!(err.is_persistent());

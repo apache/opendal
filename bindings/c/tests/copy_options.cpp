@@ -47,6 +47,12 @@ ASSERT_SIGNATURE(opendal_copy_options_set_content_type,
     void (*)(struct opendal_copy_options*, const char*));
 ASSERT_SIGNATURE(opendal_copy_options_set_content_language,
     void (*)(struct opendal_copy_options*, const char*));
+ASSERT_SIGNATURE(opendal_copy_options_set_content_disposition,
+    void (*)(struct opendal_copy_options*, const char*));
+ASSERT_SIGNATURE(opendal_copy_options_set_content_encoding,
+    void (*)(struct opendal_copy_options*, const char*));
+ASSERT_SIGNATURE(opendal_copy_options_set_cache_control,
+    void (*)(struct opendal_copy_options*, const char*));
 ASSERT_SIGNATURE(opendal_copy_options_set_user_metadata,
     void (*)(struct opendal_copy_options*, const struct opendal_write_user_metadata_pair*, uintptr_t));
 ASSERT_SIGNATURE(opendal_copy_options_set_if_match,
@@ -84,6 +90,9 @@ TEST(OpendalCopyOptionsTest, NullPointerGuards)
     opendal_copy_options_set_if_not_changed(nullptr, nullptr);
     opendal_copy_options_set_content_type(nullptr, "value");
     opendal_copy_options_set_content_language(nullptr, "value");
+    opendal_copy_options_set_content_disposition(nullptr, "value");
+    opendal_copy_options_set_content_encoding(nullptr, "value");
+    opendal_copy_options_set_cache_control(nullptr, "value");
     opendal_copy_options_set_user_metadata(nullptr, nullptr, 0);
     opendal_copy_options_set_if_match(nullptr, "value");
     opendal_copy_options_set_source_content_length_hint(nullptr, 1);
@@ -275,12 +284,19 @@ TEST_F(OpendalCopyOptionsFsTest, HeadersRequireMetadataReplacement)
     for (auto set : {
         opendal_copy_options_set_content_type,
         opendal_copy_options_set_content_language,
+        opendal_copy_options_set_content_disposition,
+        opendal_copy_options_set_content_encoding,
+        opendal_copy_options_set_cache_control,
     }) {
-        opendal_copy_options* opts = opendal_copy_options_new();
-        set(opts, "value");
-        EXPECT_EQ(copy_with("file", "dest", opts), error(OPENDAL_CONFIG_INVALID));
-        EXPECT_EQ(copier("file", "dest", opts), "create " + error(OPENDAL_CONFIG_INVALID));
-        opendal_copy_options_free(opts);
+        for (const char* value : { "value", "" }) {
+            opendal_copy_options* opts = opendal_copy_options_new();
+            set(opts, value);
+            EXPECT_EQ(copy_with("file", "dest", opts), error(OPENDAL_CONFIG_INVALID));
+            EXPECT_EQ(copier("file", "dest", opts), "create " + error(OPENDAL_CONFIG_INVALID));
+            set(opts, nullptr);
+            EXPECT_EQ(copy_with("file", "copied", opts), "ok");
+            opendal_copy_options_free(opts);
+        }
     }
     EXPECT_EQ(read("dest"), error(OPENDAL_NOT_FOUND));
 }

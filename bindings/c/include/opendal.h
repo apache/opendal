@@ -523,6 +523,9 @@ typedef enum opendal_code {
  * @see opendal_copy_options_set_source_content_length_hint
  * @see opendal_copy_options_set_content_type
  * @see opendal_copy_options_set_content_language
+ * @see opendal_copy_options_set_content_disposition
+ * @see opendal_copy_options_set_content_encoding
+ * @see opendal_copy_options_set_cache_control
  * @see opendal_copy_options_set_user_metadata
  * @see opendal_copy_options_set_concurrent
  * @see opendal_copy_options_set_chunk
@@ -4952,6 +4955,61 @@ void opendal_copy_options_set_content_type(struct opendal_copy_options *opts,
  */
 void opendal_copy_options_set_content_language(struct opendal_copy_options *opts,
                                                const char *content_language);
+
+/**
+ * \brief Set `content_disposition`.
+ *
+ * Request the destination's Content-Disposition when replacing metadata.
+ *
+ * Use a value such as `inline` or `attachment; filename="report.pdf"`.
+ * Requires `replace_metadata`. The service applies this field on
+ * a best-effort basis. Stat the destination to verify the stored value.
+ *
+ * The setter copies the string before returning. An empty string is an explicit
+ * value.
+ *
+ * @param opts The opendal_copy_options to modify, or NULL for a no-op.
+ * @param content_disposition A readable NUL-terminated UTF-8 string, or NULL to clear.
+ */
+void opendal_copy_options_set_content_disposition(struct opendal_copy_options *opts,
+                                                  const char *content_disposition);
+
+/**
+ * \brief Set `content_encoding`.
+ *
+ * Request the destination's Content-Encoding when replacing metadata.
+ *
+ * Use a value such as `gzip` or `br`. OpenDAL does not encode the copied
+ * bytes; the value describes the encoding the source content already has.
+ * Requires `replace_metadata`. The service applies this field on
+ * a best-effort basis. Stat the destination to verify the stored value.
+ *
+ * The setter copies the string before returning. An empty string is an explicit
+ * value.
+ *
+ * @param opts The opendal_copy_options to modify, or NULL for a no-op.
+ * @param content_encoding A readable NUL-terminated UTF-8 string, or NULL to clear.
+ */
+void opendal_copy_options_set_content_encoding(struct opendal_copy_options *opts,
+                                               const char *content_encoding);
+
+/**
+ * \brief Set `cache_control`.
+ *
+ * Request the destination's Cache-Control when replacing metadata.
+ *
+ * Use a value such as `max-age=3600` or `no-store`.
+ * Requires `replace_metadata`. The service applies this field on
+ * a best-effort basis. Stat the destination to verify the stored value.
+ *
+ * The setter copies the string before returning. An empty string is an explicit
+ * value.
+ *
+ * @param opts The opendal_copy_options to modify, or NULL for a no-op.
+ * @param cache_control A readable NUL-terminated UTF-8 string, or NULL to clear.
+ */
+void opendal_copy_options_set_cache_control(struct opendal_copy_options *opts,
+                                            const char *cache_control);
 
 /**
  * \brief Set `user_metadata`.

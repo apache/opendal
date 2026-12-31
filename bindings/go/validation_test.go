@@ -388,8 +388,8 @@ func TestListerNextClearsStaleErrorOnSuccess(t *testing.T) {
 	}
 }
 
-func TestCopyWithSourceContentLengthHintZero(t *testing.T) {
-	run := func(opts ...WithCopyFn) (called bool, got uint64) {
+func TestCopySourceContentLengthHintZero(t *testing.T) {
+	run := func(hint *uint64) (called bool, got uint64) {
 		cOpts := &opendalCopyOptions{}
 		ffi := &bindings{}
 		ffi.cCopyOptionsNew = func() *opendalCopyOptions { return cOpts }
@@ -406,8 +406,7 @@ func TestCopyWithSourceContentLengthHintZero(t *testing.T) {
 			got = hint
 		}
 
-		parsed := parseCopyOptions(opts...)
-		built, err := newOpendalCopyOptions(ffi, parsed)
+		built, err := newOpendalCopyOptions(ffi, &CopyOptions{SourceContentLengthHint: hint})
 		if err != nil {
 			t.Fatalf("newOpendalCopyOptions failed: %v", err)
 		}
@@ -415,14 +414,14 @@ func TestCopyWithSourceContentLengthHintZero(t *testing.T) {
 		return called, got
 	}
 
-	if called, _ := run(); called {
+	if called, _ := run(nil); called {
 		t.Fatal("sourceContentLengthHint setter called when option was omitted")
 	}
-	if called, got := run(CopyWithSourceContentLengthHint(0)); !called || got != 0 {
-		t.Fatalf("CopyWithSourceContentLengthHint(0): called=%v got=%d, want true, 0", called, got)
+	if called, got := run(new(uint64(0))); !called || got != 0 {
+		t.Fatalf("SourceContentLengthHint = 0: called=%v got=%d, want true, 0", called, got)
 	}
-	if called, got := run(CopyWithSourceContentLengthHint(42)); !called || got != 42 {
-		t.Fatalf("CopyWithSourceContentLengthHint(42): called=%v got=%d, want true, 42", called, got)
+	if called, got := run(new(uint64(42))); !called || got != 42 {
+		t.Fatalf("SourceContentLengthHint = 42: called=%v got=%d, want true, 42", called, got)
 	}
 }
 
@@ -435,11 +434,6 @@ func TestFunctionalOptionsIgnoreNil(t *testing.T) {
 	deleteOpts := parseDeleteOptions(nil, DeleteWithRecursive(true), nil)
 	if !deleteOpts.recursive {
 		t.Fatal("parseDeleteOptions recursive = false, want true")
-	}
-
-	copyOpts := parseCopyOptions(nil, CopyWithIfNotExists(true), nil)
-	if !copyOpts.ifNotExists {
-		t.Fatal("parseCopyOptions ifNotExists = false, want true")
 	}
 
 	writeOpts := parseWriteOptions(nil, WriteWithContentType("text/plain"), nil)

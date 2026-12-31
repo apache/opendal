@@ -407,6 +407,9 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("source_content_length_hint", Repr::OptionalU64, "length"),
             ("content_type", Repr::String, "contentType"),
             ("content_language", Repr::String, "contentLanguage"),
+            ("content_disposition", Repr::String, "contentDisposition"),
+            ("content_encoding", Repr::String, "contentEncoding"),
+            ("cache_control", Repr::String, "cacheControl"),
             ("user_metadata", Repr::MetadataPairs, "userMetadata"),
             ("concurrent", Repr::Usize, "concurrent"),
             ("chunk", Repr::OptionalUsize, "chunk"),
@@ -447,8 +450,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 core: "Sets concurrent copy operations for this copier.",
                 c: "Sets concurrent copy operations for `opendal_operator_copy_with()` and for\n\
                     the copier from `opendal_operator_copier_with()`.",
-                go: "Sets concurrent copy operations for `Operator.Copy` and for the `Copier`\n\
-                     from `Operator.Copier`.",
+                go: "Sets concurrent copy operations for `Operator.CopyWith` and for the `Copier`\n\
+                     from `Operator.CopierWith`.",
             },
         ],
     },
@@ -485,9 +488,9 @@ struct OptionsModel {
     fallible: bool,
     /// Go operation prefix, e.g. `List` in `ListWithLimit`.
     go_prefix: &'static str,
-    go_fn_doc: Vec<String>,
-    /// Go private options struct, e.g. `listOptions`.
-    go_private: String,
+    go_doc: Vec<String>,
+    /// Go options struct, e.g. `listOptions` or `CopyOptions`.
+    go_type: String,
     /// Lines of the Go private options struct, padded as gofmt aligns them.
     go_struct: Vec<String>,
     fields: Vec<FieldModel>,
@@ -510,8 +513,9 @@ struct FieldModel {
     go_param: &'static str,
     /// Type of `go_param`.
     go_param_type: &'static str,
-    /// Field of the Go private options struct, e.g. `startAfter`.
+    /// Field of the Go options struct, e.g. `startAfter` or `SourceVersion`.
     go_field: String,
+    go_field_type: &'static str,
     /// FFI variable of the C setter, e.g. `ffiListOptionsSetLimit`.
     go_ffi: String,
     /// Go type of the value that a direct FFI setter takes.
@@ -725,12 +729,12 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
     }
 
     let mut fields = Vec::new();
+    let public_fields = spec.core == "CopyOptions";
     let mut go_struct: Vec<(String, &str)> = Vec::new();
     for &(name, repr, go_param) in spec.fields {
         let core_field = core_field(core, name, repr)?;
         let pascal = super::to_pascal(name);
         let go_option = format!("{go_prefix}With{pascal}");
-        let go_field = super::lower_first(&pascal);
         let go_ffi = format!("c{go_prefix}OptionsSet{pascal}");
         if repr == Repr::Range {
             if name != "range" {
@@ -758,7 +762,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         }
         let doc = own_doc(name).unwrap_or_else(|| core_field.doc.clone());
         let c_doc = binding_doc(&doc, spec, names, Lang::C);
-        let go_doc = binding_doc(&doc, spec, names, Lang::Go);
+        let mut go_doc = binding_doc(&doc, spec, names, Lang::Go);
         let (setter_note, c_param) = match repr {
             Repr::Bool | Repr::OptionalUsize | Repr::OptionalU64 => (None, "The value to set."),
             Repr::UsizeZeroUnset => (None, "The value to set. A value of 0 clears the option."),
@@ -804,14 +808,21 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             _ => vec![format!("@param {name} {c_param}")],
         };
         let go_note = match repr {
+            Repr::OptionalU64 if public_fields => Some(
+                "A nil pointer omits the hint. A pointer to zero asserts an empty source.".to_owned(),
+            ),
             Repr::Bool | Repr::OptionalU64 => None,
             Repr::UsizeZeroUnset | Repr::Usize | Repr::OptionalUsize => {
                 Some("A value of 0 leaves it unset.".to_owned())
             }
+            Repr::String if public_fields => None,
             Repr::String => Some(
                 "An empty string is an explicit value. Omit this option to leave it unset."
                     .to_owned(),
             ),
+            Repr::Metadata if public_fields => {
+                Some("A nil value leaves the condition unset.".to_owned())
+            }
             Repr::Metadata => {
                 Some("Pass nil to clear an earlier condition set by this option.".to_owned())
             }
@@ -835,7 +846,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             )),
             Repr::Range => unreachable!("handled above"),
         };
-        let (c_param_type, go_param_type, go_type, go_ffi_type) = match repr {
+        let (c_param_type, go_param_type, go_field_type, go_ffi_type) = match repr {
             Repr::Bool => ("bool", "bool", "bool", "bool"),
             Repr::UsizeZeroUnset | Repr::Usize | Repr::OptionalUsize => {
                 ("usize", "uint", "uint", "uint")
@@ -853,7 +864,20 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             ),
             Repr::Range => unreachable!("handled above"),
         };
-        go_struct.push((go_field.clone(), go_type));
+        let go_field = if public_fields {
+            pascal
+        } else {
+            go_doc.splice(
+                0..0,
+                [
+                    format!("{go_option} sets the {name} option."),
+                    String::new(),
+                ],
+            );
+            let field = super::lower_first(&pascal);
+            go_struct.push((field.clone(), go_field_type));
+            field
+        };
         fields.push(FieldModel {
             name,
             repr,
@@ -874,22 +898,14 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             .collect(),
             range_from_setter_doc: Vec::new(),
             range_suffix_setter_doc: Vec::new(),
-            go_doc: with_note(
-                &[
-                    format!("{go_option} sets the {name} option."),
-                    String::new(),
-                ]
-                .into_iter()
-                .chain(go_doc)
-                .collect::<Vec<_>>(),
-                go_note.as_deref(),
-            ),
+            go_doc: with_note(&go_doc, go_note.as_deref()),
             range_from_go_doc: Vec::new(),
             range_suffix_go_doc: Vec::new(),
             go_option,
             go_param,
             go_param_type,
             go_field,
+            go_field_type,
             go_ffi,
             go_ffi_type,
         });
@@ -932,13 +948,24 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         }
     }
 
-    let mut go_fn_doc = struct_doc(core, spec, names, Lang::Go);
-    if let Some(first) = go_fn_doc.first_mut() {
+    let mut go_doc = struct_doc(core, spec, names, Lang::Go);
+    let first = go_doc.first_mut().context("missing Go options summary")?;
+    let go_type = if public_fields {
+        *first = "CopyOptions configures [Operator.CopyWith] and [Operator.CopierWith].".to_owned();
+        go_doc.splice(
+            1..1,
+            [
+                String::new(),
+                "A nil string pointer omits the option. An empty string is an explicit value."
+                    .to_owned(),
+            ],
+        );
+        spec.core.to_owned()
+    } else {
         let purpose = first.strip_prefix("Options for ").unwrap_or(first);
         *first = format!("With{go_prefix}Fn is a functional option for {purpose}");
-    }
-
-    let go_private = format!("{}Options", super::lower_first(go_prefix));
+        format!("{}Options", super::lower_first(go_prefix))
+    };
     let model = OptionsModel {
         core: spec.core,
         new_doc: vec![
@@ -955,8 +982,8 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         c_name,
         c_doc,
         go_prefix,
-        go_fn_doc,
-        go_private,
+        go_doc,
+        go_type,
         go_struct,
         fields,
     };
@@ -1055,6 +1082,7 @@ fn range_model(
         go_param: "",
         go_param_type: "",
         go_field: String::new(),
+        go_field_type: "",
         go_ffi,
         go_ffi_type: "",
     }
@@ -1288,7 +1316,7 @@ fn indent_lists(lines: Vec<String>, lang: Lang) -> Vec<String> {
 ///   a limit such as `Capability::copy_multi_max_size` keeps its
 ///   `opendal_capability.copy_multi_max_size` field, and
 ///   `ErrorKind::NotFound` or `NotFound` is the `OPENDAL_NOT_FOUND` code.
-/// - Go: a released field is its option function, such as
+/// - Go: a released field is a `CopyOptions` field or an option function such as
 ///   `ListWithStartAfter`, and `Capability::list_with_start_after` is the
 ///   `Capability.ListWithStartAfter` method that `generate_capability`
 ///   emits. [`binding_doc`] rewrites error kinds, since Go names them with
@@ -1302,6 +1330,9 @@ fn code_span(code: &str, spec: &OptionsSpec, names: &Names, lang: Lang) -> Optio
     if spec.fields.iter().any(|&(name, _, _)| name == field) {
         return Some(match lang {
             Lang::C => field.to_owned(),
+            Lang::Go if spec.core == "CopyOptions" => {
+                format!("CopyOptions.{}", super::to_pascal(field))
+            }
             Lang::Go => {
                 let go_prefix = spec.core.strip_suffix("Options").unwrap_or(spec.core);
                 format!("{go_prefix}With{}", super::to_pascal(field))
@@ -1421,6 +1452,14 @@ mod tests {
         doc
     }
 
+    fn go_option_doc<'a>(go: &'a str, prefix: &str, field: &str) -> Vec<&'a str> {
+        if prefix == "Copy" {
+            doc_above(go, "\t//", &format!("\t{field} "))
+        } else {
+            doc_above(go, "//", &format!("func {prefix}With{field}("))
+        }
+    }
+
     /// The code spans in the doc comment lines of `rendered`.
     fn doc_code_spans<'a>(rendered: &'a str, prefix: &str) -> Vec<&'a str> {
         rendered
@@ -1500,9 +1539,14 @@ mod tests {
                     "{setter_name}"
                 );
 
-                let option = format!("{go_prefix}With{}", super::super::to_pascal(name));
-                let option_doc = paragraphs(doc_above(&go, "//", &format!("func {option}(")));
-                assert_eq!(option_doc[0], format!("{option} sets the {name} option."));
+                let field = super::super::to_pascal(name);
+                let option_doc = paragraphs(go_option_doc(&go, go_prefix, &field));
+                if spec.core != "CopyOptions" {
+                    assert_eq!(
+                        option_doc[0],
+                        format!("{go_prefix}With{field} sets the {name} option.")
+                    );
+                }
 
                 let detail = format!("Details for {}.{name}.", spec.core);
                 for (doc, lang) in [(&setter_doc, Lang::C), (&option_doc, Lang::Go)] {
@@ -1510,7 +1554,17 @@ mod tests {
                         let field = core_field(core, name, repr).unwrap();
                         let lines = binding_doc(&field.doc, spec, &names(), lang);
                         let expected = paragraphs(lines.iter().map(String::as_str));
-                        assert_eq!(doc[1..=expected.len()], expected, "{}::{name}", spec.core);
+                        let start = if matches!(lang, Lang::Go) && spec.core == "CopyOptions" {
+                            0
+                        } else {
+                            1
+                        };
+                        assert_eq!(
+                            doc[start..start + expected.len()],
+                            expected,
+                            "{}::{name}",
+                            spec.core
+                        );
                     } else {
                         assert!(doc.contains(&detail), "{}::{name}: {doc:?}", spec.core);
                     }
@@ -1526,21 +1580,36 @@ mod tests {
                 .join(" ");
             let detail = core.doc.last().unwrap();
             let struct_doc = paragraphs(doc_above(&c, "///", &format!("pub struct {c_name} {{")));
-            let go_fn = format!("With{go_prefix}Fn");
-            let fn_doc = paragraphs(doc_above(&go, "//", &format!("type {go_fn} ")));
+            let go_name = if spec.core == "CopyOptions" {
+                spec.core.to_owned()
+            } else {
+                format!("With{go_prefix}Fn")
+            };
+            let go_doc = paragraphs(doc_above(&go, "//", &format!("type {go_name} ")));
             let c_summary = summary.replace("[`crate::Deleter`]", "`opendal_deleter`");
             let go_summary = summary.replace("[`crate::Deleter`]", "`Deleter`");
             assert_eq!(struct_doc[0], format!("\\brief {c_summary}"));
             let purpose = go_summary.strip_prefix("Options for ").unwrap();
-            assert_eq!(
-                fn_doc[0],
-                format!("{go_fn} is a functional option for {purpose}")
-            );
+            if spec.core == "CopyOptions" {
+                assert_eq!(
+                    go_doc[0],
+                    "CopyOptions configures [Operator.CopyWith] and [Operator.CopierWith]."
+                );
+                assert_eq!(
+                    go_doc[1],
+                    "A nil string pointer omits the option. An empty string is an explicit value."
+                );
+            } else {
+                assert_eq!(
+                    go_doc[0],
+                    format!("{go_name} is a functional option for {purpose}")
+                );
+            }
             if let Some((c_note, go_note)) = binding_notes(spec.core) {
                 assert_eq!(struct_doc[1], c_note);
-                assert_eq!(fn_doc[1], go_note);
+                assert_eq!(go_doc[1], go_note);
             }
-            assert_eq!(fn_doc.last(), Some(detail), "{go_fn}");
+            assert_eq!(go_doc.last(), Some(detail), "{go_name}");
             let position = struct_doc
                 .iter()
                 .position(|paragraph| paragraph == detail)
@@ -1803,7 +1872,7 @@ mod tests {
         );
         assert_eq!(
             binding_doc(&lines, spec, &names(), Lang::Go),
-            ["Select an immutable `CopyWithSourceVersion`, not `Self::unreleased_field`."]
+            ["Select an immutable `CopyOptions.SourceVersion`, not `Self::unreleased_field`."]
         );
     }
 
@@ -1925,9 +1994,9 @@ mod tests {
             "// `WriteWithIfNotExists` when you only need to guard against\n",
             "// `Capability.WriteWithIfVersionMatch`.\n",
             "// `Capability.WriteWithIfVersionNotMatch`.\n",
-            "// Sets concurrent copy operations for `Operator.Copy` and for the `Copier`\n",
+            "// Sets concurrent copy operations for `Operator.CopyWith` and for the `Copier`\n",
             "// the value to plan copied ranges. An incorrect value can therefore cause\n",
-            "// selecting an immutable `CopyWithSourceVersion`. Otherwise omit it if the\n",
+            "// selecting an immutable `CopyOptions.SourceVersion`. Otherwise omit it if the\n",
         ] {
             assert!(go.contains(expected), "Go docs must contain {expected:?}");
         }
@@ -2038,17 +2107,20 @@ mod tests {
                 "Metadata.ContentLanguage" => {
                     Some((&metadata_go, "func (m *Metadata) ContentLanguage() "))
                 }
-                "Operator.Copy" => {
-                    Some((&copy_go, "func (op *Operator) Copy(ctx context.Context, "))
-                }
-                "Operator.Copier" => Some((
+                "Operator.CopyWith" => Some((
+                    &copy_go,
+                    "func (op *Operator) CopyWith(ctx context.Context, ",
+                )),
+                "Operator.CopierWith" => Some((
                     &copier_go,
-                    "func (op *Operator) Copier(ctx context.Context, ",
+                    "func (op *Operator) CopierWith(ctx context.Context, ",
                 )),
                 "Copier" => Some((&copier_go, "type Copier struct {")),
                 _ => None,
             } {
                 assert!(go_source.contains(&format!("\n{decl}")), "{code}");
+            } else if let Some(field) = code.strip_prefix("CopyOptions.") {
+                assert!(!go_option_doc(&go, "Copy", field).is_empty(), "{code}");
             } else if [
                 "ListWith",
                 "StatWith",
@@ -2181,7 +2253,7 @@ mod tests {
             "    ///",
             "    pub unsafe extern \"C\" fn opendal_copy_options_set_source_content_length_hint(",
         );
-        let go_doc = doc_above(&go, "//", "func CopyWithSourceContentLengthHint(");
+        let go_doc = go_option_doc(&go, "Copy", "SourceContentLengthHint");
         let warning = "With a hint below the source length, the multipart copy can succeed with \
                        only that many bytes at the destination.";
         for (binding, doc) in [("C", c_doc), ("Go", go_doc)] {
@@ -2203,8 +2275,8 @@ mod tests {
             for &(name, repr, _) in spec.fields {
                 let setter_name = format!("    pub unsafe extern \"C\" fn {c_type}_set_{name}(");
                 let setter = doc_above(&c, "    ///", &setter_name).join(" ");
-                let go_name = format!("func {prefix}With{}(", super::super::to_pascal(name));
-                let go_option = doc_above(&go, "//", &go_name).join(" ");
+                let go_option =
+                    go_option_doc(&go, prefix, &super::super::to_pascal(name)).join(" ");
                 match repr {
                     Repr::String => {
                         assert!(
@@ -2212,9 +2284,14 @@ mod tests {
                             "{setter}"
                         );
                         assert!(setter.contains("NULL to clear"), "{setter}");
+                        let doc = if spec.core == "CopyOptions" {
+                            doc_above(&go, "//", "type CopyOptions ").join(" ")
+                        } else {
+                            go_option
+                        };
                         assert!(
-                            go_option.contains("An empty string is an explicit value"),
-                            "{go_option}"
+                            doc.contains("An empty string is an explicit value"),
+                            "{doc}"
                         );
                     }
                     Repr::Metadata => {
@@ -2223,7 +2300,12 @@ mod tests {
                             "{setter}"
                         );
                         assert!(setter.contains("NULL to clear"), "{setter}");
-                        assert!(go_option.contains("Pass nil to clear"), "{go_option}");
+                        let note = if spec.core == "CopyOptions" {
+                            "A nil value leaves the condition unset."
+                        } else {
+                            "Pass nil to clear"
+                        };
+                        assert!(go_option.contains(note), "{go_option}");
                     }
                     Repr::MetadataPairs => {
                         assert!(
@@ -2241,7 +2323,7 @@ mod tests {
                                 "{go_option}"
                             );
                             assert!(setter.contains("Requires `replace_metadata`. The operation returns `OPENDAL_UNSUPPORTED` without `OPENDAL_CAP_COPY_WITH_USER_METADATA`, even for an empty map."), "{setter}");
-                            assert!(go_option.contains("Requires `CopyWithReplaceMetadata`. The operation returns an `*Error` whose `Code()` is `CodeUnsupported` without `Capability.CopyWithUserMetadata`, even for an empty map."), "{go_option}");
+                            assert!(go_option.contains("Requires `CopyOptions.ReplaceMetadata`. The operation returns an `*Error` whose `Code()` is `CodeUnsupported` without `Capability.CopyWithUserMetadata`, even for an empty map."), "{go_option}");
                             continue;
                         }
                         assert!(
@@ -2366,14 +2448,23 @@ mod tests {
             ("WriteWithConcurrent", true),
             ("WriteWithChunk", true),
             ("WriteWithExpires", false),
-            ("CopyWithIfNotExists", false),
             ("RenameWithIfNotExists", false),
-            ("CopyWithSourceContentLengthHint", false),
-            ("CopyWithConcurrent", true),
-            ("CopyWithChunk", true),
             ("RestoreWithIfNotExists", false),
         ] {
             let doc = doc_above(&go, "//", &format!("func {option}(")).join(" ");
+            assert_eq!(
+                doc.ends_with("A value of 0 leaves it unset."),
+                skips_zero,
+                "{doc}"
+            );
+        }
+        for (field, skips_zero) in [
+            ("IfNotExists", false),
+            ("SourceContentLengthHint", false),
+            ("Concurrent", true),
+            ("Chunk", true),
+        ] {
+            let doc = go_option_doc(&go, "Copy", field).join(" ");
             assert_eq!(
                 doc.ends_with("A value of 0 leaves it unset."),
                 skips_zero,
@@ -2725,6 +2816,9 @@ mod tests {
             ("CopyOptions", "if_not_changed"),
             ("CopyOptions", "source_version"),
             ("CopyOptions", "source_content_length_hint"),
+            ("CopyOptions", "content_disposition"),
+            ("CopyOptions", "content_encoding"),
+            ("CopyOptions", "cache_control"),
             ("RenameOptions", "if_not_exists"),
             ("RestoreOptions", "version"),
             ("RestoreOptions", "if_not_exists"),
@@ -2915,6 +3009,24 @@ mod tests {
                 "source_content_length_hint",
                 OptionKind::OptionUsize,
                 "`source_content_length_hint` has kind OptionUsize",
+            ),
+            (
+                "CopyOptions",
+                "content_disposition",
+                OptionKind::OptionStringMap,
+                "`content_disposition` has kind OptionStringMap",
+            ),
+            (
+                "CopyOptions",
+                "content_encoding",
+                OptionKind::OptionStringMap,
+                "`content_encoding` has kind OptionStringMap",
+            ),
+            (
+                "CopyOptions",
+                "cache_control",
+                OptionKind::OptionStringMap,
+                "`cache_control` has kind OptionStringMap",
             ),
             (
                 "CopyOptions",

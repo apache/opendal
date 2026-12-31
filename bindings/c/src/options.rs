@@ -2572,6 +2572,9 @@ impl opendal_write_options {
 /// @see opendal_copy_options_set_source_content_length_hint
 /// @see opendal_copy_options_set_content_type
 /// @see opendal_copy_options_set_content_language
+/// @see opendal_copy_options_set_content_disposition
+/// @see opendal_copy_options_set_content_encoding
+/// @see opendal_copy_options_set_cache_control
 /// @see opendal_copy_options_set_user_metadata
 /// @see opendal_copy_options_set_concurrent
 /// @see opendal_copy_options_set_chunk
@@ -2895,6 +2898,91 @@ impl opendal_copy_options {
                 None
             } else {
                 Some(copy_option_string(content_language, field_name))
+            };
+        }
+    }
+
+    /// \brief Set `content_disposition`.
+    ///
+    /// Request the destination's Content-Disposition when replacing metadata.
+    ///
+    /// Use a value such as `inline` or `attachment; filename="report.pdf"`.
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_copy_options to modify, or NULL for a no-op.
+    /// @param content_disposition A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_copy_options_set_content_disposition(
+        opts: *mut opendal_copy_options,
+        content_disposition: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "content_disposition";
+            opts.inner.content_disposition = if content_disposition.is_null() {
+                None
+            } else {
+                Some(copy_option_string(content_disposition, field_name))
+            };
+        }
+    }
+
+    /// \brief Set `content_encoding`.
+    ///
+    /// Request the destination's Content-Encoding when replacing metadata.
+    ///
+    /// Use a value such as `gzip` or `br`. OpenDAL does not encode the copied
+    /// bytes; the value describes the encoding the source content already has.
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_copy_options to modify, or NULL for a no-op.
+    /// @param content_encoding A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_copy_options_set_content_encoding(
+        opts: *mut opendal_copy_options,
+        content_encoding: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "content_encoding";
+            opts.inner.content_encoding = if content_encoding.is_null() {
+                None
+            } else {
+                Some(copy_option_string(content_encoding, field_name))
+            };
+        }
+    }
+
+    /// \brief Set `cache_control`.
+    ///
+    /// Request the destination's Cache-Control when replacing metadata.
+    ///
+    /// Use a value such as `max-age=3600` or `no-store`.
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_copy_options to modify, or NULL for a no-op.
+    /// @param cache_control A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_copy_options_set_cache_control(
+        opts: *mut opendal_copy_options,
+        cache_control: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "cache_control";
+            opts.inner.cache_control = if cache_control.is_null() {
+                None
+            } else {
+                Some(copy_option_string(cache_control, field_name))
             };
         }
     }

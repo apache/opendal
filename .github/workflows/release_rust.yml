@@ -78,7 +78,6 @@ jobs:
           java-version: 25
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
-        with:
       - name: Publish Rust crates
         env:
           PACKAGES: ${{ needs.plan.outputs.packages }}

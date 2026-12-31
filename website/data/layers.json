@@ -1154,6 +1154,7 @@
           "required": false,
           "group": "General",
           "default": "true",
+          "example": "false",
           "registry_key": "hedge_stat",
           "rust_method": "without_stat_hedge",
           "rust_only": false,
@@ -1165,6 +1166,7 @@
           "required": false,
           "group": "General",
           "default": "true",
+          "example": "false",
           "registry_key": "hedge_read",
           "rust_method": "without_read_hedge",
           "rust_only": false,
@@ -1177,7 +1179,7 @@
           "language": "rust",
           "minimal": "use opendal::layers::HedgeLayer;\n\nlet op = op.layer(HedgeLayer::new());",
           "full": "use std::time::Duration;\nuse opendal::layers::HedgeLayer;\n\nlet layer = HedgeLayer::new()\n    // Set the fallback delay between attempts for both operations.\n    // .with_delay(Duration::from_secs(5))\n    // Override the delay between `stat` attempts.\n    // .with_stat_delay(Duration::from_secs(10))\n    // Override the delay between attempts to open or read a byte range.\n    // .with_read_delay(Duration::from_secs(10))\n    // Set the maximum number of additional attempts per request.\n    // .with_max_hedges(1)\n    // Disable hedging for `stat`.\n    // .without_stat_hedge()\n    // Disable hedging for both stream opens and bounded range reads.\n    // .without_read_hedge()\n    ;\nlet op = op.layer(layer);",
-          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"hedge\".to_string()),\n    // Set the fallback delay between attempts for both operations.\n    // (\"layer.hedge.delay\".to_string(), \"5s\".to_string()),\n    // Override the delay between `stat` attempts.\n    // (\"layer.hedge.stat_delay\".to_string(), \"10s\".to_string()),\n    // Override the delay between attempts to open or read a byte range.\n    // (\"layer.hedge.read_delay\".to_string(), \"10s\".to_string()),\n    // Set the maximum number of additional attempts per request.\n    // (\"layer.hedge.max_hedges\".to_string(), \"1\".to_string()),\n    // Disable hedging for `stat`.\n    // (\"layer.hedge.hedge_stat\".to_string(), \"true\".to_string()),\n    // Disable hedging for both stream opens and bounded range reads.\n    // (\"layer.hedge.hedge_read\".to_string(), \"true\".to_string()),\n])?;",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"hedge\".to_string()),\n    // Set the fallback delay between attempts for both operations.\n    // (\"layer.hedge.delay\".to_string(), \"5s\".to_string()),\n    // Override the delay between `stat` attempts.\n    // (\"layer.hedge.stat_delay\".to_string(), \"10s\".to_string()),\n    // Override the delay between attempts to open or read a byte range.\n    // (\"layer.hedge.read_delay\".to_string(), \"10s\".to_string()),\n    // Set the maximum number of additional attempts per request.\n    // (\"layer.hedge.max_hedges\".to_string(), \"1\".to_string()),\n    // Disable hedging for `stat`.\n    // (\"layer.hedge.hedge_stat\".to_string(), \"false\".to_string()),\n    // Disable hedging for both stream opens and bounded range reads.\n    // (\"layer.hedge.hedge_read\".to_string(), \"false\".to_string()),\n])?;",
           "configs": {
             "delay": {
               "name": "with_delay",
@@ -1213,8 +1215,8 @@
           "binding": "java",
           "language": "java",
           "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n     AsyncOperator op = base.layer(HedgeLayer.builder().build())) {\n    // Use op here.\n}",
-          "full": "import java.time.Duration;\nimport java.util.Collections;\nimport org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.HedgeLayer;\n\nHedgeLayer layer = HedgeLayer.builder()\n    // Set the fallback delay between attempts for both operations.\n    // .delay(Duration.ofSeconds(5))\n    // Override the delay between `stat` attempts.\n    // .statDelay(Duration.ofSeconds(10))\n    // Override the delay between attempts to open or read a byte range.\n    // .readDelay(Duration.ofSeconds(10))\n    // Set the maximum number of additional attempts per request.\n    // .maxHedges(1)\n    // Disable hedging for `stat`.\n    // .hedgeStat(true)\n    // Disable hedging for both stream opens and bounded range reads.\n    // .hedgeRead(true)\n    .build();\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", Collections.emptyMap());\n     AsyncOperator op = base.layer(layer)) {\n    // Use op here.\n}",
-          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"hedge\");\n// Set the fallback delay between attempts for both operations.\n// config.put(\"layer.hedge.delay\", \"5s\");\n// Override the delay between `stat` attempts.\n// config.put(\"layer.hedge.stat_delay\", \"10s\");\n// Override the delay between attempts to open or read a byte range.\n// config.put(\"layer.hedge.read_delay\", \"10s\");\n// Set the maximum number of additional attempts per request.\n// config.put(\"layer.hedge.max_hedges\", \"1\");\n// Disable hedging for `stat`.\n// config.put(\"layer.hedge.hedge_stat\", \"true\");\n// Disable hedging for both stream opens and bounded range reads.\n// config.put(\"layer.hedge.hedge_read\", \"true\");\nOperator op = Operator.of(\"memory\", config);",
+          "full": "import java.time.Duration;\nimport java.util.Collections;\nimport org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.HedgeLayer;\n\nHedgeLayer layer = HedgeLayer.builder()\n    // Set the fallback delay between attempts for both operations.\n    // .delay(Duration.ofSeconds(5))\n    // Override the delay between `stat` attempts.\n    // .statDelay(Duration.ofSeconds(10))\n    // Override the delay between attempts to open or read a byte range.\n    // .readDelay(Duration.ofSeconds(10))\n    // Set the maximum number of additional attempts per request.\n    // .maxHedges(1)\n    // Disable hedging for `stat`.\n    // .hedgeStat(false)\n    // Disable hedging for both stream opens and bounded range reads.\n    // .hedgeRead(false)\n    .build();\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", Collections.emptyMap());\n     AsyncOperator op = base.layer(layer)) {\n    // Use op here.\n}",
+          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"hedge\");\n// Set the fallback delay between attempts for both operations.\n// config.put(\"layer.hedge.delay\", \"5s\");\n// Override the delay between `stat` attempts.\n// config.put(\"layer.hedge.stat_delay\", \"10s\");\n// Override the delay between attempts to open or read a byte range.\n// config.put(\"layer.hedge.read_delay\", \"10s\");\n// Set the maximum number of additional attempts per request.\n// config.put(\"layer.hedge.max_hedges\", \"1\");\n// Disable hedging for `stat`.\n// config.put(\"layer.hedge.hedge_stat\", \"false\");\n// Disable hedging for both stream opens and bounded range reads.\n// config.put(\"layer.hedge.hedge_read\", \"false\");\nOperator op = Operator.of(\"memory\", config);",
           "configs": {
             "delay": {
               "name": "delay",
@@ -2012,7 +2014,7 @@
           "binding": "go",
           "language": "go",
           "minimal": "import (\n\t\"log\"\n\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\nop, err := opendal.NewOperator(\n\t\"memory\", opendal.OperatorOptions{},\n\topendal.WithRetry(opendal.RetryMaxTimes(3)),\n)\nif err != nil {\n\tlog.Fatal(err)\n}\ndefer op.Close()",
-          "full": "import (\n\t\"log\"\n\t\"time\"\n\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\nop, err := opendal.NewOperator(\n\t\"memory\", opendal.OperatorOptions{},\n\topendal.WithRetry(\n\t\t// Set jitter of current backoff.\n\t\t// opendal.RetryJitter(),\n\t\t// Set factor of current backoff.\n\t\t// opendal.RetryFactor(2.0),\n\t\t// Set min_delay of current backoff.\n\t\t// opendal.RetryMinDelay(1*time.Second),\n\t\t// Set max_delay of current backoff.\n\t\t// opendal.RetryMaxDelay(60*time.Second),\n\t\t// Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n\t\t// opendal.RetryMaxTimes(3),\n\t),\n)\nif err != nil {\n\tlog.Fatal(err)\n}\ndefer op.Close()",
+          "full": "import (\n\t\"log\"\n\t// \"time\" // Uncomment for RetryMinDelay or RetryMaxDelay.\n\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\nop, err := opendal.NewOperator(\n\t\"memory\", opendal.OperatorOptions{},\n\topendal.WithRetry(\n\t\t// Set jitter of current backoff.\n\t\t// opendal.RetryJitter(),\n\t\t// Set factor of current backoff.\n\t\t// opendal.RetryFactor(2.0),\n\t\t// Set min_delay of current backoff.\n\t\t// opendal.RetryMinDelay(1*time.Second),\n\t\t// Set max_delay of current backoff.\n\t\t// opendal.RetryMaxDelay(60*time.Second),\n\t\t// Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. The value must be positive.\n\t\t// opendal.RetryMaxTimes(3),\n\t),\n)\nif err != nil {\n\tlog.Fatal(err)\n}\ndefer op.Close()",
           "registry": "import opendal \"github.com/apache/opendal/bindings/go\"\n\nop, err := opendal.NewOperator(\"memory\", opendal.OperatorOptions{\n\t\"layers\": \"retry\",\n\t// Set jitter of current backoff.\n\t// \"layer.retry.jitter\": \"false\",\n\t// Set factor of current backoff.\n\t// \"layer.retry.factor\": \"2.0\",\n\t// Set min_delay of current backoff.\n\t// \"layer.retry.min_delay\": \"1s\",\n\t// Set max_delay of current backoff.\n\t// \"layer.retry.max_delay\": \"60s\",\n\t// Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n\t// \"layer.retry.max_times\": \"3\",\n})",
           "configs": {
             "factor": {
@@ -2033,6 +2035,7 @@
             "max_times": {
               "name": "RetryMaxTimes",
               "type": "int",
+              "comments": "Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. The value must be positive.",
               "default": "3"
             },
             "min_delay": {
@@ -2079,7 +2082,7 @@
           "binding": "cpp",
           "language": "cpp",
           "minimal": "#include <memory>\n#include <vector>\n#include \"opendal.hpp\"\n\nstd::vector<std::unique_ptr<opendal::OperatorOption>> options;\noptions.push_back(opendal::WithRetry());\nopendal::Operator op(\"memory\", {}, std::move(options));",
-          "full": "#include <chrono>\n#include <memory>\n#include <vector>\n#include \"opendal.hpp\"\n\nopendal::RetryConfig retry;\n// Set jitter of current backoff.\n// retry.jitter = false;\n// Set factor of current backoff.\n// retry.factor = 2.0f;\n// Set min_delay of current backoff.\n// retry.min_delay = std::chrono::seconds(1);\n// Set max_delay of current backoff.\n// retry.max_delay = std::chrono::seconds(60);\n// Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n// retry.max_times = 3;\nstd::vector<std::unique_ptr<opendal::OperatorOption>> options;\noptions.push_back(opendal::WithRetry(retry));\nopendal::Operator op(\"memory\", {}, std::move(options));",
+          "full": "#include <chrono>\n#include <memory>\n#include <vector>\n#include \"opendal.hpp\"\n\nopendal::RetryConfig retry;\n// Set jitter of current backoff.\n// retry.jitter = false;\n// Set factor of current backoff.\n// retry.factor = 2.0f;\n// Set min_delay of current backoff.\n// retry.min_delay = std::chrono::seconds(1);\n// Set max_delay of current backoff.\n// retry.max_delay = std::chrono::seconds(60);\n// Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. The value must be positive.\n// retry.max_times = 3;\nstd::vector<std::unique_ptr<opendal::OperatorOption>> options;\noptions.push_back(opendal::WithRetry(retry));\nopendal::Operator op(\"memory\", {}, std::move(options));",
           "registry": "#include \"opendal.hpp\"\n\nstd::unordered_map<std::string, std::string> config{\n    {\"layers\", \"retry\"},\n    // Set jitter of current backoff.\n    // {\"layer.retry.jitter\", \"false\"},\n    // Set factor of current backoff.\n    // {\"layer.retry.factor\", \"2.0\"},\n    // Set min_delay of current backoff.\n    // {\"layer.retry.min_delay\", \"1s\"},\n    // Set max_delay of current backoff.\n    // {\"layer.retry.max_delay\", \"60s\"},\n    // Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer.\n    // {\"layer.retry.max_times\", \"3\"},\n};\nopendal::Operator op(\"memory\", config);",
           "configs": {
             "factor": {
@@ -2100,6 +2103,7 @@
             "max_times": {
               "name": "max_times",
               "type": "uint64_t",
+              "comments": "Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. The value must be positive.",
               "default": "3"
             },
             "min_delay": {
@@ -2640,13 +2644,13 @@
               "name": "io_timeout",
               "type": "Float",
               "unit": "seconds",
-              "default": "10"
+              "required": true
             },
             "timeout": {
               "name": "timeout",
               "type": "Float",
               "unit": "seconds",
-              "default": "60"
+              "required": true
             }
           }
         },
@@ -2659,12 +2663,12 @@
             "io_timeout": {
               "name": "ioTimeout",
               "type": "time.Duration",
-              "default": "10*time.Second"
+              "required": true
             },
             "timeout": {
               "name": "timeout",
               "type": "time.Duration",
-              "default": "60*time.Second"
+              "required": true
             }
           }
         },
@@ -2695,12 +2699,12 @@
             "io_timeout": {
               "name": "io_timeout",
               "type": "std::chrono::nanoseconds",
-              "default": "std::chrono::seconds(10)"
+              "required": true
             },
             "timeout": {
               "name": "timeout",
               "type": "std::chrono::nanoseconds",
-              "default": "std::chrono::seconds(60)"
+              "required": true
             }
           }
         },

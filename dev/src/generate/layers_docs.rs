@@ -257,7 +257,7 @@ struct BindingExtraConfig {
     comments: String,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Default, Serialize)]
 struct BindingConfigMeta {
     /// Option identifier or method name as spelled in this binding.
     name: String,
@@ -267,7 +267,12 @@ struct BindingConfigMeta {
     /// Unit when the binding encodes a duration/size in a raw numeric type (e.g. `seconds`, `ms`).
     #[serde(skip_serializing_if = "Option::is_none")]
     unit: Option<String>,
-    /// Formatted default literal in this binding, when different from the canonical default.
+    /// Required constructor arguments have no implicit default in this binding.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    required: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comments: Option<&'static str>,
+    /// Formatted default literal in this binding.
     #[serde(skip_serializing_if = "Option::is_none")]
     default: Option<String>,
 }
@@ -874,6 +879,7 @@ fn render_rust(layer: &Layer, registry: Option<String>) -> LayerExample {
                 type_name: c.rust_type.clone(),
                 unit: None,
                 default: formatted_default,
+                ..Default::default()
             },
         );
     }
@@ -1158,6 +1164,7 @@ fn render_java(layer: &Layer, registry: Option<String>) -> Option<LayerExample> 
                     type_name: java_type.to_string(),
                     unit: unit.map(ToString::to_string),
                     default: formatted_default,
+                    ..Default::default()
                 },
             );
         }
@@ -1305,6 +1312,7 @@ fn render_python(layer: &Layer, registry: Option<String>) -> Option<LayerExample
                 type_name: py_type.to_string(),
                 unit: unit.map(ToString::to_string),
                 default,
+                ..Default::default()
             },
         );
     }
@@ -1404,6 +1412,7 @@ fn render_nodejs(layer: &Layer, registry: Option<String>) -> Option<LayerExample
                 type_name: js_type.to_string(),
                 unit: unit.map(ToString::to_string),
                 default,
+                ..Default::default()
             },
         );
     }
@@ -1529,6 +1538,7 @@ fn render_ruby(layer: &Layer, registry: Option<String>) -> Option<LayerExample> 
 
     let mut configs = BTreeMap::new();
     for &(canonical, rb_name, rb_type, unit) in supported_options {
+        let required = layer.slug == "timeout";
         let default = layer
             .configs
             .iter()
@@ -1547,7 +1557,9 @@ fn render_ruby(layer: &Layer, registry: Option<String>) -> Option<LayerExample> 
                 name: rb_name.to_string(),
                 type_name: rb_type.to_string(),
                 unit: unit.map(ToString::to_string),
-                default,
+                required: required.then_some(true),
+                comments: None,
+                default: default.filter(|_| !required),
             },
         );
     }
@@ -1563,6 +1575,8 @@ fn render_ruby(layer: &Layer, registry: Option<String>) -> Option<LayerExample> 
         extra_configs: Vec::new(),
     })
 }
+
+const POSITIVE_RETRIES: &str = "Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. The value must be positive.";
 
 fn render_go(layer: &Layer, registry: Option<String>) -> Option<LayerExample> {
     let (supported_options, minimal): (&[(&str, &str, &str)], String) = match layer.slug.as_str() {
@@ -1588,6 +1602,7 @@ fn render_go(layer: &Layer, registry: Option<String>) -> Option<LayerExample> {
 
     let mut configs = BTreeMap::new();
     for &(canonical, go_name, go_type) in supported_options {
+        let required = layer.slug == "timeout";
         let default = layer
             .configs
             .iter()
@@ -1606,18 +1621,21 @@ fn render_go(layer: &Layer, registry: Option<String>) -> Option<LayerExample> {
                 name: go_name.to_string(),
                 type_name: go_type.to_string(),
                 unit: None,
-                default,
+                required: required.then_some(true),
+                comments: (canonical == "max_times").then_some(POSITIVE_RETRIES),
+                default: default.filter(|_| !required),
             },
         );
     }
 
     let full = if layer.slug == "retry" {
         let mut out = String::from(
-            "import (\n\t\"log\"\n\t\"time\"\n\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\nop, err := opendal.NewOperator(\n\t\"memory\", opendal.OperatorOptions{},\n\topendal.WithRetry(\n",
+            "import (\n\t\"log\"\n\t// \"time\" // Uncomment for RetryMinDelay or RetryMaxDelay.\n\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\nop, err := opendal.NewOperator(\n\t\"memory\", opendal.OperatorOptions{},\n\topendal.WithRetry(\n",
         );
         for &(canonical, go_name, _) in supported_options {
             if let Some(f) = layer.configs.iter().find(|c| c.name == canonical) {
-                out.push_str(&comment_block(&f.comments, "\t\t", "// "));
+                let comments = configs[canonical].comments.unwrap_or(&f.comments);
+                out.push_str(&comment_block(comments, "\t\t", "// "));
                 if go_name.ends_with("()") {
                     out.push_str(&format!("\t\t// opendal.{go_name},\n"));
                 } else {
@@ -1660,6 +1678,7 @@ fn render_c(layer: &Layer, has_registry: bool, registry: Option<String>) -> Opti
                 type_name: format!("string ({})", f.value_type.display_name()),
                 unit: None,
                 default: f.default_value.clone(),
+                ..Default::default()
             },
         );
     }
@@ -1765,6 +1784,7 @@ fn render_cpp(layer: &Layer, registry: Option<String>) -> Option<LayerExample> {
 
     let mut configs = BTreeMap::new();
     for &(canonical, cpp_name, cpp_type) in supported_options {
+        let required = layer.slug == "timeout";
         let default = layer
             .configs
             .iter()
@@ -1783,7 +1803,9 @@ fn render_cpp(layer: &Layer, registry: Option<String>) -> Option<LayerExample> {
                 name: cpp_name.to_string(),
                 type_name: cpp_type.to_string(),
                 unit: None,
-                default,
+                required: required.then_some(true),
+                comments: (canonical == "max_times").then_some(POSITIVE_RETRIES),
+                default: default.filter(|_| !required),
             },
         );
     }
@@ -1794,7 +1816,8 @@ fn render_cpp(layer: &Layer, registry: Option<String>) -> Option<LayerExample> {
         );
         for &(canonical, cpp_name, _) in supported_options {
             if let Some(f) = layer.configs.iter().find(|c| c.name == canonical) {
-                out.push_str(&comment_block(&f.comments, "", "// "));
+                let comments = configs[canonical].comments.unwrap_or(&f.comments);
+                out.push_str(&comment_block(comments, "", "// "));
                 let val = format_typed_value("cpp", f, sample_value(f));
                 out.push_str(&format!("// retry.{cpp_name} = {val};\n"));
             }
@@ -1874,6 +1897,7 @@ fn render_dotnet(layer: &Layer, registry: Option<String>) -> Option<LayerExample
                 type_name: cs_type.to_string(),
                 unit: None,
                 default,
+                ..Default::default()
             },
         );
     }
@@ -2152,6 +2176,16 @@ mod tests {
                             assert!(
                                 code.contains("import "),
                                 "{} go {kind} must include imports:\n{code}",
+                                layer.slug
+                            );
+                            let active = code
+                                .lines()
+                                .map(str::trim)
+                                .filter(|line| !line.starts_with("//"));
+                            assert_eq!(
+                                active.clone().any(|line| line == "\"time\""),
+                                active.clone().any(|line| line.contains("time.")),
+                                "{} go {kind} time import must match active code:\n{code}",
                                 layer.slug
                             );
                             if code.contains("time.") {

@@ -86,7 +86,8 @@ function LayerConfigTable({ rows, bindingConfigs, registryName, bindingLabel }) 
                 ? `${mapped.type} (${mapped.unit})`
                 : mapped.type
               : c.type;
-            const defaultVal = mapped?.default ?? c.default;
+            const required = mapped?.required ?? c.required;
+            const defaultVal = mapped ? mapped.default : c.default;
             const rowClassName = cx(
               styles.tableRow,
               c.deprecated ? styles.deprecatedRow : ""
@@ -136,13 +137,13 @@ function LayerConfigTable({ rows, bindingConfigs, registryName, bindingLabel }) 
                   <code>{typeText}</code>
                 </td>
                 <td className={styles.tableCell} data-label="Required">
-                  {c.required ? "yes" : "no"}
+                  {required ? "yes" : "no"}
                 </td>
                 <td
                   className={cx(styles.tableCell, styles.desc)}
                   data-label="Description"
                 >
-                  {renderRichText(c.comments)}
+                  {renderRichText(mapped?.comments ?? c.comments)}
                   {c.values && c.values.length > 0 && (
                     <div className={styles.hint}>
                       Values:{" "}

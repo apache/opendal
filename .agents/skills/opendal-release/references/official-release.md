@@ -137,7 +137,7 @@ for the package-specific Java version.
    - Node.js: npm for the package-specific Node.js version.
    - Go: check `release_go_publish.yml` at the voted SHA and the lifecycle verification of the ASF origin, direct and public proxy sums, signed Go tag and clean root module consumer. See [Go Release Readiness](go.md).
 
-For Rust, verify both top-level `opendal` and any split crates added or changed in the release. For bindings, verify the package-specific version from `dev/src/release/package.rs`, not `opendal_version`.
+For Rust, verify both top-level `opendal` and any split crates added or changed in the release. For bindings, verify the package-specific version from `dev/release.toml`, not `opendal_version`.
 
 Use version-specific PyPI checks. The top-level PyPI JSON endpoint can lag or
 temporarily report the previous version even after the version-specific endpoint

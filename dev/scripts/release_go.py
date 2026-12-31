@@ -31,7 +31,7 @@ import zipfile
 from pathlib import Path
 
 import release_lifecycle as lifecycle
-from release_inventory import parse_package_versions, rust_package
+from release_inventory import inventory, rust_package
 from sign_source_release import KEYS, verify_signature
 
 MODULE = "github.com/apache/opendal/bindings/go"
@@ -73,10 +73,7 @@ class GoRelease:
 
     @classmethod
     def at(cls, sha):
-        inventory = lifecycle.command(
-            "git", "show", f"{sha}:dev/src/release/package.rs"
-        )
-        packages = parse_package_versions(inventory)
+        packages = inventory.versions_at(sha)
         if "bindings/go" not in packages:
             return None
         return cls(sha, packages[rust_package(packages)], packages["bindings/go"])
@@ -251,7 +248,7 @@ def previous_versions(release):
             if (
                 sha
                 and lifecycle.command(
-                    "git", "ls-tree", "--name-only", sha, "dev/src/release/package.rs"
+                    "git", "ls-tree", "--name-only", sha, inventory.INVENTORY_PATH, inventory.LEGACY_PATH
                 )
                 and GoRelease.at(sha)
             ):

@@ -86,14 +86,14 @@ jobs:
         with:
           tool: just
       - uses: ./.github/actions/setup
-      - name: Install protoc
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y protobuf-compiler
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Check repository policies
         run: just lint
-      - name: Test repository lints
-        run: cargo test --locked --manifest-path dev/Cargo.toml lint
+      - name: Test odev
+        run: |
+          uv run --locked --directory dev pytest
+          uv run --locked --directory dev ruff check
+          uv run --locked --directory dev ruff format --check
       - name: Test behavior planner, fork CI planner, and nightly reporter
         run: |
           python3 -m unittest discover -s .github/scripts/test_behavior -p 'test_*.py'

@@ -58,7 +58,7 @@ def main():
     (args.output / "input.patch").write_bytes(patch)
     report = {
         "platform": platform.platform(),
-        "rustc": subprocess.check_output(["rustc", "-Vv"], text=True),
+        "uv": subprocess.check_output(["uv", "--version"], text=True).strip(),
         "commit": sha,
         "patch_sha512": hashlib.sha512(patch).hexdigest(),
         "runs": [],
@@ -66,7 +66,7 @@ def main():
     }
     try:
         with tempfile.TemporaryDirectory(prefix="opendal-reproduce-") as tmp:
-            target = Path(tmp) / "target"
+            uv = ["uv", "run", "--locked", "--project", "dev"]
             for index in range(2):
                 checkout = Path(tmp) / f"checkout-{index}"
                 run(
@@ -94,19 +94,12 @@ def main():
                         os.chmod(file, 0o644 if index == 0 else 0o755)
                 env = {
                     **os.environ,
-                    "CARGO_TARGET_DIR": str(target),
                     "TZ": "UTC" if index == 0 else "Asia/Shanghai",
                 }
                 log_path = args.output / f"build-{index}.log"
                 with log_path.open("wb") as log:
                     run(
-                        "cargo",
-                        "run",
-                        "--locked",
-                        "--manifest-path",
-                        checkout / "dev/Cargo.toml",
-                        "--",
-                        "release",
+                        *uv, "odev", "release",
                         "--unsigned",
                         cwd=checkout,
                         env=env,
@@ -114,10 +107,16 @@ def main():
                         stderr=subprocess.STDOUT,
                     )
                 inventory = json.loads(
-                    subprocess.check_output(
-                        [str(target / "debug/odev"), "release-packages"], cwd=checkout
-                    )
+                    subprocess.check_output([*uv, "odev", "release-packages"], cwd=checkout, env=env)
                 )
+                if index == 0:
+                    report["runtime"] = subprocess.check_output(
+                        [
+                            *uv, "python", "-c",
+                            "import sys, zlib; print(sys.version, zlib.ZLIB_RUNTIME_VERSION)",
+                        ],
+                        cwd=checkout, env=env, text=True,
+                    ).strip()
                 archives = sorted((checkout / "dist").glob("*.tar.gz"))
                 if len(archives) != len(inventory) or not archives:
                     raise ValueError("source archive inventory is incomplete")

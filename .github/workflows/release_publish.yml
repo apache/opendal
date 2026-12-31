@@ -67,6 +67,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           need-deny: true
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - uses: actions/setup-go@v7
         # Optional Go distribution runs after the source release is public.
         continue-on-error: true

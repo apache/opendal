@@ -26,7 +26,7 @@ on:
       - main
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "dev/src/generate/**"
+      - "dev/src/odev/generate/**"
       - "bindings/c/**"
       - "bindings/go/**"
       - ".github/actions/setup/**"
@@ -84,9 +84,11 @@ jobs:
           go run "$probe_dir/capability_layout.go" "$probe_dir/capability.go"
       - name: Check Go ABI symbols against the C header
         run: make -C bindings/go check-abi-symbols
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: github.event_name != 'pull_request' && !inputs.skip_regeneration
       - name: Regenerate code from core
         if: github.event_name != 'pull_request' && !inputs.skip_regeneration
-        run: cargo run --manifest-path=dev/Cargo.toml -- generate -l go
+        run: uv run --locked --project dev odev generate -l go
       - name: Check Go formatting
         run: |
           unformatted=$(gofmt -l bindings/go)

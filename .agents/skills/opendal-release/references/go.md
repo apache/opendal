@@ -2,7 +2,7 @@
 
 ## Candidate verification
 
-The release inventory in `dev/src/release/package.rs` determines whether the
+The release inventory in `dev/release.toml` determines whether the
 candidate publishes Go. The inaugural source archive is
 `apache-opendal-bindings-go-0.2.0-src.tar.gz`. It contains the Go source and
 companion packager, the C binding and the Rust core. Download the voted archive

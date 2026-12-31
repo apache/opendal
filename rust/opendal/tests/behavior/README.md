@@ -13,13 +13,13 @@ To support different testing backends simultaneously, we use `environment value`
 - **Service-specific tests stay in the service crate:** Wire-protocol checks, vendor error codes, and backend-only regressions belong in `rust/services/<service>/tests/`.
 
 Run `just lint` from the repository root. Remove corresponding entries from
-`dev/src/lint/allowlists/` when migrating existing cases.
+`dev/lint/allowlists/` when migrating existing cases.
 
 Use `covers(...)` on a representative async registration for each direct capability
 that the case exercises successfully. Setup, requirements and rejection checks alone
 do not qualify. The annotation has no effect on execution. Run
 `just lint behavior_capability_coverage` to check declarations. Remove the
-corresponding gap in `dev/src/lint/behavior_coverage.rs` when
+corresponding gap in `dev/src/odev/lint/behavior_coverage.py` when
 adding coverage. This checks declarations, not which cases run on a given service.
 
 Register an async case with its test function, optional targets, requirements and spec reference.

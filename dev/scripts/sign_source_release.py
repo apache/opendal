@@ -27,7 +27,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from release_inventory import parse_package_versions, rust_package
+from release_inventory import inventory, rust_package
 
 ROOT = Path(__file__).resolve().parents[2]
 KEYS = "https://downloads.apache.org/opendal/KEYS"
@@ -71,8 +71,9 @@ def validate(bundle, candidate, rc):
         raise ValueError("source reproduction failed")
     files = report["runs"][0]
     # The signing job checks out the pinned candidate.
-    inventory = (ROOT / "dev/src/release/package.rs").read_text()
-    packages = parse_package_versions(inventory)
+    packages = inventory.parse_package_versions(
+        (ROOT / inventory.INVENTORY_PATH).read_text(encoding="utf-8"), inventory.INVENTORY_PATH
+    )
     remaining = {path.replace("/", "-") for path in packages}
     for name, expected in files.items():
         match = re.fullmatch(

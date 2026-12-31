@@ -26,10 +26,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-from release_inventory import current_package_name, parse_package_versions
+from release_inventory import inventory
 
 PLAN_PATH = ".release/plan.json"
-INVENTORY_PATH = "dev/src/release/package.rs"
+INVENTORY_PATH = inventory.INVENTORY_PATH
+current_package_name = inventory.current_package_name
 NON_STANDALONE_COMPONENTS = {"bindings/haskell", "bindings/ocaml", "bindings/zig"}
 PENDING_BREAKING_ISSUE = "#9753"
 # cargo-semver-checks 0.52.0 reserves this exit code for deny-level lint violations.
@@ -58,31 +59,16 @@ ARCHIVED_COMPATIBLE_PULLS = {
 
 def package_versions(ref=None):
     if ref:
-        from release_lifecycle import command
-
-        inventory = command("git", "show", f"{ref}:{INVENTORY_PATH}")
+        versions = inventory.versions_at(ref)
     else:
-        inventory = Path(INVENTORY_PATH).read_text(encoding="utf-8")
-    return {
-        current_package_name(name): version
-        for name, version in parse_package_versions(inventory).items()
-    }
+        versions = inventory.parse_package_versions(
+            Path(INVENTORY_PATH).read_text(encoding="utf-8"), INVENTORY_PATH
+        )
+    return {current_package_name(name): version for name, version in versions.items()}
 
 
 def parse_version(value):
-    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", value.strip())
-    if not match:
-        raise ValueError(f"unsupported version: {value}")
-    return tuple(int(part) for part in match.groups())
-
-
-def next_incompatible_version(version):
-    major, minor, patch = version
-    if major != 0:
-        return (major + 1, 0, 0)
-    if minor != 0:
-        return (0, minor + 1, 0)
-    return (0, 0, patch + 1)
+    return inventory.parse_version(value.strip().removeprefix("v"))
 
 
 def format_version(version):
@@ -90,7 +76,7 @@ def format_version(version):
 
 
 def core_breaking_allowed(configured, baseline):
-    return parse_version(configured) >= next_incompatible_version(
+    return parse_version(configured) >= inventory.next_incompatible_version(
         parse_version(baseline)
     )
 
@@ -99,7 +85,7 @@ def ensure_core_breaking_allowed(configured, baseline):
     if core_breaking_allowed(configured, baseline):
         return
     base = parse_version(baseline)
-    next_breaking = format_version(next_incompatible_version(base))
+    next_breaking = format_version(inventory.next_incompatible_version(base))
     line = f"{base[0]}.x" if base[0] != 0 else f"0.{base[1]}.x"
     raise ValueError(
         f"core breaking changes are closed on the {line} release line "
@@ -277,13 +263,7 @@ def prepare(baseline, source):
     with tempfile.TemporaryDirectory(prefix="opendal-release-plan-") as directory:
         report = Path(directory) / "versions.json"
         args = [
-            "cargo",
-            "run",
-            "--quiet",
-            "--manifest-path",
-            "dev/Cargo.toml",
-            "--",
-            "update-version",
+            "uv", "run", "--locked", "--project", "dev", "odev", "update-version",
             "--baseline",
             baseline,
             "--patch",

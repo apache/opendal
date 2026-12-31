@@ -26,7 +26,7 @@ on:
       - main
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "dev/src/generate/**"
+      - "dev/src/odev/generate/**"
       - "bindings/ocaml/**"
       - ".github/actions/setup-ocaml/**"
       - ".github/workflows/ci_bindings_ocaml.yml"
@@ -89,10 +89,12 @@ jobs:
           dune runtest
           dune build @doc
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: github.event_name != 'pull_request' && !inputs.skip_regeneration
       - name: Regenerate code from core
         if: github.event_name != 'pull_request' && !inputs.skip_regeneration
         run: |
-          cargo run --manifest-path=dev/Cargo.toml -- generate -l ocaml
+          uv run --locked --project dev odev generate -l ocaml
           cargo fmt --manifest-path bindings/ocaml/Cargo.toml --all
 
       - name: Check diff

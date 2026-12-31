@@ -148,12 +148,18 @@ class PlanForkCiTests(unittest.TestCase):
         self.assertTrue(result["odev"])
         self.assertFalse(result["odev_reproduce"])
 
+    def test_generator_and_lint_inputs_do_not_rebuild_archives(self):
+        for path in ("dev/src/odev/generate/java.py", "dev/src/odev/lint/service.py"):
+            with self.subTest(path=path):
+                self.assertFalse(plan.needs_reproduction([path]))
+
     def test_source_release_inputs_run_odev_and_reproduction(self):
         for path in (
-            "dev/src/release/package.rs",
-            "dev/src/main.rs",
-            "dev/Cargo.toml",
-            "dev/Cargo.lock",
+            "dev/release.toml",
+            "dev/pyproject.toml",
+            "dev/uv.lock",
+            "dev/src/odev/cli.py",
+            "dev/src/odev/release/archive.py",
             "dev/scripts/verify_source_reproducibility.py",
             "dev/scripts/sign_source_release.py",
             "dev/scripts/release_inventory.py",
@@ -171,7 +177,7 @@ class PlanForkCiTests(unittest.TestCase):
                 self.assertTrue(result["odev_reproduce"])
 
     def test_generator_change_uses_narrow_java_matrix_while_java_change_uses_full(self):
-        gen_change = plan.plan_fork_ci(["dev/src/generate/java.rs"])
+        gen_change = plan.plan_fork_ci(["dev/src/odev/generate/java.py"])
         self.assertTrue(gen_change["binding_java"])
         self.assertFalse(gen_change["binding_web"])
         self.assertFalse(gen_change["java_full"])

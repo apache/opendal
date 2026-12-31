@@ -33,6 +33,14 @@
   composes: cardMeta from "../ui/community.module.css";
 }
 
+.headerRow {
+  composes: headerRow from "../ui/community.module.css";
+}
+
+.headerAction {
+  composes: headerAction from "../ui/community.module.css";
+}
+
 .header .title:first-child {
   margin-bottom: var(--odl-space-2);
 }
@@ -156,32 +164,23 @@
 /* ===== "Add your project" =============================================== */
 
 .callout {
-  margin-top: var(--odl-space-7);
-  padding: var(--odl-space-5);
-  border: 1px dashed var(--odl-border-strong);
-  border-radius: var(--odl-radius-lg);
-  font-size: var(--odl-text-sm);
-  line-height: var(--odl-leading-normal);
-  color: var(--odl-fg-muted);
-}
-
-.callout p {
-  margin: 0 0 var(--odl-space-2);
+  composes: callout from "../ui/community.module.css";
 }
 
 .calloutTitle {
-  margin: 0 0 var(--odl-space-2);
-  font-size: var(--odl-text-md);
-  color: var(--odl-fg-strong);
+  composes: calloutTitle from "../ui/community.module.css";
 }
 
 .calloutList {
-  margin: 0 0 var(--odl-space-4);
-  padding-left: 1.2rem;
+  composes: calloutList from "../ui/community.module.css";
+}
+
+.calloutNote {
+  composes: calloutNote from "../ui/community.module.css";
 }
 
 .calloutAction {
-  font-weight: 600;
+  composes: calloutAction from "../ui/community.module.css";
 }
 
 @media (max-width: 640px) {

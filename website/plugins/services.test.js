@@ -56,12 +56,12 @@ test("the directory lists community services alongside built-ins with independen
   assert.deepEqual(builtin.map((s) => s.scheme).sort(), services.map((s) => s.scheme).sort());
   assert.equal(routes.get("/opendal/services/s3/python").service.scheme, "s3");
 
-  const card = index.services.find((s) => s.scheme === "aistore");
+  const card = index.services.find((s) => s.scheme === "etcd");
   assert.equal(card.source, "community");
-  assert.equal(card.category, "object");
+  assert.equal(card.category, "kv");
   assert.equal(card.maintainer, "opendal-contrib");
   assert.equal(card.quickstart, undefined);
-  const { entry } = routes.get("/opendal/services/aistore");
-  assert.equal(entry.package.coordinate, "opendal-service-aistore");
+  const { entry } = routes.get("/opendal/services/etcd");
+  assert.equal(entry.package.coordinate, "opendal-service-etcd");
   assert.ok(entry.quickstart.length > 0);
 });

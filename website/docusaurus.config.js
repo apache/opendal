@@ -172,10 +172,6 @@ const config = {
             to: `${guide}/`,
           })),
           {
-            from: "/ecosystem/opendal-service-aistore",
-            to: "/services/aistore/",
-          },
-          {
             from: "/discord",
             to: "https://discord.com/invite/XQy8yGR2dg",
           },

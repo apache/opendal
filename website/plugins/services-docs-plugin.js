@@ -21,7 +21,13 @@
 // Community services supply their own installation and quickstart blocks.
 const path = require("node:path");
 const fs = require("node:fs");
-const { REGISTRIES, validateCommunityEntry } = require("./community-entry");
+const {
+  DEFAULT_REGISTRY_FILE,
+  REGISTRIES,
+  applyRegistryOverlay,
+  loadRegistryOverlay,
+  validateCommunityEntry,
+} = require("./community-entry");
 
 const communityDir = path.resolve(__dirname, "../data/services");
 const catalogPath = require.resolve("../data/service-catalog");
@@ -38,7 +44,7 @@ function validateMetadata(scheme, entry, categories) {
   }
 }
 
-function loadCommunityServices() {
+function loadCommunityServices(registry = loadRegistryOverlay()) {
   return fs.readdirSync(communityDir)
     .filter((file) => file.endsWith(".js"))
     .map((file) => {
@@ -50,7 +56,7 @@ function loadCommunityServices() {
         errors.push("scheme must match the lowercase file name");
       }
       if (errors.length) throw new Error(`${file}:\n  - ${errors.join("\n  - ")}`);
-      return entry;
+      return applyRegistryOverlay(entry, registry);
     });
 }
 
@@ -72,6 +78,7 @@ module.exports = function servicesDocsPlugin(context) {
       return [
         catalogPath,
         path.join(communityDir, "*.js"),
+        DEFAULT_REGISTRY_FILE,
         path.resolve(__dirname, "../data/services.json"),
         path.resolve(__dirname, "../data/capabilities.json"),
       ];

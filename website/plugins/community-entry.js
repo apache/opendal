@@ -17,7 +17,14 @@
  * under the License.
  */
 
+const fs = require("node:fs");
+const path = require("node:path");
 const LANGUAGES = require("../data/bindings");
+
+const DEFAULT_REGISTRY_FILE = path.resolve(
+  __dirname,
+  "../.cache/community-registry/registry.json"
+);
 
 const REGISTRIES = {
   "crates.io": "crates.io",
@@ -71,6 +78,11 @@ function validateCommunityEntry(entry) {
   expectText(entry.summary, "summary");
   expectText(entry.maintainer, "maintainer");
   expectText(entry.verifiedVersion, "verifiedVersion");
+  if (isText(entry.verifiedVersion) && entry.verifiedVersion.trim().toLowerCase() === "unreleased") {
+    errors.push(
+      "`verifiedVersion` must be a published release version (unpublished projects are not listed)"
+    );
+  }
   expectText(entry.compatibleOpendal, "compatibleOpendal");
   if (!Object.hasOwn(LANGUAGES, entry.language)) {
     errors.push(`\`language\` must be one of ${Object.keys(LANGUAGES).join(", ")}`);
@@ -85,20 +97,11 @@ function validateCommunityEntry(entry) {
     errors.push(`\`package.ecosystem\` must be one of ${Object.keys(REGISTRIES).join(", ")}`);
   }
   expectText(pkg.coordinate, "package.coordinate");
-  if (typeof pkg.published !== "boolean") {
-    errors.push("`package.published` must be true or false");
-  } else if (pkg.published) {
-    expectText(pkg.version, "package.version");
-    expectHttps(links.registry, "links.registry");
-  } else {
-    // An unpublished project must not show a version a reader could install.
-    if (pkg.version !== undefined) {
-      errors.push("`package.version` must be omitted while `package.published` is false");
-    }
-    if (entry.verifiedVersion !== "unreleased") {
-      errors.push("`verifiedVersion` must be `unreleased` while `package.published` is false");
-    }
+  if (pkg.published !== true) {
+    errors.push("`package.published` must be true (only published packages can be listed)");
   }
+  expectText(pkg.version, "package.version");
+  expectHttps(links.registry, "links.registry");
   if (pkg.note !== undefined) expectText(pkg.note, "package.note");
 
   expectHttps(links.repo, "links.repo");
@@ -131,4 +134,81 @@ function validateCommunityEntry(entry) {
   return errors;
 }
 
-module.exports = { REGISTRIES, validateCommunityEntry };
+function toCargoShortReq(versionOrReq) {
+  if (!isText(versionOrReq)) return null;
+  const trimmed = versionOrReq.trim();
+  const zeroMinor = /^\^?(0\.\d+)(?:\.\d+)?$/.exec(trimmed);
+  if (zeroMinor) return zeroMinor[1];
+  const majorMinor = /^\^?([1-9]\d*\.\d+)(?:\.\d+)?$/.exec(trimmed);
+  if (majorMinor) return majorMinor[1];
+  return trimmed;
+}
+
+function replaceTomlCrateVersion(code, crateName, nextReq) {
+  if (!isText(crateName) || !isText(nextReq)) return code;
+  const escaped = crateName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Match either `crate = "0.60"` or `crate = { version = "0.60", ... }`.
+  return code
+    .replace(
+      new RegExp(`(^\\s*${escaped}\\s*=\\s*)"[^"]+"`, "gm"),
+      `$1"${nextReq}"`
+    )
+    .replace(
+      new RegExp(`(^\\s*${escaped}\\s*=\\s*\\{[^\\n]*\\bversion\\s*=\\s*)"[^"]+"`, "gm"),
+      `$1"${nextReq}"`
+    );
+}
+
+function loadRegistryOverlay(file = DEFAULT_REGISTRY_FILE) {
+  if (!file || !fs.existsSync(file)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    console.warn(`[community-entry] ignoring unreadable ${file}: ${error.message}`);
+    return null;
+  }
+}
+
+// Applies cached registry metadata (written by `pnpm community-registry`) onto
+// a validated community entry without mutating the source module.
+function applyRegistryOverlay(entry, overlay) {
+  const pkg = entry?.package;
+  if (!pkg || pkg.ecosystem !== "crates.io") return entry;
+  const live = overlay?.packages?.[pkg.coordinate];
+  if (!live || !live.published || !isText(live.version)) return entry;
+
+  const nextPackage = {
+    ...pkg,
+    version: live.version,
+  };
+  const nextCompatible = isText(live.compatibleOpendal)
+    ? live.compatibleOpendal
+    : entry.compatibleOpendal;
+
+  const crateReq = toCargoShortReq(live.version);
+  const opendalCrate = live.opendalDep?.crate;
+  const opendalReq = toCargoShortReq(live.opendalDep?.req);
+  const nextInstallation = entry.installation.map((block) => {
+    if (typeof block !== "object" || block.language !== "toml") return block;
+    let code = replaceTomlCrateVersion(block.code, pkg.coordinate, crateReq);
+    if (opendalCrate && opendalReq) {
+      code = replaceTomlCrateVersion(code, opendalCrate, opendalReq);
+    }
+    return code === block.code ? block : { ...block, code };
+  });
+
+  return {
+    ...entry,
+    compatibleOpendal: nextCompatible,
+    package: nextPackage,
+    installation: nextInstallation,
+  };
+}
+
+module.exports = {
+  DEFAULT_REGISTRY_FILE,
+  REGISTRIES,
+  applyRegistryOverlay,
+  loadRegistryOverlay,
+  validateCommunityEntry,
+};

@@ -136,6 +136,11 @@ class BlockingWriteStream extends Writable {
     this.writer = writer
     this.committed = false
     this.error = null
+    if (this.pendingDestroy) {
+      const { error, callback } = this.pendingDestroy
+      this.pendingDestroy = null
+      this._destroy(error, callback)
+    }
   }
 
   _write(chunk, encoding, callback) {
@@ -160,6 +165,11 @@ class BlockingWriteStream extends Writable {
   }
 
   _destroy(error, callback) {
+    // An already aborted signal can destroy the stream synchronously inside super(options).
+    if (!this.writer) {
+      this.pendingDestroy = { error, callback }
+      return
+    }
     error = error || this.error
     if (!this.committed) {
       try {

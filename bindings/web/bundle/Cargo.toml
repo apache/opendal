@@ -30,11 +30,20 @@ layers-retry = ["dep:opendal-layer-retry"]
 layers-timeout = ["dep:opendal-layer-timeout"]
 services-memory = []
 services-opfs = ["dep:opendal-service-opfs"]
+services-s3 = [
+  "dep:opendal-reqsign",
+  "dep:opendal-service-s3",
+  "opendal-wasm-service/http",
+]
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 opendal-core.workspace = true
 opendal-layer-retry = { path = "../../../rust/layers/retry", optional = true }
 opendal-layer-timeout = { path = "../../../rust/layers/timeout", optional = true }
+opendal-reqsign = { path = "../../../rust/reqsign", default-features = false, features = [
+  "default-crypto",
+], optional = true }
 opendal-service-opfs = { path = "../../../rust/services/opfs", optional = true }
+opendal-service-s3 = { path = "../../../rust/services/s3", optional = true }
 opendal-wasm-service = { path = "../core" }
 wasm-bindgen.workspace = true

@@ -72,7 +72,8 @@ destination.write_with("backup.bin", (reader, 0..size))
 ```
 
 WebDAV and remoteStorage use one PUT for reader input and ignore `chunk`
-and `concurrent`.
+and `concurrent`. OneDrive streams up to 4 MiB in one PUT and larger inputs
+as sequential upload-session fragments, also ignoring `chunk` and `concurrent`.
 
 The filesystem service (`fs`) streams each range to its destination offset.
 Set `chunk` to split the input into independently retryable ranges and

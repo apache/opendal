@@ -41,7 +41,7 @@ pub(super) const NATIVE: Lint = Lint {
     name: "deps_native_signing_single_crypto",
     summary: "Use only the default AWS-LC signing provider in native builds.",
     why: "Multiple signing providers duplicate crypto code and increase build cost.",
-    how_to_fix: "Enable reqsign-crypto-aws-lc-rs and remove competing provider features and direct md-5 dependencies.",
+    how_to_fix: "Enable reqsign-crypto-aws-lc-rs, disable reqsign-crypto-rustcrypto, and remove direct dependencies on md-5 and sha2.",
     check: Check::Single(native),
 };
 
@@ -97,7 +97,7 @@ fn native(root: &Path) -> Result<Vec<Violation>> {
             "--edges",
             "normal,build",
         ],
-        &["reqsign-crypto-rustcrypto", "md-5"],
+        &["reqsign-crypto-rustcrypto", "md-5", "sha2"],
         Some("reqsign-crypto-aws-lc-rs"),
     )
 }

@@ -91,6 +91,29 @@ def check_fresh_pair(owner, peer):
     assert not peer.to_operator().exists("missing")
 
 
+def test_concurrent_limit_layer_default_pickle():
+    restored = round_trip(layers.ConcurrentLimitLayer(10))
+    assert restored.__reduce__() == (layers.ConcurrentLimitLayer, (10,))
+
+
+def test_concurrent_limit_layer_pickle_preserves_list_permits_only():
+    restored = round_trip(layers.ConcurrentLimitLayer(1, list_permits=4))
+    assert restored.__reduce__() == (layers.ConcurrentLimitLayer, (1, None, None, 4))
+
+
+def test_concurrent_limit_layer_pickle_preserves_permits():
+    layer = layers.ConcurrentLimitLayer(
+        1, read_permits=2, write_permits=3, list_permits=4
+    )
+    restored = round_trip(layer)
+    assert restored.__reduce__() == (layers.ConcurrentLimitLayer, (1, 2, 3, 4))
+
+    op = opendal.Operator("memory").layer(restored)
+    entries = hold_permit(op)
+    assert op.layer(layers.TimeoutLayer(timeout=1)).exists("first")
+    del entries
+
+
 @pytest.mark.parametrize("restore", [copy.deepcopy, round_trip])
 def test_shared_limit_per_batch(restore):
     owner, peer = limited_pair()

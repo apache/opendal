@@ -53,21 +53,32 @@ class ConcurrentLimitLayer(Layer):
 
     Notes
     -----
-    All operators wrapped by this layer will share a common semaphore. This
-    allows you to reuse the same layer across multiple operators, ensuring
-    that the total number of concurrent requests across the entire
-    application does not exceed the limit.
+    Operators that reuse this layer share its permits. Operations with a
+    dedicated limit use only their own permits. All other operations share
+    the default permits, so total concurrency can exceed ``limit``.
     """
 
-    def __new__(cls, /, limit: SupportsIndex) -> ConcurrentLimitLayer:
+    def __new__(
+        cls,
+        /,
+        limit: SupportsIndex,
+        read_permits: SupportsIndex | None = None,
+        write_permits: SupportsIndex | None = None,
+        list_permits: SupportsIndex | None = None,
+    ) -> ConcurrentLimitLayer:
         """
         Create a new ConcurrentLimitLayer.
 
         Parameters
         ----------
         limit : int
-            Maximum number of concurrent operations allowed. Must be greater
-            than ``0``.
+            Number of permits shared by operations without a dedicated limit.
+        read_permits : Optional[int]
+            Dedicated read permits. If omitted, reads share ``limit``.
+        write_permits : Optional[int]
+            Dedicated write permits. If omitted, writes share ``limit``.
+        list_permits : Optional[int]
+            Dedicated list permits. If omitted, listings share ``limit``.
 
         Returns
         -------
@@ -76,7 +87,7 @@ class ConcurrentLimitLayer(Layer):
         Raises
         ------
         ConfigInvalid
-            If ``limit`` is ``0``.
+            If ``limit`` or any supplied permit count is ``0``.
         """
 
 @disjoint_base

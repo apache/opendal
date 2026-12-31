@@ -91,17 +91,18 @@ fn parse_u64_option(ruby: &Ruby, val: Value, name: &str) -> Result<u64, Error> {
     })
 }
 
-fn parse_timestamp(ruby: &Ruby, val: Value) -> Result<ocore::Timestamp, Error> {
-    let time = magnus::time::Time::try_convert(val)?;
-    let ts = time.timespec()?;
-    let nsec = i32::try_from(ts.tv_nsec).map_err(|_| {
-        Error::new(
-            ruby.exception_arg_error(),
-            format!("invalid timestamp nanoseconds: {}", ts.tv_nsec),
-        )
-    })?;
-    ocore::Timestamp::new(ts.tv_sec, nsec)
-        .map_err(|err| Error::new(ruby.exception_arg_error(), err.to_string()))
+fn parse_timestamp(ruby: &Ruby, val: Value) -> Result<Option<ocore::Timestamp>, Error> {
+    match Option::<ocore::Timestamp>::try_convert(val) {
+        // Preserve ArgumentError for a Time outside Jiff's range. Pass through
+        // exceptions raised by Ruby itself when extracting the Time.
+        Err(err)
+            if matches!(err.error_type(), ErrorType::Error(..))
+                && err.is_kind_of(ruby.exception_range_error()) =>
+        {
+            Err(Error::new(ruby.exception_arg_error(), "out of Time range"))
+        }
+        result => result,
+    }
 }
 
 // Reject truthy non-booleans (such as `"false"`) rather than using Ruby truthiness.
@@ -483,18 +484,10 @@ impl Operator {
                     options.if_version_not_match = Option::<String>::try_convert(val)?;
                 }
                 "if_modified_since" => {
-                    options.if_modified_since = if val.is_nil() {
-                        None
-                    } else {
-                        Some(parse_timestamp(ruby, val)?)
-                    };
+                    options.if_modified_since = parse_timestamp(ruby, val)?;
                 }
                 "if_unmodified_since" => {
-                    options.if_unmodified_since = if val.is_nil() {
-                        None
-                    } else {
-                        Some(parse_timestamp(ruby, val)?)
-                    };
+                    options.if_unmodified_since = parse_timestamp(ruby, val)?;
                 }
                 "override_content_type" => {
                     options.override_content_type = Option::<String>::try_convert(val)?;
@@ -674,18 +667,10 @@ impl Operator {
                     options.if_version_not_match = Option::<String>::try_convert(val)?;
                 }
                 "if_modified_since" => {
-                    options.if_modified_since = if val.is_nil() {
-                        None
-                    } else {
-                        Some(parse_timestamp(ruby, val)?)
-                    };
+                    options.if_modified_since = parse_timestamp(ruby, val)?;
                 }
                 "if_unmodified_since" => {
-                    options.if_unmodified_since = if val.is_nil() {
-                        None
-                    } else {
-                        Some(parse_timestamp(ruby, val)?)
-                    };
+                    options.if_unmodified_since = parse_timestamp(ruby, val)?;
                 }
                 "override_content_type" => {
                     options.override_content_type = Option::<String>::try_convert(val)?;

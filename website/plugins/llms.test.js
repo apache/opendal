@@ -18,6 +18,7 @@
  */
 
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -32,6 +33,27 @@ const { loadCommunityServices } = require("./services-docs-plugin");
 const { services: builtins } = require("../data/services.json");
 const { layers } = require("../data/layers.json");
 const capabilities = require("../data/capabilities.json");
+
+test("Rustdoc links are relative to the crate root in both LLM indexes", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opendal-rustdoc-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const input = path.join(dir, "rustdoc.json");
+  const output = path.join(dir, "llms.json");
+  const script = require.resolve("../scripts/generate-rustdoc-llms.cjs");
+  for (const src of ["opendal/src", "src"]) {
+    const index = {
+      0: { name: "opendal", visibility: "public", docs: "Crate", span: { filename: `${src}/lib.rs` } },
+      1: { name: null, visibility: "public", docs: "Reader", span: { filename: `${src}/io/reader.rs` } },
+    };
+    fs.writeFileSync(input, JSON.stringify({ root: 0, index }));
+    execFileSync(process.execPath, [script, input, output]);
+    const { sessions, fullSessions } = JSON.parse(fs.readFileSync(output, "utf8"));
+    const sources = ["src/opendal/lib.rs.html", "src/opendal/io/reader.rs.html"];
+    assert.deepEqual(sessions.map((item) => item.link), ["opendal/", ...sources]);
+    assert.deepEqual(fullSessions.map((item) => item.link), sources);
+    assert.equal(sessions[2].title, src === "src" ? "io/reader.rs" : "opendal/src/io/reader.rs");
+  }
+});
 
 for (const publication of [
   "https://opendal.apache.org/",

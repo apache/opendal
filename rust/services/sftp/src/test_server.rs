@@ -51,6 +51,12 @@ pub struct ControlledReaddir {
     pub release: Notify,
 }
 
+#[derive(Default)]
+pub struct ControlledWrite {
+    pub started: Notify,
+    pub release: Notify,
+}
+
 /// Replies that the SFTP subsystem gives instead of the normal ones.
 #[derive(Default)]
 pub struct Faults {
@@ -58,8 +64,14 @@ pub struct Faults {
     pub version: Option<u32>,
     /// The number of the write request that fails once, counted from 1.
     pub fail_write: Option<usize>,
+    /// Defaults to SSH_FX_FAILURE.
+    pub fail_write_status: Option<StatusCode>,
+    /// Hold the first acknowledgement after storing the write.
+    pub controlled_write: Option<Arc<ControlledWrite>>,
     pub fail_close: bool,
     pub stall_open: bool,
+    pub open_started: Option<Arc<Notify>>,
+    pub fail_open: Option<StatusCode>,
     pub controlled_readdir: Option<Arc<ControlledReaddir>>,
     pub stall_close: bool,
     pub close_started: Option<Arc<Notify>>,
@@ -69,7 +81,7 @@ pub struct Faults {
 pub struct ServerState {
     /// The content of the one file that the subsystem stores.
     pub file: Vec<u8>,
-    writes: usize,
+    pub write_sizes: Vec<usize>,
     connections: usize,
     faults: Faults,
 }
@@ -252,10 +264,23 @@ impl russh_sftp::server::Handler for MemorySftp {
         &mut self,
         id: u32,
         _: SftpString,
-        _: OpenFlags,
+        flags: OpenFlags,
         _: FileAttributes,
     ) -> std::result::Result<Handle, Self::Error> {
-        if self.state.lock().unwrap().faults.stall_open {
+        let stall = {
+            let mut state = self.state.lock().unwrap();
+            if let Some(status) = state.faults.fail_open.take() {
+                return Err(status);
+            }
+            if flags.contains(OpenFlags::TRUNCATE) {
+                state.file.clear();
+            }
+            if let Some(started) = &state.faults.open_started {
+                started.notify_one();
+            }
+            std::mem::take(&mut state.faults.stall_open)
+        };
+        if stall {
             std::future::pending::<()>().await;
         }
         Ok(Handle {
@@ -322,16 +347,24 @@ impl russh_sftp::server::Handler for MemorySftp {
         offset: u64,
         data: Vec<u8>,
     ) -> std::result::Result<Status, Self::Error> {
-        let mut state = self.state.lock().unwrap();
-        state.writes += 1;
-        if state.faults.fail_write == Some(state.writes) {
-            return Err(StatusCode::Failure);
+        let controlled = {
+            let mut state = self.state.lock().unwrap();
+            state.write_sizes.push(data.len());
+            if state.faults.fail_write == Some(state.write_sizes.len()) {
+                let status = state.faults.fail_write_status.take();
+                return Err(status.unwrap_or(StatusCode::Failure));
+            }
+            let end = offset as usize + data.len();
+            if state.file.len() < end {
+                state.file.resize(end, 0);
+            }
+            state.file[offset as usize..end].copy_from_slice(&data);
+            state.faults.controlled_write.take()
+        };
+        if let Some(controlled) = controlled {
+            controlled.started.notify_one();
+            controlled.release.notified().await;
         }
-        let end = offset as usize + data.len();
-        if state.file.len() < end {
-            state.file.resize(end, 0);
-        }
-        state.file[offset as usize..end].copy_from_slice(&data);
         Ok(ok(id))
     }
 

@@ -71,6 +71,10 @@ destination.write_with("backup.bin", (reader, 0..size))
 # }
 ```
 
+Swift sends one PUT for a range up to the effective `chunk` size. For larger
+ranges, `concurrent` controls how many segments Swift can stream in parallel
+before it commits the Static Large Object (SLO) manifest.
+
 WebDAV and remoteStorage use one PUT for reader input and ignore `chunk`
 and `concurrent`. OneDrive streams up to 4 MiB in one PUT and larger inputs
 as sequential upload-session fragments, also ignoring `chunk` and `concurrent`.
@@ -83,6 +87,11 @@ covers the entire input. `TimeoutLayer` bounds each `write_source` and
 smaller `chunk` or increase the write deadline with `with_operation_timeout`.
 Configure `atomic_write_dir` to prevent a source failure from leaving a
 partial destination file. Reader input requires `direct_io` to be disabled.
+
+SFTP writes one range at a time and pipelines up to 16 write requests within
+each range. The server's payload limit bounds each request. Set `chunk` to
+limit how much data a retry replays. Without it, a retry replays the entire
+input. `concurrent` does not change the SFTP pipeline depth.
 
 The write side retains stream buffers per active request. Account separately
 for source prefetch, read concurrency, and layers that cache whole objects.

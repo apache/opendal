@@ -145,23 +145,11 @@ var (
 	_ func(chunk uint) WithWriteFn                     = WriteWithChunk
 )
 
-// The copy options released before options.go was generated from core.
-// The generator must keep each of them with this exact signature.
 var (
-	_ func(*copyOptions)                              = WithCopyFn(nil)
-	_ func(userMetadata map[string]string) WithCopyFn = CopyWithUserMetadata
-	_ func(ifNotExists bool) WithCopyFn               = CopyWithIfNotExists
-	_ func(ifNoneMatch string) WithCopyFn             = CopyWithIfNoneMatch
-	_ func(ifVersionMatch string) WithCopyFn          = CopyWithIfVersionMatch
-	_ func(metadata *Metadata) WithCopyFn             = CopyWithIfNotChanged
-	_ func(ifVersionNotMatch string) WithCopyFn       = CopyWithIfVersionNotMatch
-	_ func(contentType string) WithCopyFn             = CopyWithContentType
-	_ func(contentLanguage string) WithCopyFn         = CopyWithContentLanguage
-	_ func(ifMatch string) WithCopyFn                 = CopyWithIfMatch
-	_ func(sourceVersion string) WithCopyFn           = CopyWithSourceVersion
-	_ func(length uint64) WithCopyFn                  = CopyWithSourceContentLengthHint
-	_ func(concurrent uint) WithCopyFn                = CopyWithConcurrent
-	_ func(chunk uint) WithCopyFn                     = CopyWithChunk
+	_ func(*Operator, context.Context, string, string) error                          = (*Operator).Copy
+	_ func(*Operator, context.Context, string, string, *CopyOptions) error            = (*Operator).CopyWith
+	_ func(*Operator, context.Context, string, string) (*Copier, error)               = (*Operator).Copier
+	_ func(*Operator, context.Context, string, string, *CopyOptions) (*Copier, error) = (*Operator).CopierWith
 )
 
 var (
@@ -286,18 +274,24 @@ func TestWriteOptionsExportedSet(t *testing.T) {
 	}
 }
 
-// TestCopyOptionsExportedSet fails when the generator adds or drops a copy option.
 func TestCopyOptionsExportedSet(t *testing.T) {
-	options := exportedFuncs(t, "CopyWith")
-	want := []string{
-		"CopyWithChunk", "CopyWithConcurrent", "CopyWithContentLanguage",
-		"CopyWithContentType", "CopyWithIfMatch", "CopyWithIfNoneMatch",
-		"CopyWithIfNotChanged", "CopyWithIfNotExists", "CopyWithIfVersionMatch", "CopyWithIfVersionNotMatch",
-		"CopyWithReplaceMetadata", "CopyWithSourceContentLengthHint", "CopyWithSourceVersion",
-		"CopyWithUserMetadata",
+	if funcs := exportedFuncs(t, "CopyWith"); len(funcs) != 0 {
+		t.Fatalf("unexpected copy option constructors: %v", funcs)
 	}
-	if !slices.Equal(options, want) {
-		t.Fatalf("exported copy options = %v, want %v", options, want)
+	var fields []string
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[CopyOptions]()) {
+		if field.IsExported() {
+			fields = append(fields, field.Name)
+		}
+	}
+	slices.Sort(fields)
+	want := []string{
+		"CacheControl", "Chunk", "Concurrent", "ContentDisposition", "ContentEncoding", "ContentLanguage", "ContentType",
+		"IfMatch", "IfNoneMatch", "IfNotChanged", "IfNotExists", "IfVersionMatch", "IfVersionNotMatch",
+		"ReplaceMetadata", "SourceContentLengthHint", "SourceVersion", "UserMetadata",
+	}
+	if !slices.Equal(fields, want) {
+		t.Fatalf("exported copy options = %v, want %v", fields, want)
 	}
 }
 
@@ -1916,9 +1910,8 @@ func TestWriteOptionsRejectInvalidStrings(t *testing.T) {
 	}
 }
 
-// TestCopyOptionsOnFs copies on fs through the live C library, because
-// memory has no copy. fs advertises copy without conditions, source
-// versions, or segmented copy.
+// The fs service supports copy without conditions, source versions, or
+// metadata replacement. Use the live C library to check option validation.
 func TestCopyOptionsOnFs(t *testing.T) {
 	ctx := context.Background()
 	requireLocalCLibrary(t)
@@ -1937,9 +1930,9 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		}
 		return opendalErr.Code()
 	}
-	// The errors of Operator.Copier and of driving the Copier to the end.
-	copier := func(src, dest string, opts ...WithCopyFn) [2]error {
-		c, err := op.Copier(ctx, src, dest, opts...)
+	// The errors of Operator.CopierWith and of driving the Copier to the end.
+	copier := func(src, dest string, opts *CopyOptions) [2]error {
+		c, err := op.CopierWith(ctx, src, dest, opts)
 		if err != nil {
 			return [2]error{err}
 		}
@@ -1966,21 +1959,21 @@ func TestCopyOptionsOnFs(t *testing.T) {
 	weak, etag, version := `W/"old"`, `"old"`, "v1"
 	for _, tc := range []struct {
 		name string
-		opts []WithCopyFn
+		opts *CopyOptions
 		want ErrorCode
 	}{
-		{"no_identity", []WithCopyFn{CopyWithIfNotChanged(meta)}, CodeConfigInvalid},
-		{"weak_etag", []WithCopyFn{CopyWithIfNotChanged(&Metadata{etag: &weak})}, CodeConfigInvalid},
-		{"unsupported", []WithCopyFn{CopyWithIfNotChanged(&Metadata{etag: &etag})}, CodeUnsupported},
-		{"etag_conflict", []WithCopyFn{CopyWithIfNotChanged(&Metadata{version: &version, etag: &etag}), CopyWithIfMatch(`"new"`)}, CodeConditionNotMatch},
-		{"version_conflict", []WithCopyFn{CopyWithIfNotChanged(&Metadata{version: &version}), CopyWithIfVersionMatch("v2")}, CodeConditionNotMatch},
+		{"no_identity", &CopyOptions{IfNotChanged: meta}, CodeConfigInvalid},
+		{"weak_etag", &CopyOptions{IfNotChanged: &Metadata{etag: &weak}}, CodeConfigInvalid},
+		{"unsupported", &CopyOptions{IfNotChanged: &Metadata{etag: &etag}}, CodeUnsupported},
+		{"etag_conflict", &CopyOptions{IfNotChanged: &Metadata{version: &version, etag: &etag}, IfMatch: new(`"new"`)}, CodeConditionNotMatch},
+		{"version_conflict", &CopyOptions{IfNotChanged: &Metadata{version: &version}, IfVersionMatch: new("v2")}, CodeConditionNotMatch},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := op.Copy(ctx, "file", "live", tc.opts...); err == nil || code(err) != tc.want {
-				t.Fatalf("Copy = %v, want %v", err, tc.want)
+			if err := op.CopyWith(ctx, "file", "live", tc.opts); err == nil || code(err) != tc.want {
+				t.Fatalf("CopyWith = %v, want %v", err, tc.want)
 			}
-			if errs := copier("file", "live", tc.opts...); errs[0] == nil || code(errs[0]) != tc.want {
-				t.Fatalf("Copier = %v, want %v on creation", errs, tc.want)
+			if errs := copier("file", "live", tc.opts); errs[0] == nil || code(errs[0]) != tc.want {
+				t.Fatalf("CopierWith = %v, want %v on creation", errs, tc.want)
 			}
 			if data, err := op.Read(ctx, "live"); err != nil || string(data) != "old" {
 				t.Fatalf("Read(live) = %q, %v, want old", data, err)
@@ -1993,23 +1986,18 @@ func TestCopyOptionsOnFs(t *testing.T) {
 	// unset.
 	for _, tc := range []struct {
 		name string
-		opts []WithCopyFn
+		opts *CopyOptions
 	}{
-		{"clear_condition", []WithCopyFn{CopyWithIfNotChanged(meta), CopyWithIfNotChanged(nil)}},
-		{"unset_metadata", []WithCopyFn{
-			CopyWithUserMetadata(map[string]string{"channel": "stable"}), CopyWithUserMetadata(nil),
-		}},
-		{"execution", []WithCopyFn{CopyWithChunk(3), CopyWithConcurrent(4), CopyWithSourceContentLengthHint(10)}},
-		{"zero_values", []WithCopyFn{
-			CopyWithIfNotExists(false), CopyWithConcurrent(0), CopyWithChunk(0),
-		}},
+		{"nil_options", nil},
+		{"zero_values", &CopyOptions{}},
+		{"execution", &CopyOptions{Chunk: 3, Concurrent: 4, SourceContentLengthHint: new(uint64(10))}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := op.Copy(ctx, "file", tc.name, tc.opts...); err != nil {
-				t.Fatalf("Copy(%s) = %v, want nil", tc.name, err)
+			if err := op.CopyWith(ctx, "file", tc.name, tc.opts); err != nil {
+				t.Fatalf("CopyWith(%s) = %v, want nil", tc.name, err)
 			}
-			if errs := copier("file", tc.name+"_copier", tc.opts...); errs != [2]error{} {
-				t.Fatalf("Copier(%s) errors %v, want none", tc.name, errs)
+			if errs := copier("file", tc.name+"_copier", tc.opts); errs != [2]error{} {
+				t.Fatalf("CopierWith(%s) errors %v, want none", tc.name, errs)
 			}
 			for _, path := range []string{tc.name, tc.name + "_copier"} {
 				data, err := op.Read(ctx, path)
@@ -2020,50 +2008,58 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		})
 	}
 
-	for name, option := range map[string]WithCopyFn{
-		"content_type":        CopyWithContentType("text/html"),
-		"content_language":    CopyWithContentLanguage("fr-CA"),
-		"user_metadata":       CopyWithUserMetadata(map[string]string{"channel": "stable"}),
-		"empty_user_metadata": CopyWithUserMetadata(map[string]string{}),
+	for name, opts := range map[string]CopyOptions{
+		"content_type":              {ContentType: new("text/html")},
+		"content_language":          {ContentLanguage: new("fr-CA")},
+		"content_disposition":       {ContentDisposition: new("inline")},
+		"content_encoding":          {ContentEncoding: new("gzip")},
+		"cache_control":             {CacheControl: new("max-age=3600")},
+		"empty_content_type":        {ContentType: new("")},
+		"empty_content_language":    {ContentLanguage: new("")},
+		"empty_content_disposition": {ContentDisposition: new("")},
+		"empty_content_encoding":    {ContentEncoding: new("")},
+		"empty_cache_control":       {CacheControl: new("")},
+		"user_metadata":             {UserMetadata: map[string]string{"channel": "stable"}},
+		"empty_user_metadata":       {UserMetadata: map[string]string{}},
 	} {
-		if err := op.Copy(ctx, "file", "dest", option); err == nil || code(err) != CodeConfigInvalid {
-			t.Fatalf("Copy with %s and no replacement = %v, want CodeConfigInvalid", name, err)
+		if err := op.CopyWith(ctx, "file", "dest", &opts); err == nil || code(err) != CodeConfigInvalid {
+			t.Fatalf("CopyWith(%s) without replacement = %v, want CodeConfigInvalid", name, err)
 		}
-		if errs := copier("file", "dest", option); errs[0] == nil || code(errs[0]) != CodeConfigInvalid {
-			t.Fatalf("Copier with %s and no replacement = %v, want CodeConfigInvalid", name, errs)
+		if errs := copier("file", "dest", &opts); errs[0] == nil || code(errs[0]) != CodeConfigInvalid {
+			t.Fatalf("CopierWith(%s) without replacement = %v, want CodeConfigInvalid", name, errs)
 		}
-		if err := op.Copy(ctx, "file", "dest", CopyWithReplaceMetadata(true), option); err == nil || code(err) != CodeUnsupported {
-			t.Fatalf("Copy with %s on fs = %v, want CodeUnsupported", name, err)
+		opts.ReplaceMetadata = true
+		if err := op.CopyWith(ctx, "file", "dest", &opts); err == nil || code(err) != CodeUnsupported {
+			t.Fatalf("CopyWith(%s) on fs = %v, want CodeUnsupported", name, err)
 		}
 	}
 
-	// fs advertises none of these options, so
-	// each fails Operator.Copy and Operator.Copier before storage is
-	// accessed, even for a missing source.
+	// Both methods reject unsupported options before accessing storage,
+	// even for a missing source.
 	for _, tc := range []struct {
 		name string
-		opt  WithCopyFn
+		opts *CopyOptions
 	}{
-		{"if_not_exists", CopyWithIfNotExists(true)},
-		{"if_match", CopyWithIfMatch(`"x"`)},
-		{"empty_if_match", CopyWithIfMatch("")},
-		{"if_none_match", CopyWithIfNoneMatch("\"b\"")},
-		{"empty_if_none_match", CopyWithIfNoneMatch("")},
-		{"if_version_match", CopyWithIfVersionMatch("v2")},
-		{"empty_if_version_match", CopyWithIfVersionMatch("")},
-		{"if_version_not_match", CopyWithIfVersionNotMatch("v3")},
-		{"empty_if_version_not_match", CopyWithIfVersionNotMatch("")},
-		{"source_version", CopyWithSourceVersion("v1")},
-		{"empty_source_version", CopyWithSourceVersion("")},
-		{"replace_metadata", CopyWithReplaceMetadata(true)},
+		{"if_not_exists", &CopyOptions{IfNotExists: true}},
+		{"if_match", &CopyOptions{IfMatch: new(`"x"`)}},
+		{"empty_if_match", &CopyOptions{IfMatch: new("")}},
+		{"if_none_match", &CopyOptions{IfNoneMatch: new(`"b"`)}},
+		{"empty_if_none_match", &CopyOptions{IfNoneMatch: new("")}},
+		{"if_version_match", &CopyOptions{IfVersionMatch: new("v2")}},
+		{"empty_if_version_match", &CopyOptions{IfVersionMatch: new("")}},
+		{"if_version_not_match", &CopyOptions{IfVersionNotMatch: new("v3")}},
+		{"empty_if_version_not_match", &CopyOptions{IfVersionNotMatch: new("")}},
+		{"source_version", &CopyOptions{SourceVersion: new("v1")}},
+		{"empty_source_version", &CopyOptions{SourceVersion: new("")}},
+		{"replace_metadata", &CopyOptions{ReplaceMetadata: true}},
 	} {
 		for _, src := range []string{"file", "missing"} {
 			t.Run(tc.name+"_"+src, func(t *testing.T) {
-				if err := op.Copy(ctx, src, "dest", tc.opt); err == nil || code(err) != CodeUnsupported {
-					t.Errorf("Copy(%s) = %v, want CodeUnsupported", src, err)
+				if err := op.CopyWith(ctx, src, "dest", tc.opts); err == nil || code(err) != CodeUnsupported {
+					t.Errorf("CopyWith(%s) = %v, want CodeUnsupported", src, err)
 				}
-				if errs := copier(src, "dest", tc.opt); errs[0] == nil || code(errs[0]) != CodeUnsupported {
-					t.Fatalf("Copier(%s) errors %v, want CodeUnsupported from Operator.Copier", src, errs)
+				if errs := copier(src, "dest", tc.opts); errs[0] == nil || code(errs[0]) != CodeUnsupported {
+					t.Fatalf("CopierWith(%s) errors %v, want CodeUnsupported from Operator.CopierWith", src, errs)
 				}
 			})
 		}
@@ -2073,13 +2069,13 @@ func TestCopyOptionsOnFs(t *testing.T) {
 	}
 
 	// Without a condition, a missing source fails the copy with
-	// CodeNotFound. Operator.Copier does not access storage, so the Copier
+	// CodeNotFound. Operator.CopierWith does not access storage, so the Copier
 	// fails on its first step.
-	if err := op.Copy(ctx, "missing", "dest", CopyWithConcurrent(2)); err == nil || code(err) != CodeNotFound {
-		t.Fatalf("Copy(missing) = %v, want CodeNotFound", err)
+	if err := op.CopyWith(ctx, "missing", "dest", &CopyOptions{Concurrent: 2}); err == nil || code(err) != CodeNotFound {
+		t.Fatalf("CopyWith(missing) = %v, want CodeNotFound", err)
 	}
-	if errs := copier("missing", "dest", CopyWithConcurrent(2)); errs[0] != nil || errs[1] == nil || code(errs[1]) != CodeNotFound {
-		t.Fatalf("Copier(missing) errors %v, want CodeNotFound from Next", errs)
+	if errs := copier("missing", "dest", &CopyOptions{Concurrent: 2}); errs[0] != nil || errs[1] == nil || code(errs[1]) != CodeNotFound {
+		t.Fatalf("CopierWith(missing) errors %v, want CodeNotFound from Next", errs)
 	}
 }
 
@@ -2096,6 +2092,9 @@ func TestCopyOptionsReachC(t *testing.T) {
 		"if_version_not_match": &ffi.cCopyOptionsSetIfVersionNotMatch,
 		"content_type":         &ffi.cCopyOptionsSetContentType,
 		"content_language":     &ffi.cCopyOptionsSetContentLanguage,
+		"content_disposition":  &ffi.cCopyOptionsSetContentDisposition,
+		"content_encoding":     &ffi.cCopyOptionsSetContentEncoding,
+		"cache_control":        &ffi.cCopyOptionsSetCacheControl,
 		"source_version":       &ffi.cCopyOptionsSetSourceVersion,
 	} {
 		*setter = func(_ *opendalCopyOptions, value *byte) {
@@ -2133,21 +2132,24 @@ func TestCopyOptionsReachC(t *testing.T) {
 		}
 	}
 
-	_, err := newOpendalCopyOptions(ffi, parseCopyOptions(
-		CopyWithIfNotExists(true),
-		CopyWithIfMatch(`"m"`),
-		CopyWithIfNoneMatch("\"b\""),
-		CopyWithIfVersionMatch("v2"),
-		CopyWithIfVersionNotMatch("v3"),
-		CopyWithContentType("text/html"),
-		CopyWithContentLanguage("fr-CA"),
-		CopyWithUserMetadata(map[string]string{"channel": "stable", "release": "2026.12"}),
-		CopyWithSourceVersion("v1"),
-		CopyWithSourceContentLengthHint(4096),
-		CopyWithConcurrent(4),
-		CopyWithChunk(1024),
-		CopyWithReplaceMetadata(true),
-	))
+	_, err := newOpendalCopyOptions(ffi, &CopyOptions{
+		IfNotExists:             true,
+		IfMatch:                 new(`"m"`),
+		IfNoneMatch:             new(`"b"`),
+		IfVersionMatch:          new("v2"),
+		IfVersionNotMatch:       new("v3"),
+		ContentType:             new("text/html"),
+		ContentLanguage:         new("fr-CA"),
+		ContentDisposition:      new("inline"),
+		ContentEncoding:         new("gzip"),
+		CacheControl:            new("max-age=3600"),
+		UserMetadata:            map[string]string{"channel": "stable", "release": "2026.12"},
+		SourceVersion:           new("v1"),
+		SourceContentLengthHint: new(uint64(4096)),
+		Concurrent:              4,
+		Chunk:                   1024,
+		ReplaceMetadata:         true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2159,6 +2161,9 @@ func TestCopyOptionsReachC(t *testing.T) {
 		"if_version_not_match":       "v3",
 		"content_type":               "text/html",
 		"content_language":           "fr-CA",
+		"content_disposition":        "inline",
+		"content_encoding":           "gzip",
+		"cache_control":              "max-age=3600",
 		"source_version":             "v1",
 		"replace_metadata":           true,
 		"user_metadata":              map[string]string{"channel": "stable", "release": "2026.12"},
@@ -2171,57 +2176,57 @@ func TestCopyOptionsReachC(t *testing.T) {
 	}
 
 	clear(got)
-	_, err = newOpendalCopyOptions(ffi, parseCopyOptions(
-		CopyWithIfMatch(""),
-		CopyWithIfNoneMatch(""),
-		CopyWithIfVersionMatch(""),
-		CopyWithIfVersionNotMatch(""),
-		CopyWithContentType(""),
-		CopyWithContentLanguage(""),
-		CopyWithUserMetadata(map[string]string{}),
-		CopyWithSourceVersion(""),
-		CopyWithConcurrent(0),
-		CopyWithChunk(0),
-	))
+	_, err = newOpendalCopyOptions(ffi, &CopyOptions{
+		IfMatch:            new(""),
+		IfNoneMatch:        new(""),
+		IfVersionMatch:     new(""),
+		IfVersionNotMatch:  new(""),
+		ContentType:        new(""),
+		ContentLanguage:    new(""),
+		ContentDisposition: new(""),
+		ContentEncoding:    new(""),
+		CacheControl:       new(""),
+		UserMetadata:       map[string]string{},
+		SourceVersion:      new(""),
+		Concurrent:         0,
+		Chunk:              0,
+	})
 	want = map[string]any{"if_not_exists": false, "replace_metadata": false, "if_match": "", "source_version": "",
 		"if_none_match": "", "if_version_match": "", "if_version_not_match": "",
 		"user_metadata": map[string]string{},
 		"content_type":  "", "content_language": "",
+		"content_disposition": "", "content_encoding": "", "cache_control": "",
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
 	}
 
 	clear(got)
-	_, err = newOpendalCopyOptions(ffi, parseCopyOptions())
+	_, err = newOpendalCopyOptions(ffi, &CopyOptions{})
 	want = map[string]any{"if_not_exists": false, "replace_metadata": false}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("default options reached C setters %v, err %v, want %v", got, err, want)
 	}
 }
 
-// TestCopyOptionsRejectInvalidStrings covers the error path of each copy
-// string option: a string that C cannot take fails Operator.Copy and
-// Operator.Copier before any later C setter or the C copy runs, and frees
-// the C options once.
+// Both methods must free the options on invalid input without calling any
+// later setter or dispatching the copy.
 func TestCopyOptionsRejectInvalidStrings(t *testing.T) {
-	options := map[string]func(string) WithCopyFn{
-		"if_match":             CopyWithIfMatch,
-		"if_none_match":        CopyWithIfNoneMatch,
-		"if_version_match":     CopyWithIfVersionMatch,
-		"if_version_not_match": CopyWithIfVersionNotMatch,
-		"content_type":         CopyWithContentType,
-		"content_language":     CopyWithContentLanguage,
-		"source_version":       CopyWithSourceVersion,
-		"user_metadata_key": func(key string) WithCopyFn {
-			return CopyWithUserMetadata(map[string]string{key: "v"})
-		},
-		"user_metadata_value": func(value string) WithCopyFn {
-			return CopyWithUserMetadata(map[string]string{"k": value})
-		},
-	}
-	for name, opt := range options {
-		for _, value := range []string{"a\x00b", "\xff"} {
+	for _, value := range []string{"a\x00b", "\xff"} {
+		for name, opts := range map[string]CopyOptions{
+			"if_match":             {IfMatch: &value},
+			"if_none_match":        {IfNoneMatch: &value},
+			"if_version_match":     {IfVersionMatch: &value},
+			"if_version_not_match": {IfVersionNotMatch: &value},
+			"content_type":         {ContentType: &value},
+			"content_language":     {ContentLanguage: &value},
+			"content_disposition":  {ContentDisposition: &value},
+			"content_encoding":     {ContentEncoding: &value},
+			"cache_control":        {CacheControl: &value},
+			"source_version":       {SourceVersion: &value},
+			"user_metadata_key":    {UserMetadata: map[string]string{value: "v"}},
+			"user_metadata_value":  {UserMetadata: map[string]string{"k": value}},
+		} {
 			t.Run(fmt.Sprintf("%s/%q", name, value), func(t *testing.T) {
 				cOpts := &opendalCopyOptions{}
 				freed, setterCalled, copyCalled := 0, false, false
@@ -2237,6 +2242,7 @@ func TestCopyOptionsRejectInvalidStrings(t *testing.T) {
 				for _, setter := range []*func(*opendalCopyOptions, *byte){
 					&ffi.cCopyOptionsSetIfNoneMatch, &ffi.cCopyOptionsSetIfVersionMatch, &ffi.cCopyOptionsSetIfVersionNotMatch,
 					&ffi.cCopyOptionsSetContentType, &ffi.cCopyOptionsSetContentLanguage,
+					&ffi.cCopyOptionsSetContentDisposition, &ffi.cCopyOptionsSetContentEncoding, &ffi.cCopyOptionsSetCacheControl,
 					&ffi.cCopyOptionsSetIfMatch, &ffi.cCopyOptionsSetSourceVersion,
 				} {
 					*setter = func(*opendalCopyOptions, *byte) {
@@ -2259,11 +2265,12 @@ func TestCopyOptionsRejectInvalidStrings(t *testing.T) {
 				}
 
 				op := &Operator{ffi: ffi, inner: newTestOperatorHandle()}
-				if err := op.Copy(context.Background(), "a", "b", opt(value), CopyWithConcurrent(2)); err == nil {
-					t.Fatalf("Copy with %s %q = nil, want error", name, value)
+				opts.Concurrent = 2
+				if err := op.CopyWith(t.Context(), "a", "b", &opts); err == nil {
+					t.Fatalf("CopyWith(%s = %q) = nil, want error", name, value)
 				}
-				if copier, err := op.Copier(context.Background(), "a", "b", opt(value), CopyWithConcurrent(2)); err == nil || copier != nil {
-					t.Fatalf("Copier with %s %q = (%v, %v), want nil and error", name, value, copier, err)
+				if copier, err := op.CopierWith(t.Context(), "a", "b", &opts); err == nil || copier != nil {
+					t.Fatalf("CopierWith(%s = %q) = (%v, %v), want nil and error", name, value, copier, err)
 				}
 				if setterCalled || copyCalled {
 					t.Fatalf("C setter called: %v, copy called: %v; want neither", setterCalled, copyCalled)

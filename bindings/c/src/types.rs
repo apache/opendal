@@ -685,6 +685,15 @@ mod option_tests {
                 opts,
                 c"fr-CA".as_ptr(),
             );
+            opendal_copy_options::opendal_copy_options_set_content_disposition(
+                opts,
+                c"inline".as_ptr(),
+            );
+            opendal_copy_options::opendal_copy_options_set_content_encoding(opts, c"gzip".as_ptr());
+            opendal_copy_options::opendal_copy_options_set_cache_control(
+                opts,
+                c"max-age=3600".as_ptr(),
+            );
             let pairs = [
                 (c"channel".as_ptr(), c"staging".as_ptr()),
                 (c"channel".as_ptr(), c"stable".as_ptr()),
@@ -715,6 +724,9 @@ mod option_tests {
                 options.if_version_not_match = Some("v3".to_string());
                 options.content_type = Some("text/html".to_string());
                 options.content_language = Some("fr-CA".to_string());
+                options.content_disposition = Some("inline".to_string());
+                options.content_encoding = Some("gzip".to_string());
+                options.cache_control = Some("max-age=3600".to_string());
                 options
             });
 

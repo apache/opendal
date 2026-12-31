@@ -25,17 +25,27 @@ import (
 {%- endfor %}
 )
 {%- for o in options %}
-{% for line in o.go_fn_doc %}
+{% for line in o.go_doc %}
 //{{ " " ~ line if line else "" }}
 {%- endfor %}
-type With{{ o.go_prefix }}Fn func(*{{ o.go_private }})
+{%- if o.core == "CopyOptions" %}
+type {{ o.go_type }} struct {
+{%- for f in o.fields %}
+{%- for line in f.go_doc %}
+	//{{ " " ~ line if line else "" }}
+{%- endfor %}
+	{{ f.go_field }} {{ f.go_field_type }}{{ "\n" if not loop.last }}
+{%- endfor %}
+}
+{%- else %}
+type With{{ o.go_prefix }}Fn func(*{{ o.go_type }})
 {%- for f in o.fields %}
 {% for line in f.go_doc %}
 //{{ " " ~ line if line else "" }}
 {%- endfor %}
 {%- if f.repr == "range" %}
 func {{ f.go_option }}(offset, length uint64) With{{ o.go_prefix }}Fn {
-	return func(o *{{ o.go_private }}) {
+	return func(o *{{ o.go_type }}) {
 		o.hasRangeOffset = true
 		o.hasRangeLength = true
 		o.rangeOffset = offset
@@ -46,7 +56,7 @@ func {{ f.go_option }}(offset, length uint64) With{{ o.go_prefix }}Fn {
 //{{ " " ~ line if line else "" }}
 {%- endfor %}
 func {{ f.go_option }}From(offset uint64) With{{ o.go_prefix }}Fn {
-	return func(o *{{ o.go_private }}) {
+	return func(o *{{ o.go_type }}) {
 		o.hasRangeOffset = true
 		o.hasRangeLength = false
 		o.rangeOffset = offset
@@ -57,7 +67,7 @@ func {{ f.go_option }}From(offset uint64) With{{ o.go_prefix }}Fn {
 //{{ " " ~ line if line else "" }}
 {%- endfor %}
 func {{ f.go_option }}Suffix(length uint64) With{{ o.go_prefix }}Fn {
-	return func(o *{{ o.go_private }}) {
+	return func(o *{{ o.go_type }}) {
 		o.hasRangeOffset = false
 		o.hasRangeLength = true
 		o.rangeOffset = 0
@@ -66,21 +76,21 @@ func {{ f.go_option }}Suffix(length uint64) With{{ o.go_prefix }}Fn {
 }
 {%- else %}
 func {{ f.go_option }}({{ f.go_param }} {{ f.go_param_type }}) With{{ o.go_prefix }}Fn {
-	return func(o *{{ o.go_private }}) {
+	return func(o *{{ o.go_type }}) {
 		o.{{ f.go_field }} = {{ "&" if f.repr in ["string", "millis", "duration_nanos", "optional_u64"] else "" }}{{ f.go_param }}
 	}
 }
 {%- endif %}
 {%- endfor %}
 
-type {{ o.go_private }} struct {
+type {{ o.go_type }} struct {
 {%- for line in o.go_struct %}
 	{{ line }}
 {%- endfor %}
 }
 
-func parse{{ o.go_prefix }}Options(opts ...With{{ o.go_prefix }}Fn) *{{ o.go_private }} {
-	o := &{{ o.go_private }}{}
+func parse{{ o.go_prefix }}Options(opts ...With{{ o.go_prefix }}Fn) *{{ o.go_type }} {
+	o := &{{ o.go_type }}{}
 	for _, opt := range opts {
 		if opt == nil {
 			continue
@@ -89,10 +99,11 @@ func parse{{ o.go_prefix }}Options(opts ...With{{ o.go_prefix }}Fn) *{{ o.go_pri
 	}
 	return o
 }
+{%- endif %}
 
 // newOpendal{{ o.go_prefix }}Options builds the C options from o. On error it frees
 // them. On success, the caller frees the handle, which owns copies of its inputs.
-func newOpendal{{ o.go_prefix }}Options(ffi *bindings, o *{{ o.go_private }}) (*opendal{{ o.go_prefix }}Options, error) {
+func newOpendal{{ o.go_prefix }}Options(ffi *bindings, o *{{ o.go_type }}) (*opendal{{ o.go_prefix }}Options, error) {
 	cOpts := ffi.c{{ o.go_prefix }}OptionsNew()
 {%- for f in o.fields %}
 {%- if f.repr == "range" %}

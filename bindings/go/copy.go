@@ -22,39 +22,27 @@ import (
 	"runtime"
 )
 
-// Copy duplicates a file from the source path to the destination path.
+// Copy copies the file at src to dest, overwriting any existing destination.
+// Both paths must be file paths. Copying a file to itself returns [CodeIsSameFile].
+// Use [Operator.CopyWith] to set conditions or replace metadata.
+func (op *Operator) Copy(ctx context.Context, src, dest string) error {
+	return op.CopyWith(ctx, src, dest, nil)
+}
+
+// CopyWith copies the file at src to dest using opts. Passing nil is equivalent
+// to calling [Operator.Copy].
 //
-// Copy is a wrapper around the C-binding function `opendal_operator_copy_with_cancel`.
+// Set [CopyOptions.ReplaceMetadata] to supply destination headers or user
+// metadata. Include every field you want to keep, since replacement can clear
+// omitted fields.
 //
-// # Parameters
-//
-//   - ctx: The context controlling cancellation and deadlines.
-//   - src: The source file path.
-//   - dest: The destination file path.
-//   - opts: Optional copy options.
-//
-// # Returns
-//
-//   - error: An error if the copy operation fails, or nil if successful.
-//
-// # Behavior
-//
-//   - Both src and dest must be file paths, not directories.
-//   - If dest already exists, it will be overwritten.
-//   - If src and dest are identical, an IsSameFile error will be returned.
-//   - The copy operation is idempotent; repeated calls with the same parameters will yield the same result.
-//
-// # Example
-//
-//	func exampleCopy(ctx context.Context, op *opendal.Operator) {
-//		err := op.Copy(ctx, "path/from/file", "path/to/file")
-//		if err != nil {
-//			log.Fatal(err)
-//		}
-//	}
-//
-// Note: This example assumes proper error handling and import statements.
-func (op *Operator) Copy(ctx context.Context, src, dest string, opts ...WithCopyFn) error {
+//	err := op.CopyWith(ctx, "archive.gz", "backup.gz", &opendal.CopyOptions{
+//		ReplaceMetadata:    true,
+//		ContentDisposition: new("attachment"),
+//		ContentEncoding:    new("gzip"),
+//		CacheControl:       new("no-store"),
+//	})
+func (op *Operator) CopyWith(ctx context.Context, src, dest string, opts *CopyOptions) error {
 	inner, release, err := op.acquire()
 	if err != nil {
 		return err
@@ -65,9 +53,8 @@ func (op *Operator) Copy(ctx context.Context, src, dest string, opts ...WithCopy
 	}
 
 	var cOpts *opendalCopyOptions
-	if len(opts) > 0 {
-		o := parseCopyOptions(opts...)
-		cOpts, err = newOpendalCopyOptions(op.ffi, o)
+	if opts != nil {
+		cOpts, err = newOpendalCopyOptions(op.ffi, opts)
 		if err != nil {
 			return err
 		}

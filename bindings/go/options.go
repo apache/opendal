@@ -2170,7 +2170,9 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 	return cOpts, nil
 }
 
-// WithCopyFn is a functional option for copy operations.
+// CopyOptions configures [Operator.CopyWith] and [Operator.CopierWith].
+//
+// A nil string pointer omits the option. An empty string is an explicit value.
 //
 // Each condition checks the destination file, never the source, and every
 // condition must hold for the copy to proceed:
@@ -2188,313 +2190,211 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 //
 // See the conditional operation specification
 // for the complete cross-operation contract.
-type WithCopyFn func(*copyOptions)
+type CopyOptions struct {
+	// Copy only when no file exists at the destination path.
+	//
+	// The condition succeeds when the destination path is empty, so the
+	// copy creates the destination file. An existing destination file fails
+	// the copy with an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+	//
+	// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+	// service does not advertise
+	// `Capability.CopyWithIfNotExists`.
+	IfNotExists bool
 
-// CopyWithIfNotExists sets the if_not_exists option.
-//
-// Copy only when no file exists at the destination path.
-//
-// The condition succeeds when the destination path is empty, so the
-// copy creates the destination file. An existing destination file fails
-// the copy with an `*Error` whose `Code()` is `CodeConditionNotMatch`.
-//
-// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
-// service does not advertise
-// `Capability.CopyWithIfNotExists`.
-func CopyWithIfNotExists(ifNotExists bool) WithCopyFn {
-	return func(o *copyOptions) {
-		o.ifNotExists = ifNotExists
-	}
-}
+	// Copy only when the destination file has this exact ETag.
+	//
+	// The condition succeeds when the destination file exists and its ETag
+	// equals this value. A destination file with a different ETag, or a
+	// missing destination file, fails the copy with
+	// an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete ETag values
+	// are portable; a wildcard such as `"*"` has no portable meaning here.
+	//
+	// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+	// service does not advertise `Capability.CopyWithIfMatch`.
+	IfMatch *string
 
-// CopyWithIfMatch sets the if_match option.
-//
-// Copy only when the destination file has this exact ETag.
-//
-// The condition succeeds when the destination file exists and its ETag
-// equals this value. A destination file with a different ETag, or a
-// missing destination file, fails the copy with
-// an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete ETag values
-// are portable; a wildcard such as `"*"` has no portable meaning here.
-//
-// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
-// service does not advertise `Capability.CopyWithIfMatch`.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func CopyWithIfMatch(ifMatch string) WithCopyFn {
-	return func(o *copyOptions) {
-		o.ifMatch = &ifMatch
-	}
-}
+	// Copy only when the destination file does not have this ETag.
+	//
+	// With a concrete ETag value, the condition succeeds when the
+	// destination file has a different ETag or does not exist; the copy
+	// then replaces or creates the destination file. A destination file
+	// whose ETag equals this value fails the copy with
+	// an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete ETag values
+	// are portable; a wildcard such as `"*"` has no portable meaning here.
+	//
+	// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+	// service does not advertise
+	// `Capability.CopyWithIfNoneMatch`.
+	IfNoneMatch *string
 
-// CopyWithIfNoneMatch sets the if_none_match option.
-//
-// Copy only when the destination file does not have this ETag.
-//
-// With a concrete ETag value, the condition succeeds when the
-// destination file has a different ETag or does not exist; the copy
-// then replaces or creates the destination file. A destination file
-// whose ETag equals this value fails the copy with
-// an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete ETag values
-// are portable; a wildcard such as `"*"` has no portable meaning here.
-//
-// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
-// service does not advertise
-// `Capability.CopyWithIfNoneMatch`.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func CopyWithIfNoneMatch(ifNoneMatch string) WithCopyFn {
-	return func(o *copyOptions) {
-		o.ifNoneMatch = &ifNoneMatch
-	}
-}
+	// Copy only when the destination file has this exact version.
+	//
+	// The condition succeeds when the destination file exists and its
+	// version equals this value. A destination file with a different
+	// version, or a missing destination file, fails the copy with
+	// an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+	//
+	// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+	// service does not advertise
+	// `Capability.CopyWithIfVersionMatch`.
+	IfVersionMatch *string
 
-// CopyWithIfVersionMatch sets the if_version_match option.
-//
-// Copy only when the destination file has this exact version.
-//
-// The condition succeeds when the destination file exists and its
-// version equals this value. A destination file with a different
-// version, or a missing destination file, fails the copy with
-// an `*Error` whose `Code()` is `CodeConditionNotMatch`.
-//
-// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
-// service does not advertise
-// `Capability.CopyWithIfVersionMatch`.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func CopyWithIfVersionMatch(ifVersionMatch string) WithCopyFn {
-	return func(o *copyOptions) {
-		o.ifVersionMatch = &ifVersionMatch
-	}
-}
+	// Copy only when the destination file does not have this version.
+	//
+	// The condition succeeds when the destination file exists with a
+	// different version. A destination file whose version equals this value
+	// fails the copy with an `*Error` whose `Code()` is `CodeConditionNotMatch`. When no
+	// destination file exists, no portable behavior is defined.
+	//
+	// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+	// service does not advertise
+	// `Capability.CopyWithIfVersionNotMatch`.
+	IfVersionNotMatch *string
 
-// CopyWithIfVersionNotMatch sets the if_version_not_match option.
-//
-// Copy only when the destination file does not have this version.
-//
-// The condition succeeds when the destination file exists with a
-// different version. A destination file whose version equals this value
-// fails the copy with an `*Error` whose `Code()` is `CodeConditionNotMatch`. When no
-// destination file exists, no portable behavior is defined.
-//
-// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
-// service does not advertise
-// `Capability.CopyWithIfVersionNotMatch`.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func CopyWithIfVersionNotMatch(ifVersionNotMatch string) WithCopyFn {
-	return func(o *copyOptions) {
-		o.ifVersionNotMatch = &ifVersionNotMatch
-	}
-}
+	// Copy only when the destination file still has the identity recorded
+	// in this metadata.
+	//
+	// Pass metadata previously returned by OpenDAL for the destination
+	// path. OpenDAL derives a version match when the service supports version
+	// conditions and the metadata contains a version. Otherwise it uses a
+	// non-weak ETag if present. A changed or missing destination file
+	// fails the copy with an `*Error` whose `Code()` is `CodeConditionNotMatch`, as does
+	// combining this option with a conflicting `CopyOptions.IfMatch` or
+	// `CopyOptions.IfVersionMatch` value.
+	//
+	// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+	// service does not support the derived primitive condition, and
+	// an `*Error` whose `Code()` is `CodeConfigInvalid` when the metadata contains neither
+	// a version nor a non-weak ETag.
+	//
+	// A nil value leaves the condition unset.
+	IfNotChanged *Metadata
 
-// CopyWithIfNotChanged sets the if_not_changed option.
-//
-// Copy only when the destination file still has the identity recorded
-// in this metadata.
-//
-// Pass metadata previously returned by OpenDAL for the destination
-// path. OpenDAL derives a version match when the service supports version
-// conditions and the metadata contains a version. Otherwise it uses a
-// non-weak ETag if present. A changed or missing destination file
-// fails the copy with an `*Error` whose `Code()` is `CodeConditionNotMatch`, as does
-// combining this option with a conflicting `CopyWithIfMatch` or
-// `CopyWithIfVersionMatch` value.
-//
-// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
-// service does not support the derived primitive condition, and
-// an `*Error` whose `Code()` is `CodeConfigInvalid` when the metadata contains neither
-// a version nor a non-weak ETag.
-//
-// Pass nil to clear an earlier condition set by this option.
-func CopyWithIfNotChanged(metadata *Metadata) WithCopyFn {
-	return func(o *copyOptions) {
-		o.ifNotChanged = metadata
-	}
-}
+	// Copy from a specific source file version.
+	//
+	// This selects which stored version of the source the copy reads; it is
+	// not a condition on the destination file. Destination behavior follows
+	// normal copy semantics.
+	//
+	// Check `Capability.CopyWithSourceVersion` before using
+	// this option.
+	SourceVersion *string
 
-// CopyWithSourceVersion sets the source_version option.
-//
-// Copy from a specific source file version.
-//
-// This selects which stored version of the source the copy reads; it is
-// not a condition on the destination file. Destination behavior follows
-// normal copy semantics.
-//
-// Check `Capability.CopyWithSourceVersion` before using
-// this option.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func CopyWithSourceVersion(sourceVersion string) WithCopyFn {
-	return func(o *copyOptions) {
-		o.sourceVersion = &sourceVersion
-	}
-}
+	// Asserted complete content length of the source object.
+	//
+	// OpenDAL may trust this value without reading source metadata. It can use
+	// the value to plan copied ranges. An incorrect value can therefore cause
+	// incomplete copy planning or failed requests. For example, on `s3` with `CopyOptions.Chunk`
+	// set, OpenDAL clamps `CopyOptions.Chunk` to `Capability.CopyMultiMinSize` and
+	// `Capability.CopyMultiMaxSize` to determine the effective part size.
+	// OpenDAL plans multipart ranges from the hint when it is at least that size.
+	// With a hint below the source length, the multipart copy can succeed with
+	// only that many bytes at the destination. A hint above the source length
+	// fails the multipart copy. With a hint below the effective part size, `s3`
+	// attempts a whole-object copy in one request. The `fs` service ignores the hint.
+	//
+	// This option does not pin the source object or protect the copy from a
+	// concurrent source change. Set it only when the caller can guarantee that
+	// the value describes the object that the service will copy, for example by
+	// selecting an immutable `CopyOptions.SourceVersion`. Otherwise omit it if the
+	// source can change.
+	//
+	// A nil pointer omits the hint. A pointer to zero asserts an empty source.
+	SourceContentLengthHint *uint64
 
-// CopyWithSourceContentLengthHint sets the source_content_length_hint option.
-//
-// Asserted complete content length of the source object.
-//
-// OpenDAL may trust this value without reading source metadata. It can use
-// the value to plan copied ranges. An incorrect value can therefore cause
-// incomplete copy planning or failed requests. For example, on `s3` with `CopyWithChunk`
-// set, OpenDAL clamps `CopyWithChunk` to `Capability.CopyMultiMinSize` and
-// `Capability.CopyMultiMaxSize` to determine the effective part size.
-// OpenDAL plans multipart ranges from the hint when it is at least that size.
-// With a hint below the source length, the multipart copy can succeed with
-// only that many bytes at the destination. A hint above the source length
-// fails the multipart copy. With a hint below the effective part size, `s3`
-// attempts a whole-object copy in one request. The `fs` service ignores the hint.
-//
-// This option does not pin the source object or protect the copy from a
-// concurrent source change. Set it only when the caller can guarantee that
-// the value describes the object that the service will copy, for example by
-// selecting an immutable `CopyWithSourceVersion`. Otherwise omit it if the
-// source can change.
-func CopyWithSourceContentLengthHint(length uint64) WithCopyFn {
-	return func(o *copyOptions) {
-		o.sourceContentLengthHint = &length
-	}
-}
+	// Request the destination's Content-Type when replacing metadata.
+	//
+	// Requires `CopyOptions.ReplaceMetadata`. The service applies this field on
+	// a best-effort basis. Stat the destination to verify the stored value.
+	ContentType *string
 
-// CopyWithContentType sets the content_type option.
-//
-// Request the destination's Content-Type when replacing metadata.
-//
-// Requires `CopyWithReplaceMetadata`. The service applies this field on
-// a best-effort basis. Stat the destination to verify the stored value.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func CopyWithContentType(contentType string) WithCopyFn {
-	return func(o *copyOptions) {
-		o.contentType = &contentType
-	}
-}
+	// Request the destination's Content-Language when replacing metadata.
+	//
+	// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+	// Requires `CopyOptions.ReplaceMetadata`. The service applies this field on
+	// a best-effort basis. Stat the destination to verify the stored value.
+	ContentLanguage *string
 
-// CopyWithContentLanguage sets the content_language option.
-//
-// Request the destination's Content-Language when replacing metadata.
-//
-// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
-// Requires `CopyWithReplaceMetadata`. The service applies this field on
-// a best-effort basis. Stat the destination to verify the stored value.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func CopyWithContentLanguage(contentLanguage string) WithCopyFn {
-	return func(o *copyOptions) {
-		o.contentLanguage = &contentLanguage
-	}
-}
+	// Request the destination's Content-Disposition when replacing metadata.
+	//
+	// Use a value such as `inline` or `attachment; filename="report.pdf"`.
+	// Requires `CopyOptions.ReplaceMetadata`. The service applies this field on
+	// a best-effort basis. Stat the destination to verify the stored value.
+	ContentDisposition *string
 
-// CopyWithUserMetadata sets the user_metadata option.
-//
-// Store these entries as the destination's complete user metadata.
-//
-// Requires `CopyWithReplaceMetadata`. The operation returns
-// an `*Error` whose `Code()` is `CodeUnsupported` without
-// `Capability.CopyWithUserMetadata`, even for an empty map.
-//
-// A nil map leaves the option unset. Pass `map[string]string{}` for an explicit
-// empty set.
-func CopyWithUserMetadata(userMetadata map[string]string) WithCopyFn {
-	return func(o *copyOptions) {
-		o.userMetadata = userMetadata
-	}
-}
+	// Request the destination's Content-Encoding when replacing metadata.
+	//
+	// Use a value such as `gzip` or `br`. OpenDAL does not encode the copied
+	// bytes; the value describes the encoding the source content already has.
+	// Requires `CopyOptions.ReplaceMetadata`. The service applies this field on
+	// a best-effort basis. Stat the destination to verify the stored value.
+	ContentEncoding *string
 
-// CopyWithConcurrent sets the concurrent option.
-//
-// Sets concurrent copy operations for `Operator.Copy` and for the `Copier`
-// from `Operator.Copier`.
-//
-// This is a best-effort execution option. Services that cannot split copy
-// into concurrent server-side tasks can ignore it. `0` has the same
-// behavior as `1`.
-//
-// A value of 0 leaves it unset.
-func CopyWithConcurrent(concurrent uint) WithCopyFn {
-	return func(o *copyOptions) {
-		o.concurrent = concurrent
-	}
-}
+	// Request the destination's Cache-Control when replacing metadata.
+	//
+	// Use a value such as `max-age=3600` or `no-store`.
+	// Requires `CopyOptions.ReplaceMetadata`. The service applies this field on
+	// a best-effort basis. Stat the destination to verify the stored value.
+	CacheControl *string
 
-// CopyWithChunk sets the chunk option.
-//
-// Sets chunk size for segmented copy operations.
-//
-// # Capability
-//
-// Check `Capability.CopyCanMulti`,
-// `Capability.CopyMultiMinSize` and
-// `Capability.CopyMultiMaxSize` before using this feature.
-//
-// This is a best-effort execution option. Services that support
-// server-side segmented copy can use it as the target size for each copy
-// step. Services that cannot split copy operations can ignore it.
-// `0` has the same behavior as leaving it unset.
-//
-// A value of 0 leaves it unset.
-func CopyWithChunk(chunk uint) WithCopyFn {
-	return func(o *copyOptions) {
-		o.chunk = chunk
-	}
-}
+	// Store these entries as the destination's complete user metadata.
+	//
+	// Requires `CopyOptions.ReplaceMetadata`. The operation returns
+	// an `*Error` whose `Code()` is `CodeUnsupported` without
+	// `Capability.CopyWithUserMetadata`, even for an empty map.
+	//
+	// A nil map leaves the option unset. Pass `map[string]string{}` for an explicit
+	// empty set.
+	UserMetadata map[string]string
 
-// CopyWithReplaceMetadata sets the replace_metadata option.
-//
-// Replace the destination's metadata set. Defaults to `false`.
-//
-// When enabled, the copy uses the supplied metadata and resets omitted
-// fields to service defaults or leaves them unset. Leave all metadata
-// options unset to clear the copied metadata. Same-path copy is allowed
-// and keeps the copied version's content.
-//
-// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when enabled
-// without `Capability.CopyWithReplaceMetadata`. It returns
-// an `*Error` whose `Code()` is `CodeConfigInvalid` if any metadata option is supplied
-// while this flag is `false`.
-func CopyWithReplaceMetadata(replaceMetadata bool) WithCopyFn {
-	return func(o *copyOptions) {
-		o.replaceMetadata = replaceMetadata
-	}
-}
+	// Sets concurrent copy operations for `Operator.CopyWith` and for the `Copier`
+	// from `Operator.CopierWith`.
+	//
+	// This is a best-effort execution option. Services that cannot split copy
+	// into concurrent server-side tasks can ignore it. `0` has the same
+	// behavior as `1`.
+	//
+	// A value of 0 leaves it unset.
+	Concurrent uint
 
-type copyOptions struct {
-	ifNotExists             bool
-	ifMatch                 *string
-	ifNoneMatch             *string
-	ifVersionMatch          *string
-	ifVersionNotMatch       *string
-	ifNotChanged            *Metadata
-	sourceVersion           *string
-	sourceContentLengthHint *uint64
-	contentType             *string
-	contentLanguage         *string
-	userMetadata            map[string]string
-	concurrent              uint
-	chunk                   uint
-	replaceMetadata         bool
-}
+	// Sets chunk size for segmented copy operations.
+	//
+	// # Capability
+	//
+	// Check `Capability.CopyCanMulti`,
+	// `Capability.CopyMultiMinSize` and
+	// `Capability.CopyMultiMaxSize` before using this feature.
+	//
+	// This is a best-effort execution option. Services that support
+	// server-side segmented copy can use it as the target size for each copy
+	// step. Services that cannot split copy operations can ignore it.
+	// `0` has the same behavior as leaving it unset.
+	//
+	// A value of 0 leaves it unset.
+	Chunk uint
 
-func parseCopyOptions(opts ...WithCopyFn) *copyOptions {
-	o := &copyOptions{}
-	for _, opt := range opts {
-		if opt == nil {
-			continue
-		}
-		opt(o)
-	}
-	return o
+	// Replace the destination's metadata set. Defaults to `false`.
+	//
+	// When enabled, the copy uses the supplied metadata and resets omitted
+	// fields to service defaults or leaves them unset. Leave all metadata
+	// options unset to clear the copied metadata. Same-path copy is allowed
+	// and keeps the copied version's content.
+	//
+	// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when enabled
+	// without `Capability.CopyWithReplaceMetadata`. It returns
+	// an `*Error` whose `Code()` is `CodeConfigInvalid` if any metadata option is supplied
+	// while this flag is `false`.
+	ReplaceMetadata bool
 }
 
 // newOpendalCopyOptions builds the C options from o. On error it frees
 // them. On success, the caller frees the handle, which owns copies of its inputs.
-func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, error) {
+func newOpendalCopyOptions(ffi *bindings, o *CopyOptions) (*opendalCopyOptions, error) {
 	cOpts := ffi.cCopyOptionsNew()
-	ffi.cCopyOptionsSetIfNotExists(cOpts, o.ifNotExists)
-	if o.ifMatch != nil {
-		ptr, err := BytePtrFromString(*o.ifMatch)
+	ffi.cCopyOptionsSetIfNotExists(cOpts, o.IfNotExists)
+	if o.IfMatch != nil {
+		ptr, err := BytePtrFromString(*o.IfMatch)
 		if err != nil {
 			ffi.cCopyOptionsFree(cOpts)
 			return nil, err
@@ -2502,8 +2402,8 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 		ffi.cCopyOptionsSetIfMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.ifNoneMatch != nil {
-		ptr, err := BytePtrFromString(*o.ifNoneMatch)
+	if o.IfNoneMatch != nil {
+		ptr, err := BytePtrFromString(*o.IfNoneMatch)
 		if err != nil {
 			ffi.cCopyOptionsFree(cOpts)
 			return nil, err
@@ -2511,8 +2411,8 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 		ffi.cCopyOptionsSetIfNoneMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.ifVersionMatch != nil {
-		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+	if o.IfVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.IfVersionMatch)
 		if err != nil {
 			ffi.cCopyOptionsFree(cOpts)
 			return nil, err
@@ -2520,8 +2420,8 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 		ffi.cCopyOptionsSetIfVersionMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.ifVersionNotMatch != nil {
-		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+	if o.IfVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.IfVersionNotMatch)
 		if err != nil {
 			ffi.cCopyOptionsFree(cOpts)
 			return nil, err
@@ -2529,8 +2429,8 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 		ffi.cCopyOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.ifNotChanged != nil {
-		meta, err := ffi.newConditionMetadata(o.ifNotChanged)
+	if o.IfNotChanged != nil {
+		meta, err := ffi.newConditionMetadata(o.IfNotChanged)
 		if err != nil {
 			ffi.cCopyOptionsFree(cOpts)
 			return nil, err
@@ -2538,8 +2438,8 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 		ffi.cCopyOptionsSetIfNotChanged(cOpts, meta)
 		ffi.cMetadataFree(meta)
 	}
-	if o.sourceVersion != nil {
-		ptr, err := BytePtrFromString(*o.sourceVersion)
+	if o.SourceVersion != nil {
+		ptr, err := BytePtrFromString(*o.SourceVersion)
 		if err != nil {
 			ffi.cCopyOptionsFree(cOpts)
 			return nil, err
@@ -2547,11 +2447,11 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 		ffi.cCopyOptionsSetSourceVersion(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.sourceContentLengthHint != nil {
-		ffi.cCopyOptionsSetSourceContentLengthHint(cOpts, *o.sourceContentLengthHint)
+	if o.SourceContentLengthHint != nil {
+		ffi.cCopyOptionsSetSourceContentLengthHint(cOpts, *o.SourceContentLengthHint)
 	}
-	if o.contentType != nil {
-		ptr, err := BytePtrFromString(*o.contentType)
+	if o.ContentType != nil {
+		ptr, err := BytePtrFromString(*o.ContentType)
 		if err != nil {
 			ffi.cCopyOptionsFree(cOpts)
 			return nil, err
@@ -2559,8 +2459,8 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 		ffi.cCopyOptionsSetContentType(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.contentLanguage != nil {
-		ptr, err := BytePtrFromString(*o.contentLanguage)
+	if o.ContentLanguage != nil {
+		ptr, err := BytePtrFromString(*o.ContentLanguage)
 		if err != nil {
 			ffi.cCopyOptionsFree(cOpts)
 			return nil, err
@@ -2568,13 +2468,40 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 		ffi.cCopyOptionsSetContentLanguage(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.userMetadata != nil && len(o.userMetadata) == 0 {
+	if o.ContentDisposition != nil {
+		ptr, err := BytePtrFromString(*o.ContentDisposition)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetContentDisposition(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ContentEncoding != nil {
+		ptr, err := BytePtrFromString(*o.ContentEncoding)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetContentEncoding(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.CacheControl != nil {
+		ptr, err := BytePtrFromString(*o.CacheControl)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetCacheControl(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.UserMetadata != nil && len(o.UserMetadata) == 0 {
 		// A non-NULL pointer with zero pairs represents an explicit empty map.
 		ffi.cCopyOptionsSetUserMetadata(cOpts, &opendalWriteUserMetadataPair{}, 0)
 	}
-	if len(o.userMetadata) > 0 {
-		pairs := make([]opendalWriteUserMetadataPair, 0, len(o.userMetadata))
-		for key, value := range o.userMetadata {
+	if len(o.UserMetadata) > 0 {
+		pairs := make([]opendalWriteUserMetadataPair, 0, len(o.UserMetadata))
+		for key, value := range o.UserMetadata {
 			keyPtr, err := BytePtrFromString(key)
 			if err != nil {
 				ffi.cCopyOptionsFree(cOpts)
@@ -2590,13 +2517,13 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 		ffi.cCopyOptionsSetUserMetadata(cOpts, &pairs[0], uint(len(pairs)))
 		runtime.KeepAlive(pairs)
 	}
-	if o.concurrent != 0 {
-		ffi.cCopyOptionsSetConcurrent(cOpts, o.concurrent)
+	if o.Concurrent != 0 {
+		ffi.cCopyOptionsSetConcurrent(cOpts, o.Concurrent)
 	}
-	if o.chunk != 0 {
-		ffi.cCopyOptionsSetChunk(cOpts, o.chunk)
+	if o.Chunk != 0 {
+		ffi.cCopyOptionsSetChunk(cOpts, o.Chunk)
 	}
-	ffi.cCopyOptionsSetReplaceMetadata(cOpts, o.replaceMetadata)
+	ffi.cCopyOptionsSetReplaceMetadata(cOpts, o.ReplaceMetadata)
 	return cOpts, nil
 }
 
@@ -2826,6 +2753,9 @@ type optionsBindings struct {
 	cCopyOptionsSetSourceContentLengthHint    func(*opendalCopyOptions, uint64)
 	cCopyOptionsSetContentType                func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetContentLanguage            func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetContentDisposition         func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetContentEncoding            func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetCacheControl               func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetUserMetadata               func(*opendalCopyOptions, *opendalWriteUserMetadataPair, uint)
 	cCopyOptionsSetConcurrent                 func(*opendalCopyOptions, uint)
 	cCopyOptionsSetChunk                      func(*opendalCopyOptions, uint)
@@ -2936,6 +2866,9 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_copy_options_set_source_content_length_hint", &ffi.cCopyOptionsSetSourceContentLengthHint},
 		{"opendal_copy_options_set_content_type", &ffi.cCopyOptionsSetContentType},
 		{"opendal_copy_options_set_content_language", &ffi.cCopyOptionsSetContentLanguage},
+		{"opendal_copy_options_set_content_disposition", &ffi.cCopyOptionsSetContentDisposition},
+		{"opendal_copy_options_set_content_encoding", &ffi.cCopyOptionsSetContentEncoding},
+		{"opendal_copy_options_set_cache_control", &ffi.cCopyOptionsSetCacheControl},
 		{"opendal_copy_options_set_user_metadata", &ffi.cCopyOptionsSetUserMetadata},
 		{"opendal_copy_options_set_concurrent", &ffi.cCopyOptionsSetConcurrent},
 		{"opendal_copy_options_set_chunk", &ffi.cCopyOptionsSetChunk},

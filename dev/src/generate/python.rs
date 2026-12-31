@@ -157,7 +157,11 @@ fn enabled_facade_features(workspace_dir: &Path) -> Result<Vec<String>> {
     Ok(node.features)
 }
 
-pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
+pub fn generate(
+    out: &mut crate::generate::Output,
+    workspace_dir: PathBuf,
+    services: Services,
+) -> Result<()> {
     let features = enabled_facade_features(&workspace_dir)?;
     let enabled_features: HashSet<String> = features
         .iter()
@@ -223,7 +227,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     if !rendered.ends_with('\n') {
         rendered.push('\n');
     }
-    fs::write(output, rendered)?;
+    out.write(output, rendered)?;
 
     // Generate the service, context, and layer config TypedDicts (Python).
     let tmpl = env.get_template("python_config")?;
@@ -232,18 +236,18 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     if !rendered.ends_with('\n') {
         rendered.push('\n');
     }
-    fs::write(output, rendered)?;
+    out.write(output, rendered)?;
 
     // Generate the operator options that come from core (Rust), then the
     // typed operator options TypedDicts (Python).
-    let generated = generate_options_rs(&workspace_dir)?;
-    generate_options_py(&workspace_dir, &generated)?;
+    let generated = generate_options_rs(out, &workspace_dir)?;
+    generate_options_py(out, &workspace_dir, &generated)?;
 
     // Generate the `Capability` pyclass (Rust) from core.
-    generate_capability(&workspace_dir)?;
+    generate_capability(out, &workspace_dir)?;
 
     // Generate the `Metadata` pyclass (Rust) from core.
-    generate_metadata(&workspace_dir)?;
+    generate_metadata(out, &workspace_dir)?;
 
     Ok(())
 }
@@ -253,7 +257,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 /// exposed with its core doc comment and nothing is maintained by hand.
 ///
 /// The `.pyi` stub is derived from this pyclass by `just stub-gen`.
-fn generate_capability(workspace_dir: &Path) -> Result<()> {
+fn generate_capability(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let fields: Vec<_> = manifest
@@ -272,7 +276,7 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
         .render(context! { fields => Serde(&fields), hints => Serde(&manifest.hints) })?;
 
     let output = workspace_dir.join("bindings/python/src/capability.rs");
-    fs::write(output, format!("{rendered}\n"))?;
+    out.write(output, format!("{rendered}\n"))?;
     Ok(())
 }
 
@@ -354,7 +358,7 @@ fn metadata_field(accessor: metadata::MetadataAccessor) -> Result<MetadataField>
 ///
 /// The derived `is_file` and `is_dir` getters are part of the template, and
 /// the `.pyi` stub is derived from this pyclass by `just stub-gen`.
-fn generate_metadata(workspace_dir: &Path) -> Result<()> {
+fn generate_metadata(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let fields: Vec<MetadataField> = metadata::parse_accessors(&source)?
         .into_iter()
@@ -371,7 +375,7 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         .render(context! { fields => Serde(&fields) })?;
 
     let output = workspace_dir.join("bindings/python/src/metadata.rs");
-    fs::write(output, format!("{rendered}\n"))?;
+    out.write(output, format!("{rendered}\n"))?;
     Ok(())
 }
 
@@ -2037,7 +2041,10 @@ fn render_options_rs(classes: &[PyClass]) -> Result<String> {
 
 /// Render `bindings/python/src/options/generated.rs`, the option classes
 /// generated from `rust/core/src/types/options.rs`.
-fn generate_options_rs(workspace_dir: &Path) -> Result<Vec<PyClass>> {
+fn generate_options_rs(
+    out: &mut crate::generate::Output,
+    workspace_dir: &Path,
+) -> Result<Vec<PyClass>> {
     let source = workspace_dir.join("rust/core/src/types/options.rs");
     let names = PyNames::parse(workspace_dir)?;
     let classes = generated_classes(&core_options::parse(&source)?, &names)?;
@@ -2046,8 +2053,7 @@ fn generate_options_rs(workspace_dir: &Path) -> Result<Vec<PyClass>> {
         .with_context(|| format!("failed to read {}", checksum.display()))?;
     check_checksum_variants(&text)?;
     let output = workspace_dir.join("bindings/python/src/options/generated.rs");
-    fs::create_dir_all(output.parent().expect("output has a parent"))?;
-    fs::write(output, render_options_rs(&classes)?)?;
+    out.write(output, render_options_rs(&classes)?)?;
     Ok(classes)
 }
 
@@ -2133,9 +2139,13 @@ as `opendal.exceptions.Unexpected`, and leaves the commit status unknown.
 
 /// Generate `bindings/python/python/opendal/options.py`, the typed keyword
 /// arguments accepted by the operator methods, from the generated classes.
-fn generate_options_py(workspace_dir: &Path, generated: &[PyClass]) -> Result<()> {
+fn generate_options_py(
+    out: &mut crate::generate::Output,
+    workspace_dir: &Path,
+    generated: &[PyClass],
+) -> Result<()> {
     let output = workspace_dir.join("bindings/python/python/opendal/options.py");
-    fs::write(output, render_options_py(generated)?)?;
+    out.write(output, render_options_py(generated)?)?;
     Ok(())
 }
 

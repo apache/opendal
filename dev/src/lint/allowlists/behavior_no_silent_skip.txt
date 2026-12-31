@@ -1,0 +1,45 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Remove one entry per migrated occurrence. Do not add new exceptions.
+bindings/c/tests/test_suites_reader_writer.cpp:test_writer_basic return
+bindings/go/tests/behavior_tests/opendal_test.go:Cleanup return
+bindings/python/tests/test_open_modes.py:test_async_open_append_creates_file return
+bindings/python/tests/test_open_modes.py:test_async_open_create_mode return
+bindings/python/tests/test_sync_copy.py:test_sync_copy_with_metadata return
+bindings/python/tests/test_sync_gil.py:test_blocking_file_releases_gil return
+bindings/python/tests/test_write.py:test_async_write_with_expires return
+bindings/python/tests/test_write.py:test_sync_write_with_expires return
+bindings/python/tests/test_write_conditional.py:test_async_write_if_not_changed return
+bindings/python/tests/test_write_conditional.py:test_async_write_if_not_changed return
+bindings/python/tests/test_write_conditional.py:test_write_if_not_changed return
+bindings/python/tests/test_write_conditional.py:test_write_if_not_changed return
+bindings/ruby/test/service/blocking_operator_test.rb:execute_presigned_request next
+rust/opendal/tests/behavior/async_copy.rs:test_copy_with_if_match_match return Ok(())
+rust/opendal/tests/behavior/async_read.rs:test_read_with_override_cache_control return Ok(())
+rust/opendal/tests/behavior/async_read.rs:test_read_with_override_content_disposition return Ok(())
+rust/opendal/tests/behavior/async_read.rs:test_read_with_override_content_type return Ok(())
+rust/opendal/tests/behavior/async_stat.rs:test_stat_with_override_cache_control return Ok(())
+rust/opendal/tests/behavior/async_stat.rs:test_stat_with_override_content_disposition return Ok(())
+rust/opendal/tests/behavior/async_stat.rs:test_stat_with_override_content_type return Ok(())
+rust/opendal/tests/behavior/async_write.rs:test_writer_abort return Ok(())
+rust/opendal/tests/behavior/async_write.rs:test_writer_abort return Ok(())
+rust/opendal/tests/behavior/async_write.rs:test_writer_abort return Ok(())
+rust/opendal/tests/behavior/async_write.rs:test_writer_abort_with_concurrent return Ok(())
+rust/opendal/tests/behavior/async_write.rs:test_writer_abort_with_concurrent return Ok(())
+rust/opendal/tests/behavior/async_write.rs:test_writer_abort_with_concurrent return Ok(())
+rust/opendal/tests/behavior/main.rs:main return Ok(())

@@ -1,5 +1,0 @@
-# Existing timestamp waits. Remove entries as these cases migrate.
-AsyncStatOptionsTest.java:testStatWithIfModifiedSince sleep
-AsyncStatOptionsTest.java:testStatWithIfUnmodifiedSince sleep
-BlockingStatOptionsTest.java:testStatWithIfModifiedSince sleep
-BlockingStatOptionsTest.java:testStatWithIfUnmodifiedSince sleep

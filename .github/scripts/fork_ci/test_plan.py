@@ -128,17 +128,16 @@ class PlanForkCiTests(unittest.TestCase):
         self.assertTrue(result["core"])
         self.assertTrue(result["behavior"])
         self.assertTrue(result["edge"])
-        self.assertTrue(result["generated"])
+        self.assertNotIn("generated", result)
         self.assertTrue(result["odev"])
         self.assertFalse(result["odev_reproduce"])
         self.assertFalse(result["binding_java"])
         self.assertFalse(result["binding_python"])
 
-    def test_core_internal_change_does_not_fan_out_to_bindings_odev_or_generated(self):
+    def test_core_internal_change_does_not_fan_out_to_bindings_or_odev(self):
         result = plan.plan_fork_ci(["rust/core/src/types/operator/operator.rs"])
         self.assertTrue(result["check"])
         self.assertTrue(result["core"])
-        self.assertFalse(result["generated"])
         self.assertFalse(result["odev"])
         for key in plan.PATH_FILTERED_WORKFLOWS:
             if key.startswith("binding_"):

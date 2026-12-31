@@ -1,32 +1,10 @@
 # Unreleased
 
-## `OpenDal::IO` uses Ruby's record separators and line variables
+## `OpenDal::IO` uses Ruby's default record separator
 
 Like Ruby's `IO`, `gets`, `readline`, `readlines`, and `each_line` now default
 to `$/`, even when you pass only a byte limit. Pass `"\n"` explicitly to keep
 reading newline-delimited records if your application changes `$/`.
-
-| Method | Effect on the caller's `$_` | At EOF |
-| --- | --- | --- |
-| `gets` | Stores the returned string | Clears `$_` and returns `nil` |
-| `readline` | Stores the returned string | Clears `$_` and raises `EOFError` |
-| `readlines` | Leaves it unchanged | Returns an empty array |
-| `each_line` with a block | Leaves it unchanged | Stops yielding and returns the stream |
-
-The `$_` variable belongs to the calling scope. Reading a line inside a
-helper method leaves its caller's `$_` unchanged. `each_line` reads `$/`
-when iteration starts, even if you created the enumerator earlier.
-
-Each completed record increments `io.lineno` and sets `$.` to that number.
-If a byte limit cuts a record short, `gets` and `readline` still set `$_` to
-the partial string, but both line numbers stay unchanged. Reading again at
-EOF also leaves both numbers unchanged.
-
-- `gets(0)` and `readline(0)` return an empty string even at EOF. `readlines(0)` and `each_line(0)` raise `ArgumentError` when reading starts.
-- In paragraph mode (`$/ = ""`), `chomp: true` removes a complete `"\n\n"` separator and preserves a lone trailing newline.
-
-With no arguments, `print` writes the caller's `$_`. It uses `$,` between
-objects and appends `$\` after the last object when set.
 
 ## `OpenDal::IO` follows Ruby `IO` default encodings
 

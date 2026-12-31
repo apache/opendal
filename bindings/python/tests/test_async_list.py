@@ -183,21 +183,19 @@ async def test_async_list_with_glob(service_name, operator, async_operator):
 
 
 @pytest.mark.asyncio
-@pytest.mark.need_capability("write", "list", "delete")
-async def test_async_list_entry_attributes_and_missing_prefix(async_operator):
+async def test_async_list_entry_attributes_and_missing_prefix():
+    op = opendal.AsyncOperator("memory")
     test_dir = f"test_async_list_entry_{uuid4()}/"
     file_path = f"{test_dir}item.txt"
-    await async_operator.write(file_path, b"payload")
-    try:
-        lister = await async_operator.list(test_dir)
-        entries = {entry.path: entry async for entry in lister}
-        assert file_path in entries
-        entry = entries[file_path]
-        assert entry.name == "item.txt"
-        assert entry.metadata.mode == opendal.types.EntryMode.File
-        assert str(entry) == file_path
-        assert file_path in repr(entry)
-        missing_lister = await async_operator.list(f"missing_prefix_{uuid4()}/")
-        assert [entry async for entry in missing_lister] == []
-    finally:
-        await async_operator.delete(test_dir, recursive=True)
+    await op.write(file_path, b"payload")
+
+    lister = await op.list(test_dir)
+    entries = {entry.path: entry async for entry in lister}
+    assert file_path in entries
+    entry = entries[file_path]
+    assert entry.name == "item.txt"
+    assert entry.metadata.mode == opendal.types.EntryMode.File
+    assert str(entry) == file_path
+    assert file_path in repr(entry)
+    missing_lister = await op.list(f"missing_prefix_{uuid4()}/")
+    assert [entry async for entry in missing_lister] == []

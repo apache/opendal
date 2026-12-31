@@ -139,6 +139,7 @@ impl Language {
                 r"\b(?P<env>OPENDAL_\w+)",
             ],
             Python => &[
+                r"(?P<brace>[{}])",
                 r"(?m)^(?P<indent>[ \t]*)(?:async\s+)?def\s+(?P<function>\w+)\s*\([^)]*\)",
                 r"\b(?P<service>scheme|service_name|\w+_SCHEME)\b",
                 r"\b(?P<skip>return)\b",
@@ -193,6 +194,7 @@ impl Language {
                 r"\b(?P<skip>return\s*(?:;|(?:Value)?Task\s*\.\s*CompletedTask\s*;))",
             ],
             Node => &[
+                r"(?P<brace>[{}])",
                 r"\b(?P<node>test|it|describe)\b",
                 r"\b(?P<service>scheme|service_name|serviceName|\w+_SCHEME|new\s+Operator)\b",
                 r"\b(?P<env>OPENDAL_\w+|(?:loadTestSchemeFromEnv|loadConfigFromEnv|setupValue|checkRandomRootEnabled)\s*\()",
@@ -215,6 +217,61 @@ pub(super) struct Site {
     violation: Violation,
 }
 
+fn scan_interpolations(
+    language: Language,
+    tokens: &Regex,
+    before: &str,
+    raw: &str,
+    offset: usize,
+    mut report: impl FnMut(Rule, &str, usize),
+) {
+    static F_PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:fr?|rf)$").unwrap());
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{|\{").unwrap());
+    static TEMPLATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s:\\.)|\$\{").unwrap());
+    let open = match language {
+        Python if F_PREFIX.is_match(before) => &*FIELD,
+        Node if raw.starts_with('`') => &*TEMPLATE,
+        _ => return,
+    };
+    let value = &raw[1..raw.len() - 1];
+    let mut cursor = 0;
+    while let Some(marker) = open.find_at(value, cursor) {
+        cursor = marker.end();
+        if !matches!(marker.as_str(), "{" | "${") {
+            continue;
+        }
+        // Reuse the suite tokens so strings and comments inside a
+        // replacement field cannot introduce selectors or close it.
+        let start = cursor;
+        let mut depth = 1;
+        for part in tokens.captures_iter(&value[start..]) {
+            let span = part.get(0).unwrap();
+            cursor = start + span.end();
+            let position = offset + 1 + start + span.start();
+            if span.as_str() == "{" {
+                depth += 1;
+            } else if span.as_str() == "}" {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            } else if let Some(site) = part.name("service") {
+                report(Rule::Service, site.as_str(), position);
+            } else if let Some(site) = part.name("env")
+                && !site.as_str().starts_with("OPENDAL_")
+            {
+                report(
+                    Rule::Env,
+                    site.as_str().trim_end_matches('(').trim_end(),
+                    position,
+                );
+            } else if let Some(site) = part.name("poll") {
+                report(Rule::Poll, site.as_str(), position);
+            }
+        }
+    }
+}
+
 fn sites(
     language: Language,
     tokens: &Regex,
@@ -225,7 +282,7 @@ fn sites(
     static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bOPENDAL_\w*").unwrap());
     static TITLE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-        r#"^\s*(?:\.\s*(?:runIf|skipIf)\s*\([^;{}]*?\)\s*)?\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)"#
+        r#"^\s*(?:\.\s*(?:runIf|skipIf)\s*\((?:[^;{}`]|`(?:\\.|[^`\\])*`)*?\)\s*)?\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)"#
     ).unwrap()
     });
     static PY_LOOKUP: LazyLock<Regex> = LazyLock::new(|| {
@@ -249,7 +306,7 @@ fn sites(
     for token in tokens.captures_iter(source) {
         let matched = token.get(0).unwrap();
         let offset = matched.start();
-        if token.name("comment").is_some() {
+        if token.name("comment").is_some() || token.name("brace").is_some() {
             continue;
         }
         if let Some(name) = token.name("function") {
@@ -327,6 +384,7 @@ fn sites(
             for key in KEY.find_iter(value) {
                 report(Rule::Env, key.as_str(), offset + 1 + key.start());
             }
+            scan_interpolations(language, tokens, before, raw, offset, &mut report);
             match language {
                 Go if services.contains(&value.to_ascii_lowercase()) => {
                     report(Rule::Service, value, offset)
@@ -707,6 +765,26 @@ public void Portable()
                 (11, "Shared", "BehaviorSetup.Value", Env),
                 (13, "Helper", "returnTask.CompletedTask;", Skip),
             ],
+        );
+    }
+
+    #[test]
+    fn interpolated_skip_guards() {
+        assert_sites(
+            Python,
+            r#"def test_write(service_name):
+    # f"{service_name}"
+    assert "{service_name}" and f"{{service_name}} {choose('scheme')}"
+    if os.environ.get(f"SKIP_{service_name.upper()}"): pytest.skip("disabled")"#,
+            &[(4, "test_write", "service_name", Service)],
+        );
+        assert_sites(
+            Node,
+            r#"test("previous", () => {})
+// `${loadTestSchemeFromEnv()}`
+const text = "${loadTestSchemeFromEnv()}" + `\${loadTestSchemeFromEnv()} ${'scheme'}`
+test.skipIf(process.env[`SKIP_${loadTestSchemeFromEnv()}`])("write", () => {})"#,
+            &[(4, "write", "loadTestSchemeFromEnv", Env)],
         );
     }
 

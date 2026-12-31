@@ -45,6 +45,47 @@ pub(super) const NATIVE: Lint = Lint {
     check: Check::Single(native),
 };
 
+pub(super) const EXCLUDE_URL: Lint = Lint {
+    name: "deps_exclude_url",
+    summary: "Keep opendal-core and HTTP services free of url and idna.",
+    why: "Core and HTTP services parse ASCII/Punycode endpoints with opendal_core::raw::parse_http_endpoint over http::Uri to avoid pulling url and idna into dependency trees.",
+    how_to_fix: "Use opendal_core::raw::parse_http_endpoint and format_http_endpoint instead of url::Url, and remove the dependency chain pulling in url or idna.",
+    check: Check::Single(exclude_url),
+};
+
+// All HTTP services whose dependency graphs are free of `url` and `idna`.
+// `services-dropbox` still depends on `url` directly and `services-hf` pulls
+// `url` transitively through `hf-xet`.
+const URL_FREE_HTTP_SERVICES: &str = concat!(
+    "services-aliyun-drive,",
+    "services-azblob,",
+    "services-azdls,",
+    "services-azfile,",
+    "services-b2,",
+    "services-baidu-netdisk,",
+    "services-cos,",
+    "services-gcs,",
+    "services-gcs-grpc,",
+    "services-gdrive,",
+    "services-ghac,",
+    "services-github,",
+    "services-http,",
+    "services-koofr,",
+    "services-obs,",
+    "services-onedrive,",
+    "services-oss,",
+    "services-pcloud,",
+    "services-remotestorage,",
+    "services-s3,",
+    "services-seafile,",
+    "services-swift,",
+    "services-tos,",
+    "services-upyun,",
+    "services-webdav,",
+    "services-webhdfs,",
+    "services-yandex-disk"
+);
+
 fn non_signing(root: &Path) -> Result<Vec<Violation>> {
     let mut violations = graph(
         root,
@@ -100,6 +141,36 @@ fn native(root: &Path) -> Result<Vec<Violation>> {
         &["reqsign-crypto-rustcrypto", "md-5", "sha2"],
         Some("reqsign-crypto-aws-lc-rs"),
     )
+}
+
+fn exclude_url(root: &Path) -> Result<Vec<Violation>> {
+    let mut violations = graph(
+        root,
+        &[
+            "-p",
+            "opendal-core",
+            "--all-features",
+            "--edges",
+            "normal,build",
+        ],
+        &["url", "idna"],
+        None,
+    )?;
+    violations.extend(graph(
+        root,
+        &[
+            "-p",
+            "opendal",
+            "--no-default-features",
+            "--features",
+            URL_FREE_HTTP_SERVICES,
+            "--edges",
+            "normal,build",
+        ],
+        &["url", "idna"],
+        None,
+    )?);
+    Ok(violations)
 }
 
 fn tree(root: &Path, args: &[&str], extra: &[&str]) -> Result<String> {

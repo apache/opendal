@@ -21,6 +21,7 @@ mod behavior_portability;
 mod dependencies;
 mod generated;
 mod service;
+mod service_endpoint;
 
 use crate::TempDir;
 use anyhow::{Result, bail};
@@ -49,9 +50,11 @@ const LINTS: &[Lint] = &[
     service::LOG,
     service::TRACING,
     service::METRICS,
+    service_endpoint::HTTP_ENDPOINT,
     dependencies::NON_SIGNING,
     dependencies::PROVIDER_FREE,
     dependencies::NATIVE,
+    dependencies::EXCLUDE_URL,
     behavior_portability::SERVICE,
     behavior_portability::ENV,
     behavior_portability::SKIP,
@@ -188,7 +191,7 @@ mod tests {
                 assert!(!field.trim().is_empty() && !field.contains('\n'));
             }
         }
-        assert_eq!(select(&[]).unwrap().len(), 18);
+        assert_eq!(select(&[]).unwrap().len(), 20);
         let names = [
             "service_no_retry".into(),
             "service_no_cache".into(),

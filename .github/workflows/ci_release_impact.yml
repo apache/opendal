@@ -83,7 +83,6 @@ jobs:
         uses: ./.github/actions/setup
         with:
           need-semver-checks: true
-          need-protoc: ${{ steps.plan.outputs.need_protoc }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Setup Java
         if: steps.plan.outputs.should_run == 'true' && steps.plan.outputs.need_java == 'true'

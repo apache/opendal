@@ -88,11 +88,11 @@ public class ConstructorTest
     }
 
     [Fact]
-    public void Constructor_MiniMokaServiceConfig_UsesRegisteredScheme()
+    public void Constructor_MokaServiceConfig_UsesRegisteredScheme()
     {
-        using var op = new Operator(new MiniMokaServiceConfig());
+        using var op = new Operator(new MokaServiceConfig());
 
-        Assert.Equal("mini-moka", op.Info.Scheme);
+        Assert.Equal("moka", op.Info.Scheme);
 
         byte[] content = [1, 2, 3];
         op.Write("file", content);

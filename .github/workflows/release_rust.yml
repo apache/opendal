@@ -79,7 +79,6 @@ jobs:
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
         with:
-          need-protoc: true
       - name: Publish Rust crates
         env:
           PACKAGES: ${{ needs.plan.outputs.packages }}

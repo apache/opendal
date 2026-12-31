@@ -31,7 +31,6 @@ from opendal.config import (
     ConcurrentLimitLayerConfig,
     FsConfig,
     HdfsNativeConfig,
-    MiniMokaConfig,
     MokaConfig,
     RetryLayerConfig,
     S3Config,
@@ -91,7 +90,6 @@ def test_from_config_stringifies_native_values():
     ("config_type", "scheme_attr", "cache_scheme"),
     [
         (MokaConfig, "Moka", "moka"),
-        (MiniMokaConfig, "MiniMoka", "mini-moka"),
     ],
 )
 @pytest.mark.parametrize(

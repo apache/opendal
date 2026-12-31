@@ -110,7 +110,7 @@ describe('Operator.fromConfig TypeScript types', () => {
         type HttpContextConfig,
         type LayerConfig,
         type MemoryConfig,
-        type MiniMokaConfig,
+        type MokaConfig,
         type RedisConfig,
         type RetryLayerConfig,
         type S3Config,
@@ -131,7 +131,7 @@ describe('Operator.fromConfig TypeScript types', () => {
       }
       const gcsCfg: GcsConfig = { scheme: 'gcs', bucket: 'my-gcs-bucket' }
       const httpCfg: HttpConfig = { scheme: 'http', endpoint: 'https://example.com' }
-      const mokaCfg: MiniMokaConfig = { scheme: 'mini-moka', timeToLive: 5000, timeToIdle: 30000 }
+      const mokaCfg: MokaConfig = { scheme: 'moka', timeToLive: 5000, timeToIdle: 30000 }
       const redisCfg: RedisConfig = { scheme: 'redis', endpoint: 'tcp://127.0.0.1:6379' }
 
       const httpContext: HttpContextConfig = {
@@ -236,7 +236,7 @@ describe('Operator.fromConfig TypeScript types', () => {
       'logging layer excluded from LayerConfig',
       `Operator.fromConfig({ scheme: 'memory' }, { layers: [{ name: 'logging' }] })`,
     ],
-    ['string service duration', `Operator.fromConfig({ scheme: 'mini-moka', timeToIdle: '30s' })`],
+    ['string service duration', `Operator.fromConfig({ scheme: 'moka', timeToIdle: '30s' })`],
     [
       'string http timeout duration',
       `Operator.fromConfig({ scheme: 'memory' }, { context: { http: { timeout: '5s' } } })`,

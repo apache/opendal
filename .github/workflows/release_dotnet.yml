@@ -73,7 +73,6 @@ jobs:
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
         with:
-          need-protoc: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build native library

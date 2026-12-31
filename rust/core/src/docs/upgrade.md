@@ -9,10 +9,21 @@ The following crates have been moved out of `apache/opendal` into community-supp
 - `opendal-service-foundationdb` (`services-foundationdb`) → [opendal-contrib/opendal-service-foundationdb](https://github.com/opendal-contrib/opendal-service-foundationdb)
 - `opendal-service-surrealdb` (`services-surrealdb`) → [opendal-contrib/opendal-service-surrealdb](https://github.com/opendal-contrib/opendal-service-surrealdb)
 - `opendal-service-git` (`services-git`) → [opendal-contrib/opendal-service-git](https://github.com/opendal-contrib/opendal-service-git)
-- `opendal-executor-compio` and `opendal-http-transport-cyper` → [opendal-contrib/opendal-compio](https://github.com/opendal-contrib/opendal-compio)
+- `opendal-service-etcd` (`services-etcd`) → [opendal-contrib/opendal-service-etcd](https://github.com/opendal-contrib/opendal-service-etcd)
+- `opendal-service-compfs` (`services-compfs`), `opendal-executor-compio`, and `opendal-http-transport-cyper` → [opendal-contrib/opendal-compio](https://github.com/opendal-contrib/opendal-compio)
+- `opendal-service-mongodb` (`services-mongodb`) and `opendal-service-gridfs` (`services-gridfs`) → [opendal-contrib/opendal-service-mongodb](https://github.com/opendal-contrib/opendal-service-mongodb)
+- `opendal-service-sqlite` (`services-sqlite`) → [opendal-contrib/opendal-service-sqlite](https://github.com/opendal-contrib/opendal-service-sqlite)
+- `opendal-service-mini-moka` (`services-mini-moka`) → [opendal-contrib/opendal-service-mini-moka](https://github.com/opendal-contrib/opendal-service-mini-moka)
+- `opendal-service-sled` (`services-sled`) → [opendal-contrib/opendal-service-sled](https://github.com/opendal-contrib/opendal-service-sled)
+- `opendal-service-cacache` (`services-cacache`) → [opendal-contrib/opendal-service-cacache](https://github.com/opendal-contrib/opendal-service-cacache)
+- `opendal-service-persy` (`services-persy`) → [opendal-contrib/opendal-service-persy](https://github.com/opendal-contrib/opendal-service-persy)
+- `opendal-service-vercel-artifacts` (`services-vercel-artifacts`) and `opendal-service-vercel-blob` (`services-vercel-blob`) → [opendal-contrib/opendal-vercel](https://github.com/opendal-contrib/opendal-vercel)
+- `opendal-service-cloudflare-kv` (`services-cloudflare-kv`) and `opendal-service-d1` (`services-d1`) → [opendal-contrib/opendal-cloudflare](https://github.com/opendal-contrib/opendal-cloudflare)
+- `opendal-service-dbfs` (`services-dbfs`) → [opendal-contrib/opendal-service-dbfs](https://github.com/opendal-contrib/opendal-service-dbfs)
+- `opendal-service-lakefs` (`services-lakefs`) → [opendal-contrib/opendal-service-lakefs](https://github.com/opendal-contrib/opendal-service-lakefs)
 - `opendal-layer-async-backtrace` (`layers-async-backtrace`) → [opendal-contrib/opendal-layer-async-backtrace](https://github.com/opendal-contrib/opendal-layer-async-backtrace)
 
-To continue using any of these crates, depend on the standalone crate directly alongside `opendal-core` (or `opendal`) and construct operators via `Operator::new(...)`, or register the scheme on `OperatorRegistry` for `Operator::from_uri` / `Operator::via_iter`.
+To continue using any of these crates, depend on the standalone crate directly alongside `opendal-core` (or `opendal`) and construct operators via `Operator::new(...)`, or register the scheme on `OperatorRegistry` for `Operator::from_uri` / `Operator::via_iter`. Language bindings (Python, Java, Node.js, .NET, C, and Go) also drop built-in support for these services in their next breaking releases; cross-language extension loading is planned via `opendal-bridge`.
 
 ## Switch the default Reqsign crypto provider to AWS-LC in Rust 0.61
 

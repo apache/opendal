@@ -170,7 +170,7 @@ binding's [Cargo.toml](https://github.com/apache/opendal/blob/main/bindings/java
 Java layers such as `RetryLayer` and `ConcurrentLimitLayer` are built in.
 Exposing a new Rust layer requires Java and JNI binding code.
 
-To add a service, add its feature name, such as `"services-d1"`, to the
+To add a service, add its feature name, such as `"services-ftp"`, to the
 `opendal` feature list and run this from `bindings/java`:
 
 ```shell

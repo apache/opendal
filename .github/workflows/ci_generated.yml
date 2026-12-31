@@ -114,7 +114,6 @@ jobs:
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
         with:
-          need-protoc: ${{ steps.scope.outputs.languages == '' }}
 
       - name: Generate code
         shell: bash

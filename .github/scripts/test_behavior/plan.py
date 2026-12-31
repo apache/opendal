@@ -269,7 +269,7 @@ def _filter_binding_cases(
     cases = [v for v in cases if v["service"] != "aliyun_drive"]
 
     # These fixtures target core services without enabling bindings.
-    cases = [v for v in cases if v["service"] not in ["github", "hf3fs"]]
+    cases = [v for v in cases if v["service"] not in ["github"]]
 
     # The default Java and .NET native libraries omit the services-ftp feature.
     if language in ("java", "dotnet"):
@@ -286,7 +286,6 @@ def _filter_binding_cases(
                 "hf",
                 "hdfs",
                 "hdfs_native",
-                "rocksdb",
             ]
         ]
 
@@ -298,7 +297,6 @@ def _filter_binding_cases(
             not in [
                 "hdfs",
                 "hdfs_native",
-                "rocksdb",
             ]
         ]
 
@@ -438,15 +436,8 @@ def plan(changed_files: list[str], mode: str | None = None) -> dict[str, Any]:
 
     if len(core_cases) > 0 or len(windows_core_cases) > 0:
         jobs["components"]["core"] = True
-        linux_cases = [v for v in core_cases if v["service"] != "hf3fs"]
-        hf3fs_cases = [v for v in core_cases if v["service"] == "hf3fs"]
-        if linux_cases:
-            jobs["core"].append({"os": "ubuntu-latest", "cases": linux_cases})
-        if hf3fs_cases:
-            # Ubuntu 24.04 Azure runners currently omit rdma_rxe; see
-            # .github/services/hf3fs/README.md for the transition plan before
-            # Ubuntu 22.04 leaves standard support in May 2027.
-            jobs["core"].append({"os": "ubuntu-22.04", "cases": hf3fs_cases})
+        if core_cases:
+            jobs["core"].append({"os": "ubuntu-latest", "cases": core_cases})
 
         # Windows core runners test fs and the setups in WINDOWS_SETUPS.
         if "fs" in [v["service"] for v in core_cases]:

@@ -119,9 +119,6 @@ services-dropbox = ["opendal/services-dropbox"]
 services-etcd = [
   "opendal/services-etcd",
 ] # FIXME EXCLUDED: this service needs protoc
-services-foundationdb = [
-  "opendal/services-foundationdb",
-] # FIXME EXCLUDED: this service needs preinstalled fdb library
 services-foyer = ["opendal/services-foyer"]
 services-fs = ["opendal/services-fs"]
 services-ftp = ["opendal/services-ftp"]
@@ -164,17 +161,11 @@ services-postgresql = ["opendal/services-postgresql"]
 services-redb = ["opendal/services-redb"]
 services-redis = ["opendal/services-redis"]
 services-remotestorage = ["opendal/services-remotestorage"]
-services-rocksdb = [
-  "opendal/services-rocksdb",
-] # FIXME EXCLUDED: how to support rocksdb services in bindings?
 services-s3 = ["opendal/services-s3"]
 services-seafile = ["opendal/services-seafile"]
 services-sftp = ["opendal/services-sftp"]
 services-sled = ["opendal/services-sled"]
 services-sqlite = ["opendal/services-sqlite"]
-services-surrealdb = [
-  "opendal/services-surrealdb",
-] # FIXME EXCLUDED: Needs tests/ maintenance
 services-swift = ["opendal/services-swift"]
 services-tos = ["opendal/services-tos"]
 services-upyun = ["opendal/services-upyun"]

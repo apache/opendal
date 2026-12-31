@@ -140,13 +140,7 @@ class ReleaseRustPlanTest(unittest.TestCase):
         self.assertNotIn("bindings/python", result)
         self.assertNotIn("rust/examples/basic", result)
 
-        self.assertLess(
-            result.index("rust/core"), result.index("rust/executors/compio")
-        )
         self.assertLess(result.index("rust/core"), result.index("rust/executors/tokio"))
-        self.assertLess(
-            result.index("rust/core"), result.index("rust/http-transports/cyper")
-        )
         self.assertLess(
             result.index("rust/core"), result.index("rust/http-transports/reqwest")
         )

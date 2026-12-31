@@ -725,7 +725,7 @@ class ImpactTests(unittest.TestCase):
             library("layers/deleted", "opendal-layer-deleted")
             library("layers/unchanged", "opendal-layer-unchanged")
             library("layers/private", "opendal-layer-private", publish=False)
-            library("services/rocksdb", "opendal-service-rocksdb")
+            library("services/etcd", "opendal-service-etcd")
             git("add", "core", "dev")
             git("commit", "-qm", "Base workspace")
             self.assertEqual(plan("HEAD", "unused")["should_run"], "false")
@@ -735,18 +735,17 @@ class ImpactTests(unittest.TestCase):
             library("layers/renamed", "opendal-layer-new-name")
             library("layers/new", "opendal-layer-new")
             write("core/layers/private/src/lib.rs", "pub fn added() {}\n")
-            write("core/services/rocksdb/src/lib.rs", "pub fn added() {}\n")
+            write("core/services/etcd/src/lib.rs", "pub fn added() {}\n")
             git("add", "core")
             git("commit", "-qm", "Change workspace members and libraries")
 
             closed = plan("HEAD^", "v0.60.0")
             self.assertEqual(
-                closed["packages"], "opendal-layer-mime-guess opendal-service-rocksdb"
+                closed["packages"], "opendal-layer-mime-guess opendal-service-etcd"
             )
             self.assertEqual(closed["should_run"], "true")
             self.assertEqual(closed["allowed"], "false")
-            self.assertEqual(closed["need_rocksdb"], "true")
-            self.assertEqual(closed["need_protoc"], "false")
+            self.assertEqual(closed["need_protoc"], "true")
             self.assertEqual(closed["need_java"], "false")
 
             write("core/core/src/lib.rs", "pub fn added() {}\n")
@@ -781,7 +780,7 @@ class ImpactTests(unittest.TestCase):
             self.assertEqual(
                 moved["packages"],
                 "opendal opendal-core opendal-layer-mime-guess opendal-layer-new "
-                "opendal-layer-new-name opendal-layer-unchanged opendal-service-rocksdb",
+                "opendal-layer-new-name opendal-layer-unchanged opendal-service-etcd",
             )
             for path in ("rust/Cargo.toml", "rust/opendal/src/lib.rs", "rust/core/src/lib.rs"):
                 with self.subTest(path=path):

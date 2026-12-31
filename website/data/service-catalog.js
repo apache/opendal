@@ -53,14 +53,12 @@ const builtins = {
   goosefs: { category: "file", title: "Tencent Cloud GooseFS", icon: "goosefs.svg" },
   hdfs: { category: "file", title: "Hadoop Distributed File System", icon: "hadoop.ico" },
   "hdfs-native": { category: "file", title: "Hadoop HDFS (native)", icon: "hadoop.ico" },
-  hf3fs: { category: "file", title: "DeepSeek 3FS" },
   lakefs: { category: "file", title: "lakeFS", icon: "lakefs.ico" },
   memory: { category: "file", title: "In-memory storage" },
   opfs: { category: "file", title: "Origin Private File System", icon: "mdn.svg" },
   webhdfs: { category: "file", title: "Hadoop WebHDFS", icon: "hadoop.ico" },
 
   ftp: { category: "protocol", title: "File Transfer Protocol", icon: "ftp.png" },
-  git: { category: "protocol", title: "Git repositories" },
   http: { category: "protocol", title: "HTTP and HTTPS", icon: "http.png" },
   remotestorage: { category: "protocol", title: "remoteStorage" },
   sftp: { category: "protocol", title: "SSH File Transfer Protocol", icon: "sftp.png" },
@@ -86,13 +84,11 @@ const builtins = {
   mysql: { category: "db", title: "MySQL", icon: "mysql.ico" },
   postgresql: { category: "db", title: "PostgreSQL", icon: "postgresql.ico" },
   sqlite: { category: "db", title: "SQLite", icon: "sqlite.ico" },
-  surrealdb: { category: "db", title: "SurrealDB", icon: "surrealdb.svg" },
 
   cacache: { category: "kv", title: "Content-addressable cache" },
   "cloudflare-kv": { category: "kv", title: "Cloudflare Workers KV", icon: "cloudflare.ico" },
   dashmap: { category: "kv", title: "DashMap" },
   etcd: { category: "kv", title: "etcd", icon: "etcd.png" },
-  foundationdb: { category: "kv", title: "FoundationDB", icon: "foundationdb.png" },
   foyer: { category: "kv", title: "Foyer hybrid cache" },
   memcached: { category: "kv", title: "Memcached", icon: "memcached.png" },
   "mini-moka": { category: "kv", title: "Mini Moka cache" },
@@ -100,7 +96,6 @@ const builtins = {
   persy: { category: "kv", title: "Persy" },
   redb: { category: "kv", title: "redb" },
   redis: { category: "kv", title: "Redis", icon: "redis.png" },
-  rocksdb: { category: "kv", title: "RocksDB", icon: "rocksdb.png" },
   sled: { category: "kv", title: "sled" },
 };
 

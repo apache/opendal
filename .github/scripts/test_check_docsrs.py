@@ -30,11 +30,9 @@ import check_docsrs
 class CheckDocsRsTests(unittest.TestCase):
     def test_load_docsrs_metadata_from_core_manifests(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
-        for rel in ("rust/opendal/Cargo.toml", "rust/services/rocksdb/Cargo.toml"):
-            meta = check_docsrs.load_docsrs_metadata(repo_root / rel)
-            self.assertTrue(meta.all_features)
-            self.assertIn("--config", meta.cargo_args)
-            self.assertIn('env.ROCKSDB_LIB_DIR="/usr/lib"', meta.cargo_args)
+        meta = check_docsrs.load_docsrs_metadata(repo_root / "rust/opendal/Cargo.toml")
+        self.assertTrue(meta.all_features)
+        self.assertEqual(meta.cargo_args, ())
 
     def test_filter_metadata_cargo_args_strips_scrape_examples(self) -> None:
         args = (

@@ -201,9 +201,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(feature = "services-etcd")]
     opendal_service_etcd::register_etcd_service(registry);
 
-    #[cfg(feature = "services-foundationdb")]
-    opendal_service_foundationdb::register_foundationdb_service(registry);
-
     #[cfg(feature = "services-foyer")]
     opendal_service_foyer::register_foyer_service(registry);
 
@@ -225,9 +222,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(feature = "services-ghac")]
     opendal_service_ghac::register_ghac_service(registry);
 
-    #[cfg(feature = "services-git")]
-    opendal_service_git::register_git_service(registry);
-
     #[cfg(feature = "services-github")]
     opendal_service_github::register_github_service(registry);
 
@@ -248,9 +242,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
 
     #[cfg(feature = "services-hf")]
     opendal_service_hf::register_hf_service(registry);
-
-    #[cfg(all(feature = "services-hf3fs", target_os = "linux"))]
-    opendal_service_hf3fs::register_hf3fs_service(registry);
 
     #[cfg(feature = "services-koofr")]
     opendal_service_koofr::register_koofr_service(registry);
@@ -297,9 +288,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(feature = "services-remotestorage")]
     opendal_service_remotestorage::register_remotestorage_service(registry);
 
-    #[cfg(feature = "services-rocksdb")]
-    opendal_service_rocksdb::register_rocksdb_service(registry);
-
     #[cfg(feature = "services-s3")]
     {
         opendal_service_s3::register_s3_service(registry);
@@ -319,9 +307,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
 
     #[cfg(feature = "services-sqlite")]
     opendal_service_sqlite::register_sqlite_service(registry);
-
-    #[cfg(feature = "services-surrealdb")]
-    opendal_service_surrealdb::register_surrealdb_service(registry);
 
     #[cfg(feature = "services-swift")]
     opendal_service_swift::register_swift_service(registry);
@@ -442,8 +427,6 @@ pub mod services {
     pub use opendal_service_dropbox::*;
     #[cfg(feature = "services-etcd")]
     pub use opendal_service_etcd::*;
-    #[cfg(feature = "services-foundationdb")]
-    pub use opendal_service_foundationdb::*;
     #[cfg(feature = "services-foyer")]
     pub use opendal_service_foyer::*;
     #[cfg(feature = "services-fs")]
@@ -458,8 +441,6 @@ pub mod services {
     pub use opendal_service_gdrive::*;
     #[cfg(feature = "services-ghac")]
     pub use opendal_service_ghac::*;
-    #[cfg(feature = "services-git")]
-    pub use opendal_service_git::*;
     #[cfg(feature = "services-github")]
     pub use opendal_service_github::*;
     #[cfg(feature = "services-goosefs")]
@@ -472,8 +453,6 @@ pub mod services {
     pub use opendal_service_hdfs_native::*;
     #[cfg(feature = "services-hf")]
     pub use opendal_service_hf::*;
-    #[cfg(all(feature = "services-hf3fs", target_os = "linux"))]
-    pub use opendal_service_hf3fs::*;
     #[cfg(feature = "services-http")]
     pub use opendal_service_http::*;
     #[cfg(feature = "services-koofr")]
@@ -510,8 +489,6 @@ pub mod services {
     pub use opendal_service_redis::*;
     #[cfg(feature = "services-remotestorage")]
     pub use opendal_service_remotestorage::*;
-    #[cfg(feature = "services-rocksdb")]
-    pub use opendal_service_rocksdb::*;
     #[cfg(feature = "services-s3")]
     pub use opendal_service_s3::{
         OCI_SCHEME, Oci, OciConfig, R2, R2_SCHEME, R2Config, S3, S3_SCHEME, S3Config,
@@ -526,8 +503,6 @@ pub mod services {
     pub use opendal_service_sled::*;
     #[cfg(feature = "services-sqlite")]
     pub use opendal_service_sqlite::*;
-    #[cfg(feature = "services-surrealdb")]
-    pub use opendal_service_surrealdb::*;
     #[cfg(feature = "services-swift")]
     pub use opendal_service_swift::*;
     #[cfg(feature = "services-tos")]
@@ -789,8 +764,6 @@ pub mod layers {
     pub use opendal_core::layers::*;
     #[cfg(feature = "layers-aimd")]
     pub use opendal_layer_aimd::*;
-    #[cfg(feature = "layers-async-backtrace")]
-    pub use opendal_layer_async_backtrace::*;
     #[cfg(feature = "layers-await-tree")]
     pub use opendal_layer_await_tree::*;
     #[cfg(feature = "layers-cache")]

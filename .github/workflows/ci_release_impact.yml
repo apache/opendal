@@ -83,8 +83,6 @@ jobs:
         uses: ./.github/actions/setup
         with:
           need-semver-checks: true
-          need-rocksdb: ${{ steps.plan.outputs.need_rocksdb }}
-          need-foundationdb: ${{ steps.plan.outputs.need_foundationdb }}
           need-protoc: ${{ steps.plan.outputs.need_protoc }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Setup Java

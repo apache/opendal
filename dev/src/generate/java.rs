@@ -372,7 +372,7 @@ struct OptionProperty {
 fn enabled_service(srv: &str) -> bool {
     match srv {
         // not enabled in bindings/java/Cargo.toml
-        "foundationdb" | "ftp" | "git" | "hdfs" | "hf3fs" | "rocksdb" => false,
+        "ftp" | "hdfs" => false,
         _ => true,
     }
 }

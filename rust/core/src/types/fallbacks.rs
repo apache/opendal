@@ -167,3 +167,41 @@ impl Fallbacks {
         self.recursive_delete
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallbacks_presets_and_toggles() {
+        let all = Fallbacks::all();
+        assert_eq!(Fallbacks::default(), all);
+        assert!(all.dir_stat());
+        assert!(all.suffix_read());
+        assert!(all.recursive_list());
+        assert!(all.glob_list());
+        assert!(all.recursive_delete());
+
+        let none = Fallbacks::none();
+        assert!(!none.dir_stat());
+        assert!(!none.suffix_read());
+        assert!(!none.recursive_list());
+        assert!(!none.glob_list());
+        assert!(!none.recursive_delete());
+
+        let custom = none
+            .with_dir_stat(true)
+            .with_suffix_read(true)
+            .with_recursive_list(true)
+            .with_glob_list(true)
+            .with_recursive_delete(true);
+        assert_eq!(custom, all);
+
+        let only_glob_off = all.with_glob_list(false);
+        assert!(only_glob_off.dir_stat());
+        assert!(only_glob_off.suffix_read());
+        assert!(only_glob_off.recursive_list());
+        assert!(!only_glob_off.glob_list());
+        assert!(only_glob_off.recursive_delete());
+    }
+}

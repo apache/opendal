@@ -844,7 +844,7 @@ impl Service for AzblobBackend {
                 .sign_read_with_user_delegation(ctx, req, account, path, args.expire())
                 .await?
         } else {
-            self.core.sign_query(ctx, req, args.expire()).await?
+            self.core.sign_query(ctx, req, &args).await?
         };
 
         let (parts, _) = req.into_parts();
@@ -1004,6 +1004,48 @@ mod tests {
                 Some((k.to_string(), percent_decode_path(v)))
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn presign_response_overrides_use_the_effective_credential() -> Result<()> {
+        let builder = || {
+            AzblobBuilder::default()
+                .container("test")
+                .endpoint("https://account.blob.core.windows.net")
+                .account_name("account")
+                .account_key("a2V5")
+        };
+        let op = Operator::new(builder())?;
+        let expiry = Duration::from_secs(120);
+        let content_type = "application/ld+json";
+        let cache_control = "public, max-age=37";
+        let read = op
+            .presign_read_with("file", expiry)
+            .override_content_disposition("attachment")
+            .override_content_type(content_type)
+            .override_cache_control(cache_control)
+            .await?;
+        let stat = op
+            .presign_stat_with("file", expiry)
+            .override_content_type(content_type)
+            .override_cache_control(cache_control)
+            .await?;
+        for request in [&read, &stat] {
+            let params = parse_query_params(request.uri());
+            assert_eq!(params.get("rsct").map(String::as_str), Some(content_type));
+            assert_eq!(params.get("rscc").map(String::as_str), Some(cache_control));
+            assert!(request.uri().query().unwrap().contains("%20max-age"));
+        }
+        assert_eq!(parse_query_params(read.uri())["rscd"], "attachment");
+
+        let supplied = Operator::new(builder().sas_token("sv=dummy&sig=dummy"))?;
+        let request = supplied
+            .presign_read_with("file", expiry)
+            .override_content_type(content_type)
+            .override_cache_control(cache_control)
+            .await?;
+        assert_eq!(request.uri().query(), Some("sv=dummy&sig=dummy"));
+        Ok(())
     }
 
     #[tokio::test]

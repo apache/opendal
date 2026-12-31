@@ -18,7 +18,9 @@ Inspect the effective capability set with [`opendal_core::Operator::info`] and
 Presigning requires `skip_signature` to be disabled. A pre-generated
 `sas_token` or SharedKey credentials (`account_name` and `account_key`)
 with a host-style endpoint support `presign_stat`, `presign_read`, and
-`presign_write`. Path-style endpoints such as Azurite
+`presign_write`. With Shared Key, presigned reads and stats honor
+`override_content_type` and `override_cache_control` without changing the
+stored blob metadata. Path-style endpoints such as Azurite
 (`http://127.0.0.1:10000/<account>`) require a supplied `sas_token`.
 
 With explicit `tenant_id`, `client_id`, and `client_secret`, `presign_read` can

@@ -41,7 +41,7 @@ opendal-core = { path = "../../core", version = "0.60.0", default-features = fal
 opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false }
 opendal-service-azure-common = { path = "../azure-common", version = "0.60.0" }
 quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
-reqsign-azure-storage = { version = "4.0.0", default-features = false }
+reqsign-azure-storage = { version = "4.1.0", default-features = false }
 reqsign-core = { version = "4.0.0", default-features = false }
 reqsign-file-read-tokio = { version = "4.0.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }

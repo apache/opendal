@@ -281,15 +281,13 @@ impl Service for TracingService {
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
         let span = span!(Level::DEBUG, "read", path, ?args);
-        self.inner
-            .read(ctx, path, args)
+        span.in_scope(|| self.inner.read(ctx, path, args))
             .map(|r| TracingWrapper::new(span, r))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
         let span = span!(Level::DEBUG, "write", path, ?args);
-        self.inner
-            .write(ctx, path, args)
+        span.in_scope(|| self.inner.write(ctx, path, args))
             .map(|r| TracingWrapper::new(span, r))
     }
 
@@ -336,13 +334,13 @@ impl Service for TracingService {
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
         let span = span!(Level::DEBUG, "delete");
-        self.inner.delete(ctx).map(|r| TracingWrapper::new(span, r))
+        span.in_scope(|| self.inner.delete(ctx))
+            .map(|r| TracingWrapper::new(span, r))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
         let span = span!(Level::DEBUG, "list", path, ?args);
-        self.inner
-            .list(ctx, path, args)
+        span.in_scope(|| self.inner.list(ctx, path, args))
             .map(|r| TracingWrapper::new(span, r))
     }
 

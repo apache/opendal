@@ -344,9 +344,9 @@ async fn executor_propagates_submission_context_to_task() {
 }
 
 #[derive(Debug)]
-struct CopyComposeService;
+struct RecordingService;
 
-impl Service for CopyComposeService {
+impl Service for RecordingService {
     type Reader = ();
     type Writer = ();
     type Lister = ();
@@ -380,19 +380,23 @@ impl Service for CopyComposeService {
     }
 
     fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
-        unimplemented!()
+        let _child = global::tracer("test").start("mock.read.create");
+        Ok(())
     }
 
     fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
-        unimplemented!()
+        let _child = global::tracer("test").start("mock.write.create");
+        Ok(())
     }
 
     fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
-        unimplemented!()
+        let _child = global::tracer("test").start("mock.delete.create");
+        Ok(())
     }
 
     fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
-        unimplemented!()
+        let _child = global::tracer("test").start("mock.list.create");
+        Ok(())
     }
 
     async fn rename(
@@ -504,9 +508,50 @@ impl oio::Compose for RecordingComposer {
 }
 
 #[test]
+fn handle_creation_enters_operation_span_and_restores_caller() {
+    let (result, spans) = collect_spans(async {
+        let service = OtelTraceLayer::new().apply_service(Arc::new(RecordingService));
+        let ctx = OperationContext::default();
+        let caller = global::tracer("test").start("caller");
+        let _guard = TraceContext::current_with_span(caller).attach();
+        let current_id = || TraceContext::current().span().span_context().span_id();
+
+        let _reader = service.read(&ctx, "object", OpRead::default())?;
+        let after_read = current_id();
+        let _writer = service.write(&ctx, "object", OpWrite::default())?;
+        let after_write = current_id();
+        let _deleter = service.delete(&ctx)?;
+        let after_delete = current_id();
+        let _lister = service.list(&ctx, "/", OpList::default())?;
+        let after_list = current_id();
+
+        Ok::<_, Error>([after_read, after_write, after_delete, after_list])
+    });
+
+    let span = |name: &str| {
+        spans
+            .iter()
+            .find(|span| span.name == name)
+            .unwrap_or_else(|| panic!("missing {name} span"))
+    };
+    let caller_id = span("caller").span_context.span_id();
+    assert_eq!(result.unwrap(), [caller_id; 4]);
+    for operation in ["read", "write", "delete", "list"] {
+        let parent = span(operation);
+        let child = span(&format!("mock.{operation}.create"));
+        assert_eq!(parent.parent_span_id, caller_id, "{operation}");
+        assert_eq!(
+            child.parent_span_id,
+            parent.span_context.span_id(),
+            "{operation}"
+        );
+    }
+}
+
+#[test]
 fn traces_copy_and_compose_across_stateful_bodies() {
     let (result, spans) = collect_spans(async {
-        let service = OtelTraceLayer::new().apply_service(Arc::new(CopyComposeService));
+        let service = OtelTraceLayer::new().apply_service(Arc::new(RecordingService));
         let ctx = OperationContext::default();
         let tracer = global::tracer("test");
 

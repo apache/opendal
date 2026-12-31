@@ -1342,6 +1342,8 @@
       "name": "mysql",
       "scheme": "mysql",
       "native": {
+        "copy": true,
+        "copy_with_if_not_exists": true,
         "create_dir": true,
         "delete": true,
         "file_and_dir_coexist": true,

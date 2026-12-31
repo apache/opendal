@@ -178,6 +178,8 @@ impl MysqlBackend {
             .with_create_dir(true)
             .with_write_can_empty(true)
             .with_delete(true)
+            .with_copy(true)
+            .with_copy_with_if_not_exists(true)
             .with_rename(true)
             .with_rename_with_if_not_exists(true);
 
@@ -201,7 +203,7 @@ impl Service for MysqlBackend {
     type Writer = MysqlWriter;
     type Lister = oio::HierarchyLister<MysqlLazyLister>;
     type Deleter = oio::OneShotDeleter<MysqlDeleter>;
-    type Copier = ();
+    type Copier = oio::OneShotCopier;
     type Composer = ();
 
     fn info(&self) -> ServiceInfo {
@@ -275,14 +277,20 @@ impl Service for MysqlBackend {
     fn copy(
         &self,
         _ctx: &OperationContext,
-        _from: &str,
-        _to: &str,
-        _args: OpCopy,
+        from: &str,
+        to: &str,
+        args: OpCopy,
     ) -> Result<Self::Copier> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        let core = self.core.clone();
+        let from = build_absolute_path(&self.root, from);
+        let to = build_absolute_path(&self.root, to);
+        let if_not_exists = args.if_not_exists();
+        Ok(oio::OneShotCopier::new_with(move || {
+            let core = core.clone();
+            let from = from.clone();
+            let to = to.clone();
+            async move { core.copy(&from, &to, if_not_exists).await }
+        }))
     }
 
     async fn rename(
@@ -325,7 +333,37 @@ mod tests {
         }
     }
 
-    async fn with_rename_table<F>(test: impl FnOnce(Operator, sqlx::MySqlPool) -> F) -> Result<()>
+    #[tokio::test]
+    async fn conditional_copier_can_abort_before_connecting() -> Result<()> {
+        let op = Operator::new(valid_config().into_builder())?;
+        let cap = op.info().capability();
+        assert!(cap.copy());
+        assert!(cap.copy_with_if_not_exists());
+        let mut copier = op
+            .copier_with("source", "target")
+            .if_not_exists(true)
+            .await?;
+        copier.abort().await?;
+        assert!(copier.next().await?.is_none());
+        assert!(copier.close().await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn copy_rejects_identical_normalized_paths_before_connecting() -> Result<()> {
+        let op = Operator::new(valid_config().into_builder())?;
+        for if_not_exists in [false, true] {
+            let err = op
+                .copy_with("source", "/source")
+                .if_not_exists(if_not_exists)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::IsSameFile);
+        }
+        Ok(())
+    }
+
+    async fn with_test_table<F>(test: impl FnOnce(Operator, sqlx::MySqlPool) -> F) -> Result<()>
     where
         F: Future<Output = Result<()>> + Send + 'static,
     {
@@ -335,7 +373,7 @@ mod tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        let table = format!("opendal_rename_{id}");
+        let table = format!("opendal_test_{id}");
         let op = Operator::new(
             MysqlBuilder::default()
                 .connection_string(&url)
@@ -363,7 +401,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires mysql"]
     async fn rename_respects_case_insensitive_key_collation() -> Result<()> {
-        with_rename_table(|op, _| async move {
+        with_test_table(|op, _| async move {
             op.write("a", "content").await?;
             let err = op
                 .rename_with("a", "A")
@@ -385,7 +423,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires mysql"]
     async fn rename_preserves_rows_on_unrelated_unique_conflict() -> Result<()> {
-        with_rename_table(|op, pool| async move {
+        with_test_table(|op, pool| async move {
             sqlx::query(sqlx::AssertSqlSafe(format!(
                 "CREATE UNIQUE INDEX prefix_value ON {} (`key`(6), `value`(16))",
                 op.info().name()
@@ -419,7 +457,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires mysql"]
     async fn conditional_rename_has_one_winner_without_retries() -> Result<()> {
-        with_rename_table(|op, _| async move {
+        with_test_table(|op, _| async move {
             for _ in 0..8 {
                 for source in ["a", "b", "c"] {
                     op.write(source, source).await?;
@@ -449,47 +487,98 @@ mod tests {
         .await
     }
 
+    // Force later writes to reuse the connection unless cancellation closes it.
+    // Without a ping on acquire, the first wait is for START TRANSACTION.
+    async fn single_connection_core(
+        op: &Operator,
+        pool: &sqlx::MySqlPool,
+    ) -> (MysqlCore, sqlx::MySqlPool) {
+        let options = pool.connect_options();
+        let core = MysqlCore::new(options.as_ref().clone(), &op.info().name(), "key", "value");
+        let single = sqlx::mysql::MySqlPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(std::time::Duration::from_secs(5))
+            .test_before_acquire(false)
+            .connect_with(options.as_ref().clone())
+            .await
+            .unwrap();
+        core.set_pool(single.clone()).await;
+        (core, single)
+    }
+
+    async fn cancel_on_wait<T>(
+        operation: impl Future<Output = Result<T>>,
+        cancel_at: usize,
+    ) -> Result<bool> {
+        let mut operation = std::pin::pin!(operation);
+        let mut waits = 0;
+        std::future::poll_fn(|cx| match operation.as_mut().poll(cx) {
+            Poll::Ready(result) => Poll::Ready(result.map(|_| false)),
+            Poll::Pending if waits == cancel_at => Poll::Ready(Ok(true)),
+            Poll::Pending => {
+                waits += 1;
+                Poll::Pending
+            }
+        })
+        .await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires mysql"]
+    async fn cancelled_copy_does_not_affect_later_writes() -> Result<()> {
+        with_test_table(|op, pool| async move {
+            op.write("source", "content").await?;
+            let mut latest_cancel = 0;
+            // Sweep past transaction startup into statement preparation and execution.
+            for attempt in 0..80 {
+                let cancel_at = attempt % 10;
+                let (core, single) = single_connection_core(&op, &pool).await;
+                let target = format!("copy-{attempt}");
+                let later = format!("later-{attempt}");
+                let cancelled =
+                    cancel_on_wait(core.copy("source", &target, true), cancel_at).await?;
+
+                core.set(&later, Buffer::from("later")).await?;
+                single.close().await;
+                assert_eq!(
+                    op.read(&later).await?.to_vec(),
+                    b"later",
+                    "cancel_at={cancel_at}"
+                );
+                assert_eq!(op.read("source").await?.to_vec(), b"content");
+
+                if cancelled {
+                    latest_cancel = latest_cancel.max(cancel_at);
+                }
+                // Cancellation while awaiting COMMIT can leave a completed copy.
+                if !cancelled || op.exists(&target).await? {
+                    assert_eq!(op.read(&target).await?.to_vec(), b"content");
+                }
+            }
+            assert!(latest_cancel >= 2, "copy only cancelled during startup");
+            Ok(())
+        })
+        .await
+    }
+
     #[tokio::test]
     #[ignore = "requires mysql"]
     async fn cancelled_rename_does_not_affect_later_writes() -> Result<()> {
-        with_rename_table(|op, pool| async move {
-            let options = pool.connect_options();
+        with_test_table(|op, pool| async move {
             let mut cancellations = 0;
             // Cancel at successive points where the rename waits for MySQL. Sweep
             // repeatedly because a fast reply can let the rename skip a wait.
             for attempt in 0..80 {
                 let cancel_at = attempt % 10;
-                let core =
-                    MysqlCore::new(options.as_ref().clone(), &op.info().name(), "key", "value");
-                // A single connection forces the later write to reuse whatever the
-                // cancelled rename leaves behind. Without the ping on acquire, the
-                // first wait is for `START TRANSACTION`.
-                let single = sqlx::mysql::MySqlPoolOptions::new()
-                    .max_connections(1)
-                    .acquire_timeout(std::time::Duration::from_secs(5))
-                    .test_before_acquire(false)
-                    .connect_with(options.as_ref().clone())
-                    .await
-                    .unwrap();
-                core.set_pool(single.clone()).await;
+                let (core, single) = single_connection_core(&op, &pool).await;
 
                 let source = format!("rename-{attempt}-source");
                 let target = format!("rename-{attempt}-target");
                 let later = format!("later-{attempt}");
                 op.write(&source, "content").await?;
 
-                let mut waits = 0;
-                let mut rename = Box::pin(core.rename(&source, &target, true));
-                let cancelled = std::future::poll_fn(|cx| match rename.as_mut().poll(cx) {
-                    Poll::Ready(result) => Poll::Ready(result.map(|_| false)),
-                    Poll::Pending if waits == cancel_at => Poll::Ready(Ok(true)),
-                    Poll::Pending => {
-                        waits += 1;
-                        Poll::Pending
-                    }
-                })
-                .await?;
-                drop(rename);
+                let cancelled =
+                    cancel_on_wait(core.rename(&source, &target, true), cancel_at).await?;
 
                 // `op` reads through its own pool, so it only sees committed rows.
                 core.set(&later, Buffer::from("later")).await?;

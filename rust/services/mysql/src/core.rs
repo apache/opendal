@@ -61,6 +61,23 @@ struct CloseOnCancel {
     finished: bool,
 }
 
+impl CloseOnCancel {
+    async fn acquire(pool: &MySqlPool) -> Result<Self> {
+        Ok(Self {
+            conn: pool.acquire().await.map_err(parse_mysql_error)?,
+            finished: false,
+        })
+    }
+
+    async fn begin(&mut self) -> Result<Transaction<'_, MySql>> {
+        // Avoid gap locks when competing copies or renames target a missing key.
+        self.conn
+            .begin_with("SET TRANSACTION ISOLATION LEVEL READ COMMITTED; START TRANSACTION")
+            .await
+            .map_err(parse_mysql_error)
+    }
+}
+
 impl Drop for CloseOnCancel {
     fn drop(&mut self) {
         if !self.finished {
@@ -160,23 +177,146 @@ impl MysqlCore {
         Ok(())
     }
 
-    pub async fn rename(&self, from: &str, to: &str, if_not_exists: bool) -> Result<()> {
-        let conn = self
-            .get_client()
-            .await?
-            .acquire()
-            .await
-            .map_err(parse_mysql_error)?;
-        let mut guard = CloseOnCancel {
-            conn,
-            finished: false,
+    pub async fn copy(&self, from: &str, to: &str, if_not_exists: bool) -> Result<Metadata> {
+        let mut guard = CloseOnCancel::acquire(self.get_client().await?).await?;
+        let tx = guard.begin().await?;
+        let result = self.copy_in_transaction(tx, from, to, if_not_exists).await;
+        guard.finished = true;
+        result
+    }
+
+    async fn copy_in_transaction(
+        &self,
+        mut tx: Transaction<'_, MySql>,
+        from: &str,
+        to: &str,
+        if_not_exists: bool,
+    ) -> Result<Metadata> {
+        let table = &self.table;
+        let key = &self.key_field;
+        let value = &self.value_field;
+
+        // Lock in key order and compare both paths using the column's collation.
+        let rows: Vec<(bool, bool, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {key} = ?, {key} = ?, {value} IS NULL
+             FROM {table} WHERE {key} IN (?, ?) ORDER BY {key} FOR UPDATE",
+        )))
+        .bind(from)
+        .bind(to)
+        .bind(from)
+        .bind(to)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(parse_mysql_error)?;
+
+        let Some(&(_, same_row, source_is_null)) = rows.iter().find(|(source, _, _)| *source)
+        else {
+            return Err(Error::new(ErrorKind::NotFound, "kv not found in mysql"));
         };
-        // Avoid taking gap locks on a missing destination in competing renames.
-        let tx = guard
-            .conn
-            .begin_with("SET TRANSACTION ISOLATION LEVEL READ COMMITTED; START TRANSACTION")
+        let destination_exists = rows.iter().any(|(_, destination, _)| *destination);
+        if destination_exists && if_not_exists {
+            return Err(Error::new(
+                ErrorKind::ConditionNotMatch,
+                "destination key already exists in mysql",
+            ));
+        }
+        if same_row {
+            return Err(Error::new(
+                ErrorKind::IsSameFile,
+                "mysql copy paths refer to the same row",
+            ));
+        }
+        if source_is_null {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "mysql copy source value is NULL",
+            ));
+        }
+
+        // ON DUPLICATE KEY UPDATE could overwrite a row matching another unique index.
+        let result = if destination_exists {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE {table} AS dst JOIN {table} AS src ON src.{key} = ?
+                 SET dst.{value} = src.{value} WHERE dst.{key} = ?",
+            )))
+            .bind(from)
+            .bind(to)
+            .execute(&mut *tx)
             .await
-            .map_err(parse_mysql_error)?;
+        } else {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO {table} ({key}, {value})
+                 SELECT ?, {value} FROM {table} WHERE {key} = ?",
+            )))
+            .bind(to)
+            .bind(from)
+            .execute(&mut *tx)
+            .await
+        };
+        let written = match result {
+            Ok(result) => result,
+            Err(err) if mysql_error_number(&err) == Some(1062) => {
+                if !destination_exists {
+                    // InnoDB holds a shared lock on the duplicate. Upgrading it
+                    // here could deadlock concurrent copies.
+                    let created: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                        "SELECT EXISTS (SELECT 1 FROM {table} WHERE {key} = ?)",
+                    )))
+                    .bind(to)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(parse_mysql_error)?;
+                    if created && if_not_exists {
+                        return Err(Error::new(
+                            ErrorKind::ConditionNotMatch,
+                            "destination key already exists in mysql",
+                        ));
+                    }
+                    if created {
+                        return Err(Error::new(
+                            ErrorKind::Conflict,
+                            "mysql copy destination was created concurrently",
+                        )
+                        .set_temporary()
+                        .set_source(err));
+                    }
+                }
+                return Err(Error::new(
+                    ErrorKind::Conflict,
+                    "mysql copy violates a unique constraint",
+                )
+                .set_source(err));
+            }
+            Err(err) => return Err(parse_mysql_error(err)),
+        };
+        // SQLx enables CLIENT_FOUND_ROWS, so identical values still match one row.
+        if written.rows_affected() != 1 {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "mysql copy did not write exactly one destination row",
+            ));
+        }
+
+        let length: Option<Option<u64>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT CAST(OCTET_LENGTH({value}) AS UNSIGNED) FROM {table} WHERE {key} = ?",
+        )))
+        .bind(to)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(parse_mysql_error)?;
+        let Some(Some(length)) = length else {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "mysql copy destination is missing or its value is NULL",
+            ));
+        };
+        tx.commit().await.map_err(parse_mysql_error)?;
+        Ok(MetadataBuilder::file(length).build())
+    }
+
+    pub async fn rename(&self, from: &str, to: &str, if_not_exists: bool) -> Result<()> {
+        let mut guard = CloseOnCancel::acquire(self.get_client().await?).await?;
+        let tx = guard.begin().await?;
         let result = self
             .rename_in_transaction(tx, from, to, if_not_exists)
             .await;

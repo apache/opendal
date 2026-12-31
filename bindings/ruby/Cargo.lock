@@ -1070,11 +1070,12 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "magnus"
-version = "0.9.4"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c5f2dd2017d172e2fde9969a35f10f1374a4dd79b37a17f1847f83201883de7"
+checksum = "00a8643bee573f8c19c3aaa22ffe74aa9a5ed5360a67d81e146d389b157445b0"
 dependencies = [
  "bytes",
+ "jiff",
  "magnus-macros",
  "rb-sys",
  "rb-sys-env",
@@ -1083,9 +1084,9 @@ dependencies = [
 
 [[package]]
 name = "magnus-macros"
-version = "0.9.1"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9dafde2eeb66f090e0f326112323eb8324b12cb32b5d1210e541d3df6b0ce77e"
+checksum = "557910740019e5ca92888f61fd655a98477bafd5d665a85b6faa97ea558a41f0"
 dependencies = [
  "proc-macro2",
  "quote",

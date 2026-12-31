@@ -167,17 +167,17 @@ module OpenDal
     def parse_gets_args(args)
       case args.length
       when 0
-        ["\n", nil]
+        [$/, nil]
       when 1
         arg = args[0]
         if arg.nil?
           [nil, nil]
         elsif arg.is_a?(Integer)
-          ["\n", arg]
+          [$/, arg]
         elsif (str = String.try_convert(arg))
           [str, nil]
         elsif (int = Integer.try_convert(arg))
-          ["\n", int]
+          [$/, int]
         else
           raise TypeError, "no implicit conversion of #{arg.class} into String"
         end

@@ -123,23 +123,8 @@ impl Metadata {
     /// @def last_modified
     /// Return this entry's Last-Modified timestamp.
     /// @return [Time, nil] a UTC time, or nil if unavailable.
-    fn last_modified(ruby: &Ruby, rb_self: &Self) -> Result<Option<magnus::time::Time>, Error> {
-        let Some(timestamp) = rb_self.0.last_modified() else {
-            return Ok(None);
-        };
-
-        let mut timespec = magnus::time::Timespec {
-            tv_sec: timestamp.as_second(),
-            tv_nsec: i64::from(timestamp.subsec_nanosecond()),
-        };
-        // Jiff uses signed fractional seconds, while a timespec uses nonnegative nanoseconds.
-        if timespec.tv_nsec < 0 {
-            timespec.tv_sec -= 1;
-            timespec.tv_nsec += 1_000_000_000;
-        }
-
-        ruby.time_timespec_new(timespec, magnus::time::Offset::utc())
-            .map(Some)
+    fn last_modified(&self) -> Option<ocore::Timestamp> {
+        self.0.last_modified()
     }
 
     /// @yard

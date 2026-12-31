@@ -1,5 +1,15 @@
 # Unreleased
 
+## `OpenDal::IO` uses Ruby's record separators and line variables
+
+`gets`, `readline`, `readlines`, and `each_line` now use `$/` as the default
+record separator. Pass `"\n"` explicitly to keep reading newline-delimited
+records when your application changes `$/`. Each completed record updates `$.`.
+`gets` and `readline` also set `$_` to the returned string or `nil` at EOF.
+
+`print` uses `$_` when called without arguments. It honors Ruby's output
+field separator (`$,`) and output record separator (`$\`).
+
 ## `OpenDal::IO` follows Ruby `IO` default encodings
 
 `OpenDal::IO` now follows Ruby's `IO` default external encoding instead of returning `ASCII-8BIT` unconditionally:

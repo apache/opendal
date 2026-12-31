@@ -270,6 +270,8 @@ class PresignTest < ActiveSupport::TestCase
     assert_raises(ArgumentError) { @op.presign_read("report.csv", 600, offset: (1 << 64) - 1, size: 2) }
 
     assert_raises(TypeError) { @op.presign_read("report.csv", 600, if_modified_since: "2024-01-01") }
+    assert_raises(ArgumentError) { @op.presign_read("report.csv", 600, if_modified_since: Time.utc(12_000)) }
+    assert_raises(ArgumentError) { @op.presign_stat("report.csv", 600, if_unmodified_since: Time.utc(12_000)) }
     assert_raises(TypeError) { @op.presign_write("report.csv", 600, if_not_exists: "false") }
     assert_raises(TypeError) { @op.presign_write("report.csv", 600, user_metadata: "invalid") }
   end

@@ -81,16 +81,10 @@ static UNSUPPORTED_ENCODING_OPTION_KEYS: [LazyId; 12] = [
 //
 // `Io` is unidirectional (either `Reader` or `Writer`).
 //
-// Follow-up TODOs (deferred until upstream support lands):
-// - Once Magnus 0.10 releases `Ruby::gv_get`, `Ruby::gv_set`, `Ruby::lastline_get`, and
-//   `Ruby::lastline_set`:
-//   - Wire `$/` (default record separator for `gets`, `readline`, `readlines`, `each_line`).
-//   - Update `$.` on completed records and `$_` on `gets` / `readline`.
-//   - Implement `OpenDal::IO#print` honoring `$_`, `$,`, and `$\`.
-// - Once streaming `Encoding::Converter` support is wired:
-//   - Support explicit `:ENCODING` modes, `external_encoding:`, `internal_encoding:`,
-//     `encoding:`, `Encoding.default_internal` transcoding, and conversion/newline options.
-//   - Implement `set_encoding` and `set_encoding_by_bom`.
+// TODO: Once streaming `Encoding::Converter` support is wired:
+// - Support explicit `:ENCODING` modes, `external_encoding:`, `internal_encoding:`,
+//   `encoding:`, `Encoding.default_internal` transcoding, and conversion/newline options.
+// - Implement `set_encoding` and `set_encoding_by_bom`.
 //
 /// @yard
 /// `OpenDal::IO` implements a Ruby `IO`-compatible interface on top of OpenDAL storage streams.
@@ -109,7 +103,6 @@ static UNSUPPORTED_ENCODING_OPTION_KEYS: [LazyId; 12] = [
 /// - **Unidirectional streams**: OpenDAL exposes separate `Reader` and `Writer` handles rather than bidirectional descriptors, so read-write modes (`r+`, `w+`, `a+`) raise `ArgumentError`.
 /// - **Sequential full-object writes**: Object storage backends do not support random in-place updates, so write streams do not support {#seek} or {#tell} (append mode would also require an extra `stat` RPC to report a position) and plain write modes overwrite the entire object unless opened in append mode.
 /// - **No implicit host-OS newline translation**: Objects are shared across platforms, so text mode never silently rewrites `\n` <-> `\r\n` on Windows.
-/// - **No Ruby IO global-variable integration yet**: Line methods default to `"\n"` and update {#lineno} without reading or mutating `$/`, `$.`, or `$_` (and `#print` is omitted) until Magnus exposes safe global-variable and lastline APIs.
 /// - **Commit on {#close}**: Many OpenDAL backends only publish objects on completion, so write visibility before {#close} is backend-dependent; always call {#close} (or pass a block to {OpenDal::Operator#open}) to commit data and observe close errors.
 /// - **No OS/FD or durability methods**: OpenDAL streams have no OS file descriptor, terminal, non-blocking readiness, or `fsync` guarantee, so methods like `fileno`, `fsync`, `read_nonblock`, and `pwrite` are omitted.
 #[magnus::wrap(class = "OpenDal::IO", free_immediately, size)]
@@ -148,7 +141,7 @@ fn eof_error(ruby: &Ruby) -> Error {
 }
 
 /// Parses Ruby `IO#gets` / `IO#readline` arguments:
-/// `([sep][, limit][, chomp: false])` where a single `Integer` is treated as `limit` with `sep = "\n"`.
+/// `([sep][, limit][, chomp: false])` where a single `Integer` is treated as `limit` with `sep = $/`.
 fn parse_gets_args(
     ruby: &Ruby,
     args: &[Value],
@@ -158,7 +151,7 @@ fn parse_gets_args(
     let kw = get_kwargs::<_, (), (Option<Value>,), ()>(parsed.keywords, &[], &[*CHOMP])?;
     let chomp = kw.optional.0.is_some_and(|v| v.to_bool());
 
-    let default_sep = || Some(ruby.str_new("\n"));
+    let default_sep = || ruby.gv_get::<Option<RString>>("$/");
 
     let to_sep = |v: Value| -> Result<Option<RString>, Error> {
         if v.is_nil() {
@@ -177,12 +170,12 @@ fn parse_gets_args(
     };
 
     match (arg0, arg1) {
-        (None, None) => Ok((default_sep(), None, chomp)),
+        (None, None) => Ok((default_sep()?, None, chomp)),
         (Some(a), None) => {
             if a.is_nil() {
                 Ok((None, None, chomp))
             } else if let Some(i) = Integer::from_value(a) {
-                Ok((default_sep(), Some(i.to_i64()?), chomp))
+                Ok((default_sep()?, Some(i.to_i64()?), chomp))
             } else if let Some(s) = RString::from_value(a) {
                 Ok((Some(s), None, chomp))
             } else if let Some(s) = a
@@ -196,7 +189,7 @@ fn parse_gets_args(
                 .transpose()?
                 .flatten()
             {
-                Ok((default_sep(), Some(i.to_i64()?), chomp))
+                Ok((default_sep()?, Some(i.to_i64()?), chomp))
             } else {
                 Err(Error::new(
                     ruby.exception_type_error(),
@@ -930,7 +923,7 @@ impl Io {
         if offset < 0 {
             let exc_class = ruby
                 .module_errno()
-                .const_get::<_, ExceptionClass>(*EINVAL)
+                .const_get_at::<_, ExceptionClass>(*EINVAL)
                 .unwrap_or_else(|_| ruby.exception_arg_error());
             return Err(Error::new(
                 exc_class,
@@ -1122,12 +1115,12 @@ impl Io {
         let lf_bytes: Vec<u8> = if mbminlen == 1 {
             vec![b'\n']
         } else {
-            encode_to_ext(ruby.str_new("\n"))?
+            encode_to_ext(ruby.interned_str("\n"))?
         };
         let crlf_bytes: Vec<u8> = if mbminlen == 1 {
             vec![b'\r', b'\n']
         } else {
-            encode_to_ext(ruby.str_new("\r\n"))?
+            encode_to_ext(ruby.interned_str("\r\n"))?
         };
 
         let record: Option<Vec<u8>> = {
@@ -1237,6 +1230,10 @@ impl Io {
             if got_record {
                 if completed {
                     handle.lineno += 1;
+                    let lineno = handle.lineno;
+                    // A trace on $. can call back into this stream.
+                    drop(handle);
+                    ruby.gv_set("$.", lineno)?;
                 }
                 if chomp {
                     match sep_bytes.as_deref() {
@@ -1275,13 +1272,12 @@ impl Io {
     }
 
     /// @yard
-    /// @def gets(sep = "\n", limit = nil, chomp: false)
+    /// @def gets(sep = $/, limit = nil, chomp: false)
     /// Reads the next line or record from the stream, returning `nil` at end of file.
     ///
     /// Supports the standard Ruby `IO#gets` forms (`gets`, `gets(sep)`, `gets(limit)`,
     /// `gets(sep, limit)`, and `chomp: true`) and updates {#lineno} when a record completes.
-    /// Defaults `sep` to `"\n"` and does not update `$_` or `$.` (unlike Ruby's `IO#gets`)
-    /// until Magnus exposes safe global-variable and lastline APIs.
+    /// Sets `$_` to the result, including `nil` at EOF. Completed records update `$.`.
     /// @param sep [String, Integer, nil] record separator, byte limit, or `nil` to read to EOF
     /// @param limit [Integer, nil] maximum bytes per read
     /// @param chomp [Boolean] strip the trailing record separator when true
@@ -1289,16 +1285,16 @@ impl Io {
     /// @raise [IOError] when operate on a closed or non-readable stream
     fn gets(ruby: &Ruby, rb_self: &Self, args: &[Value]) -> Result<Option<RString>, Error> {
         let (sep, limit, chomp) = parse_gets_args(ruby, args)?;
-        Self::read_record(ruby, rb_self, sep, limit, chomp)
+        let line = Self::read_record(ruby, rb_self, sep, limit, chomp)?;
+        ruby.lastline_set(line)?;
+        Ok(line)
     }
 
     /// @yard
-    /// @def readline(sep = "\n", limit = nil, chomp: false)
+    /// @def readline(sep = $/, limit = nil, chomp: false)
     /// Reads the next line or record from the stream, raising `EOFError` at end of file.
     ///
-    /// Accepts the same arguments as {#gets} and updates {#lineno} when a record completes.
-    /// Defaults `sep` to `"\n"` and does not update `$_` or `$.` (unlike Ruby's `IO#readline`)
-    /// until Magnus exposes safe global-variable and lastline APIs.
+    /// Accepts the same arguments and updates `$_`, `$.`, and {#lineno} as {#gets} does.
     /// @param sep [String, Integer, nil] record separator, byte limit, or `nil` to read to EOF
     /// @param limit [Integer, nil] maximum bytes per read
     /// @param chomp [Boolean] strip the trailing record separator when true
@@ -1306,11 +1302,7 @@ impl Io {
     /// @raise [EOFError] when end of file is reached
     /// @raise [IOError] when operate on a closed or non-readable stream
     fn readline(ruby: &Ruby, rb_self: &Self, args: &[Value]) -> Result<RString, Error> {
-        let (sep, limit, chomp) = parse_gets_args(ruby, args)?;
-        match Self::read_record(ruby, rb_self, sep, limit, chomp)? {
-            Some(line) => Ok(line),
-            None => Err(eof_error(ruby)),
-        }
+        Self::gets(ruby, rb_self, args)?.ok_or_else(|| eof_error(ruby))
     }
 
     /// @yard
@@ -1378,6 +1370,32 @@ impl Io {
         let mut handle = rb_self.0.borrow_mut();
         handle.reader_mut(ruby)?;
         handle.pushback_bytes(&bytes);
+        Ok(())
+    }
+
+    /// @yard
+    /// @def print(*objects)
+    /// Writes the objects separated by `$,` and appends `$\` when set.
+    /// With no arguments, writes the last line read (`$_`).
+    /// @return [nil]
+    fn print(ruby: &Ruby, rb_self: &Self, args: &[Value]) -> Result<(), Error> {
+        let separator: Option<Value> = ruby.gv_get("$,")?;
+        let terminator: Option<Value> = ruby.gv_get("$\\")?;
+        if args.is_empty() {
+            Self::write(ruby, rb_self, &[ruby.lastline_get()?])?;
+        } else if let Some(separator) = separator {
+            for (index, &arg) in args.iter().enumerate() {
+                if index > 0 {
+                    Self::write(ruby, rb_self, &[separator])?;
+                }
+                Self::write(ruby, rb_self, &[arg])?;
+            }
+        } else {
+            Self::write(ruby, rb_self, args)?;
+        }
+        if let Some(terminator) = terminator {
+            Self::write(ruby, rb_self, &[terminator])?;
+        }
         Ok(())
     }
 
@@ -1719,6 +1737,7 @@ pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
     class.define_private_method("_read_record", method!(Io::read_record, 3))?;
     class.define_method("ungetbyte", method!(Io::ungetbyte, 1))?;
     class.define_method("ungetc", method!(Io::ungetc, 1))?;
+    class.define_method("print", method!(Io::print, -1))?;
     class.define_method("write", method!(Io::write, -1))?;
     class.define_method("seek", method!(Io::seek, -1))?;
     class.define_method("tell", method!(Io::tell, 0))?;

@@ -458,6 +458,46 @@ class IOTest < ActiveSupport::TestCase
     assert_raise(IOError) { @io_read.lineno = 1 }
   end
 
+  test "#gets and #readline use $/ and update the caller's last line and line number" do
+    separator, number = $/, $.
+    $/ = " "
+    $. = 42
+
+    assert_equal "Sam", @io_read.gets(3)
+    assert_equal "Sam", $_
+    assert_equal 42, $.
+    line = @io_read.readline(chomp: true)
+    assert_equal "ple", line
+    assert_same line, $_
+    assert_equal 1, $.
+    assert_equal "data ", @io_read.gets(20)
+    assert_equal 2, $.
+    assert_equal "for testing\n", @io_read.gets("\n")
+    assert_equal "A line after title\n", @io_read.gets(nil)
+    assert_raise(EOFError) { @io_read.readline }
+    assert_nil $_
+    assert_equal 4, $.
+  ensure
+    $/, $. = separator, number
+  end
+
+  test "#readlines and #each_line use $/ and update $. without changing $_" do
+    separator, number = $/, $.
+    $_ = "previous"
+    $/ = " testing\n"
+    assert_equal ["Sample data for", "A line after title\n"], @io_read.readlines(100, chomp: true)
+    assert_equal 2, $.
+    assert_equal "previous", $_
+
+    @io_read.rewind
+    $/ = nil
+    assert_equal [File.read("#{@root}/sample")], @io_read.each_line.to_a
+    assert_equal 1, $.
+    assert_equal "previous", $_
+  ensure
+    $/, $. = separator, number
+  end
+
   test "#gets and #readline support separator, limit, paragraph mode, and chomp" do
     File.binwrite("#{@root}/records", "alpha\r\nbeta\rgamma\n\n\ndelta,epsilon")
     @op.open("records", "r") do |io|
@@ -766,6 +806,20 @@ class IOTest < ActiveSupport::TestCase
     @io_write.close
 
     assert_equal "a12bc!", File.read("#{@root}/sample_write")
+  end
+
+  test "#print uses the caller's last line and output separators" do
+    field, record = [$,, $\]
+    $_ = "last"
+    assert_nil @io_write.print("one", 2)
+    $, = "|"
+    $\ = "!"
+    assert_nil @io_write.print
+    assert_nil @io_write.print("a", nil, 3)
+    @io_write.close
+    assert_equal "one2last!a||3!", File.read("#{@root}/sample_write")
+  ensure
+    $,, $\ = field, record
   end
 
   test "#<<, #putc, #puts, and #printf write formatted output" do

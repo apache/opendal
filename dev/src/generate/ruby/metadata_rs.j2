@@ -78,23 +78,8 @@ impl Metadata {
     }
 {%- elif m.kind == "option_timestamp" %}
     /// @return [Time, nil] a UTC time, or nil if unavailable.
-    fn {{ m.name }}(ruby: &Ruby, rb_self: &Self) -> Result<Option<magnus::time::Time>, Error> {
-        let Some(timestamp) = rb_self.0.{{ m.name }}() else {
-            return Ok(None);
-        };
-
-        let mut timespec = magnus::time::Timespec {
-            tv_sec: timestamp.as_second(),
-            tv_nsec: i64::from(timestamp.subsec_nanosecond()),
-        };
-        // Jiff uses signed fractional seconds, while a timespec uses nonnegative nanoseconds.
-        if timespec.tv_nsec < 0 {
-            timespec.tv_sec -= 1;
-            timespec.tv_nsec += 1_000_000_000;
-        }
-
-        ruby.time_timespec_new(timespec, magnus::time::Offset::utc())
-            .map(Some)
+    fn {{ m.name }}(&self) -> Option<ocore::Timestamp> {
+        self.0.{{ m.name }}()
     }
 {%- elif m.kind == "option_user_metadata" %}
     /// @return [Hash{String => String}, nil] a copy of the pairs, or nil if unavailable.

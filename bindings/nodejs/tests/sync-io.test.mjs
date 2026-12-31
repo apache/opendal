@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { finished, pipeline } from 'node:stream/promises'
-import { test } from 'vitest'
+import { test, vi } from 'vitest'
 import { Operator } from '../index.mjs'
 
 describe('sync I/O', () => {
@@ -163,6 +163,65 @@ describe('sync I/O', () => {
       expect(() => writer.close()).toThrow(/^Unexpected\b.*\bafter abort has started\b/)
     }
   })
+
+  test.for(['before construction', 'after construction', 'cleanup failure', 'normal finish'])(
+    'blocking write stream handles a signal with staged fs data (%s)',
+    async (scenario, { onTestFinished }) => {
+      const root = await mkdtemp(join(tmpdir(), 'opendal-blocking-ws-'))
+      onTestFinished(() => rm(root, { recursive: true, force: true }))
+      const stage = join(root, 'stage')
+      const op = new Operator('fs', { root, atomic_write_dir: stage })
+      op.writeSync('file', 'original')
+      const writer = op.writerSync('file')
+      writer.write('prefix')
+      expect(await readdir(stage)).toHaveLength(1)
+
+      const abort = writer.abort.bind(writer)
+      writer.abort = vi.fn(abort)
+      if (scenario === 'cleanup failure') {
+        writer.abort.mockImplementation(() => {
+          throw new Error('cleanup failed')
+        })
+      }
+
+      const controller = new AbortController()
+      const reason = new Error('cancelled')
+      if (scenario === 'before construction' || scenario === 'cleanup failure') controller.abort(reason)
+      const ws = writer.createWriteStream({ signal: controller.signal })
+      if (scenario === 'after construction') controller.abort(reason)
+
+      if (scenario === 'normal finish') {
+        const done = finished(ws)
+        ws.end('suffix')
+        await done
+        expect(writer.abort).not.toHaveBeenCalled()
+        expect(await readdir(stage)).toEqual([])
+        expect(op.readSync('file')).toEqual(Buffer.from('prefixsuffix'))
+        return
+      }
+
+      const error = ws.errored
+      const emitted = vi.fn()
+      ws.on('error', emitted)
+      const closed = new Promise((resolve) => ws.once('close', resolve))
+      expect(ws.destroyed).toBe(true)
+      expect(writer.abort).toHaveBeenCalledOnce()
+      await closed
+      expect(emitted.mock.calls[0][0]).toBe(error)
+      expect(error.code).toBe('ABORT_ERR')
+      expect(error.cause).toBe(reason)
+      expect(writer.abort).toHaveBeenCalledOnce()
+      expect(op.readSync('file')).toEqual(Buffer.from('original'))
+      if (scenario === 'cleanup failure') {
+        expect(await readdir(stage)).toHaveLength(1)
+        abort()
+      } else {
+        expect(await readdir(stage)).toEqual([])
+        expect(() => writer.write('more')).toThrow(/^Unexpected\b.*\bafter abort has started\b/)
+        expect(() => writer.close()).toThrow(/^Unexpected\b.*\bafter abort has started\b/)
+      }
+    },
+  )
 
   test('blocking write stream preserves lifecycle and abort invariants across state combinations', async () => {
     const memory = new Operator('memory')

@@ -109,7 +109,6 @@ mod tests {
     use std::sync::Mutex;
     use std::time::Duration;
 
-    use futures::stream;
     use http::{Request, Response, StatusCode};
     use opendal_core::raw::oio::List;
 
@@ -144,18 +143,17 @@ mod tests {
                 .unwrap()
                 .pop_front()
                 .expect("unexpected extra list request (possible infinite pagination loop)");
-            let len = body.len() as u64;
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from(body))]),
-                    Some(len),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .unwrap())
         }
     }
 
     fn make_lister(path: &str, transport: ScriptedListTransport) -> impl List {
+        let _ = opendal_reqsign::reqsign_core::crypto::install_default(
+            reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+        );
         let backend = UpyunBuilder::default()
             .bucket("bucket")
             .operator("op")

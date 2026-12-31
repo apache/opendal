@@ -28,12 +28,15 @@ version.workspace = true
 anyhow = "1.0"
 bytes = { workspace = true }
 crc-fast = { workspace = true }
-futures = { workspace = true, default-features = true }
+futures-util = { version = "0.3", default-features = false, features = [
+  "io",
+  "sink",
+] }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 gloo-timers = { version = "0.4", features = ["futures"] }
 http = { workspace = true }
 opendal = { path = "../../opendal", default-features = false, features = [
-  "auto-simulate",
+  "futures",
   "layers-hedge",
   "layers-tail-cut",
   "layers-timeout",

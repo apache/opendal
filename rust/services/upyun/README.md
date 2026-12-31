@@ -17,17 +17,19 @@ service builder, then pass it to `opendal::Operator::new`.
 
 ## Use with `opendal-core`
 
-With Reqsign 0.21, enable `reqsign-rustcrypto` on `opendal-core` to sign
-Upyun requests with RustCrypto.
+Upyun request signing requires a `CryptoProvider` that supports MD5 and
+HMAC-SHA1. OpenDAL's default native AWS-LC provider (`reqsign-crypto-aws-lc-rs`)
+does not support MD5 and returns `ErrorKind::ConfigInvalid`
+(tracked upstream in [apache/reqsign#1241](https://github.com/apache/reqsign/issues/1241)).
+
+Install an MD5-capable provider (such as `reqsign-crypto-rustcrypto` with the
+`md5` feature) via `opendal_reqsign::reqsign_core::crypto::install_default`
+before constructing the `Operator`:
 
 ```shell
-cargo add opendal-core --features reqsign-rustcrypto
-cargo add opendal-service-upyun
+cargo add opendal-core opendal-reqsign opendal-service-upyun
+cargo add reqsign-crypto-rustcrypto --features md5
 ```
-
-To use a custom crypto provider, call
-`opendal_core::reqsign_core::crypto::install_default(provider)` before
-constructing the `Operator`. The provider must support MD5 and HMAC-SHA1.
 
 Pass a configured service builder to `Operator::new`:
 

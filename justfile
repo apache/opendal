@@ -23,9 +23,9 @@ generate language:
 fmt mode='':
     ./dev/scripts/workspace.py cargo fmt -- {{ if mode == '--check' { '--check' } else if mode == '' { '' } else { error('expected --check') } }}
 
-# Check shared behavior tests and documented setup skips.
-lint:
-    python3 .github/scripts/test_behavior/lint.py
+# Check repository lints. Pass lint names, --list, or --verbose.
+lint *args:
+    cargo run --quiet --locked --manifest-path=dev/Cargo.toml -- lint {{args}}
 
 # Check licenses or regenerate package dependency lists.
 dependencies action='check':

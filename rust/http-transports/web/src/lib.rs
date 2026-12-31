@@ -23,11 +23,14 @@
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     use std::fmt::{Debug, Display, Formatter};
+    use std::pin::Pin;
+    use std::task::{Context, Poll, ready};
 
     use http::header::{HeaderName, HeaderValue};
     use http::{HeaderMap, Request, Response, StatusCode};
     use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
-    use opendal_core::{Buffer, Error, ErrorKind, HttpBody, HttpTransport, HttpUri, Result};
+    use opendal_core::raw::RedactedHttpUri;
+    use opendal_core::{Buffer, Error, ErrorKind, HttpBody, HttpBodyStream, HttpTransport, Result};
     use wasm_bindgen::JsCast;
     use wasm_bindgen::JsValue;
     use wasm_bindgen_futures::JsFuture;
@@ -84,7 +87,7 @@ mod wasm {
                         "request header value is not valid UTF-8",
                     )
                     .with_operation("web::fetch")
-                    .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+                    .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
                     .set_source(err)
                 })?;
                 headers.append(name.as_str(), value_str).map_err(|err| {
@@ -152,7 +155,7 @@ mod wasm {
             let status = StatusCode::from_u16(resp.status()).map_err(|err| {
                 Error::new(ErrorKind::Unexpected, "invalid http status code")
                     .with_operation("web::fetch")
-                    .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+                    .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
                     .set_source(err)
             })?;
 
@@ -164,7 +167,7 @@ mod wasm {
 
             let Some(stream) = resp.body() else {
                 abort_guard.disarm();
-                let bs = HttpBody::new(futures::stream::empty(), content_length);
+                let bs = HttpBody::new(EmptyStream, content_length);
                 return Ok(hr.body(bs).expect("response must build succeed"));
             };
 
@@ -179,89 +182,14 @@ mod wasm {
                     )
                 })?;
 
-            let state = BodyState {
-                reader,
-                abort_guard,
-                uri,
+            let body_stream = WebBodyStream {
+                state: Some(BodyState {
+                    reader,
+                    pending: None,
+                    abort_guard,
+                    uri,
+                }),
             };
-
-            let body_stream = Box::pin(futures::stream::unfold(Some(state), |state| async move {
-                let mut state = state?;
-                loop {
-                    let read_result = match JsFuture::from(state.reader.read()).await {
-                        Ok(value) => value,
-                        Err(err) => {
-                            let temporary = is_temporary_js_error(&err);
-                            let err = request_error(
-                                "read data from http response",
-                                "web::fetch",
-                                &state.uri,
-                                temporary,
-                                err,
-                            );
-                            return Some((Err(err), None));
-                        }
-                    };
-
-                    let done = match Reflect::get(&read_result, &JsValue::from_str("done")) {
-                        Ok(value) => value.as_bool().unwrap_or(false),
-                        Err(err) => {
-                            let err = request_error(
-                                "read response stream state",
-                                "web::fetch",
-                                &state.uri,
-                                false,
-                                err,
-                            );
-                            return Some((Err(err), None));
-                        }
-                    };
-                    if done {
-                        state.abort_guard.disarm();
-                        state.reader.release_lock();
-                        return None;
-                    }
-
-                    let value = match Reflect::get(&read_result, &JsValue::from_str("value")) {
-                        Ok(value) => value,
-                        Err(err) => {
-                            let err = request_error(
-                                "read response stream chunk",
-                                "web::fetch",
-                                &state.uri,
-                                false,
-                                err,
-                            );
-                            return Some((Err(err), None));
-                        }
-                    };
-                    if value.is_undefined() || value.is_null() {
-                        continue;
-                    }
-
-                    let chunk = match value.dyn_into::<Uint8Array>() {
-                        Ok(chunk) => chunk,
-                        Err(err) => {
-                            let err = request_error(
-                                "response chunk is not Uint8Array",
-                                "web::fetch",
-                                &state.uri,
-                                false,
-                                err,
-                            );
-                            return Some((Err(err), None));
-                        }
-                    };
-                    let len = chunk.byte_length() as usize;
-                    if len == 0 {
-                        continue;
-                    }
-                    let mut buf = vec![0u8; len];
-                    chunk.copy_to(&mut buf);
-                    return Some((Ok(Buffer::from(buf)), Some(state)));
-                }
-            }));
-
             let bs = HttpBody::new(body_stream, content_length);
             Ok(hr.body(bs).expect("response must build succeed"))
         }
@@ -291,10 +219,99 @@ mod wasm {
         }
     }
 
+    struct EmptyStream;
+
+    impl HttpBodyStream for EmptyStream {
+        fn poll_next(&mut self, _: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+            Poll::Ready(None)
+        }
+    }
+
+    struct WebBodyStream {
+        state: Option<BodyState>,
+    }
+
+    impl HttpBodyStream for WebBodyStream {
+        fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+            let Some(state) = &mut self.state else {
+                return Poll::Ready(None);
+            };
+            let next = ready!(state.poll_chunk(cx));
+            if !matches!(next, Ok(Some(_))) {
+                // Drop the guard immediately on failure. EOF disarms it first.
+                self.state = None;
+            }
+            Poll::Ready(next.transpose())
+        }
+    }
+
     struct BodyState {
         reader: ReadableStreamDefaultReader,
+        pending: Option<JsFuture>,
         abort_guard: AbortOnDrop,
         uri: http::Uri,
+    }
+
+    impl BodyState {
+        fn poll_chunk(&mut self, cx: &mut Context<'_>) -> Poll<Result<Option<Buffer>>> {
+            loop {
+                let read = self
+                    .pending
+                    .get_or_insert_with(|| JsFuture::from(self.reader.read()));
+                let result = ready!(Pin::new(read).poll(cx));
+                self.pending = None;
+                let result = result.map_err(|err| {
+                    request_error(
+                        "read data from http response",
+                        "web::fetch",
+                        &self.uri,
+                        is_temporary_js_error(&err),
+                        err,
+                    )
+                })?;
+
+                let done = Reflect::get(&result, &JsValue::from_str("done")).map_err(|err| {
+                    request_error(
+                        "read response stream state",
+                        "web::fetch",
+                        &self.uri,
+                        false,
+                        err,
+                    )
+                })?;
+                if done.as_bool().unwrap_or(false) {
+                    self.abort_guard.disarm();
+                    self.reader.release_lock();
+                    return Poll::Ready(Ok(None));
+                }
+
+                let value = Reflect::get(&result, &JsValue::from_str("value")).map_err(|err| {
+                    request_error(
+                        "read response stream chunk",
+                        "web::fetch",
+                        &self.uri,
+                        false,
+                        err,
+                    )
+                })?;
+                if value.is_undefined() || value.is_null() {
+                    continue;
+                }
+                let chunk = value.dyn_into::<Uint8Array>().map_err(|err| {
+                    request_error(
+                        "response chunk is not Uint8Array",
+                        "web::fetch",
+                        &self.uri,
+                        false,
+                        err,
+                    )
+                })?;
+                if chunk.byte_length() == 0 {
+                    continue;
+                }
+                return Poll::Ready(Ok(Some(Buffer::from(chunk.to_vec()))));
+            }
+        }
     }
 
     #[derive(Debug)]
@@ -322,7 +339,7 @@ mod wasm {
             .ok_or_else(|| {
                 Error::new(ErrorKind::Unexpected, "response headers are not iterable")
                     .with_operation("web::fetch")
-                    .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+                    .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
             })?;
 
         for entry in iter {
@@ -341,13 +358,13 @@ mod wasm {
             let header_name = HeaderName::from_bytes(name.as_bytes()).map_err(|err| {
                 Error::new(ErrorKind::Unexpected, "response header name is invalid")
                     .with_operation("web::fetch")
-                    .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+                    .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
                     .set_source(err)
             })?;
             let header_value = HeaderValue::from_bytes(value.as_bytes()).map_err(|err| {
                 Error::new(ErrorKind::Unexpected, "response header value is invalid")
                     .with_operation("web::fetch")
-                    .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+                    .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
                     .set_source(err)
             })?;
             dst.append(header_name, header_value);
@@ -414,7 +431,7 @@ mod wasm {
     ) -> Error {
         Error::new(ErrorKind::Unexpected, message)
             .with_operation(operation)
-            .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+            .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
             .with_temporary(temporary)
             .set_source(JsErrorMessage(format_js_error(&err)))
     }
@@ -426,20 +443,26 @@ pub use wasm::WebTransport;
 #[cfg(any(target_arch = "wasm32", test))]
 mod shared {
     use http::{HeaderMap, StatusCode, Uri};
-    use opendal_core::raw::{parse_content_encoding, parse_content_length};
-    use opendal_core::{Error, ErrorKind, HttpUri, Result};
+    use opendal_core::raw::{RedactedHttpUri, parse_content_encoding, parse_content_length};
+    use opendal_core::{Error, ErrorKind, Result};
 
     pub(crate) fn parse_http_uri(target: &str, context_uri: &Uri) -> Result<Uri> {
         let parsed = target.parse::<Uri>().map_err(|err| {
             Error::new(ErrorKind::Unexpected, "request url is invalid")
                 .with_operation("web::fetch")
-                .with_context("url", HttpUri::new(context_uri.to_string()).redacted_uri())
+                .with_context(
+                    "url",
+                    RedactedHttpUri::new(context_uri.to_string()).redacted_uri(),
+                )
                 .set_source(err)
         })?;
         let Some(scheme) = parsed.scheme_str() else {
             return Err(Error::new(ErrorKind::Unexpected, "request url is invalid")
                 .with_operation("web::fetch")
-                .with_context("url", HttpUri::new(context_uri.to_string()).redacted_uri()));
+                .with_context(
+                    "url",
+                    RedactedHttpUri::new(context_uri.to_string()).redacted_uri(),
+                ));
         };
         let is_http = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
         let has_host = parsed
@@ -448,7 +471,10 @@ mod shared {
         if !is_http || !has_host {
             return Err(Error::new(ErrorKind::Unexpected, "request url is invalid")
                 .with_operation("web::fetch")
-                .with_context("url", HttpUri::new(context_uri.to_string()).redacted_uri()));
+                .with_context(
+                    "url",
+                    RedactedHttpUri::new(context_uri.to_string()).redacted_uri(),
+                ));
         }
         Ok(parsed)
     }
@@ -483,7 +509,7 @@ mod shared {
                 .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']' | '>'))
                 .unwrap_or(after.len());
             let (raw_url, tail) = after.split_at(end);
-            out.push_str(HttpUri::new(raw_url).redacted_uri());
+            out.push_str(RedactedHttpUri::new(raw_url).redacted_uri());
             rest = tail;
         }
         out.push_str(rest);

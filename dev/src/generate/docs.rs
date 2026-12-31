@@ -181,7 +181,11 @@ struct ServiceExample {
     full: String,
 }
 
-pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
+pub fn generate(
+    out: &mut crate::generate::Output,
+    workspace_dir: PathBuf,
+    services: Services,
+) -> Result<()> {
     // Resolve, per binding, the set of `services-*` features it enables.
     let support: Vec<Option<HashSet<String>>> = BINDINGS
         .iter()
@@ -227,7 +231,9 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 
         let mut examples = Vec::new();
         for (binding, support) in BINDINGS.iter().zip(support.iter()) {
-            if support.as_ref().is_some_and(|set| !set.contains(&feature)) {
+            if let (Some(set), Some(feature)) = (support, &feature)
+                && !set.contains(feature)
+            {
                 continue;
             }
             let (minimal, full) = render_examples(binding.id, &scheme, &required, &grouped);
@@ -290,11 +296,9 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     };
 
     let path = workspace_dir.join("website/data/services.json");
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+
     let json = serde_json::to_string_pretty(&output)?;
-    fs::write(&path, format!("{json}\n"))
+    out.write(&path, format!("{json}\n"))
         .with_context(|| format!("failed to write {}", path.display()))?;
     log::info!(
         "generated {} with {} services",
@@ -329,7 +333,7 @@ fn supported_features(workspace: &Path, binding: &Binding) -> Result<Option<Hash
                 .and_then(|features| features.get("services-go-common"))
                 .and_then(Item::as_array)
                 .context("bindings/c/Cargo.toml is missing the services-go-common feature array")?;
-            let mut features = HashSet::from(["services-memory".to_string()]);
+            let mut features = HashSet::new();
             for feature in common {
                 if let Some(feature) = feature
                     .as_str()

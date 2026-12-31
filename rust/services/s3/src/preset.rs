@@ -20,12 +20,12 @@ use opendal_core::Error;
 use opendal_core::ErrorKind;
 use opendal_core::OperatorUri;
 use opendal_core::Result;
+use opendal_core::raw::{format_http_endpoint, parse_http_endpoint, percent_encode_path};
 use reqsign_aws_v4::Credential;
 use reqsign_aws_v4::EnvCredentialProvider;
 use reqsign_aws_v4::ProfileCredentialProvider;
 use reqsign_aws_v4::StaticCredentialProvider;
 use reqsign_core::ProvideCredentialChain;
-use url::Host;
 
 use crate::backend::S3Backend;
 use crate::backend::S3Builder;
@@ -286,39 +286,36 @@ impl Connection {
                 "endpoint must be an HTTP(S) base URL without credentials, a query, or a fragment",
             )
         };
-        let mut endpoint = opendal_core::raw::parse_http_endpoint_url(&self.endpoint)
-            .map_err(|_| invalid_endpoint())?;
+        let endpoint = parse_http_endpoint(&self.endpoint, None).map_err(|_| invalid_endpoint())?;
 
         // Preset endpoints are base URLs. The first host label can be a location
         // or namespace that happens to match the bucket name.
-        if self.virtual_host_style {
-            let Some(Host::Domain(host)) = endpoint.host() else {
+        let endpoint = if self.virtual_host_style {
+            let host = endpoint.host().unwrap();
+            if host.starts_with('[') || host.parse::<std::net::Ipv4Addr>().is_ok() {
                 return Err(config_error(
                     scheme,
                     "virtual-hosted-style requests require a DNS endpoint",
                 ));
             };
             let bucket = dns_label(&config.bucket, scheme, "bucket")?;
-            endpoint
-                .set_host(Some(&format!("{bucket}.{host}")))
-                .map_err(|_| invalid_endpoint())?;
+            format!(
+                "{}://{bucket}.{}{}",
+                endpoint.scheme_str().unwrap(),
+                endpoint.authority().unwrap(),
+                endpoint.path().trim_end_matches('/')
+            )
         } else {
             if matches!(config.bucket.as_str(), "." | "..") {
                 return Err(config_error(scheme, "bucket cannot be a dot segment"));
             }
-            endpoint
-                .path_segments_mut()
-                .expect("HTTP(S) URLs support path segments")
-                .pop_if_empty()
-                .push(&config.bucket);
-        }
+            let bucket = percent_encode_path(&config.bucket).replace('/', "%2F");
+            format!("{}/{bucket}", format_http_endpoint(&endpoint))
+        };
 
         config.region = Some(self.region);
         config.enable_virtual_host_style = Some(self.virtual_host_style);
-        builder.build_backend(
-            scheme,
-            Some(endpoint.as_str().trim_end_matches('/').to_owned()),
-        )
+        builder.build_backend(scheme, Some(endpoint))
     }
 }
 
@@ -447,7 +444,7 @@ mod tests {
 
     #[tokio::test]
     async fn direct_credentials_take_priority_over_environment() {
-        let context = opendal_core::raw::reqsign_context().with_env(StaticEnv {
+        let context = opendal_reqsign::context().with_env(StaticEnv {
             home_dir: None,
             envs: HashMap::from([
                 ("AWS_ACCESS_KEY_ID".to_string(), "env-access".to_string()),
@@ -471,7 +468,7 @@ mod tests {
 
     #[tokio::test]
     async fn loads_credentials_from_standard_environment() {
-        let context = opendal_core::raw::reqsign_context().with_env(StaticEnv {
+        let context = opendal_reqsign::context().with_env(StaticEnv {
             home_dir: None,
             envs: HashMap::from([
                 ("AWS_ACCESS_KEY_ID".to_string(), "env-access".to_string()),
@@ -521,7 +518,7 @@ mod tests {
                 envs.insert("AWS_ACCESS_KEY_ID".to_owned(), "env-access".to_owned());
                 envs.insert("AWS_SECRET_ACCESS_KEY".to_owned(), "env-secret".to_owned());
             }
-            let context = opendal_core::raw::reqsign_context()
+            let context = opendal_reqsign::context()
                 .with_env(StaticEnv {
                     home_dir: None,
                     envs,

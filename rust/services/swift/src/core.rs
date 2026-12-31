@@ -44,6 +44,8 @@ use sha2::Sha512;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 
 /// The HMAC hash algorithm used for TempURL signing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,7 +182,9 @@ impl SwiftCore {
         };
 
         let signer = self.signers.get_or_init(ctx.http_transport(), |transport| {
-            let context = reqsign_context().with_http_send(transport).with_env(OsEnv);
+            let context = opendal_reqsign::context()
+                .with_http_send(WeakHttpSendAdapter(transport))
+                .with_env(OsEnv);
             Signer::new(context, provider.clone(), RequestSigner)
         });
         if let Some(endpoint) = self.endpoint.as_deref() {
@@ -194,15 +198,14 @@ impl SwiftCore {
             .map_err(|err| new_request_sign_error(err.into()))?;
         let endpoint = credential
             .endpoint("object-store", "public")
-            .map(|endpoint| endpoint.trim_end_matches('/'))
             .filter(|endpoint| !endpoint.is_empty())
             .ok_or_else(|| {
                 Error::new(
                     ErrorKind::ConfigInvalid,
                     "Keystone service catalog has no public object-store endpoint",
                 )
-            })?
-            .to_string();
+            })?;
+        let endpoint = format_http_endpoint(&parse_http_endpoint(endpoint, None)?);
         Ok(SwiftRequest::CatalogEndpoint {
             endpoint,
             signer,
@@ -689,7 +692,7 @@ impl SwiftCore {
         method: &Method,
         path: &str,
         expire: Duration,
-    ) -> Result<String> {
+    ) -> Result<http::Uri> {
         if self.temp_url_key.is_empty() {
             return Err(Error::new(
                 ErrorKind::ConfigInvalid,
@@ -699,25 +702,11 @@ impl SwiftCore {
 
         let abs = build_absolute_path(&self.root, path);
 
-        // Extract the path portion from the endpoint URL for signing.
-        // The endpoint is like "https://host:port/v1/AUTH_account".
-        // The signing path must be: /v1/AUTH_account/container/object
-        // Find the path by looking for the third '/' (after "https://host").
-        let account_path = endpoint
-            .find("://")
-            .and_then(|scheme_end| {
-                endpoint[scheme_end + 3..]
-                    .find('/')
-                    .map(|i| scheme_end + 3 + i)
-            })
-            .map(|path_start| endpoint[path_start..].trim_end_matches('/'))
-            .unwrap_or("");
-        let signing_path = format!(
-            "{}/{}/{}",
-            account_path,
-            self.container,
-            abs.trim_start_matches('/')
-        );
+        // Swift signs the container path and the unescaped object name.
+        let container = format!("{endpoint}/{}/", self.container)
+            .parse::<http::Uri>()
+            .map_err(new_http_uri_invalid_error)?;
+        let signing_path = format!("{}{}", container.path(), abs.trim_start_matches('/'));
 
         let expires = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -736,14 +725,16 @@ impl SwiftCore {
         let encoded_sig =
             percent_encoding::utf8_percent_encode(&signature, percent_encoding::NON_ALPHANUMERIC);
 
-        Ok(format!(
-            "{}/{}/{}?temp_url_sig={}&temp_url_expires={}",
-            endpoint,
-            self.container,
-            percent_encode_path(&abs),
-            encoded_sig,
-            expires
-        ))
+        http::Uri::builder()
+            .scheme(container.scheme().unwrap().clone())
+            .authority(container.authority().unwrap().clone())
+            .path_and_query(format!(
+                "{}{}?temp_url_sig={encoded_sig}&temp_url_expires={expires}",
+                container.path(),
+                percent_encode_path(&abs),
+            ))
+            .build()
+            .map_err(new_request_build_error)
     }
 }
 
@@ -1098,8 +1089,12 @@ mod tests {
                 Duration::MAX,
             )
             .unwrap();
-        assert!(url.contains(&format!("temp_url_expires={}", u64::MAX)));
-        assert!(url.parse::<http::Uri>().is_ok());
+        assert!(
+            url.query()
+                .unwrap()
+                .contains(&format!("temp_url_expires={}", u64::MAX))
+        );
+        assert_eq!(url.path(), "/v1/AUTH_test/container/dir/file.txt");
     }
 
     #[test]

@@ -36,7 +36,7 @@ struct Field {
     doc: Vec<String>,
 }
 
-pub(super) fn generate(workspace: &Path) -> Result<()> {
+pub(super) fn generate(out: &mut crate::generate::Output, workspace: &Path) -> Result<()> {
     let parsed = core_options::parse(&workspace.join("rust/core/src/types/options.rs"))?;
     let directory = workspace.join("bindings/swift/OpenDAL/Sources/OpenDAL");
     for (name, source) in [
@@ -49,7 +49,7 @@ pub(super) fn generate(workspace: &Path) -> Result<()> {
             .iter()
             .find(|item| item.name == source)
             .with_context(|| format!("missing core {source}"))?;
-        std::fs::write(
+        out.write(
             directory.join(format!("{name}.swift")),
             render(name, options)?,
         )?;
@@ -159,7 +159,7 @@ fn swift_docs(lines: &[String]) -> Vec<String> {
                         "Some(0)" => "0",
                         "None" => "nil",
                         "ErrorKind::RangeNotSatisfied" => "OPENDAL_RANGE_NOT_SATISFIED",
-                        "layers::SimulateLayer" => "SimulateLayer",
+                        "Fallbacks::glob_list" => "fallbacks.glob_list",
                         "ErrorKind::NotFound" => "OPENDAL_NOT_FOUND",
                         "ErrorKind::ConditionNotMatch" => "OPENDAL_CONDITION_NOT_MATCH",
                         "ErrorKind::Unsupported" => "OPENDAL_UNSUPPORTED",

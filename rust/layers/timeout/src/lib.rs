@@ -21,13 +21,13 @@
 #![deny(missing_docs)]
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::future::Future;
+use std::future::{Future, poll_fn};
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::Poll;
 use std::time::Duration;
 
-use futures::future::Either;
-use futures::future::select;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -502,9 +502,19 @@ fn is_layer_overridden(layer_id: u64) -> bool {
     OVERRIDDEN_LAYER_IDS.with(|ids| ids.borrow().contains(&layer_id))
 }
 
-fn race_timeouts(a: BoxedStaticFuture<()>, b: BoxedStaticFuture<()>) -> BoxedStaticFuture<()> {
+fn race_timeouts(
+    mut a: BoxedStaticFuture<()>,
+    mut b: BoxedStaticFuture<()>,
+) -> BoxedStaticFuture<()> {
     Box::pin(async move {
-        let _ = select(a, b).await;
+        poll_fn(|cx| {
+            if a.as_mut().poll(cx).is_ready() {
+                Poll::Ready(())
+            } else {
+                b.as_mut().poll(cx)
+            }
+        })
+        .await
     })
 }
 
@@ -615,22 +625,27 @@ async fn execute_with_timeout<F: Future<Output = Result<T>>, T>(
         TimeoutKind::Io(op) => (op, "io operation timeout reached"),
         TimeoutKind::WriterMutation => (Operation::Write, "io operation timeout reached"),
     };
-    let deadline = timer(executor.inner(), duration).ok_or_else(|| {
+    let mut deadline = timer(executor.inner(), duration).ok_or_else(|| {
         Error::new(
             ErrorKind::ConfigInvalid,
             "TimeoutLayer requires Execute::sleep to return a timer on wasm32-unknown-unknown",
         )
         .with_operation(operation)
     })?;
-    futures::pin_mut!(fut);
-    match select(fut, deadline).await {
-        Either::Left((result, _)) => result,
-        // Dropping the writer future leaves its progress unknown.
-        Either::Right(_) => Err(Error::new(ErrorKind::Unexpected, message)
-            .with_operation(operation)
-            .with_context("timeout", duration.as_secs_f64().to_string())
-            .with_temporary(!matches!(kind, TimeoutKind::WriterMutation))),
-    }
+    let mut fut = pin!(fut);
+    poll_fn(|cx| {
+        if let Poll::Ready(result) = fut.as_mut().poll(cx) {
+            return Poll::Ready(result);
+        }
+        deadline.as_mut().poll(cx).map(|()| {
+            // Dropping the writer future leaves its progress unknown.
+            Err(Error::new(ErrorKind::Unexpected, message)
+                .with_operation(operation)
+                .with_context("timeout", duration.as_secs_f64().to_string())
+                .with_temporary(!matches!(kind, TimeoutKind::WriterMutation)))
+        })
+    })
+    .await
 }
 
 impl<R: oio::ReadStream> oio::ReadStream for TimeoutWrapper<R> {
@@ -790,7 +805,6 @@ mod tests {
     use std::future::pending;
     use std::sync::atomic::AtomicUsize;
 
-    use futures::StreamExt;
     use opendal_layer_retry::{RetryEvent, RetryLayer};
     use tokio::time::{Instant, sleep, timeout};
 
@@ -1079,7 +1093,7 @@ mod tests {
 
         let mut lister = op.lister("/").await?;
         let start = Instant::now();
-        let err = lister.next().await.unwrap().unwrap_err();
+        let err = lister.next().await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unexpected);
         assert_eq!(err.message(), "io operation timeout reached");
         assert_eq!(start.elapsed(), Duration::from_secs(2));
@@ -1088,7 +1102,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn test_stat_timeout_override() {
-        for (override_secs, should_succeed) in [(1, false), (5, true)] {
+        // The operation wins when it completes on the deadline.
+        for (override_secs, should_succeed) in [(1, false), (3, true), (5, true)] {
             let service = MockService {
                 stat_delay: Duration::from_secs(3),
                 ..Default::default()
@@ -1131,7 +1146,7 @@ mod tests {
 
         let mut lister = op.lister("test").await.unwrap();
         let start = Instant::now();
-        let err = lister.next().await.unwrap().unwrap_err();
+        let err = lister.next().await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unexpected);
         assert_eq!(err.message(), "io operation timeout reached");
         assert_eq!(start.elapsed().as_secs(), 1);
@@ -1260,7 +1275,7 @@ mod tests {
 
         let mut lister = op.lister("test").await.unwrap();
 
-        let res = lister.next().await.unwrap();
+        let res = lister.next().await;
         assert!(res.is_err());
         let err = res.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unexpected);
@@ -1459,11 +1474,12 @@ mod tests {
         // Let the first part time out before close starts its retry backoff.
         sleep(Duration::from_millis(1100)).await;
         {
-            let mut close = std::pin::pin!(writer.close());
-            assert!(futures::poll!(&mut close).is_pending());
+            let mut close = pin!(writer.close());
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(close.as_mut().poll(&mut cx).is_pending());
             assert_eq!(retries.load(Ordering::SeqCst), 1);
             tokio::time::advance(Duration::from_secs(1)).await;
-            let std::task::Poll::Ready(Err(err)) = futures::poll!(&mut close) else {
+            let Poll::Ready(Err(err)) = close.as_mut().poll(&mut cx) else {
                 panic!("the expired close must not be scheduled again");
             };
             assert_eq!(err.message(), "io operation timeout reached");

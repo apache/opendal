@@ -34,8 +34,6 @@ use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialChain;
 use reqsign_core::ProvideCredentialDyn;
 use reqsign_file_read_tokio::TokioFileRead;
-use sha2::Digest;
-use sha2::Sha256;
 
 use super::AZBLOB_SCHEME;
 use super::config::AzblobConfig;
@@ -55,8 +53,8 @@ use super::writer::AzblobWriters;
 use opendal_core::raw::*;
 use opendal_core::*;
 use opendal_service_azure_common::{
-    AzureStorageConfig as AzureConnectionConfig, AzureStorageService,
-    azure_account_name_from_endpoint, azure_config_from_connection_string,
+    AzureStorageConfig as AzureConnectionConfig, AzureStorageService, azure_account_name_from_uri,
+    azure_config_from_connection_string,
 };
 
 const AZBLOB_BATCH_LIMIT: usize = 256;
@@ -121,8 +119,7 @@ impl AzblobBuilder {
     /// - Azurite: `http://127.0.0.1:10000/devstoreaccount1`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         if !endpoint.is_empty() {
-            // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
-            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+            self.config.endpoint = Some(endpoint.to_string());
         }
 
         self
@@ -222,7 +219,8 @@ impl AzblobBuilder {
     ///
     /// `key`: Raw AES-256 key containing exactly 32 bytes.
     /// Building an operator returns [`ErrorKind::ConfigInvalid`] if the key
-    /// has a different length.
+    /// has a different length or if no reqsign [`CryptoProvider`](reqsign_core::crypto::CryptoProvider)
+    /// is available to compute the key's SHA-256 digest.
     ///
     /// # Note
     ///
@@ -233,8 +231,7 @@ impl AzblobBuilder {
         // Only AES256 is supported for now
         self.config.encryption_algorithm = Some("AES256".to_string());
         self.config.encryption_key = Some(BASE64_STANDARD.encode(key));
-        let key_sha256 = Sha256::digest(key);
-        self.config.encryption_key_sha256 = Some(BASE64_STANDARD.encode(key_sha256));
+        self.config.encryption_key_sha256 = None;
         self
     }
 
@@ -309,7 +306,7 @@ impl AzblobBuilder {
     ///
     /// The last call wins. The custom provider replaces shared keys, SAS tokens,
     /// client secrets, and default credential discovery.
-    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and
     /// [`crate::reqsign_azure_storage`].
     pub fn credential_provider(
         mut self,
@@ -383,22 +380,20 @@ impl AzblobBuilder {
         }?;
         debug!("backend use container {}", container);
 
-        let endpoint = match &self.config.endpoint {
-            Some(endpoint) => {
-                validate_http_endpoint(endpoint)?;
-                Ok(endpoint.trim_end_matches('/').to_string())
-            }
-            None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
+        let endpoint = self.config.endpoint.as_deref().ok_or_else(|| {
+            Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_operation("Builder::build")
-                .with_context("service", AZBLOB_SCHEME)),
-        }?;
+                .with_context("service", AZBLOB_SCHEME)
+        })?;
+        let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
+        let endpoint = format_http_endpoint(&uri);
         debug!("backend use endpoint {}", endpoint);
 
         let account_name = self
             .config
             .account_name
             .filter(|name| !name.is_empty())
-            .or_else(|| azure_account_name_from_endpoint(&endpoint));
+            .or_else(|| azure_account_name_from_uri(&uri));
         let account_key = self
             .config
             .account_key
@@ -418,8 +413,14 @@ impl AzblobBuilder {
             }
         }
 
-        let encryption_key = match &self.config.encryption_key {
-            None => None,
+        let ctx = opendal_reqsign::context()
+            .with_file_read(TokioFileRead)
+            .with_env(OsEnv);
+        #[cfg(not(target_arch = "wasm32"))]
+        let ctx = ctx.with_command_execute(TokioCommandExecute);
+
+        let (encryption_key, raw_encryption_key) = match &self.config.encryption_key {
+            None => (None, None),
             Some(v) => {
                 let key = BASE64_STANDARD.decode(v).map_err(|_| {
                     Error::new(
@@ -439,17 +440,48 @@ impl AzblobBuilder {
                     .with_context("service", AZBLOB_SCHEME)
                     .with_context("key", "encryption_key"));
                 }
-                Some(build_header_value(v).map_err(|err| {
+                let header = build_header_value(v).map_err(|err| {
                     err.with_context("key", "server_side_encryption_customer_key")
-                })?)
+                })?;
+                (Some(header), Some(key))
             }
         };
 
-        let encryption_key_sha256 = match &self.config.encryption_key_sha256 {
-            None => None,
-            Some(v) => Some(build_header_value(v).map_err(|err| {
+        let encryption_key_sha256 = match (&self.config.encryption_key_sha256, raw_encryption_key) {
+            (Some(v), _) => Some(build_header_value(v).map_err(|err| {
                 err.with_context("key", "server_side_encryption_customer_key_sha256")
             })?),
+            (None, Some(key)) => {
+                let provider = ctx.crypto_provider().map_err(|err| {
+                    opendal_reqsign::new_crypto_provider_missing_error(&err)
+                        .unwrap_or_else(|| {
+                            Error::new(
+                                ErrorKind::ConfigInvalid,
+                                "failed to resolve crypto provider for encryption_key_sha256",
+                            )
+                        })
+                        .with_operation("Builder::build")
+                        .with_context("service", AZBLOB_SCHEME)
+                        .with_context("key", "encryption_key_sha256")
+                        .set_source(err)
+                })?;
+                let digest = provider.sha256(&key).map_err(|err| {
+                    let kind = match err.kind() {
+                        reqsign_core::ErrorKind::ConfigInvalid => ErrorKind::ConfigInvalid,
+                        _ => ErrorKind::Unexpected,
+                    };
+                    Error::new(kind, "failed to compute sha256 for encryption_key")
+                        .with_operation("Builder::build")
+                        .with_context("service", AZBLOB_SCHEME)
+                        .with_context("key", "encryption_key_sha256")
+                        .set_source(err)
+                })?;
+                let encoded = BASE64_STANDARD.encode(digest);
+                Some(build_header_value(&encoded).map_err(|err| {
+                    err.with_context("key", "server_side_encryption_customer_key_sha256")
+                })?)
+            }
+            (None, None) => None,
         };
 
         let encryption_algorithm = match &self.config.encryption_algorithm {
@@ -467,12 +499,6 @@ impl AzblobBuilder {
                 }
             }
         };
-
-        let ctx = opendal_core::raw::reqsign_context()
-            .with_file_read(TokioFileRead)
-            .with_env(OsEnv);
-        #[cfg(not(target_arch = "wasm32"))]
-        let ctx = ctx.with_command_execute(TokioCommandExecute);
 
         let tenant_id = self.config.tenant_id.as_deref().filter(|v| !v.is_empty());
         let client_id = self.config.client_id.as_deref().filter(|v| !v.is_empty());
@@ -498,8 +524,8 @@ impl AzblobBuilder {
             client_secret = client_secret.with_client_secret(v);
         }
         if let Some(v) = authority_host {
-            parse_http_endpoint(v)?;
-            client_secret = client_secret.with_authority_host(v);
+            let authority = parse_http_endpoint(v, None)?;
+            client_secret = client_secret.with_authority_host(format_http_endpoint(&authority));
         }
 
         let has_explicit_client_secret =
@@ -524,10 +550,7 @@ impl AzblobBuilder {
             .sas_token
             .as_deref()
             .is_some_and(|token| !token.trim_start_matches('?').is_empty());
-        let endpoint_uri = endpoint.parse::<http::Uri>().ok();
-        let is_path_style_endpoint = endpoint_uri.as_ref().is_none_or(|uri| {
-            uri.authority().is_none() || !uri.path().trim_matches('/').is_empty()
-        });
+        let is_path_style_endpoint = uri.path() != "/";
 
         if let (Some(account_name), Some(account_key)) = (account_name.as_deref(), account_key) {
             credential_providers = credential_providers.push_front(
@@ -548,16 +571,9 @@ impl AzblobBuilder {
                 && !has_sas_token
                 && account_key.is_none()
                 && self.credential_provider.is_none()
-                && endpoint_uri.as_ref().is_some_and(|uri| {
-                    uri.scheme_str() == Some("https")
-                        && uri.path() == "/"
-                        && uri.query().is_none()
-                        && uri.authority().is_some_and(|authority| {
-                            endpoint.strip_prefix("https://") == Some(authority.as_str())
-                                && !authority.as_str().contains('@')
-                                && authority.host().split('.').next() == Some(account.as_str())
-                        })
-                })
+                && uri.scheme() == Some(&http::uri::Scheme::HTTPS)
+                && !is_path_style_endpoint
+                && uri.host().and_then(|host| host.split('.').next()) == Some(account.as_str())
         });
 
         let credential_provider = self
@@ -575,15 +591,18 @@ impl AzblobBuilder {
         let azblob_can_presign_read = azblob_can_presign || user_delegation_account.is_some();
 
         // Restrict transactional CRC64 to the Azure Blob endpoints that enforce it.
-        let azblob_can_checksum = endpoint
-            .strip_prefix("https://")
-            .and_then(|host| host.strip_suffix(".blob.core.windows.net"))
-            .is_some_and(|account| {
-                !account.is_empty()
-                    && account
-                        .bytes()
-                        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-            });
+        let azblob_can_checksum = uri.scheme() == Some(&http::uri::Scheme::HTTPS)
+            && uri.port_u16().unwrap_or(443) == 443
+            && !is_path_style_endpoint
+            && uri
+                .host()
+                .and_then(|host| host.strip_suffix(".blob.core.windows.net"))
+                .is_some_and(|account| {
+                    !account.is_empty()
+                        && account
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+                });
 
         let info = ServiceInfo::new(AZBLOB_SCHEME, &root, container);
         let capability = Capability::new()
@@ -844,7 +863,7 @@ impl Service for AzblobBackend {
                 .sign_read_with_user_delegation(ctx, req, account, path, args.expire())
                 .await?
         } else {
-            self.core.sign_query(ctx, req, args.expire()).await?
+            self.core.sign_query(ctx, req, &args).await?
         };
 
         let (parts, _) = req.into_parts();
@@ -949,29 +968,72 @@ mod tests {
         }
     }
 
-    #[test]
-    fn valid_customer_keys_build() {
+    #[tokio::test]
+    async fn valid_customer_keys_build() {
         let key = [42; 32];
-        let builder = AzblobBuilder::default()
-            .container("test")
-            .endpoint("https://test.blob.core.windows.net")
-            .server_side_encryption_with_customer_key(&key);
-        Operator::new(builder).expect("32-byte raw key must build");
+        // Base64(SHA-256([42; 32]))
+        let expected_sha256 = "VE5izugDNwnjieWydVND0ND6jEhQIVz7YzFxfoDRrqM=";
+        let expiry = Duration::from_secs(60);
 
+        let op = Operator::new(
+            AzblobBuilder::default()
+                .container("test")
+                .endpoint("https://test.blob.core.windows.net")
+                .sas_token("sv=dummy&sig=dummy")
+                .encryption_key_sha256("stale-value")
+                .server_side_encryption_with_customer_key(&key),
+        )
+        .expect("32-byte raw key must build");
+        let req = op.presign_read("file", expiry).await.unwrap();
+        assert_eq!(
+            req.header()
+                .get("x-ms-encryption-key-sha256")
+                .and_then(|v| v.to_str().ok()),
+            Some(expected_sha256)
+        );
+
+        let op = Operator::from_config(AzblobConfig {
+            container: "test".to_string(),
+            endpoint: Some("https://test.blob.core.windows.net".to_string()),
+            sas_token: Some("sv=dummy&sig=dummy".to_string()),
+            encryption_key: Some(BASE64_STANDARD.encode(key)),
+            encryption_algorithm: Some("AES256".to_string()),
+            ..Default::default()
+        })
+        .expect("Base64-encoded 32-byte key without explicit sha256 must build");
+        let req = op.presign_read("file", expiry).await.unwrap();
+        assert_eq!(
+            req.header()
+                .get("x-ms-encryption-key-sha256")
+                .and_then(|v| v.to_str().ok()),
+            Some(expected_sha256)
+        );
+
+        let explicit_sha256 = "explicit-sha256";
         let config = AzblobConfig {
             container: "test".to_string(),
             endpoint: Some("https://test.blob.core.windows.net".to_string()),
+            sas_token: Some("sv=dummy&sig=dummy".to_string()),
             encryption_key: Some(BASE64_STANDARD.encode(key)),
-            encryption_key_sha256: Some(BASE64_STANDARD.encode(Sha256::digest(key))),
+            encryption_key_sha256: Some(explicit_sha256.to_string()),
             encryption_algorithm: Some("AES256".to_string()),
             ..Default::default()
         };
-        Operator::from_config(config).expect("Base64-encoded 32-byte key must build");
+        let op = Operator::from_config(config).expect("Base64-encoded 32-byte key must build");
+        let req = op.presign_read("file", expiry).await.unwrap();
+        assert_eq!(
+            req.header()
+                .get("x-ms-encryption-key-sha256")
+                .and_then(|v| v.to_str().ok()),
+            Some(explicit_sha256)
+        );
     }
 
     #[test]
     fn write_checksums_require_a_standard_azure_blob_endpoint() {
         for (endpoint, supported) in [
+            ("HTTPS://ACCOUNT.BLOB.CORE.WINDOWS.NET:443/", true),
+            ("https://account.blob.core.windows.net:8443", false),
             ("https://account1.blob.core.windows.net/", true),
             ("http://account1.blob.core.windows.net", false),
             ("https://account1.blob.core.windows.net/proxy", false),
@@ -1004,6 +1066,48 @@ mod tests {
                 Some((k.to_string(), percent_decode_path(v)))
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn presign_response_overrides_use_the_effective_credential() -> Result<()> {
+        let builder = || {
+            AzblobBuilder::default()
+                .container("test")
+                .endpoint("https://account.blob.core.windows.net")
+                .account_name("account")
+                .account_key("a2V5")
+        };
+        let op = Operator::new(builder())?;
+        let expiry = Duration::from_secs(120);
+        let content_type = "application/ld+json";
+        let cache_control = "public, max-age=37";
+        let read = op
+            .presign_read_with("file", expiry)
+            .override_content_disposition("attachment")
+            .override_content_type(content_type)
+            .override_cache_control(cache_control)
+            .await?;
+        let stat = op
+            .presign_stat_with("file", expiry)
+            .override_content_type(content_type)
+            .override_cache_control(cache_control)
+            .await?;
+        for request in [&read, &stat] {
+            let params = parse_query_params(request.uri());
+            assert_eq!(params.get("rsct").map(String::as_str), Some(content_type));
+            assert_eq!(params.get("rscc").map(String::as_str), Some(cache_control));
+            assert!(request.uri().query().unwrap().contains("%20max-age"));
+        }
+        assert_eq!(parse_query_params(read.uri())["rscd"], "attachment");
+
+        let supplied = Operator::new(builder().sas_token("sv=dummy&sig=dummy"))?;
+        let request = supplied
+            .presign_read_with("file", expiry)
+            .override_content_type(content_type)
+            .override_cache_control(cache_control)
+            .await?;
+        assert_eq!(request.uri().query(), Some("sv=dummy&sig=dummy"));
+        Ok(())
     }
 
     #[tokio::test]
@@ -1142,6 +1246,7 @@ mod tests {
 
         // Path-style endpoints with a pre-generated sas_token still support presign.
         for endpoint in [
+            "127.0.0.1:10000/devstoreaccount1/",
             "http://127.0.0.1:10000/devstoreaccount1",
             "http://127.0.0.1:10000/devstoreaccount1/",
         ] {
@@ -1161,6 +1266,8 @@ mod tests {
                 .presign_read("path/to/file.txt", std::time::Duration::from_secs(120))
                 .await
                 .unwrap();
+            assert_eq!(req.uri().scheme_str(), Some("http"));
+            assert_eq!(req.uri().authority().unwrap(), "127.0.0.1:10000");
             assert_eq!(req.uri().path(), "/devstoreaccount1/test/path/to/file.txt");
             assert_eq!(
                 parse_query_params(req.uri()).get("sig").map(String::as_str),
@@ -1270,11 +1377,7 @@ mod tests {
                 }
                 host => panic!("unexpected request host: {host:?}"),
             };
-            let size = body.len() as u64;
-            Ok(http::Response::new(HttpBody::new(
-                futures::stream::iter([Ok(body)]),
-                Some(size),
-            )))
+            Ok(http::Response::new(HttpBody::from_buffer(body)))
         }
     }
 
@@ -1324,7 +1427,7 @@ mod tests {
             "",
         ]
         .join("\n");
-        let signing_context = opendal_core::raw::reqsign_context();
+        let signing_context = opendal_reqsign::context();
         let expected_signature = reqsign_core::hash::base64_hmac_sha256(
             signing_context.crypto_provider().unwrap(),
             &transport.key,
@@ -1533,8 +1636,7 @@ mod tests {
             for builder in [separate_key, connection_string] {
                 let backend = builder.build_backend().unwrap();
                 let signer = backend.core.signer_with_context(
-                    opendal_core::raw::reqsign_context()
-                        .with_env(reqsign_core::StaticEnv::default()),
+                    opendal_reqsign::context().with_env(reqsign_core::StaticEnv::default()),
                 );
                 let (mut parts, _) =
                     http::Request::get("https://account.blob.core.windows.net/test/a")
@@ -1620,7 +1722,7 @@ mod tests {
                     .build_backend()?;
                 let capability = backend.capability();
                 let signer = backend.core.signer_with_context(
-                    opendal_core::raw::reqsign_context()
+                    opendal_reqsign::context()
                         .with_env(reqsign_core::StaticEnv::default())
                         .with_http_send(MockTokenHttpSend::default()),
                 );
@@ -1685,7 +1787,7 @@ mod tests {
             assert!(backend.capability().presign_read());
 
             let http = MockTokenHttpSend::default();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv::default())
                 .with_http_send(http.clone());
             let signer = backend.core.signer_with_context(ctx);
@@ -1782,7 +1884,7 @@ mod tests {
             .unwrap();
 
         let az_cli = MockAzCli::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_command_execute(az_cli.clone());
         let signer = backend.core.signer_with_context(ctx);
@@ -1815,7 +1917,7 @@ mod tests {
 
         let http = MockTokenHttpSend::default();
         let az_cli = MockAzCli::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_http_send(http.clone())
             .with_command_execute(az_cli.clone());

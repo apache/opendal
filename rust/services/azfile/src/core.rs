@@ -33,6 +33,8 @@ use reqsign_core::{Context, ProvideCredentialDyn, Signer};
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 
 const X_MS_VERSION: &str = "x-ms-version";
 const X_MS_WRITE: &str = "x-ms-write";
@@ -69,7 +71,9 @@ impl AzfileCore {
     fn signer(&self, ctx: &OperationContext) -> Signer<Credential> {
         self.signers.get_or_init(ctx.http_transport(), |transport| {
             Signer::new(
-                self.sign_ctx.clone().with_http_send(transport),
+                self.sign_ctx
+                    .clone()
+                    .with_http_send(WeakHttpSendAdapter(transport)),
                 self.credential_provider.clone(),
                 self.request_signer.clone(),
             )
@@ -731,7 +735,7 @@ mod tests {
                 endpoint: "https://acc.file.core.windows.net".to_string(),
                 share_name: "share".to_string(),
                 skip_signature,
-                sign_ctx: opendal_core::raw::reqsign_context(),
+                sign_ctx: opendal_reqsign::context(),
                 credential_provider: Arc::new(credential),
                 request_signer: Arc::new(RequestSigner::new()),
                 signers: HttpTransportCache::new(),
@@ -765,7 +769,7 @@ mod tests {
             endpoint: "https://acc.file.core.windows.net".to_string(),
             share_name: "share".to_string(),
             skip_signature: true,
-            sign_ctx: opendal_core::raw::reqsign_context(),
+            sign_ctx: opendal_reqsign::context(),
             credential_provider: Arc::new(credential),
             request_signer: Arc::new(RequestSigner::new()),
             signers: HttpTransportCache::new(),

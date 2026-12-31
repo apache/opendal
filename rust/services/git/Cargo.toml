@@ -47,6 +47,5 @@ tokio = { workspace = true, features = ["rt"] }
 url = { workspace = true }
 
 [dev-dependencies]
-futures = { workspace = true, features = ["std"] }
 sha2 = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

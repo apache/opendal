@@ -37,11 +37,10 @@ test-native-panics = []
 jni = { version = "0.22.4" }
 # opendal-java won't be published to crates.io, we always use the local version
 opendal = { version = ">=0", path = "../../rust/opendal", default-features = false, features = [
-  "auto-simulate",
   "blocking",
   "http-transport-reqwest",
   "executors-tokio",
-  "reqsign-rustcrypto",
+  "reqsign-default-crypto",
 
   # enabled layers
   "layers-cache",
@@ -68,7 +67,6 @@ opendal = { version = ">=0", path = "../../rust/opendal", default-features = fal
   "services-gcs-grpc",
   "services-ghac",
   "services-http",
-  "services-memory",
   "services-obs",
   "services-oss",
   "services-s3",

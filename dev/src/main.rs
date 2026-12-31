@@ -16,12 +16,31 @@
 // under the License.
 
 mod generate;
+mod lint;
 mod release;
 
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 
 use clap::{Parser, Subcommand};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> anyhow::Result<Self> {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let path = std::env::temp_dir().join(format!("odev-lint-{}-{nanos}", std::process::id()));
+        std::fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -55,6 +74,17 @@ struct Cmd {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Check repository policies.
+    Lint {
+        /// Run only these lints (default: all).
+        names: Vec<String>,
+        /// List available lints.
+        #[arg(long)]
+        list: bool,
+        /// Print each passing lint.
+        #[arg(long)]
+        verbose: bool,
+    },
     /// Generate all services configs for opendal.
     Generate {
         #[arg(short, long)]
@@ -89,9 +119,16 @@ enum Commands {
 }
 
 fn main() -> anyhow::Result<()> {
-    logforth::starter_log::stderr().install();
-
-    match Cmd::parse().command {
+    let command = Cmd::parse().command;
+    if !matches!(command, Commands::Lint { .. }) {
+        logforth::starter_log::stderr().install();
+    }
+    match command {
+        Commands::Lint {
+            names,
+            list,
+            verbose,
+        } => lint::run(&names, list, verbose),
         Commands::Generate { language } => generate::run(&language),
         Commands::UpdateVersion {
             baseline,

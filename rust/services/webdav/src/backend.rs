@@ -16,7 +16,6 @@
 // under the License.
 
 use std::fmt::Debug;
-use std::str::FromStr;
 use std::sync::Arc;
 
 use http::StatusCode;
@@ -170,18 +169,12 @@ impl Builder for WebdavBuilder {
                     .with_context("service", WEBDAV_SCHEME));
             }
         };
-        validate_http_endpoint(endpoint)?;
-
-        // Some services might return the path with suffix `/remote.php/webdav/`, we need to trim them.
-        let server_path = http::Uri::from_str(endpoint)
-            .map_err(|err| {
-                Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
-                    .with_context("service", WEBDAV_SCHEME)
-                    .set_source(err)
-            })?
-            .path()
-            .trim_end_matches('/')
-            .to_string();
+        let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
+        let server_path = if uri.path() == "/" {
+            String::new()
+        } else {
+            uri.path().to_string()
+        };
 
         let root = normalize_root(&self.config.root.clone().unwrap_or_default());
         debug!("backend use root {root}");
@@ -222,7 +215,7 @@ impl Builder for WebdavBuilder {
                 .with_rename_with_if_not_exists(true)
                 .with_list(true)
                 .with_list_with_recursive(!self.config.disable_depth_infinity),
-            endpoint: endpoint.trim_end_matches('/').to_string(),
+            endpoint: format_http_endpoint(&uri),
             server_path,
             authorization,
             root,
@@ -308,13 +301,6 @@ impl Service for WebdavBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        if args.if_version_match().is_some() || args.if_version_not_match().is_some() {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "WebDAV does not support write version conditions",
-            ));
-        }
-
         Ok(oio::OneShotWriter::new(WebdavWriter::new(
             self.core.clone(),
             ctx.clone(),
@@ -438,7 +424,6 @@ mod tests {
     use std::sync::Mutex;
 
     use bytes::Bytes;
-    use futures::stream;
     use http::Request;
     use http::Response;
 
@@ -499,13 +484,9 @@ mod tests {
             };
 
             let data = Bytes::from_static(body.as_bytes());
-            let size = data.len() as u64;
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from(data))]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(data)))
                 .unwrap())
         }
     }
@@ -676,13 +657,9 @@ mod tests {
             let (method, status, body) = self.0.lock().unwrap().pop_front().unwrap();
             assert_eq!(req.method(), method);
             let data = Bytes::from_static(body.as_bytes());
-            let size = data.len() as u64;
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from(data))]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(data)))
                 .unwrap())
         }
     }
@@ -747,7 +724,7 @@ mod tests {
 
     #[tokio::test]
     async fn weak_etag_if_match_uses_tagged_dav_if_header_only() -> Result<()> {
-        let (op, transport) = test_operator_with_endpoint("http://localhost:8080/dav/", true)?;
+        let (op, transport) = test_operator_with_endpoint("localhost:8080/dav/", true)?;
 
         op.write_with("nested/my file.txt", "hello")
             .if_match(" W/\"weak-1\" ")

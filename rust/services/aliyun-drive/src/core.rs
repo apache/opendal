@@ -35,6 +35,7 @@ use serde::Serialize;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::new_request_sign_error;
 
 /// Available Aliyun Drive Type.
 #[derive(Debug, Deserialize, Default, Clone)]

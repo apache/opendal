@@ -36,6 +36,7 @@ use self::constants::X_BZ_FILE_NAME;
 use constants::X_BZ_PART_NUMBER;
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::new_request_sign_error;
 
 pub(super) mod constants {
     pub const X_BZ_FILE_NAME: &str = "X-Bz-File-Name";
@@ -1348,10 +1349,9 @@ pub(crate) mod tests {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
             self.requests.lock().unwrap().push(req.uri().to_string());
             let buf = Buffer::from(self.body.clone());
-            let len = buf.len() as u64;
             Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(futures::stream::iter([Ok(buf)]), Some(len)))
+                .body(HttpBody::from_buffer(buf))
                 .map_err(new_request_build_error)
         }
     }
@@ -1386,10 +1386,7 @@ pub(crate) mod tests {
                     }
                     path => panic!("unexpected path: {path}"),
                 };
-                Ok(Response::new(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(body.len() as u64),
-                )))
+                Ok(Response::new(HttpBody::from_buffer(Buffer::from(body))))
             }
         }
 

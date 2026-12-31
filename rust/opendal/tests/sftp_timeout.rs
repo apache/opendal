@@ -23,7 +23,6 @@
 
 use std::time::Duration;
 
-use futures::TryStreamExt;
 use opendal::layers::{RetryEvent, RetryLayer, TimeoutLayer};
 use opendal::services::Sftp;
 use opendal::{ErrorKind, Executor, Operator};
@@ -242,7 +241,7 @@ async fn sshd_restarts_directory_load_after_timeout() {
     let mut paths = Vec::new();
     stall.send(()).unwrap();
     confirmed.await.unwrap();
-    while let Some(entry) = listing.try_next().await.unwrap() {
+    while let Some(entry) = listing.next().await.unwrap() {
         paths.push(entry.path().to_owned());
     }
     proxy.abort();

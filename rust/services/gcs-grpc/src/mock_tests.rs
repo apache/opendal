@@ -23,7 +23,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
-use futures::StreamExt;
+use futures_core::Stream;
 use opendal_core::raw::oio::Read as _;
 use opendal_core::raw::oio::Write as _;
 use opendal_core::raw::*;
@@ -69,7 +69,7 @@ pub(super) fn test_writer(
         root: "/".to_string(),
         channel_endpoint: Endpoint::from_shared(endpoint.to_string()).unwrap(),
         channel: Default::default(),
-        sign_ctx: reqsign_context(),
+        sign_ctx: opendal_reqsign::context(),
         credential_provider: Arc::new(ProvideCredentialChain::new()),
         request_signer: Arc::new(RequestSigner::new("storage")),
         signers: HttpTransportCache::new(),
@@ -138,6 +138,16 @@ struct MockStorageService {
     state: Arc<Mutex<MockStorageState>>,
 }
 
+struct ReadObjectStream(Option<ReadObjectResponse>);
+
+impl Stream for ReadObjectStream {
+    type Item = std::result::Result<ReadObjectResponse, Status>;
+
+    fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Poll::Ready(self.0.take().map(Ok))
+    }
+}
+
 impl MockStorageService {
     async fn handle_start_resumable_write(
         &self,
@@ -169,8 +179,7 @@ impl MockStorageService {
         let mut crc32c = None;
         let mut payload = Vec::new();
 
-        while let Some(msg) = stream.next().await {
-            let msg = msg?;
+        while let Some(msg) = stream.message().await? {
             if first_offset.is_none() {
                 first_offset = Some(msg.write_offset);
             }
@@ -328,17 +337,7 @@ impl MockStorageService {
     async fn handle_read_object(
         &self,
         req: Request<ReadObjectRequest>,
-    ) -> std::result::Result<
-        Response<
-            Pin<
-                Box<
-                    dyn futures::Stream<Item = std::result::Result<ReadObjectResponse, Status>>
-                        + Send,
-                >,
-            >,
-        >,
-        Status,
-    > {
+    ) -> std::result::Result<Response<ReadObjectStream>, Status> {
         let req = req.into_inner();
         let mut state = self.state.lock().unwrap();
         state.read_calls.push(req.clone());
@@ -365,10 +364,7 @@ impl MockStorageService {
         let response = ReadObjectResponse {
             checksummed_data: Some(ChecksummedData { content: slice }),
         };
-        let stream: Pin<
-            Box<dyn futures::Stream<Item = std::result::Result<ReadObjectResponse, Status>> + Send>,
-        > = Box::pin(futures::stream::iter(vec![Ok(response)]));
-        Ok(Response::new(stream))
+        Ok(Response::new(ReadObjectStream(Some(response))))
     }
 
     async fn handle_get_object(
@@ -461,7 +457,7 @@ struct ServerStreamHandler<F>(F);
 impl<Req, Res, S, Fut, F> ServerStreamingService<Req> for ServerStreamHandler<F>
 where
     F: FnMut(Request<Req>) -> Fut,
-    S: futures::Stream<Item = std::result::Result<Res, Status>>,
+    S: Stream<Item = std::result::Result<Res, Status>>,
     Fut: std::future::Future<Output = std::result::Result<Response<S>, Status>>,
 {
     type Response = Res;

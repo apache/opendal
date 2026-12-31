@@ -20,6 +20,7 @@ package opendal
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func TestOperatorFFIRejectsNulBytes(t *testing.T) {
@@ -68,5 +69,61 @@ func TestOperatorFFIRejectsNulBytes(t *testing.T) {
 	}
 	if err := op.Restore(ctx, "bad\x00path"); err == nil {
 		t.Fatal("Restore with NUL path succeeded, want error")
+	}
+}
+
+func TestCopierAndPresignRejectNulBytes(t *testing.T) {
+	ffi := &bindings{
+		cOperatorCopy: func(*opendalOperator, *byte, *byte, *opendalCopyOptions, *opendalCancelToken) *opendalError {
+			t.Fatal("cOperatorCopy must not be called for NUL src or dest")
+			return nil
+		},
+		cOperatorCopier: func(*opendalOperator, *byte, *byte, *opendalCopyOptions, *opendalCancelToken, **opendalCopier) *opendalError {
+			t.Fatal("cOperatorCopier must not be called for NUL src or dest")
+			return nil
+		},
+		cOperatorPresignRead: func(*opendalOperator, *byte, uint64, *opendalReadOptions, *opendalCancelToken, **opendalPresignedRequest) *opendalError {
+			t.Fatal("cOperatorPresignRead must not be called for NUL path")
+			return nil
+		},
+		cOperatorPresignWrite: func(*opendalOperator, *byte, uint64, *opendalWriteOptions, *opendalCancelToken, **opendalPresignedRequest) *opendalError {
+			t.Fatal("cOperatorPresignWrite must not be called for NUL path")
+			return nil
+		},
+		cOperatorPresignDelete: func(*opendalOperator, *byte, uint64, *opendalDeleteOptions, *opendalCancelToken, **opendalPresignedRequest) *opendalError {
+			t.Fatal("cOperatorPresignDelete must not be called for NUL path")
+			return nil
+		},
+		cOperatorPresignStat: func(*opendalOperator, *byte, uint64, *opendalStatOptions, *opendalCancelToken, **opendalPresignedRequest) *opendalError {
+			t.Fatal("cOperatorPresignStat must not be called for NUL path")
+			return nil
+		},
+	}
+
+	op := &Operator{inner: newTestOperatorHandle(), ffi: ffi}
+	ctx := context.Background()
+	if err := op.Copy(ctx, "bad\x00src", "dest"); err == nil {
+		t.Fatal("Copy with NUL src succeeded, want error")
+	}
+	if err := op.Copy(ctx, "src", "bad\x00dest"); err == nil {
+		t.Fatal("Copy with NUL dest succeeded, want error")
+	}
+	if _, err := op.Copier(ctx, "bad\x00src", "dest"); err == nil {
+		t.Fatal("Copier with NUL src succeeded, want error")
+	}
+	if _, err := op.Copier(ctx, "src", "bad\x00dest"); err == nil {
+		t.Fatal("Copier with NUL dest succeeded, want error")
+	}
+	if _, err := op.PresignRead(ctx, "bad\x00path", time.Second); err == nil {
+		t.Fatal("PresignRead with NUL path succeeded, want error")
+	}
+	if _, err := op.PresignWrite(ctx, "bad\x00path", time.Second); err == nil {
+		t.Fatal("PresignWrite with NUL path succeeded, want error")
+	}
+	if _, err := op.PresignDelete(ctx, "bad\x00path", time.Second); err == nil {
+		t.Fatal("PresignDelete with NUL path succeeded, want error")
+	}
+	if _, err := op.PresignStat(ctx, "bad\x00path", time.Second); err == nil {
+		t.Fatal("PresignStat with NUL path succeeded, want error")
 	}
 }

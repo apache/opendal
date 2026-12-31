@@ -23,6 +23,9 @@
 
 pub use opendal_core::*;
 
+#[cfg(feature = "blocking")]
+pub use opendal_blocking as blocking;
+
 #[cfg(feature = "tests")]
 pub extern crate opendal_testkit as tests;
 
@@ -56,7 +59,7 @@ pub extern crate opendal_testkit as tests;
 /// If you build operators with [`Operator::new`], you can install the HTTP
 /// transport directly at startup without initializing the registry. This can
 /// reduce Wasm binary size. For S3, disable `opendal`'s default features and
-/// enable `services-s3`, `reqsign-rustcrypto`, and `http-transport-reqwest`.
+/// enable `services-s3`, `reqsign-default-crypto`, and `http-transport-reqwest`.
 /// Add `opendal-http-transport-reqwest` as a direct dependency with default
 /// features disabled. The facade's `http-transport-reqwest` feature enables
 /// the adapter's `rustls` feature. Check that no dependency re-enables
@@ -556,8 +559,9 @@ mod service_feature_tests {
 
         #[cfg(feature = "services-s3")]
         {
-            let chain =
-                reqsign_core::ProvideCredentialChain::<services::reqsign_aws_v4::Credential>::new();
+            use opendal_reqsign::reqsign_core::ProvideCredentialChain;
+
+            let chain = ProvideCredentialChain::<services::reqsign_aws_v4::Credential>::new();
             let _ = services::S3::default()
                 .credential_provider(services::reqsign_aws_v4::StaticCredentialProvider::new(
                     "ak", "sk",

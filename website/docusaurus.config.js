@@ -20,6 +20,7 @@
 // @ts-check
 // Note: type annotations allow type checking and IDEs autocompletion
 
+const bindings = require("./data/bindings");
 const prismTheme = require("./config/prism-theme");
 const {
   applyGeneratedConfig,
@@ -166,6 +167,14 @@ const config = {
       "@docusaurus/plugin-client-redirects",
       {
         redirects: [
+          ...Object.values(bindings).map(({ guide }) => ({
+            from: [`${guide}/getting-started`, `${guide.slice("/docs".length)}/getting-started`],
+            to: `${guide}/`,
+          })),
+          {
+            from: "/ecosystem/opendal-service-aistore",
+            to: "/services/aistore/",
+          },
           {
             from: "/discord",
             to: "https://discord.com/invite/XQy8yGR2dg",
@@ -179,14 +188,15 @@ const config = {
       },
     ],
     [require.resolve("docusaurus-lunr-search"), {
-      // Index each layer once, without its language-specific copies.
+      // Index each service and layer once, without its language-specific copies.
       excludeRoutes: [
         "community/contributors",
         "community/contributors/**",
         "layers/*/*",
+        "services/*/*",
       ],
     }],
-    // Generates the /services section from data/services.json.
+    // Generates the /services section from data/services.json and data/services/*.js.
     require.resolve("./plugins/services-docs-plugin"),
     require.resolve("./plugins/layers-docs-plugin"),
     // Generates the /ecosystem section from data/ecosystem/*.js.
@@ -218,7 +228,16 @@ const config = {
                 sessionName: "Docs",
                 sitemap: "sitemap.xml",
                 patterns: {
-                  ignorePatterns: ["**/blog/**", "**/blog", "**/community/**"],
+                  // The directory catalogs supply one Markdown entry per entity,
+                  // including every binding, in place of the HTML tab routes.
+                  ignorePatterns: [
+                    "**/blog/**", "**/blog", "**/community/**",
+                    "**/services/*/*", "**/services/*/*/",
+                    "**/layers/*/*", "**/layers/*/*/",
+                    "**/{services,layers,ecosystem}/*", "**/{services,layers,ecosystem}/*/",
+                    "**/{services,layers,ecosystem}", "**/{services,layers,ecosystem}/",
+                    "**/search/**", "**/search", "**/download/**", "**/download",
+                  ],
                   orderPatterns: orderByPathDepth,
                 },
               },
@@ -232,6 +251,15 @@ const config = {
                 type: "docs",
                 docsDir: "community",
                 sessionName: "Community",
+                sitemap: "sitemap.xml",
+                patterns: {
+                  includePatterns: ["**/community/**"],
+                  ignorePatterns: [
+                    "**/blog/**", "**/community/category/**",
+                    "**/community/contributors/*", "**/community/contributors/*/",
+                  ],
+                  orderPatterns: orderByPathDepth,
+                },
               },
             ],
           },

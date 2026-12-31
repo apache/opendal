@@ -302,7 +302,6 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use futures::TryStreamExt;
     use log::debug;
 
     #[derive(Debug)]
@@ -413,6 +412,14 @@ mod tests {
         Operator::from_parts(OperationContext::default(), Arc::new(MockService)).layer(layer)
     }
 
+    async fn paths(mut lister: Lister) -> Result<Vec<String>> {
+        let mut paths = Vec::new();
+        while let Some(entry) = lister.next().await? {
+            paths.push(entry.path().to_owned());
+        }
+        Ok(paths)
+    }
+
     fn setup() {
         let _ = logforth::starter_log::testing().try_install();
     }
@@ -431,7 +438,7 @@ mod tests {
         let mut map = HashMap::new();
         let mut set = HashSet::new();
         let mut ds = op.lister("").await?;
-        while let Some(entry) = ds.try_next().await? {
+        while let Some(entry) = ds.next().await? {
             debug!("got entry: {}", entry.path());
             assert!(
                 set.insert(entry.path().to_string()),
@@ -507,7 +514,7 @@ mod tests {
         let mut ds = op.lister_with("/").recursive(true).await?;
         let mut set = HashSet::new();
         let mut map = HashMap::new();
-        while let Some(entry) = ds.try_next().await? {
+        while let Some(entry) = ds.next().await? {
             debug!("got entry: {}", entry.path());
             assert!(
                 set.insert(entry.path().to_string()),
@@ -544,7 +551,7 @@ mod tests {
         let mut map = HashMap::new();
         let mut set = HashSet::new();
         let mut ds = op.lister("/").await?;
-        while let Some(entry) = ds.try_next().await? {
+        while let Some(entry) = ds.next().await? {
             assert!(
                 set.insert(entry.path().to_string()),
                 "duplicated value: {}",
@@ -560,7 +567,7 @@ mod tests {
         let mut map = HashMap::new();
         let mut set = HashSet::new();
         let mut ds = op.lister("dataset/stateful/").await?;
-        while let Some(entry) = ds.try_next().await? {
+        while let Some(entry) = ds.next().await? {
             assert!(
                 set.insert(entry.path().to_string()),
                 "duplicated value: {}",
@@ -603,7 +610,7 @@ mod tests {
 
         let mut map = HashMap::new();
         let mut set = HashSet::new();
-        while let Some(entry) = ds.try_next().await? {
+        while let Some(entry) = ds.next().await? {
             assert!(
                 set.insert(entry.path().to_string()),
                 "duplicated value: {}",
@@ -702,14 +709,13 @@ mod tests {
         let op = build_operator(iil);
 
         for &(name, path, recursive, start_after, expected) in cases {
-            let actual: Vec<String> = op
-                .lister_with(path)
-                .recursive(recursive)
-                .start_after(start_after)
-                .await?
-                .map_ok(|entry| entry.path().to_string())
-                .try_collect()
-                .await?;
+            let actual = paths(
+                op.lister_with(path)
+                    .recursive(recursive)
+                    .start_after(start_after)
+                    .await?,
+            )
+            .await?;
             assert_eq!(actual, expected, "{name}");
         }
         Ok(())
@@ -726,21 +732,10 @@ mod tests {
 
         let op = build_operator(iil);
 
-        let recursive: Vec<String> = op
-            .lister_with("/")
-            .recursive(true)
-            .await?
-            .map_ok(|entry| entry.path().to_string())
-            .try_collect()
-            .await?;
+        let recursive = paths(op.lister_with("/").recursive(true).await?).await?;
         assert_eq!(recursive, ["a/b", "a/c", "a/d/1", "b/1", "b/2", "f.txt"]);
 
-        let hierarchy: Vec<String> = op
-            .lister("/")
-            .await?
-            .map_ok(|entry| entry.path().to_string())
-            .try_collect()
-            .await?;
+        let hierarchy = paths(op.lister("/").await?).await?;
         assert_eq!(hierarchy, ["a/", "b/", "f.txt"]);
         Ok(())
     }
@@ -756,13 +751,7 @@ mod tests {
 
         let op = Operator::from_iter::<services::Memory>(HashMap::<_, _>::default())?.layer(iil);
 
-        let actual: Vec<String> = op
-            .lister_with("/")
-            .start_after("a")
-            .await?
-            .map_ok(|entry| entry.path().to_string())
-            .try_collect()
-            .await?;
+        let actual = paths(op.lister_with("/").start_after("a").await?).await?;
         assert_eq!(actual, ["b"]);
         Ok(())
     }
@@ -774,14 +763,13 @@ mod tests {
         let op = build_operator(ImmutableIndexLayer::default());
 
         for recursive in [false, true] {
-            let actual: Vec<String> = op
-                .lister_with("/")
-                .recursive(recursive)
-                .start_after("a")
-                .await?
-                .map_ok(|entry| entry.path().to_string())
-                .try_collect()
-                .await?;
+            let actual = paths(
+                op.lister_with("/")
+                    .recursive(recursive)
+                    .start_after("a")
+                    .await?,
+            )
+            .await?;
             assert!(actual.is_empty(), "recursive={recursive}");
         }
 
@@ -794,26 +782,19 @@ mod tests {
 
         // `start_after` beyond every key under the prefix.
         for recursive in [false, true] {
-            let actual: Vec<String> = op
-                .lister_with("a/")
-                .recursive(recursive)
-                .start_after("a/9")
-                .await?
-                .map_ok(|entry| entry.path().to_string())
-                .try_collect()
-                .await?;
+            let actual = paths(
+                op.lister_with("a/")
+                    .recursive(recursive)
+                    .start_after("a/9")
+                    .await?,
+            )
+            .await?;
             assert!(actual.is_empty(), "recursive={recursive}");
         }
 
         // A prefix with no entries must not leak entries from other prefixes,
         // even when `start_after` would admit them.
-        let actual: Vec<String> = op
-            .lister_with("missing/")
-            .start_after("0")
-            .await?
-            .map_ok(|entry| entry.path().to_string())
-            .try_collect()
-            .await?;
+        let actual = paths(op.lister_with("missing/").start_after("0").await?).await?;
         assert!(actual.is_empty());
         Ok(())
     }
@@ -867,12 +848,11 @@ mod tests {
 
         let op = build_operator(iil).layer(opendal_layer_sanity_check::SanityCheckLayer);
 
-        let hierarchy: Vec<(String, EntryMode)> = op
-            .lister("/")
-            .await?
-            .map_ok(|entry| (entry.path().to_string(), entry.metadata().mode()))
-            .try_collect()
-            .await?;
+        let mut lister = op.lister("/").await?;
+        let mut hierarchy = Vec::new();
+        while let Some(entry) = lister.next().await? {
+            hierarchy.push((entry.path().to_string(), entry.metadata().mode()));
+        }
         assert_eq!(
             hierarchy,
             [
@@ -881,13 +861,11 @@ mod tests {
             ]
         );
 
-        let recursive: Vec<(String, EntryMode)> = op
-            .lister_with("/")
-            .recursive(true)
-            .await?
-            .map_ok(|entry| (entry.path().to_string(), entry.metadata().mode()))
-            .try_collect()
-            .await?;
+        let mut lister = op.lister_with("/").recursive(true).await?;
+        let mut recursive = Vec::new();
+        while let Some(entry) = lister.next().await? {
+            recursive.push((entry.path().to_string(), entry.metadata().mode()));
+        }
         assert_eq!(
             recursive,
             [
@@ -898,13 +876,7 @@ mod tests {
             ]
         );
 
-        let sub_recursive: Vec<String> = op
-            .lister_with("dir/")
-            .recursive(true)
-            .await?
-            .map_ok(|entry| entry.path().to_string())
-            .try_collect()
-            .await?;
+        let sub_recursive = paths(op.lister_with("dir/").recursive(true).await?).await?;
         assert_eq!(sub_recursive, ["dir/", "dir/a", "dir/b"]);
 
         Ok(())
@@ -983,14 +955,13 @@ mod tests {
         ];
 
         for &(name, recursive, start_after, expected) in cases {
-            let actual: Vec<String> = op
-                .lister_with("/")
-                .recursive(recursive)
-                .start_after(start_after)
-                .await?
-                .map_ok(|entry| entry.path().to_string())
-                .try_collect()
-                .await?;
+            let actual = paths(
+                op.lister_with("/")
+                    .recursive(recursive)
+                    .start_after(start_after)
+                    .await?,
+            )
+            .await?;
             assert_eq!(actual, expected, "{name}");
         }
 

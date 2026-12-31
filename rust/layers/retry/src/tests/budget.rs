@@ -18,7 +18,6 @@
 use std::error::Error as _;
 use std::panic::UnwindSafe;
 
-use futures::FutureExt as _;
 use oio::Copy as _;
 use oio::Delete as _;
 use oio::List as _;
@@ -131,9 +130,7 @@ async fn retry_limits_for_stat_and_reader_construction() -> Result<()> {
                         .with_notify(budget.clone()),
                 );
             let err = match operation {
-                RetryOperation::Stat if expected_attempts == 1 => op
-                    .stat("file")
-                    .now_or_never()
+                RetryOperation::Stat if expected_attempts == 1 => poll_once(op.stat("file"))
                     .expect("a stopped retry must not sleep")
                     .expect_err("stat must fail"),
                 RetryOperation::Stat => op.stat("file").await.expect_err("stat must fail"),
@@ -267,7 +264,7 @@ async fn retry_reservation_is_shared_and_refunded_when_sleep_is_cancelled() -> R
             .with_notify(budget.clone()),
     );
     let mut pending = Box::pin(first.stat("file"));
-    assert!(futures::poll!(&mut pending).is_pending());
+    assert!(poll_once(&mut pending).is_none());
     assert_eq!(*service.attempt.lock().unwrap(), 1);
     assert_eq!(budget.available(), 0);
     assert_eq!(
@@ -278,9 +275,7 @@ async fn retry_reservation_is_shared_and_refunded_when_sleep_is_cancelled() -> R
         ]
     );
 
-    let err = second
-        .stat("file")
-        .now_or_never()
+    let err = poll_once(second.stat("file"))
         .expect("an exhausted budget must not sleep")
         .expect_err("budget is reserved by the first operator");
     assert!(err.is_persistent());
@@ -358,9 +353,7 @@ async fn exhausted_stream_cannot_reopen_without_a_reservation() -> Result<()> {
     );
     let reader = op.service().read(op.context(), "file", OpRead::default())?;
     let (_, mut stream) = reader.open(BytesRange::from(0..13)).await?;
-    let err = stream
-        .read()
-        .now_or_never()
+    let err = poll_once(stream.read())
         .expect("an exhausted budget must not sleep")
         .expect_err("recovery requires a reservation");
     assert!(err.is_persistent());
@@ -409,6 +402,33 @@ async fn reader_deposit_is_independent_of_chunk_size() -> Result<()> {
     Ok(())
 }
 
+async fn join2<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
+    use std::future::poll_fn;
+    use std::pin::pin;
+    use std::task::Poll;
+
+    let (mut a, mut b) = (pin!(a), pin!(b));
+    let (mut left, mut right) = (None, None);
+    poll_fn(|cx| {
+        if left.is_none()
+            && let Poll::Ready(value) = a.as_mut().poll(cx)
+        {
+            left = Some(value);
+        }
+        if right.is_none()
+            && let Poll::Ready(value) = b.as_mut().poll(cx)
+        {
+            right = Some(value);
+        }
+        if left.is_some() && right.is_some() {
+            Poll::Ready((left.take().unwrap(), right.take().unwrap()))
+        } else {
+            Poll::Pending
+        }
+    })
+    .await
+}
+
 #[tokio::test]
 async fn streaming_eof_and_direct_reads_share_one_deposit() -> Result<()> {
     let budget = TestBudget::new(0);
@@ -427,7 +447,7 @@ async fn streaming_eof_and_direct_reads_share_one_deposit() -> Result<()> {
         [BudgetEvent::Deposit(RetryOperation::Read)]
     );
 
-    let (eof, direct) = futures::join!(stream.read(), reader.read(BytesRange::from(0..7)));
+    let (eof, direct) = join2(stream.read(), reader.read(BytesRange::from(0..7))).await;
     assert!(eof?.is_empty());
     assert_eq!(direct?.1.to_bytes(), Bytes::from_static(b"content"));
     assert!(budget.take_events().is_empty());

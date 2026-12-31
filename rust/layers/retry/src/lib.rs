@@ -1372,12 +1372,18 @@ mod tests {
     use std::sync::Mutex;
 
     use bytes::Bytes;
-    use futures::TryStreamExt;
-    use futures::stream;
     use opendal_executor_tokio::TokioExecutor;
     use opendal_layer_logging::LoggingLayer;
 
     use super::*;
+
+    fn poll_once<F: Future>(future: F) -> Option<F::Output> {
+        use std::task::{Context, Poll, Waker};
+        match std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(output) => Some(output),
+            Poll::Pending => None,
+        }
+    }
 
     fn test_executor() -> Executor {
         Executor::with(TokioExecutor::default())
@@ -1470,7 +1476,7 @@ mod tests {
                 }
                 Ok(http::Response::builder()
                     .header(http::header::CONTENT_LENGTH, "13")
-                    .body(HttpBody::new(stream::empty(), Some(0)))
+                    .body(HttpBody::empty())
                     .unwrap())
             }
         }
@@ -2125,7 +2131,7 @@ mod tests {
             .await
             .expect("service must support list");
         let mut actual = Vec::new();
-        while let Some(obj) = lister.try_next().await.expect("must success") {
+        while let Some(obj) = lister.next().await.expect("must success") {
             actual.push(obj.name().to_owned());
         }
 
@@ -2159,11 +2165,8 @@ mod tests {
         let updated = op.with_context(context);
         let mut new = updated.lister("dir/").await?;
 
-        assert_eq!(old.try_next().await?.unwrap().name(), "hello");
-        let err = new
-            .try_next()
-            .await
-            .expect_err("the new executor has no timer");
+        assert_eq!(old.next().await?.unwrap().name(), "hello");
+        let err = new.next().await.expect_err("the new executor has no timer");
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
         Ok(())
     }
@@ -2262,7 +2265,7 @@ mod tests {
         );
 
         let paths = vec!["hello", "world", "test", "batch"];
-        op.delete_stream(stream::iter(paths)).await?;
+        op.delete_iter(paths).await?;
         assert_eq!(*builder.attempt.lock().unwrap(), 5);
         Ok(())
     }

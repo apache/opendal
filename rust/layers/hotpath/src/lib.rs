@@ -19,13 +19,10 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
-use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Context;
 use std::task::Poll;
 
-use futures::Stream;
-use futures::StreamExt;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -333,18 +330,13 @@ impl HotpathHttpTransport {
     }
 }
 
-struct HotpathStream<S> {
-    inner: S,
+struct HotpathStream {
+    inner: Box<dyn HttpBodyStream>,
 }
 
-impl<S> Stream for HotpathStream<S>
-where
-    S: Stream<Item = Result<Buffer>> + Unpin + 'static,
-{
-    type Item = Result<Buffer>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+impl HttpBodyStream for HotpathStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
         let _label = LABEL_HTTP_BODY_POLL;
-        hotpath::measure_block!(_label, self.inner.poll_next_unpin(cx))
+        hotpath::measure_block!(_label, self.inner.poll_next(cx))
     }
 }

@@ -22,12 +22,11 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::Weak;
 
-#[cfg(feature = "reqsign")]
-use bytes::Bytes;
 use http::Request;
 use http::Response;
 
 use crate::raw::BoxedFuture;
+use crate::raw::RedactedHttpUri;
 use crate::raw::oio::ReadStream;
 use crate::types::Buffer;
 use crate::types::Error;
@@ -36,9 +35,48 @@ use crate::types::Result;
 
 mod body;
 pub use body::HttpBody;
+pub use body::HttpBodyStream;
 
-mod uri;
-pub use uri::{HttpRedirect, HttpUri};
+/// A reusable HTTP redirect handled by the transport.
+///
+/// A transport that supports this extension may return it with a response after
+/// following redirects. Services can copy it into later request extensions to
+/// reuse that destination while keeping the original request URI for diagnostics.
+/// The transport must send to the destination and apply its redirect credential
+/// policy, including credentials supplied by client defaults.
+///
+/// Only the transport should use the original as a request URI.
+/// Services may inspect it to determine whether reuse is valid, but must use
+/// the redacted representation for diagnostics. This extension alone does not
+/// establish that the original path still selects the same object. Transports
+/// that do not support reusable redirects must not return it.
+#[derive(Clone)]
+pub struct HttpRedirect(RedactedHttpUri);
+
+impl HttpRedirect {
+    /// Record a destination that this transport can reuse.
+    pub fn new(uri: http::Uri) -> Self {
+        Self(RedactedHttpUri::new(uri.to_string()))
+    }
+
+    /// Return the original destination, including any credentials it contains.
+    pub fn original_uri(&self) -> &str {
+        self.0.original_uri()
+    }
+
+    /// Return the destination with recognized credentials masked for diagnostics.
+    pub fn redacted_uri(&self) -> &str {
+        self.0.redacted_uri()
+    }
+}
+
+impl Debug for HttpRedirect {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("HttpRedirect")
+            .field(&self.redacted_uri())
+            .finish()
+    }
+}
 
 static DEFAULT_HTTP_TRANSPORTER: OnceLock<HttpTransporter> = OnceLock::new();
 
@@ -202,7 +240,7 @@ impl HttpTransporter {
             }
         }
         let (mut parts, body) = resp.into_parts();
-        HttpUri::from_response_location(&mut parts);
+        RedactedHttpUri::from_response_location(&mut parts);
         Ok(Response::from_parts(parts, body))
     }
 }
@@ -219,32 +257,6 @@ impl HttpTransport for HttpTransporter {
     #[cfg(target_arch = "wasm32")]
     async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
         HttpTransporter::fetch(self, req).await
-    }
-}
-
-#[cfg(feature = "reqsign")]
-impl reqsign_core::HttpSend for HttpTransporter {
-    async fn http_send(&self, req: Request<Bytes>) -> reqsign_core::Result<Response<Bytes>> {
-        let mut req = req.map(Buffer::from);
-        // reqsign parses credential responses (tokens, metadata) as plain
-        // bytes and never looks at `Content-Encoding`. A user transport may
-        // send `Accept-Encoding: gzip` by default without decoding the reply,
-        // so ask for an uncompressed body unless reqsign chose an encoding.
-        if !req.headers().contains_key(http::header::ACCEPT_ENCODING) {
-            req.headers_mut().insert(
-                http::header::ACCEPT_ENCODING,
-                http::HeaderValue::from_static("identity"),
-            );
-        }
-        let resp = self.send(req).await.map_err(|err| {
-            let retryable = err.is_temporary();
-            reqsign_core::Error::unexpected("send request via OpenDAL HttpTransporter")
-                .with_source(err)
-                .set_retryable(retryable)
-        })?;
-
-        let (parts, body) = resp.into_parts();
-        Ok(Response::from_parts(parts, body.to_bytes()))
     }
 }
 
@@ -287,70 +299,5 @@ async fn fetch_with_default_transport(req: Request<Buffer>) -> Result<Response<H
             "advice",
             "call HttpTransporter::install_default before using HTTP services",
         )),
-    }
-}
-
-#[cfg(all(test, feature = "reqsign", not(target_arch = "wasm32")))]
-mod tests {
-    use std::sync::Mutex;
-
-    use http::header::ACCEPT_ENCODING;
-    use reqsign_core::HttpSend;
-
-    use super::*;
-
-    /// Records the `Accept-Encoding` header of each request it receives.
-    #[derive(Clone, Default)]
-    struct RecordingTransport {
-        accept_encoding: Arc<Mutex<Vec<Option<String>>>>,
-    }
-
-    impl HttpTransport for RecordingTransport {
-        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
-            let value = req
-                .headers()
-                .get(ACCEPT_ENCODING)
-                .map(|v| v.to_str().unwrap().to_string());
-            self.accept_encoding.lock().unwrap().push(value);
-
-            let body = Buffer::from("{}");
-            let size = body.len() as u64;
-            let stream = futures::stream::iter(vec![Ok(body)]);
-            Ok(Response::new(HttpBody::new(stream, Some(size))))
-        }
-    }
-
-    #[tokio::test]
-    async fn test_http_send_requests_identity_encoding() {
-        let transport = RecordingTransport::default();
-        let transporter = HttpTransporter::new(transport.clone());
-
-        let req = Request::get("http://127.0.0.1/token")
-            .body(Bytes::new())
-            .unwrap();
-        let resp = transporter.http_send(req).await.unwrap();
-        assert_eq!(resp.body().as_ref(), b"{}");
-
-        assert_eq!(
-            *transport.accept_encoding.lock().unwrap(),
-            vec![Some("identity".to_string())]
-        );
-    }
-
-    #[tokio::test]
-    async fn test_http_send_keeps_explicit_accept_encoding() {
-        let transport = RecordingTransport::default();
-        let transporter = HttpTransporter::new(transport.clone());
-
-        let req = Request::get("http://127.0.0.1/token")
-            .header(ACCEPT_ENCODING, "br")
-            .body(Bytes::new())
-            .unwrap();
-        transporter.http_send(req).await.unwrap();
-
-        assert_eq!(
-            *transport.accept_encoding.lock().unwrap(),
-            vec![Some("br".to_string())]
-        );
     }
 }

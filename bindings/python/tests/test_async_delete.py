@@ -49,3 +49,17 @@ async def test_async_recursive_delete(service_name, operator, async_operator):
                 await async_operator.read(f"{parent}/{path}")
     assert await async_operator.read(f"{parent}/xy") == b"keep"
     await async_operator.delete(f"{parent}/", recursive=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("delete")
+async def test_async_delete_nonexistent_is_idempotent(async_operator):
+    missing = f"missing_{uuid4()}"
+    assert await async_operator.delete(missing) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("delete", "delete_with_recursive")
+async def test_async_delete_recursive_nonexistent_is_idempotent(async_operator):
+    missing = f"missing_{uuid4()}"
+    assert await async_operator.delete(f"{missing}/", recursive=True) is None

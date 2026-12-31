@@ -135,18 +135,13 @@ pub struct Layer {
     pub source_path: PathBuf,
 }
 
-/// Discover and parse all public OpenDAL layers (facade `layers-*` crates and core layers).
+/// Discover and parse all public OpenDAL layers (facade `layers-*` crates and core layer).
 pub fn parse(workspace_dir: &Path) -> Result<Vec<Layer>> {
     let mut sources = discover_facade_layers(workspace_dir)?;
     sources.push(LayerSource {
         slug: "capability-override".to_string(),
         feature: None,
         files: vec![workspace_dir.join("rust/core/src/layers/capability_override.rs")],
-    });
-    sources.push(LayerSource {
-        slug: "simulate".to_string(),
-        feature: None,
-        files: vec![workspace_dir.join("rust/core/src/layers/simulate.rs")],
     });
 
     sources.sort_by(|a, b| a.slug.cmp(&b.slug));
@@ -1116,8 +1111,8 @@ mod tests {
     fn parses_all_workspace_layers_and_matches_registry_keys() {
         let layers = parse(&workspace_dir()).expect("workspace layers must parse");
         assert!(
-            layers.len() >= 30,
-            "expected at least 30 layers, got {}",
+            layers.len() >= 29,
+            "expected at least 29 layers, got {}",
             layers.len()
         );
 

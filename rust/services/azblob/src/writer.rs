@@ -25,6 +25,7 @@ use uuid::Uuid;
 use super::core::AzblobCore;
 use super::core::ErrorContext;
 use super::core::constants::X_MS_VERSION_ID;
+use super::core::parse_block_id;
 use super::core::parse_error;
 use super::core::parse_error_with_code;
 use opendal_core::raw::*;
@@ -255,6 +256,15 @@ impl oio::AppendWrite for AzblobWriter {
 }
 
 impl oio::BlockWrite for AzblobWriter {
+    fn new_block_id(&self) -> String {
+        Uuid::new_v4().to_string()
+    }
+
+    fn validate_block_id(&self, block_id: &str) -> Result<()> {
+        parse_block_id(block_id)?;
+        Ok(())
+    }
+
     fn can_resume(&self) -> bool {
         self.core.capability.write_with_resume_token()
     }
@@ -282,10 +292,17 @@ impl oio::BlockWrite for AzblobWriter {
         }
     }
 
-    async fn write_block(&self, block_id: Uuid, size: u64, body: Buffer) -> Result<()> {
+    async fn write_block(&self, block_id: &str, size: u64, body: Buffer) -> Result<()> {
         let resp = self
             .core
-            .azblob_put_block(&self.ctx, &self.path, block_id, Some(size), &self.op, body)
+            .azblob_put_block(
+                &self.ctx,
+                &self.path,
+                parse_block_id(block_id)?,
+                Some(size),
+                &self.op,
+                body,
+            )
             .await?;
 
         let status = resp.status();
@@ -299,10 +316,10 @@ impl oio::BlockWrite for AzblobWriter {
         }
     }
 
-    async fn complete_block(&self, block_ids: Vec<Uuid>) -> Result<Metadata> {
+    async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata> {
         let resp = self
             .core
-            .azblob_complete_put_block_list(&self.ctx, &self.path, block_ids, &self.op)
+            .azblob_complete_put_block_list(&self.ctx, &self.path, blocks, &self.op)
             .await?;
 
         let meta = AzblobWriter::parse_metadata(resp.headers())?;
@@ -316,7 +333,7 @@ impl oio::BlockWrite for AzblobWriter {
         }
     }
 
-    async fn abort_block(&self, _block_ids: Vec<Uuid>) -> Result<()> {
+    async fn abort_block(&self, _blocks: &[(String, u64)]) -> Result<()> {
         // refer to https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list?tabs=microsoft-entra-id
         // Any uncommitted blocks are garbage collected if there are no successful calls to Put Block or Put Block List on the blob within a week.
         // If Put Blob is called on the blob, any uncommitted blocks are garbage collected.
@@ -396,17 +413,7 @@ mod tests {
                 response_status: resp.status(),
             });
 
-            let (parts, body) = resp.into_parts();
-            let size = body.len() as u64;
-            let stream_body = if body.is_empty() {
-                HttpBody::new(futures::stream::iter(std::iter::empty()), Some(0))
-            } else {
-                HttpBody::new(
-                    futures::stream::iter(vec![Ok(Buffer::from(body))]),
-                    Some(size),
-                )
-            };
-            Ok(Response::from_parts(parts, stream_body))
+            Ok(resp.map(|body| HttpBody::from_buffer(Buffer::from(body))))
         }
     }
 
@@ -454,17 +461,22 @@ mod tests {
         writer.write("fg").await?;
         drop(writer);
 
-        let mut bad: serde_json::Value = serde_json::to_value(&token).unwrap();
-        bad["state"]["Block"]["blocks"] = serde_json::json!([]);
-        let bad: WriteResumeToken = serde_json::from_value(bad).unwrap();
-        assert_eq!(
-            op.writer_with("blob")
-                .resume_token(bad)
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::ConfigInvalid
-        );
+        for blocks in [
+            serde_json::json!([]),
+            serde_json::json!([["not-a-uuid", 3]]),
+        ] {
+            let mut bad: serde_json::Value = serde_json::to_value(&token).unwrap();
+            bad["state"]["Block"]["blocks"] = blocks;
+            let bad: WriteResumeToken = serde_json::from_value(bad).unwrap();
+            assert_eq!(
+                op.writer_with("blob")
+                    .resume_token(bad)
+                    .await
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::ConfigInvalid
+            );
+        }
         let token: WriteResumeToken =
             serde_json::from_slice(&serde_json::to_vec(&token).unwrap()).unwrap();
         let mut writer = op

@@ -113,7 +113,7 @@ impl Builder for HttpBuilder {
             }
         };
 
-        parse_http_endpoint(endpoint)?;
+        let uri = parse_http_endpoint(endpoint, None)?;
 
         let root = normalize_root(&self.config.root.unwrap_or_default());
         debug!("backend use root {root}");
@@ -150,7 +150,7 @@ impl Builder for HttpBuilder {
         let core = Arc::new(HttpCore {
             info: accessor_info,
             capability,
-            endpoint: endpoint.trim_end_matches('/').to_string(),
+            endpoint: format_http_endpoint(&uri),
             root,
             authorization: auth,
         });
@@ -373,9 +373,9 @@ mod tests {
                 });
 
             let body = if req.method() == Method::HEAD {
-                HttpBody::new(futures::stream::empty(), Some(0))
+                HttpBody::empty()
             } else {
-                HttpBody::new(futures::stream::iter([Ok(Buffer::from("hello"))]), Some(5))
+                HttpBody::from_buffer(Buffer::from("hello"))
             };
 
             Ok(Response::builder()
@@ -505,8 +505,7 @@ mod tests {
             if let Some(lm) = self.last_modified {
                 b = b.header(header::LAST_MODIFIED, lm);
             }
-            Ok(b.body(HttpBody::new(futures::stream::empty(), Some(0)))
-                .unwrap())
+            Ok(b.body(HttpBody::empty()).unwrap())
         }
     }
 

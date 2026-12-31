@@ -435,11 +435,7 @@ impl GhacCore {
 }
 
 fn build_cache_url(base: &str, path: impl AsRef<str>) -> String {
-    format!(
-        "{}/{}",
-        base.trim_end_matches('/'),
-        path.as_ref().trim_start_matches('/')
-    )
+    format!("{base}/{}", path.as_ref().trim_start_matches('/'))
 }
 
 /// Determines if the current environment is GitHub Enterprise Server (GHES)
@@ -573,22 +569,40 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_build_cache_url_handles_trailing_slash() {
-        assert_eq!(
-            build_cache_url(
-                "https://artifactcache.actions.githubusercontent.com/123",
-                "_apis/artifactcache/cache?keys=k&version=v"
-            ),
-            "https://artifactcache.actions.githubusercontent.com/123/_apis/artifactcache/cache?keys=k&version=v"
-        );
-        assert_eq!(
-            build_cache_url(
-                "https://artifactcache.actions.githubusercontent.com/123/",
-                "_apis/artifactcache/cache?keys=k&version=v"
-            ),
-            "https://artifactcache.actions.githubusercontent.com/123/_apis/artifactcache/cache?keys=k&version=v"
-        );
+    #[tokio::test]
+    async fn test_build_cache_url_handles_trailing_slash() {
+        for endpoint in [
+            "https://artifactcache.actions.githubusercontent.com/123",
+            "https://artifactcache.actions.githubusercontent.com/123/",
+        ] {
+            let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let transport = FixedResponseTransport {
+                status: StatusCode::NOT_FOUND,
+                body: Bytes::new(),
+                requests: requests.clone(),
+            };
+            let op = Operator::new(
+                crate::Ghac::default()
+                    .endpoint(endpoint)
+                    .version("v")
+                    .runtime_token("test-token"),
+            )
+            .unwrap()
+            .with_context(
+                OperationContext::new().with_http_transport(HttpTransporter::new(transport)),
+            );
+            op.stat("k").await.unwrap_err();
+            let requests = requests.lock().unwrap();
+            let expected = match get_cache_service_version() {
+                GhacVersion::V1 => {
+                    "https://artifactcache.actions.githubusercontent.com/123/_apis/artifactcache/cache?keys=k&version=v"
+                }
+                GhacVersion::V2 => {
+                    "https://artifactcache.actions.githubusercontent.com/123/twirp/github.actions.results.api.v1.CacheService/GetCacheEntryDownloadURL"
+                }
+            };
+            assert_eq!(requests.as_slice(), [expected]);
+        }
     }
 
     #[test]
@@ -623,10 +637,9 @@ mod tests {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
             self.requests.lock().unwrap().push(req.uri().to_string());
             let buf = Buffer::from(self.body.clone());
-            let len = buf.len() as u64;
             Response::builder()
                 .status(self.status)
-                .body(HttpBody::new(futures::stream::iter([Ok(buf)]), Some(len)))
+                .body(HttpBody::from_buffer(buf))
                 .map_err(new_request_build_error)
         }
     }

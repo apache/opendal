@@ -181,23 +181,11 @@ impl Builder for WebhdfsBuilder {
 }
 
 fn normalize_endpoint(endpoint: Option<String>) -> Result<String> {
-    let Some(endpoint) = endpoint else {
-        return Ok(WEBHDFS_DEFAULT_ENDPOINT.to_string());
-    };
-
-    validate_http_endpoint(&endpoint)?;
-    let endpoint = endpoint.trim_end_matches('/');
-    Ok(if let Some((scheme, rest)) = endpoint.split_once("://") {
-        if scheme.contains('/') {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "invalid WebHDFS endpoint scheme",
-            ));
-        }
-        format!("{}://{rest}", scheme.to_ascii_lowercase())
-    } else {
-        format!("http://{endpoint}")
-    })
+    let endpoint = endpoint.as_deref().unwrap_or(WEBHDFS_DEFAULT_ENDPOINT);
+    // WebHDFS accepts a bare host only when there is no scheme delimiter in the input.
+    let default_scheme = (!endpoint.contains("://")).then_some(http::uri::Scheme::HTTP);
+    let uri = parse_http_endpoint(endpoint, default_scheme)?;
+    Ok(format_http_endpoint(&uri))
 }
 
 fn normalize_atomic_write_dir(dir: Option<String>) -> Result<Option<String>> {
@@ -563,10 +551,9 @@ mod tests {
                 r#"{"FileStatus":{"length":0,"modificationTime":1700000000000,"pathSuffix":"link","type":"SYMLINK"}}"#
             };
             let body = Buffer::from(body);
-            let size = body.len() as u64;
             Ok(Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(size)))
+                .body(HttpBody::from_buffer(body))
                 .unwrap())
         }
     }

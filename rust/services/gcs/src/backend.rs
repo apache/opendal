@@ -175,7 +175,7 @@ impl GcsBuilder {
     /// service tries the configured token, inline credentials, credentials file,
     /// and default credential discovery in that order.
     ///
-    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_google`].
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and [`crate::reqsign_google`].
     pub fn credential_provider(
         mut self,
         provider: impl ProvideCredential<Credential = Credential> + 'static,
@@ -295,10 +295,10 @@ impl GcsBuilder {
         let endpoint = self
             .config
             .endpoint
-            .clone()
-            .unwrap_or_else(|| DEFAULT_GCS_ENDPOINT.to_string());
-        validate_http_endpoint(&endpoint)?;
-        let endpoint = endpoint.trim_end_matches('/').to_string();
+            .as_deref()
+            .unwrap_or(DEFAULT_GCS_ENDPOINT);
+        let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
+        let endpoint = format_http_endpoint(&uri);
         debug!("backend use endpoint: {endpoint}");
 
         let scope = self
@@ -307,7 +307,7 @@ impl GcsBuilder {
             .clone()
             .unwrap_or_else(|| DEFAULT_GCS_SCOPE.to_string());
 
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
@@ -361,7 +361,11 @@ impl GcsBuilder {
         let credential_provider = Arc::new(credential_chain);
         let request_signer = Arc::new(RequestSigner::new("storage").with_scope(&scope));
 
-        let authenticated_default_endpoint = endpoint == DEFAULT_GCS_ENDPOINT && !skip_signature;
+        let authenticated_default_endpoint = !skip_signature
+            && uri.scheme() == Some(&http::uri::Scheme::HTTPS)
+            && uri.host() == Some("storage.googleapis.com")
+            && uri.port_u16().unwrap_or(443) == 443
+            && uri.path() == "/";
         let gcs_can_checksum = authenticated_default_endpoint;
         let gcs_can_restore = authenticated_default_endpoint;
         let gcs_can_list_deleted = authenticated_default_endpoint;
@@ -796,7 +800,7 @@ mod tests {
             ),
         ] {
             let backend = builder.build_backend().unwrap();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(StaticEnv::default())
                 .with_http_send(MockHttpSend::default());
             let (mut parts, ()) = http::Request::get("https://storage.googleapis.com")
@@ -840,11 +844,7 @@ mod tests {
             self.0.lock().unwrap().push((parts.method, parts.uri));
 
             let body = Buffer::from(r#"{"size":"1","generation":"44"}"#);
-            let size = body.len() as u64;
-            Ok(http::Response::new(HttpBody::new(
-                futures::stream::iter([Ok(body)]),
-                Some(size),
-            )))
+            Ok(http::Response::new(HttpBody::from_buffer(body)))
         }
     }
 
@@ -865,25 +865,62 @@ mod tests {
 
     #[tokio::test]
     async fn test_endpoint_trailing_slash_does_not_duplicate_path_separator() {
-        let transport = RecordingComposeTransport::default();
-        let op = Operator::new(
-            GcsBuilder::default()
-                .endpoint("https://gcs.invalid/")
-                .bucket("example-bucket")
-                .skip_signature(),
-        )
-        .unwrap()
-        .with_context(
-            OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone())),
-        );
+        for (endpoint, expected) in [
+            (
+                "https://gcs.invalid/",
+                "https://gcs.invalid/storage/v1/b/example-bucket/o/object",
+            ),
+            (
+                "localhost:9000/Base/",
+                "http://localhost:9000/Base/storage/v1/b/example-bucket/o/object",
+            ),
+        ] {
+            let transport = RecordingComposeTransport::default();
+            let op = Operator::new(
+                GcsBuilder::default()
+                    .endpoint(endpoint)
+                    .bucket("example-bucket")
+                    .skip_signature(),
+            )
+            .unwrap()
+            .with_context(
+                OperationContext::new()
+                    .with_http_transport(HttpTransporter::new(transport.clone())),
+            );
 
-        op.stat("object").await.unwrap();
+            op.stat("object").await.unwrap();
 
-        let requests = transport.0.lock().unwrap();
-        assert_eq!(requests.len(), 1);
-        let (method, uri) = &requests[0];
-        assert_eq!(method, http::Method::GET);
-        assert_eq!(uri.path(), "/storage/v1/b/example-bucket/o/object");
+            let requests = transport.0.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            let (method, uri) = &requests[0];
+            assert_eq!(method, http::Method::GET);
+            assert_eq!(uri, expected);
+        }
+    }
+
+    #[test]
+    fn native_capabilities_require_the_authenticated_default_endpoint() {
+        let anonymous =
+            Operator::new(GcsBuilder::default().bucket("bucket").skip_signature()).unwrap();
+        let cap = anonymous.info().capability();
+        assert!(!cap.write_with_checksum());
+        assert!(!cap.restore());
+        assert!(!cap.list_with_deleted());
+
+        for (endpoint, expected) in [
+            ("HTTPS://STORAGE.GOOGLEAPIS.COM:443/", true),
+            ("https://storage.googleapis.com:8443", false),
+            ("http://storage.googleapis.com", false),
+            ("https://storage.googleapis.com/prefix", false),
+            ("https://storage.googleapis.com.example.org", false),
+        ] {
+            let op =
+                Operator::new(GcsBuilder::default().bucket("bucket").endpoint(endpoint)).unwrap();
+            let cap = op.info().capability();
+            assert_eq!(cap.write_with_checksum(), expected, "{endpoint}");
+            assert_eq!(cap.restore(), expected, "{endpoint}");
+            assert_eq!(cap.list_with_deleted(), expected, "{endpoint}");
+        }
     }
 
     #[test]
@@ -1075,7 +1112,7 @@ mod tests {
         );
 
         let http = MockHttpSend::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv::default())
             .with_http_send(http.clone());
         let (mut parts, ()) =
@@ -1135,7 +1172,7 @@ mod tests {
                 paths: Arc::default(),
             };
             let http = MockHttpSend::default();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(StaticEnv {
                     home_dir: None,
                     envs: HashMap::from([(env_key.to_string(), env_value.to_string())]),
@@ -1192,7 +1229,7 @@ mod tests {
             paths: Arc::default(),
         };
         let http = MockHttpSend::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([

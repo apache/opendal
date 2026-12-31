@@ -17,10 +17,6 @@
 
 use std::sync::Arc;
 
-use futures::Future;
-use futures::FutureExt;
-use futures::select;
-
 use crate::raw::*;
 use crate::*;
 
@@ -283,26 +279,17 @@ impl<W: MultipartWrite> MultipartWriter<W> {
                             part.size.get_or_insert(size);
                             Ok(part)
                         };
-                        match input.executor.timeout() {
-                            None => {
-                                let result = fut.await;
-                                (input, result)
-                            }
+                        let result = match input.executor.timeout() {
+                            None => fut.await,
                             Some(timeout) => {
-                                let result = select! {
-                                    result = fut.fuse() => {
-                                        result
-                                    }
-                                    _ = timeout.fuse() => {
-                                        Err(Error::new(
-                                            ErrorKind::Unexpected, "write part timeout")
-                                                .with_context("part_number", input.part_number.to_string())
-                                                .set_temporary())
-                                    }
-                                };
-                                (input, result)
+                                race_timeout(fut, timeout).await.unwrap_or_else(|| {
+                                    Err(Error::new(ErrorKind::Unexpected, "write part timeout")
+                                        .with_context("part_number", input.part_number.to_string())
+                                        .set_temporary())
+                                })
                             }
-                        }
+                        };
+                        (input, result)
                     }
                 })
             }),
@@ -557,7 +544,7 @@ mod tests {
 
         fn new_with_options(fail_randomly: bool, abort_failures: usize) -> Arc<Mutex<Self>> {
             let v = Self {
-                upload_id: uuid::Uuid::new_v4().to_string(),
+                upload_id: format!("upload-{}", rand::random::<u64>()),
                 part_numbers: Vec::new(),
                 length: 0,
                 content: None,
@@ -829,7 +816,7 @@ mod tests {
         empty_upload_id["state"]["Multipart"]["upload_id"] = serde_json::json!("");
         let mut empty_etag: serde_json::Value = serde_json::to_value(&token).unwrap();
         empty_etag["state"]["Multipart"]["parts"][0]["etag"] = serde_json::json!("");
-        let block_token = WriteResumeToken::block(&[(uuid::Uuid::new_v4(), 3)]);
+        let block_token = WriteResumeToken::block(&[("opaque-block".to_string(), 3)]);
         for bad in [
             serde_json::from_value::<WriteResumeToken>(empty_upload_id).unwrap(),
             serde_json::from_value::<WriteResumeToken>(empty_etag).unwrap(),

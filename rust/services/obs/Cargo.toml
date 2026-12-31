@@ -35,9 +35,8 @@ all-features = true
 bytes = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "reqsign-service",
-] }
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false }
 quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
 reqsign-core = { version = "4.0.0", default-features = false }
 reqsign-file-read-tokio = { version = "4.0.0", default-features = false }
@@ -45,7 +44,7 @@ reqsign-huaweicloud-obs = { version = "4.0.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "reqsign-rustcrypto",
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
+  "default-crypto",
 ] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

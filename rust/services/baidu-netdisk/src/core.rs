@@ -17,8 +17,9 @@
 
 use bytes::Buf;
 use http::{Request, Response, StatusCode, header};
-use opendal_core::reqsign_core::Signer;
 use opendal_core::{raw::*, *};
+use opendal_reqsign::new_request_sign_error;
+use opendal_reqsign::reqsign_core::Signer;
 use reqsign_baidu_netdisk::Credential;
 use serde::Deserialize;
 use serde_json::{Value, json};

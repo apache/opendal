@@ -450,7 +450,6 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
-    use futures::stream;
     use oio::Write;
     use opendal_core::options::WriteOptions;
     use opendal_core::{Builder, HttpBody, HttpTransport, HttpTransporter};
@@ -464,6 +463,17 @@ mod tests {
     }
 
     struct ScriptedTransport(Mutex<VecDeque<Reply>>);
+
+    struct ResponseBody(Option<Result<Buffer>>);
+
+    impl opendal_core::HttpBodyStream for ResponseBody {
+        fn poll_next(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<Buffer>>> {
+            std::task::Poll::Ready(self.0.take())
+        }
+    }
 
     impl HttpTransport for ScriptedTransport {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
@@ -489,7 +499,7 @@ mod tests {
                 response = response.header(constants::X_COS_HASH_CRC64ECMA, crc);
             }
             Ok(response
-                .body(HttpBody::new(stream::iter([body]), None))
+                .body(HttpBody::new(ResponseBody(Some(body)), None))
                 .unwrap())
         }
     }

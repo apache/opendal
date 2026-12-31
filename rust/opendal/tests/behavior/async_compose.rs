@@ -19,65 +19,58 @@ use anyhow::Result;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
+    let compose = cap.read() && cap.write() && cap.compose();
 
-    if cap.read() && cap.write() && cap.compose() {
-        tests.extend(async_trials!(
-            op,
-            test_compose_ordered_sources,
-            test_compose_incrementally,
-            test_compose_empty,
-            test_compose_self,
-            test_compose_more_than_provider_request_limit
-        ));
-    }
-
-    if cap.read() && cap.write() && cap.stat() && cap.compose() {
-        tests.extend(async_trials!(op, test_compose_with_content_type));
-    }
-
-    if cap.read() && cap.write() && cap.stat() && cap.compose() && cap.compose_with_source_version()
-    {
-        tests.extend(async_trials!(op, test_compose_with_source_version));
-    }
-
-    if cap.read()
-        && cap.write()
-        && cap.stat()
-        && cap.compose()
-        && (cap.compose_with_source_version() || cap.compose_with_source_if_match())
-    {
-        tests.extend(async_trials!(op, test_compose_with_source_if_not_changed));
-    }
-
-    if cap.read()
-        && cap.write()
-        && cap.stat()
-        && cap.compose()
-        && cap.compose_with_if_version_match()
-    {
-        tests.extend(async_trials!(op, test_compose_with_if_version_match));
-    }
-
-    if cap.read()
-        && cap.write()
-        && cap.stat()
-        && cap.compose()
-        && (cap.compose_with_if_version_match() || cap.compose_with_if_match())
-    {
-        tests.extend(async_trials!(op, test_compose_with_if_not_changed));
-    }
-
-    if cap.read() && cap.write() && cap.compose() && cap.compose_with_if_not_exists() {
-        tests.extend(async_trials!(op, test_compose_with_if_not_exists));
-    }
+    tests.extend([
+        case!(test_compose_ordered_sources, covers(compose), compose),
+        case!(test_compose_incrementally, compose),
+        case!(test_compose_empty, compose),
+        case!(test_compose_self, compose),
+        case!(test_compose_more_than_provider_request_limit, compose),
+        case!(
+            test_compose_with_content_type,
+            compose && cap.stat(),
+            "metadata#presentation-headers"
+        ),
+        case!(
+            test_compose_with_source_version,
+            covers(compose_with_source_version),
+            compose && cap.stat() && cap.compose_with_source_version()
+        ),
+        case!(
+            test_compose_with_source_if_not_changed,
+            compose
+                && cap.stat()
+                && (cap.compose_with_source_version() || cap.compose_with_source_if_match()),
+            "conditional-operations#if_not_changed-lowering"
+        ),
+        case!(
+            test_compose_with_if_version_match,
+            covers(compose_with_if_version_match),
+            compose && cap.stat() && cap.compose_with_if_version_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_compose_with_if_not_changed,
+            compose
+                && cap.stat()
+                && (cap.compose_with_if_version_match() || cap.compose_with_if_match()),
+            "conditional-operations#if_not_changed-lowering"
+        ),
+        case!(
+            test_compose_with_if_not_exists,
+            compose && cap.compose_with_if_not_exists(),
+            "conditional-operations"
+        ),
+    ]);
 }
 
-pub async fn test_compose_ordered_sources(op: Operator) -> Result<()> {
-    let first = TEST_FIXTURE.new_file_path();
-    let second = TEST_FIXTURE.new_file_path();
-    let target = TEST_FIXTURE.new_file_path();
+pub async fn test_compose_ordered_sources(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let first = fixture.new_file_path();
+    let second = fixture.new_file_path();
+    let target = fixture.new_file_path();
 
     op.write(&first, "hello").await?;
     op.write(&second, " world").await?;
@@ -95,10 +88,10 @@ pub async fn test_compose_ordered_sources(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_compose_incrementally(op: Operator) -> Result<()> {
-    let first = TEST_FIXTURE.new_file_path();
-    let second = TEST_FIXTURE.new_file_path();
-    let target = TEST_FIXTURE.new_file_path();
+pub async fn test_compose_incrementally(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let first = fixture.new_file_path();
+    let second = fixture.new_file_path();
+    let target = fixture.new_file_path();
 
     op.write(&first, "a").await?;
     op.write(&second, "b").await?;
@@ -116,8 +109,8 @@ pub async fn test_compose_incrementally(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_compose_empty(op: Operator) -> Result<()> {
-    let target = TEST_FIXTURE.new_file_path();
+pub async fn test_compose_empty(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let target = fixture.new_file_path();
     let err = op
         .compose(Vec::<String>::new(), &target)
         .await
@@ -130,8 +123,8 @@ pub async fn test_compose_empty(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_compose_self(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_compose_self(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     op.write(&path, "content").await?;
 
     let err = op
@@ -143,12 +136,15 @@ pub async fn test_compose_self(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_compose_more_than_provider_request_limit(op: Operator) -> Result<()> {
-    let target = TEST_FIXTURE.new_file_path();
+pub async fn test_compose_more_than_provider_request_limit(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let target = fixture.new_file_path();
     let mut sources = Vec::with_capacity(65);
 
     for index in 0..65_u8 {
-        let path = TEST_FIXTURE.new_file_path();
+        let path = fixture.new_file_path();
         op.write(&path, vec![index]).await?;
         sources.push(path);
     }
@@ -164,9 +160,9 @@ pub async fn test_compose_more_than_provider_request_limit(op: Operator) -> Resu
     Ok(())
 }
 
-pub async fn test_compose_with_content_type(op: Operator) -> Result<()> {
-    let source = TEST_FIXTURE.new_file_path();
-    let target = TEST_FIXTURE.new_file_path();
+pub async fn test_compose_with_content_type(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let source = fixture.new_file_path();
+    let target = fixture.new_file_path();
     let contents = Buffer::from(GZIP_HELLO);
     op.write(&source, contents.clone()).await?;
 
@@ -204,7 +200,7 @@ pub async fn test_compose_with_content_type(op: Operator) -> Result<()> {
                 if let Some(metadata) = &control_metadata {
                     return Ok(metadata.clone());
                 }
-                let control = TEST_FIXTURE.new_file_path();
+                let control = fixture.new_file_path();
                 op.compose([source.as_str()], &control).await?;
                 let metadata = stat_and_check_contents(&op, &control, &contents).await?;
                 control_metadata = Some(metadata.clone());
@@ -216,9 +212,9 @@ pub async fn test_compose_with_content_type(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_compose_with_source_version(op: Operator) -> Result<()> {
-    let source = TEST_FIXTURE.new_file_path();
-    let target = TEST_FIXTURE.new_file_path();
+pub async fn test_compose_with_source_version(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let source = fixture.new_file_path();
+    let target = fixture.new_file_path();
     op.write(&source, "content").await?;
     let metadata = op.stat(&source).await?;
     let version = metadata
@@ -236,11 +232,14 @@ pub async fn test_compose_with_source_version(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_compose_with_source_if_not_changed(op: Operator) -> Result<()> {
-    let source = TEST_FIXTURE.new_file_path();
-    let other = TEST_FIXTURE.new_file_path();
-    let target = TEST_FIXTURE.new_file_path();
-    let rejected_target = TEST_FIXTURE.new_file_path();
+pub async fn test_compose_with_source_if_not_changed(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let source = fixture.new_file_path();
+    let other = fixture.new_file_path();
+    let target = fixture.new_file_path();
+    let rejected_target = fixture.new_file_path();
 
     op.write(&source, "source").await?;
     let expected = op.stat(&source).await?;
@@ -278,9 +277,9 @@ pub async fn test_compose_with_source_if_not_changed(op: Operator) -> Result<()>
     Ok(())
 }
 
-pub async fn test_compose_with_if_version_match(op: Operator) -> Result<()> {
-    let source = TEST_FIXTURE.new_file_path();
-    let target = TEST_FIXTURE.new_file_path();
+pub async fn test_compose_with_if_version_match(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let source = fixture.new_file_path();
+    let target = fixture.new_file_path();
     op.write(&source, "new").await?;
     op.write(&target, "old").await?;
     let metadata = op.stat(&target).await?;
@@ -296,9 +295,9 @@ pub async fn test_compose_with_if_version_match(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_compose_with_if_not_changed(op: Operator) -> Result<()> {
-    let source = TEST_FIXTURE.new_file_path();
-    let target = TEST_FIXTURE.new_file_path();
+pub async fn test_compose_with_if_not_changed(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let source = fixture.new_file_path();
+    let target = fixture.new_file_path();
 
     op.write(&source, "composed").await?;
     op.write(&target, "initial").await?;
@@ -321,9 +320,9 @@ pub async fn test_compose_with_if_not_changed(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_compose_with_if_not_exists(op: Operator) -> Result<()> {
-    let source = TEST_FIXTURE.new_file_path();
-    let target = TEST_FIXTURE.new_file_path();
+pub async fn test_compose_with_if_not_exists(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let source = fixture.new_file_path();
+    let target = fixture.new_file_path();
     op.write(&source, "new").await?;
     op.write(&target, "existing").await?;
 

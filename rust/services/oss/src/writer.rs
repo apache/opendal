@@ -391,15 +391,26 @@ mod tests {
 
     struct LostResponseBody(Arc<AtomicUsize>);
 
+    struct ResponseBody(Option<Result<Buffer>>);
+
+    impl opendal_core::HttpBodyStream for ResponseBody {
+        fn poll_next(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<Buffer>>> {
+            std::task::Poll::Ready(self.0.take())
+        }
+    }
+
     impl HttpTransport for LostResponseBody {
         async fn fetch(&self, request: Request<Buffer>) -> Result<Response<HttpBody>> {
             assert_eq!(request.method(), http::Method::PUT);
             self.0.fetch_add(1, Ordering::Relaxed);
-            let body = futures::stream::iter([Err(Error::new(
+            let body = ResponseBody(Some(Err(Error::new(
                 ErrorKind::Unexpected,
                 "test transport lost the response body",
             )
-            .set_temporary())]);
+            .set_temporary())));
             Ok(Response::builder()
                 .header(constants::X_OSS_HASH_CRC64_ECMA, "11051210869376104954")
                 .body(HttpBody::new(body, None))

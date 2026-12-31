@@ -319,13 +319,13 @@ impl<R: oio::Read> oio::Read for ThrottleWrapper<R> {
     }
 }
 
-struct ThrottleReadStream {
-    inner: Box<dyn oio::ReadStreamDyn>,
+struct ThrottleReadStream<R> {
+    inner: R,
     limiter: Arc<BandwidthLimiter>,
     pending: Buffer,
 }
 
-impl oio::ReadStream for ThrottleReadStream {
+impl<R: oio::ReadStream> oio::ReadStream for ThrottleReadStream<R> {
     async fn read(&mut self) -> Result<Buffer> {
         if self.pending.is_empty() {
             self.pending = self.inner.read().await?;
@@ -358,7 +358,7 @@ impl<R: oio::Write> oio::Write for ThrottleWrapper<R> {
     ) -> Result<()> {
         let limiter = self.limiter.clone();
         let reader = map_upload_stream(reader, move |body| ThrottleReadStream {
-            inner: Box::new(body),
+            inner: body,
             limiter: limiter.clone(),
             pending: Buffer::new(),
         });

@@ -204,7 +204,6 @@ mod tests {
         assert!(!err.is_temporary(), "{err:?}");
 
         // These reads call stat to resolve the range before opening the file.
-        let op = op.layer(opendal_core::layers::SimulateLayer::default());
         let suffix = BytesRange::suffix(4);
         let reader = op.reader("dir").await.unwrap();
         let chunked = op.reader_with("dir").chunk(4).await.unwrap();

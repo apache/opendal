@@ -46,6 +46,61 @@
       "language": "csharp"
     }
   ],
+  "categories": [
+    {
+      "id": "resilience",
+      "label": "Resilience & Traffic",
+      "slugs": [
+        "retry",
+        "timeout",
+        "concurrent-limit",
+        "throttle",
+        "aimd",
+        "hedge",
+        "tail-cut"
+      ]
+    },
+    {
+      "id": "observability",
+      "label": "Observability",
+      "slugs": [
+        "logging",
+        "metrics",
+        "tracing",
+        "otel-metrics",
+        "otel-trace",
+        "prometheus",
+        "prometheus-client",
+        "fastmetrics",
+        "fastrace",
+        "dtrace",
+        "async-backtrace",
+        "await-tree",
+        "hotpath"
+      ]
+    },
+    {
+      "id": "caching",
+      "label": "Caching & Routing",
+      "slugs": [
+        "cache",
+        "foyer",
+        "route",
+        "immutable-index"
+      ]
+    },
+    {
+      "id": "data",
+      "label": "Data & Compatibility",
+      "slugs": [
+        "checksum",
+        "mime-guess",
+        "capability-override",
+        "sanity-check",
+        "chaos"
+      ]
+    }
+  ],
   "layers": [
     {
       "slug": "aimd",
@@ -2147,102 +2202,6 @@
           "language": "java",
           "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\nAsyncOperator op = base.layer(new SanityCheckLayer())) {\n// Use op here.\n}",
           "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"sanity_check\");\nOperator op = Operator.of(\"memory\", config);"
-        }
-      ]
-    },
-    {
-      "slug": "simulate",
-      "name": "SimulateLayer",
-      "description": "Simulate missing capabilities for a storage service.",
-      "note": "The default `auto-simulate` Cargo feature applies this layer automatically when you create an operator with `Operator::new`. To opt in per operator, set `default-features = false` on your `opendal` or `opendal-core` dependency, leave `auto-simulate` disabled, and add the layer with `Operator::layer`.",
-      "groups": [
-        "General"
-      ],
-      "configs": [
-        {
-          "name": "read_with_suffix",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "default": "true",
-          "rust_method": "with_read_with_suffix",
-          "rust_only": false,
-          "comments": "Enable or disable suffix read simulation. Default: true."
-        },
-        {
-          "name": "list_recursive",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "default": "true",
-          "rust_method": "with_list_recursive",
-          "rust_only": false,
-          "comments": "Enable or disable recursive list simulation. Default: true."
-        },
-        {
-          "name": "list_glob",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "default": "true",
-          "rust_method": "with_list_glob",
-          "rust_only": false,
-          "comments": "Enable or disable glob list simulation. Default: true.\n\nServices that advertise native `Capability::list_with_glob` receive glob requests unchanged. Otherwise this simulation evaluates `options::ListOptions::glob` client-side by pruning unrelated directories or filtering an underlying listing. It skips leading literal directories and walks matching branches one at a time. When a pattern visits an entire subtree and the service supports recursive listing, the layer filters one recursive listing of that subtree. Requests with a start marker, versions, or deleted entries filter the underlying listing directly to preserve those options."
-        },
-        {
-          "name": "stat_dir",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "default": "true",
-          "rust_method": "with_stat_dir",
-          "rust_only": false,
-          "comments": "Enable or disable directory stat via listing. Defaults to enabled.\n\nThis layer uses a one-entry listing for an unconditional, unversioned directory stat when the inner service supports stat and list and its `Hints::dir_stat` is false."
-        },
-        {
-          "name": "delete_recursive",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "default": "true",
-          "rust_method": "with_delete_recursive",
-          "rust_only": false,
-          "comments": "Enable or disable recursive delete simulation. Default: true."
-        }
-      ],
-      "examples": [
-        {
-          "binding": "rust",
-          "language": "rust",
-          "minimal": "use opendal::layers::SimulateLayer;\n\nlet op = op.layer(SimulateLayer::default());",
-          "full": "use opendal::layers::SimulateLayer;\n\nlet layer = SimulateLayer::default()\n    // Enable or disable suffix read simulation. Default: true.\n    // .with_read_with_suffix(true)\n    // Enable or disable recursive list simulation. Default: true.\n    // .with_list_recursive(true)\n    // Enable or disable glob list simulation. Default: true.\n    // .with_list_glob(true)\n    // Enable or disable directory stat via listing. Defaults to enabled.\n    // .with_stat_dir(true)\n    // Enable or disable recursive delete simulation. Default: true.\n    // .with_delete_recursive(true)\n    ;\nlet op = op.layer(layer);",
-          "configs": {
-            "delete_recursive": {
-              "name": "with_delete_recursive",
-              "type": "bool",
-              "default": "true"
-            },
-            "list_glob": {
-              "name": "with_list_glob",
-              "type": "bool",
-              "default": "true"
-            },
-            "list_recursive": {
-              "name": "with_list_recursive",
-              "type": "bool",
-              "default": "true"
-            },
-            "read_with_suffix": {
-              "name": "with_read_with_suffix",
-              "type": "bool",
-              "default": "true"
-            },
-            "stat_dir": {
-              "name": "with_stat_dir",
-              "type": "bool",
-              "default": "true"
-            }
-          }
         }
       ]
     },

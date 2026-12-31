@@ -15,20 +15,23 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#[cfg(feature = "futures")]
 use std::pin::Pin;
-use std::task::Context;
+#[cfg(any(test, feature = "futures"))]
 use std::task::Poll;
-use std::task::ready;
+#[cfg(feature = "futures")]
+use std::task::{Context, ready};
 use std::{fmt, fmt::Formatter};
 
-use futures::Stream;
+#[cfg(feature = "futures")]
+use futures_core::Stream;
 
 use crate::raw::*;
 use crate::*;
 
 /// `Copier` drives a long-running copy operation one step at a time.
 ///
-/// - `Copier` implements `Stream<Item = Result<usize>>`.
+/// - With the `futures` feature, `Copier` implements `Stream<Item = Result<usize>>`.
 /// - `Some(Ok(n))` means the copy operation made progress by `n` bytes.
 /// - `None` means the copy operation has completed.
 ///
@@ -254,6 +257,7 @@ impl Copier {
     }
 }
 
+#[cfg(feature = "futures")]
 impl Stream for Copier {
     type Item = Result<usize>;
 
@@ -282,8 +286,11 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::sync::atomic::Ordering;
 
+    #[cfg(feature = "futures")]
     use futures::StreamExt;
+    #[cfg(feature = "futures")]
     use futures::TryStreamExt;
+    #[cfg(feature = "futures")]
     use futures::poll;
 
     use super::*;
@@ -392,6 +399,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "futures")]
     #[tokio::test]
     async fn test_copier_stream_repoll_after_close() {
         let calls = Arc::new(MockCalls::default());
@@ -421,6 +429,7 @@ mod tests {
         assert_eq!(calls.close(), 1);
     }
 
+    #[cfg(feature = "futures")]
     #[tokio::test]
     async fn test_copier_stream_surfaces_close_error() {
         let calls = Arc::new(MockCalls::default());
@@ -447,6 +456,7 @@ mod tests {
         assert_eq!(calls.abort(), 1);
     }
 
+    #[cfg(feature = "futures")]
     #[tokio::test]
     async fn test_copier_abort_after_cancelled_poll() {
         let calls = Arc::new(MockCalls::default());
@@ -493,6 +503,7 @@ mod tests {
         assert!(copier.close().await.is_err());
     }
 
+    #[cfg(feature = "futures")]
     #[tokio::test]
     async fn test_copier_close_after_cancelled_poll() {
         let calls = Arc::new(MockCalls::default());
@@ -511,6 +522,7 @@ mod tests {
         assert_eq!(calls.close(), 1);
     }
 
+    #[cfg(feature = "futures")]
     #[tokio::test]
     async fn test_copier_next_after_cancelled_poll() {
         let calls = Arc::new(MockCalls::default());
@@ -539,7 +551,11 @@ mod tests {
         {
             // Cancel `next` itself while its step is in flight.
             let mut fut = std::pin::pin!(copier.next());
-            assert!(poll!(&mut fut).is_pending());
+            assert!(
+                fut.as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                    .is_pending()
+            );
         }
 
         // Canceled `next` calls keep the in-flight step resumable.

@@ -34,7 +34,6 @@ default-target = "wasm32-unknown-unknown"
 targets = ["wasm32-unknown-unknown"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-futures = { workspace = true, features = ["std"] }
 http = { workspace = true }
 js-sys = "0.3.77"
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
@@ -57,7 +56,6 @@ opendal-core = { path = "../../core", version = "0.60.0", default-features = fal
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 bytes = { workspace = true }
-futures = { workspace = true, features = ["std"] }
 js-sys = "0.3.77"
 wasm-bindgen = "0.2.100"
 wasm-bindgen-futures = "0.4.50"

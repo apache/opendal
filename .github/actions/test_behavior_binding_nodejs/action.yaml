@@ -30,7 +30,18 @@ runs:
   steps:
     - name: Setup
       shell: bash
+      env:
+        NAPI_FEATURES: ${{ inputs.feature }}
+        OPENDAL_TEST: ${{ inputs.service }}
+        SETUP: ${{ inputs.setup }}
       run: |
+        # Let Armadietto's health check wait out any overload after compilation.
+        build_after_setup='pnpm build:debug'
+        if [[ "$OPENDAL_TEST/$SETUP" == remotestorage/armadietto ]]; then
+          (cd bindings/nodejs && pnpm build:debug)
+          build_after_setup=''
+        fi
+
         mkdir -p ./dynamic_test_binding_nodejs &&
         cat <<EOF >./dynamic_test_binding_nodejs/action.yml
         runs:
@@ -44,7 +55,7 @@ runs:
             shell: bash
             working-directory: bindings/nodejs
             run: |
-                pnpm build:debug
+                $build_after_setup
                 pnpm test
             env:
               NAPI_FEATURES: ${{ inputs.feature }}

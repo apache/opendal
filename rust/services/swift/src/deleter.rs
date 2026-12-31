@@ -167,7 +167,6 @@ fn bulk_delete_error(status_str: &str) -> Error {
 mod tests {
     use std::sync::Mutex;
 
-    use futures::stream;
     use http::Response;
 
     use super::*;
@@ -181,11 +180,10 @@ mod tests {
     impl HttpTransport for StaticTransport {
         async fn fetch(&self, _req: http::Request<Buffer>) -> Result<Response<HttpBody>> {
             let body = Buffer::from(self.body.clone());
-            let size = body.len() as u64;
             Response::builder()
                 .status(self.status)
                 .header(http::header::CONTENT_TYPE, "application/json")
-                .body(HttpBody::new(stream::iter([Ok(body)]), Some(size)))
+                .body(HttpBody::from_buffer(body))
                 .map_err(new_request_build_error)
         }
     }
@@ -309,10 +307,9 @@ mod tests {
             let body = Buffer::from(
                 r#"{"Number Deleted": 1, "Number Not Found": 0, "Response Status": "200 OK", "Errors": []}"#,
             );
-            let size = body.len() as u64;
             Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(stream::iter([Ok(body)]), Some(size)))
+                .body(HttpBody::from_buffer(body))
                 .map_err(new_request_build_error)
         }
     }

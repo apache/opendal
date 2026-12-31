@@ -15,7 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use futures::stream;
 use http::header::{CONTENT_LENGTH, CONTENT_RANGE, ETAG};
 use http::{Request, Response, StatusCode};
 use opendal_core::raw::ServiceOperation;
@@ -28,6 +27,17 @@ const OBJECT_ETAG: &str = r#""object""#;
 const PART_SIZE: usize = 5 * 1024 * 1024;
 
 struct QuotedEtagTransport;
+
+struct ResponseBody(Option<Buffer>);
+
+impl opendal_core::HttpBodyStream for ResponseBody {
+    fn poll_next(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<Buffer>>> {
+        std::task::Poll::Ready(self.0.take().map(Ok))
+    }
+}
 
 impl HttpTransport for QuotedEtagTransport {
     async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
@@ -59,7 +69,7 @@ impl HttpTransport for QuotedEtagTransport {
             }
             operation => panic!("unexpected {operation} request"),
         };
-        let body = HttpBody::new(stream::iter([Ok(Buffer::from(body))]), None);
+        let body = HttpBody::new(ResponseBody(Some(Buffer::from(body))), None);
         Ok(response.body(body).unwrap())
     }
 }
@@ -80,7 +90,7 @@ async fn stat_and_read_return_the_same_quoted_etag() {
 
     let stat = op.stat("object").await.unwrap();
     let reader = op.reader("object").await.unwrap();
-    let mut stream = reader.into_bytes_stream(0..4).await.unwrap();
+    let mut stream = reader.into_stream(0..4).await.unwrap();
     let read = stream.metadata().await.unwrap();
 
     assert_eq!(read.etag(), Some(OBJECT_ETAG));

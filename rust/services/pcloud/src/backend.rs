@@ -113,9 +113,10 @@ impl Builder for PcloudBuilder {
         debug!("backend use root {}", root);
 
         // Handle endpoint.
-        validate_http_endpoint(&self.config.endpoint)?;
+        let uri = parse_http_endpoint(&self.config.endpoint, Some(http::uri::Scheme::HTTP))?;
+        let endpoint = format_http_endpoint(&uri);
 
-        debug!("backend use endpoint {}", self.config.endpoint);
+        debug!("backend use endpoint {}", endpoint);
 
         let username = match &self.config.username {
             Some(username) => Ok(username.clone()),
@@ -145,7 +146,7 @@ impl Builder for PcloudBuilder {
                     .with_copy(true)
                     .with_list(true),
                 root,
-                endpoint: self.config.endpoint.clone(),
+                endpoint,
                 username,
                 password,
             }),

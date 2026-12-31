@@ -36,5 +36,4 @@ opendal-core = { path = "../../core", version = "0.60.0", default-features = fal
 tokio = { workspace = true, features = ["rt", "time"] }
 
 [dev-dependencies]
-futures = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

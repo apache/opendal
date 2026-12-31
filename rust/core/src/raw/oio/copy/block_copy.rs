@@ -18,10 +18,6 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use futures::FutureExt;
-use futures::select;
-use uuid::Uuid;
-
 use crate::raw::*;
 use crate::*;
 
@@ -29,8 +25,11 @@ use crate::*;
 ///
 /// By implementing BlockCopy, services only need to provide service-specific
 /// block copy operations. [`BlockCopier`] will drive source metadata loading,
-/// block id generation, block queue, completion, and abort state.
+/// the block queue, completion, and abort state.
 pub trait BlockCopy: Send + Sync + Unpin + 'static {
+    /// Return a fresh, nonempty service ID. Retries reuse the same ID.
+    fn new_block_id(&self) -> String;
+
     /// source_metadata returns source metadata for planning block copy.
     ///
     /// BlockCopier will call this API when source content length hint is not
@@ -46,32 +45,26 @@ pub trait BlockCopy: Send + Sync + Unpin + 'static {
     /// copy_block copies one source range into one block.
     fn copy_block(
         &self,
-        block_id: Uuid,
+        block_id: &str,
         range: BytesRange,
     ) -> impl Future<Output = Result<()>> + MaybeSend;
 
-    /// complete_block completes the block copy with the ordered block id list.
+    /// Commit the ordered (ID, byte length) pairs after all blocks succeed.
     fn complete_block(
         &self,
-        block_ids: Vec<Uuid>,
+        blocks: &[(String, u64)],
     ) -> impl Future<Output = Result<Metadata>> + MaybeSend;
 
-    /// abort_block cancels the pending block copy and purges intermediate state.
-    fn abort_block(&self, block_ids: Vec<Uuid>) -> impl Future<Output = Result<()>> + MaybeSend;
+    /// Clean up all scheduled blocks, including those that may still be in flight.
+    fn abort_block(&self, blocks: &[(String, u64)])
+    -> impl Future<Output = Result<()>> + MaybeSend;
 }
 
 struct CopyInput<C: BlockCopy> {
     copier: Arc<C>,
     executor: Executor,
-    block_id: Uuid,
-    block_number: usize,
+    block_id: String,
     range: BytesRange,
-}
-
-struct CopiedBlock {
-    block_id: Uuid,
-    block_number: usize,
-    size: u64,
 }
 
 enum State {
@@ -90,9 +83,9 @@ pub struct BlockCopier<C: BlockCopy> {
     copier: Arc<C>,
     executor: Executor,
 
-    block_ids: Vec<(usize, Uuid)>,
-    scheduled_block_ids: Vec<Uuid>,
-    next_block_number: usize,
+    // ConcurrentTasks returns results in submission order.
+    blocks: Vec<(String, u64)>,
+    confirmed: usize,
     next_offset: u64,
     source_size: Option<u64>,
     copy_once_threshold: u64,
@@ -100,7 +93,7 @@ pub struct BlockCopier<C: BlockCopy> {
     concurrent: usize,
     state: State,
 
-    tasks: ConcurrentTasks<CopyInput<C>, CopiedBlock>,
+    tasks: ConcurrentTasks<CopyInput<C>, ()>,
 }
 
 impl<C: BlockCopy> BlockCopier<C> {
@@ -120,9 +113,8 @@ impl<C: BlockCopy> BlockCopier<C> {
         Self {
             copier,
             executor: executor.clone(),
-            block_ids: Vec::new(),
-            scheduled_block_ids: Vec::new(),
-            next_block_number: 0,
+            blocks: Vec::new(),
+            confirmed: 0,
             next_offset: 0,
             source_size: source_content_length_hint,
             copy_once_threshold,
@@ -132,34 +124,15 @@ impl<C: BlockCopy> BlockCopier<C> {
 
             tasks: ConcurrentTasks::new(executor, concurrent, 0, |input| {
                 Box::pin(async move {
-                    let size = input.range.size().expect("block copy range must be sized");
-                    let fut = input.copier.copy_block(input.block_id, input.range);
+                    let fut = input.copier.copy_block(&input.block_id, input.range);
 
                     let result = match input.executor.timeout() {
-                        None => fut.await.map(|_| CopiedBlock {
-                            block_id: input.block_id,
-                            block_number: input.block_number,
-                            size,
+                        None => fut.await,
+                        Some(timeout) => race_timeout(fut, timeout).await.unwrap_or_else(|| {
+                            Err(Error::new(ErrorKind::Unexpected, "copy block timeout")
+                                .set_temporary())
                         }),
-                        Some(timeout) => {
-                            select! {
-                                result = fut.fuse() => {
-                                    result.map(|_| CopiedBlock {
-                                        block_id: input.block_id,
-                                        block_number: input.block_number,
-                                        size,
-                                    })
-                                }
-                                _ = timeout.fuse() => {
-                                    Err(Error::new(
-                                        ErrorKind::Unexpected, "copy block timeout")
-                                            .with_context("block_id", input.block_id.to_string())
-                                            .set_temporary())
-                                }
-                            }
-                        }
                     };
-
                     (input, result)
                 })
             }),
@@ -187,24 +160,18 @@ impl<C: BlockCopy> BlockCopier<C> {
             let size = self.block_size.min(source_size - self.next_offset);
             let range = BytesRange::new(self.next_offset, Some(size));
 
-            let block_id = Uuid::new_v4();
+            // Inline failures leave the current range pending at next_offset.
+            if self.concurrent > 1 || self.blocks.len() == self.confirmed {
+                self.blocks.push((self.copier.new_block_id(), size));
+            }
             let input = CopyInput {
                 copier: self.copier.clone(),
                 executor: self.executor.clone(),
-                block_id,
-                block_number: self.next_block_number,
+                block_id: self.blocks.last().unwrap().0.clone(),
                 range,
             };
-
-            // Propagate errors to the caller (e.g. RetryLayer) instead of
-            // retrying in place. ConcurrentTasks keeps failed task inputs in
-            // the queue, and this input is rebuilt from next_offset on the
-            // next call, so a retry preserves progress.
             self.tasks.execute(input).await?;
-
-            self.scheduled_block_ids.push(block_id);
             self.next_offset += size;
-            self.next_block_number += 1;
             scheduled += 1;
 
             if self.tasks.has_result() {
@@ -234,7 +201,7 @@ where
 
         let source_size = self.source_size().await?;
 
-        if self.scheduled_block_ids.is_empty() && source_size <= self.copy_once_threshold {
+        if self.blocks.is_empty() && source_size <= self.copy_once_threshold {
             let metadata = self.copier.copy_once().await?;
             self.state = State::Completed(metadata);
             return Ok(None);
@@ -242,34 +209,23 @@ where
 
         self.fill_tasks(source_size).await?;
 
-        if let Some(result) = self.tasks.next().await.transpose()? {
-            let size = result
-                .size
+        if self.tasks.next().await.transpose()?.is_some() {
+            let size = self.blocks[self.confirmed]
+                .1
                 .try_into()
                 .map_err(|_| Error::new(ErrorKind::Unexpected, "block copy size exceeds usize"))?;
-            self.block_ids.push((result.block_number, result.block_id));
+            self.confirmed += 1;
             return Ok(Some(size));
         }
 
-        if self.block_ids.len() != self.next_block_number {
+        if self.confirmed != self.blocks.len() {
             return Err(Error::new(
                 ErrorKind::Unexpected,
-                "block copy numbers mismatch, please report bug to opendal",
-            )
-            .with_context("expected", self.next_block_number)
-            .with_context("actual", self.block_ids.len()));
+                "block copy ended before all blocks completed",
+            ));
         }
-
-        self.block_ids
-            .sort_by_key(|(block_number, _)| *block_number);
-        let block_ids = self
-            .block_ids
-            .iter()
-            .map(|(_, block_id)| *block_id)
-            .collect();
-        let metadata = self.copier.complete_block(block_ids).await?;
-        self.scheduled_block_ids.clear();
-        self.block_ids.clear();
+        let metadata = self.copier.complete_block(&self.blocks).await?;
+        self.blocks.clear();
         self.state = State::Completed(metadata);
         Ok(None)
     }
@@ -322,16 +278,10 @@ where
         self.state = State::Aborting;
         self.tasks.clear();
 
-        // Keep scheduled_block_ids in place until abort_block succeeds so a
-        // failed abort can be retried with the complete list.
-        if !self.scheduled_block_ids.is_empty() {
-            self.copier
-                .abort_block(self.scheduled_block_ids.clone())
-                .await?;
-            self.scheduled_block_ids.clear();
+        if !self.blocks.is_empty() {
+            self.copier.abort_block(&self.blocks).await?;
+            self.blocks.clear();
         }
-
-        self.block_ids.clear();
         self.state = State::Aborted;
         Ok(())
     }
@@ -351,12 +301,12 @@ mod tests {
 
     #[derive(Default)]
     struct TestState {
-        ranges: HashMap<Uuid, BytesRange>,
+        ranges: HashMap<String, BytesRange>,
         completed_ranges: Vec<BytesRange>,
         source_metadata_calls: usize,
         copy_once_calls: usize,
         complete_block_calls: usize,
-        abort_calls: Vec<Vec<Uuid>>,
+        abort_calls: Vec<Vec<String>>,
         abort_failures_remaining: usize,
         delay_first_block: bool,
     }
@@ -366,6 +316,10 @@ mod tests {
     }
 
     impl BlockCopy for TestCopy {
+        fn new_block_id(&self) -> String {
+            format!("opaque-{}", rand::random::<u64>())
+        }
+
         async fn source_metadata(&self) -> Result<Metadata> {
             self.state
                 .lock()
@@ -386,7 +340,7 @@ mod tests {
             Ok(MetadataBuilder::unknown().build())
         }
 
-        async fn copy_block(&self, block_id: Uuid, range: BytesRange) -> Result<()> {
+        async fn copy_block(&self, block_id: &str, range: BytesRange) -> Result<()> {
             let should_delay = range.offset() == 0
                 && self
                     .state
@@ -401,24 +355,23 @@ mod tests {
                 .lock()
                 .expect("test state mutex poisoned")
                 .ranges
-                .insert(block_id, range);
+                .insert(block_id.to_owned(), range);
 
             Ok(())
         }
 
-        async fn complete_block(&self, block_ids: Vec<Uuid>) -> Result<Metadata> {
+        async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata> {
             let mut state = self.state.lock().expect("test state mutex poisoned");
             state.complete_block_calls += 1;
-            state.completed_ranges = block_ids
-                .into_iter()
-                .map(|block_id| state.ranges[&block_id])
-                .collect();
+            state.completed_ranges = blocks.iter().map(|(id, _)| state.ranges[id]).collect();
             Ok(MetadataBuilder::unknown().build())
         }
 
-        async fn abort_block(&self, block_ids: Vec<Uuid>) -> Result<()> {
+        async fn abort_block(&self, blocks: &[(String, u64)]) -> Result<()> {
             let mut state = self.state.lock().expect("test state mutex poisoned");
-            state.abort_calls.push(block_ids);
+            state
+                .abort_calls
+                .push(blocks.iter().map(|(id, _)| id.clone()).collect());
             if state.abort_failures_remaining > 0 {
                 state.abort_failures_remaining -= 1;
                 return Err(Error::new(ErrorKind::Unexpected, "503 SlowDown").set_temporary());
@@ -461,7 +414,8 @@ mod tests {
         /// Number of `copy_block` calls that should still fail temporarily.
         failures_remaining: usize,
         copy_block_calls: usize,
-        ranges: HashMap<Uuid, BytesRange>,
+        failed_id: Option<String>,
+        ranges: HashMap<String, BytesRange>,
         completed_ranges: Vec<BytesRange>,
     }
 
@@ -483,6 +437,10 @@ mod tests {
     }
 
     impl BlockCopy for FlakyCopy {
+        fn new_block_id(&self) -> String {
+            format!("opaque-{}", rand::random::<u64>())
+        }
+
         async fn source_metadata(&self) -> Result<Metadata> {
             unreachable!()
         }
@@ -491,28 +449,26 @@ mod tests {
             unreachable!()
         }
 
-        async fn copy_block(&self, block_id: Uuid, range: BytesRange) -> Result<()> {
+        async fn copy_block(&self, block_id: &str, range: BytesRange) -> Result<()> {
             let mut state = self.state.lock().expect("test state mutex poisoned");
             state.copy_block_calls += 1;
             if state.failures_remaining > 0 {
                 state.failures_remaining -= 1;
+                state.failed_id = Some(block_id.to_owned());
                 return Err(Error::new(ErrorKind::Unexpected, "503 SlowDown").set_temporary());
             }
 
-            state.ranges.insert(block_id, range);
+            state.ranges.insert(block_id.to_owned(), range);
             Ok(())
         }
 
-        async fn complete_block(&self, block_ids: Vec<Uuid>) -> Result<Metadata> {
+        async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata> {
             let mut state = self.state.lock().expect("test state mutex poisoned");
-            state.completed_ranges = block_ids
-                .into_iter()
-                .map(|block_id| state.ranges[&block_id])
-                .collect();
+            state.completed_ranges = blocks.iter().map(|(id, _)| state.ranges[id]).collect();
             Ok(MetadataBuilder::file(4).build())
         }
 
-        async fn abort_block(&self, _: Vec<Uuid>) -> Result<()> {
+        async fn abort_block(&self, _: &[(String, u64)]) -> Result<()> {
             Ok(())
         }
     }
@@ -545,40 +501,43 @@ mod tests {
     #[tokio::test]
     async fn test_temporary_copy_block_error_retries_without_losing_blocks() -> Result<()> {
         // Fail the very first copy_block call once, then succeed.
-        let inner = FlakyCopy::new(1);
-        let state = inner.state.clone();
-        let mut copier = BlockCopier::new(
-            crate::test_executor(),
-            inner,
-            Some(4),
-            /*copy_once_threshold=*/ 0,
-            /*block_size=*/ 2,
-            /*concurrent=*/ 2,
-        );
+        for concurrent in [1, 2] {
+            let inner = FlakyCopy::new(1);
+            let state = inner.state.clone();
+            let mut copier = BlockCopier::new(
+                crate::test_executor(),
+                inner,
+                Some(4),
+                /*copy_once_threshold=*/ 0,
+                /*block_size=*/ 2,
+                concurrent,
+            );
 
-        // Mimic RetryLayer: keep calling next() while it fails temporarily.
-        loop {
-            match timeout(Duration::from_secs(10), copier.next())
-                .await
-                .expect("next must not hang on temporary errors")
-            {
-                Ok(Some(_)) => continue,
-                Ok(None) => break,
-                Err(err) => assert!(err.is_temporary()),
+            // Mimic RetryLayer: keep calling next() while it fails temporarily.
+            loop {
+                match timeout(Duration::from_secs(10), copier.next())
+                    .await
+                    .expect("next must not hang on temporary errors")
+                {
+                    Ok(Some(_)) => continue,
+                    Ok(None) => break,
+                    Err(err) => assert!(err.is_temporary()),
+                }
             }
+
+            let metadata = copier.close().await?;
+            assert!(metadata.is_file());
+            assert_eq!(metadata.content_length(), 4);
+
+            let state = state.lock().expect("test state mutex poisoned");
+            // One failed call plus two successful blocks.
+            assert_eq!(state.copy_block_calls, 3);
+            assert!(state.ranges.contains_key(state.failed_id.as_ref().unwrap()));
+            assert_eq!(
+                state.completed_ranges,
+                vec![BytesRange::new(0, Some(2)), BytesRange::new(2, Some(2))]
+            );
         }
-
-        let metadata = copier.close().await?;
-        assert!(metadata.is_file());
-        assert_eq!(metadata.content_length(), 4);
-
-        let state = state.lock().expect("test state mutex poisoned");
-        // One failed call plus two successful blocks.
-        assert_eq!(state.copy_block_calls, 3);
-        assert_eq!(
-            state.completed_ranges,
-            vec![BytesRange::new(0, Some(2)), BytesRange::new(2, Some(2))]
-        );
         Ok(())
     }
 

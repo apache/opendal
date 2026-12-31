@@ -38,9 +38,8 @@ bytes = { workspace = true }
 crc-fast = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "reqsign-google",
-] }
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false }
 percent-encoding = "2.3"
 quick-xml = { workspace = true, features = ["serialize"] }
 reqsign-core = { version = "4.0.0", default-features = false }
@@ -51,16 +50,25 @@ serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt"] }
 uuid = { workspace = true, features = ["v4"] }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { workspace = true, features = ["js"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqsign-command-execute-tokio = { version = "4.0.0", default-features = false }
 
 [dev-dependencies]
+anyhow = "1"
 asyncband = { workspace = true, features = ["latch", "mutex"] }
-futures = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "auto-simulate",
-  "reqsign-rustcrypto",
-] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+libtest-mimic = "0.8"
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
+opendal-http-transport-reqwest = { path = "../../http-transports/reqwest", version = "0.60.0" }
+opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
+  "default-crypto",
+] }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[[test]]
+harness = false
+name = "live"

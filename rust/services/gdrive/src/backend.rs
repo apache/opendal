@@ -160,7 +160,7 @@ impl GdriveBuilder {
     /// The last call wins. The selected provider replaces the configured tokens,
     /// inline credentials, credentials file, and default credential discovery.
     /// The service returns errors from the selected provider as signing errors.
-    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_google`].
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and [`crate::reqsign_google`].
     pub fn credential_provider(
         mut self,
         provider: impl ProvideCredential<Credential = Credential> + 'static,

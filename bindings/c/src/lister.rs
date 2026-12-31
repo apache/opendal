@@ -18,7 +18,6 @@
 use std::ffi::c_void;
 
 use ::opendal as core;
-use futures::StreamExt;
 
 use super::*;
 use crate::cancel::block_on_cancellable;
@@ -106,9 +105,7 @@ impl opendal_lister {
         let cancel_token = opendal_cancel_token::as_inner(cancel);
         let inner = self.deref_mut();
         let lister = inner.lister.as_mut().expect("lister has been dropped");
-        match block_on_cancellable(&inner.handle, cancel_token, async {
-            lister.next().await.transpose()
-        }) {
+        match block_on_cancellable(&inner.handle, cancel_token, lister.next()) {
             Ok(None) => std::ptr::null_mut(),
             Ok(Some(e)) => {
                 let ent = Box::into_raw(Box::new(opendal_entry::new(e)));

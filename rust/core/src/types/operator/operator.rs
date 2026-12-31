@@ -18,12 +18,9 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use futures::Stream;
-use futures::StreamExt;
-use futures::TryStreamExt;
+#[cfg(feature = "futures")]
+use futures_core::Stream;
 
-#[cfg(feature = "auto-simulate")]
-use crate::layers::SimulateLayer;
 use crate::layers::{CompleteLayer, ErrorContextLayer};
 use crate::operator_futures::*;
 use crate::raw::*;
@@ -46,7 +43,6 @@ use crate::*;
 /// ### Example
 ///
 /// ```
-/// use futures::TryStreamExt;
 /// use opendal_core::services::Memory;
 /// use opendal_core::{OperationContext, Operator, Result};
 ///
@@ -59,7 +55,7 @@ use crate::*;
 ///     let _ = new_op.list("/").await?;
 ///
 ///     // The existing lister still uses the context it captured from `op`.
-///     while let Some(entry) = lister.try_next().await? {
+///     while let Some(entry) = lister.next().await? {
 ///         println!("{}", entry.path());
 ///     }
 ///
@@ -153,8 +149,7 @@ use crate::*;
 /// - [`Operator::reader_with`]: Creates a reader with advanced options using the builder pattern.
 /// - [`Operator::reader_options`]: Creates a reader with extra options provided via a [`options::ReadOptions`] struct.
 ///
-/// The [`Reader`] created by [`Operator`] supports custom read control methods and can be converted
-/// into [`futures::AsyncRead`] or [`futures::Stream`] for broader ecosystem compatibility.
+/// With the `futures` feature, [`Reader`] also provides `AsyncRead` and `Stream` adapters.
 ///
 /// ```no_run
 /// use opendal_core::options;
@@ -198,11 +193,16 @@ pub struct Operator {
     base_srv: Servicer,
     base_ctx: OperationContext,
 
-    // Layers are the replayable program shared by the service, HTTP, and executor planes.
-    layers: Arc<Vec<Arc<dyn Layer>>>,
+    // Built-in core layer configuration. `None` for `Operator::from_parts`
+    // and `Some(fallbacks)` for standard constructors.
+    fallbacks: Option<Fallbacks>,
+
+    // User-supplied layers are the replayable program shared by the service,
+    // HTTP, and executor planes.
+    user_layers: Arc<Vec<Arc<dyn Layer>>>,
 
     // Composed dispatch state. `srv` and `ctx` must always come from the same
-    // fold over `layers` and the base providers.
+    // fold over built-in layers, fallbacks, `user_layers`, and the base providers.
     srv: Servicer,
     ctx: OperationContext,
 }
@@ -212,7 +212,8 @@ impl std::fmt::Debug for Operator {
         f.debug_struct("Operator")
             .field("service", &self.srv)
             .field("context", &self.ctx)
-            .field("layers", &self.layers)
+            .field("fallbacks", &self.fallbacks)
+            .field("layers", &self.user_layers)
             .finish_non_exhaustive()
     }
 }
@@ -232,12 +233,15 @@ impl Operator {
     /// [`Operator::new`] instead so OpenDAL can install its default layers.
     ///
     /// Pairs with [`Operator::into_parts`]. The operator starts with no layers,
-    /// so `ctx` and `service` are also the composed dispatch state.
+    /// so `ctx` and `service` are also the composed dispatch state. Because
+    /// `from_parts` does not install core layers, [`Operator::with_fallbacks`]
+    /// leaves the caller-assembled service stack unchanged.
     pub fn from_parts(ctx: OperationContext, srv: Servicer) -> Self {
         Self {
             base_srv: srv.clone(),
             base_ctx: ctx.clone(),
-            layers: Arc::new(Vec::new()),
+            fallbacks: None,
+            user_layers: Arc::new(Vec::new()),
             srv,
             ctx,
         }
@@ -255,46 +259,52 @@ impl Operator {
     pub(crate) fn assemble(
         base_srv: Servicer,
         base_ctx: OperationContext,
+        fallbacks: Fallbacks,
         user_layers: Vec<Arc<dyn Layer>>,
     ) -> Self {
-        let mut layers: Vec<Arc<dyn Layer>> = Vec::with_capacity(
-            2 + usize::from(cfg!(feature = "auto-simulate")) + user_layers.len(),
-        );
-        layers.push(Arc::new(ErrorContextLayer));
-        // Simulated directory traversal needs the service's raw entries before
-        // metadata completion resolves symlinks.
-        #[cfg(feature = "auto-simulate")]
-        layers.push(Arc::new(SimulateLayer::default()));
-        layers.push(Arc::new(CompleteLayer));
-        layers.extend(user_layers);
-
-        let (srv, ctx) = Self::apply_layers(&base_srv, &base_ctx, &layers);
+        let fallbacks = Some(fallbacks);
+        let user_layers = Arc::new(user_layers);
+        let (srv, ctx) = Self::apply_stack(&base_srv, &base_ctx, fallbacks, &user_layers);
         Self {
             base_srv,
             base_ctx,
-            layers: Arc::new(layers),
+            fallbacks,
+            user_layers,
             srv,
             ctx,
         }
     }
 
-    /// Replay layers over the base providers to compute composed dispatch state.
-    ///
-    /// `srv` and `ctx` must always come from this single fold, so operation
-    /// dispatch cannot mix a service stack with resources from another layer
-    /// program.
-    fn apply_layers(
+    fn apply_stack(
         base_srv: &Servicer,
         base_ctx: &OperationContext,
-        layers: &[Arc<dyn Layer>],
+        fallbacks: Option<Fallbacks>,
+        user_layers: &[Arc<dyn Layer>],
     ) -> (Servicer, OperationContext) {
-        let srv = layers
+        let mut srv = base_srv.clone();
+        if let Some(fallbacks) = fallbacks {
+            srv = ErrorContextLayer.apply_service(srv);
+            srv = CompleteLayer::new(fallbacks).apply_service(srv);
+        }
+        let srv = user_layers
             .iter()
-            .fold(base_srv.clone(), |srv, layer| layer.apply_service(srv));
-        let ctx = layers.iter().fold(base_ctx.clone(), |inner, layer| {
+            .fold(srv, |srv, layer| layer.apply_service(srv));
+        let ctx = user_layers.iter().fold(base_ctx.clone(), |inner, layer| {
             layer.apply_context(srv.clone(), inner)
         });
         (srv, ctx)
+    }
+
+    fn rebuild(mut self) -> Self {
+        let (srv, ctx) = Self::apply_stack(
+            &self.base_srv,
+            &self.base_ctx,
+            self.fallbacks,
+            &self.user_layers,
+        );
+        self.srv = srv;
+        self.ctx = ctx;
+        self
     }
 
     /// Get the storage service before user layers are applied.
@@ -351,21 +361,32 @@ impl Operator {
         OperatorInfo::new(self.srv.info(), self.srv.capability(), self.srv.hints())
     }
 
+    /// Replace the operator's fallback policy and rebuild composed state.
+    ///
+    /// Calling this method before or after [`Operator::layer`] or
+    /// [`Operator::with_context`] produces the same stack ordering.
+    ///
+    /// On an operator built with [`Operator::from_parts`], core layers are not
+    /// installed, so this method leaves the caller-assembled service stack
+    /// unchanged.
+    #[must_use]
+    pub fn with_fallbacks(mut self, fallbacks: Fallbacks) -> Self {
+        if let Some(current) = &mut self.fallbacks {
+            *current = fallbacks;
+            return self.rebuild();
+        }
+        self
+    }
+
     /// Replace the base operation context and rebuild composed state.
     ///
     /// Existing layers are preserved and replayed from the same base service
     /// with the new base context. This is the public API for replacing runtime
     /// resources such as HTTP transport or executor on an operator.
     #[must_use]
-    pub fn with_context(self, ctx: OperationContext) -> Self {
-        let (srv, composed) = Self::apply_layers(&self.base_srv, &ctx, &self.layers);
-        Self {
-            base_srv: self.base_srv,
-            base_ctx: ctx,
-            layers: self.layers,
-            srv,
-            ctx: composed,
-        }
+    pub fn with_context(mut self, ctx: OperationContext) -> Self {
+        self.base_ctx = ctx;
+        self.rebuild()
     }
 
     /// Apply a layer to this operator and rebuild composed state.
@@ -374,18 +395,11 @@ impl Operator {
     /// layers from the base service and base context, so the composed service and
     /// composed context are produced by the same ordered layer list.
     #[must_use]
-    pub fn layer<L: Layer>(self, layer: L) -> Self {
-        let mut layers = Arc::unwrap_or_clone(self.layers);
-        layers.push(Arc::new(layer) as Arc<dyn Layer>);
-        let layers = Arc::new(layers);
-        let (srv, ctx) = Self::apply_layers(&self.base_srv, &self.base_ctx, &layers);
-        Self {
-            base_srv: self.base_srv,
-            base_ctx: self.base_ctx,
-            layers,
-            srv,
-            ctx,
-        }
+    pub fn layer<L: Layer>(mut self, layer: L) -> Self {
+        let mut user_layers = Arc::unwrap_or_clone(self.user_layers);
+        user_layers.push(Arc::new(layer) as Arc<dyn Layer>);
+        self.user_layers = Arc::new(user_layers);
+        self.rebuild()
     }
 }
 
@@ -409,7 +423,7 @@ impl Operator {
         let mut ds = self.lister_with("/").limit(1).await?;
 
         match ds.next().await {
-            Some(Err(e)) if e.kind() != ErrorKind::NotFound => Err(e),
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         }
     }
@@ -437,7 +451,6 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// # use futures::io;
     /// # use opendal_core::Operator;
     /// use opendal_core::ErrorKind;
     /// #
@@ -477,7 +490,6 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// # use futures::io;
     /// # use opendal_core::Operator;
     /// use opendal_core::ErrorKind;
     /// #
@@ -523,7 +535,6 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// # use futures::io;
     /// # use opendal_core::Operator;
     /// use opendal_core::options;
     /// use opendal_core::ErrorKind;
@@ -567,7 +578,6 @@ impl Operator {
     ///
     /// ```
     /// use anyhow::Result;
-    /// use futures::io;
     /// use opendal_core::Operator;
     ///
     /// async fn test(op: Operator) -> Result<()> {
@@ -648,7 +658,6 @@ impl Operator {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::TryStreamExt;
     /// # async fn test(op: Operator) -> Result<()> {
     /// let bs = op.read("path/to/file").await?;
     /// # Ok(())
@@ -784,7 +793,6 @@ impl Operator {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::TryStreamExt;
     /// # async fn test(op: Operator) -> Result<()> {
     /// let r = op.reader("path/to/file").await?;
     /// // Read the first 10 bytes of the file
@@ -910,8 +918,6 @@ impl Operator {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1128,7 +1134,7 @@ impl Operator {
     /// Create a writer for the specified path.
     ///
     /// Streaming data in multiple writes to the service requires
-    /// [`Capability::write_can_multi`]. This includes [`FuturesAsyncWriter`]
+    /// [`Capability::write_can_multi`]. This includes `FuturesAsyncWriter` (with `futures`)
     /// when its 256 KiB buffer or calls to `flush()` produce multiple chunks.
     ///
     /// When this capability is false, pass the complete [`Buffer`] to
@@ -1925,7 +1931,6 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// # use futures::io;
     /// # use opendal_core::Operator;
     /// # async fn test(op: Operator) -> Result<()> {
     /// op.delete("test").await?;
@@ -2043,8 +2048,8 @@ impl Operator {
     /// Also see:
     ///
     /// - [`Operator::delete_try_iter`]: delete a fallible iterator of paths.
-    /// - [`Operator::delete_stream`]: delete an infallible stream of paths.
-    /// - [`Operator::delete_try_stream`]: delete a fallible stream of paths.
+    /// - `Operator::delete_stream` (with `futures`): delete an infallible stream of paths.
+    /// - `Operator::delete_try_stream` (with `futures`): delete a fallible stream of paths.
     pub async fn delete_iter<I, D>(&self, iter: I) -> Result<()>
     where
         I: IntoIterator<Item = D>,
@@ -2061,8 +2066,8 @@ impl Operator {
     /// Also see:
     ///
     /// - [`Operator::delete_iter`]: delete an infallible iterator of paths.
-    /// - [`Operator::delete_stream`]: delete an infallible stream of paths.
-    /// - [`Operator::delete_try_stream`]: delete a fallible stream of paths.
+    /// - `Operator::delete_stream` (with `futures`): delete an infallible stream of paths.
+    /// - `Operator::delete_try_stream` (with `futures`): delete a fallible stream of paths.
     pub async fn delete_try_iter<I, D>(&self, try_iter: I) -> Result<()>
     where
         I: IntoIterator<Item = Result<D>>,
@@ -2080,7 +2085,8 @@ impl Operator {
     ///
     /// - [`Operator::delete_iter`]: delete an infallible iterator of paths.
     /// - [`Operator::delete_try_iter`]: delete a fallible iterator of paths.
-    /// - [`Operator::delete_try_stream`]: delete a fallible stream of paths.
+    /// - `Operator::delete_try_stream` (with `futures`): delete a fallible stream of paths.
+    #[cfg(feature = "futures")]
     pub async fn delete_stream<S, D>(&self, stream: S) -> Result<()>
     where
         S: Stream<Item = D>,
@@ -2098,7 +2104,8 @@ impl Operator {
     ///
     /// - [`Operator::delete_iter`]: delete an infallible iterator of paths.
     /// - [`Operator::delete_try_iter`]: delete a fallible iterator of paths.
-    /// - [`Operator::delete_stream`]: delete an infallible stream of paths.
+    /// - `Operator::delete_stream` (with `futures`): delete an infallible stream of paths.
+    #[cfg(feature = "futures")]
     pub async fn delete_try_stream<S, D>(&self, try_stream: S) -> Result<()>
     where
         S: Stream<Item = Result<D>>,
@@ -2336,10 +2343,12 @@ impl Operator {
         path: String,
         opts: options::ListOptions,
     ) -> Result<Vec<Entry>> {
-        Self::lister_inner(ctx, srv, path, opts)
-            .await?
-            .try_collect()
-            .await
+        let mut lister = Self::lister_inner(ctx, srv, path, opts).await?;
+        let mut entries = Vec::new();
+        while let Some(entry) = lister.next().await? {
+            entries.push(entry);
+        }
+        Ok(entries)
     }
 
     /// Create a streaming lister for entries whose paths start with the given prefix `path`.
@@ -2360,13 +2369,11 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// # use futures::io;
-    /// use futures::TryStreamExt;
     /// use opendal_core::EntryMode;
     /// use opendal_core::Operator;
     /// # async fn test(op: Operator) -> Result<()> {
     /// let mut ds = op.lister("path/to/dir/").await?;
-    /// while let Some(mut de) = ds.try_next().await? {
+    /// while let Some(mut de) = ds.next().await? {
     ///     match de.metadata().mode() {
     ///         EntryMode::FILE => {
     ///             println!("Handling file")
@@ -2400,12 +2407,11 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// use futures::TryStreamExt;
     /// use opendal_core::EntryMode;
     /// use opendal_core::Operator;
     /// # async fn test(op: Operator) -> Result<()> {
     /// let mut lister = op.lister_with("path/to/dir/").recursive(true).await?;
-    /// while let Some(mut entry) = lister.try_next().await? {
+    /// while let Some(mut entry) = lister.next().await? {
     ///     match entry.metadata().mode() {
     ///         EntryMode::FILE => {
     ///             println!("Handling file {}", entry.path())
@@ -2447,7 +2453,6 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// use futures::TryStreamExt;
     /// use opendal_core::options;
     /// use opendal_core::EntryMode;
     /// use opendal_core::Operator;
@@ -2455,7 +2460,7 @@ impl Operator {
     /// let mut options = options::ListOptions::default();
     /// options.recursive = true;
     /// let mut lister = op.lister_options("path/to/dir/", options).await?;
-    /// while let Some(mut entry) = lister.try_next().await? {
+    /// while let Some(mut entry) = lister.next().await? {
     ///     match entry.metadata().mode() {
     ///         EntryMode::FILE => {
     ///             println!("Handling file {}", entry.path())
@@ -2499,7 +2504,6 @@ impl Operator {
     ///
     /// ```
     /// use anyhow::Result;
-    /// use futures::io;
     /// use opendal_core::Operator;
     /// use std::time::Duration;
     ///
@@ -2618,7 +2622,6 @@ impl Operator {
     ///
     /// ```
     /// use anyhow::Result;
-    /// use futures::io;
     /// use opendal_core::Operator;
     /// use std::time::Duration;
     ///
@@ -2653,7 +2656,6 @@ impl Operator {
     /// use std::time::Duration;
     ///
     /// use anyhow::Result;
-    /// use futures::io;
     /// use opendal_core::Operator;
     ///
     /// async fn test(op: Operator) -> Result<()> {
@@ -3112,28 +3114,6 @@ mod tests {
         let err = op.read_with("file").range(2..6).await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unexpected);
         assert_eq!(err.message(), "reader got too little data");
-        Ok(())
-    }
-
-    #[cfg(feature = "blocking")]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_blocking_read_options_limit() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("file", "data").await?;
-        let op = blocking::Operator::new(op)?;
-        let buf = tokio::task::spawn_blocking(move || {
-            op.read_options(
-                "file",
-                options::ReadOptions {
-                    range: BytesRange::from(2..),
-                    limit: Some(u64::MAX),
-                    ..Default::default()
-                },
-            )
-        })
-        .await
-        .expect("blocking read task must complete")?;
-        assert_eq!(buf.to_bytes(), "ta");
         Ok(())
     }
 

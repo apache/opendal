@@ -51,9 +51,11 @@ use crate::*;
 /// }
 /// ```
 ///
-/// ### Write like `Sink`
+/// ### Write like `Sink` (requires `futures`)
 ///
 /// ```
+/// # #[cfg(feature = "futures")]
+/// # mod example_with_futures {
 /// use anyhow::Result;
 /// use futures::SinkExt;
 /// use opendal_core::Operator;
@@ -65,11 +67,14 @@ use crate::*;
 ///     w.close().await?;
 ///     Ok(())
 /// }
+/// # }
 /// ```
 ///
-/// ### Write like `AsyncWrite`
+/// ### Write like `AsyncWrite` (requires `futures`)
 ///
 /// ```
+/// # #[cfg(feature = "futures")]
+/// # mod example_with_futures {
 /// use anyhow::Result;
 /// use futures::AsyncWriteExt;
 /// use opendal_core::Operator;
@@ -81,6 +86,7 @@ use crate::*;
 ///     w.close().await?;
 ///     Ok(())
 /// }
+/// # }
 /// ```
 ///
 /// ### Write with append enabled
@@ -330,7 +336,7 @@ impl Writer {
     }
 
     /// Convert this writer into a [`BufferSink`] that implements
-    /// [`Sink<Buffer>`][futures::Sink].
+    /// [`Sink<Buffer>`][futures_sink::Sink].
     ///
     /// # Notes
     ///
@@ -385,11 +391,17 @@ impl Writer {
     ///     Ok(())
     /// }
     /// ```
+    #[cfg(feature = "futures")]
     pub fn into_sink(self) -> BufferSink {
         BufferSink::new(self.inner)
     }
 
-    /// Convert this writer into a [`FuturesAsyncWriter`] that implements [`futures::AsyncWrite`].
+    #[doc(hidden)]
+    pub fn into_buffered_writer(self) -> FuturesAsyncWriter {
+        FuturesAsyncWriter::new(self.inner)
+    }
+
+    /// Convert this writer into a [`FuturesAsyncWriter`] that implements [`futures_io::AsyncWrite`].
     ///
     /// The adapter copies input into a 256 KiB buffer. Writing beyond that buffer
     /// or calling `flush()` can produce multiple chunks. Sending multiple chunks
@@ -445,11 +457,12 @@ impl Writer {
     ///     Ok(())
     /// }
     /// ```
+    #[cfg(feature = "futures")]
     pub fn into_futures_async_write(self) -> FuturesAsyncWriter {
         FuturesAsyncWriter::new(self.inner)
     }
 
-    /// Convert this writer into a [`FuturesBytesSink`] that implements [`futures::Sink<Bytes>`].
+    /// Convert this writer into a [`FuturesBytesSink`] that implements [`futures_sink::Sink<Bytes>`].
     ///
     /// The sink passes owned [`bytes::Bytes`] to the underlying writer without copying
     /// the payload. Sending multiple chunks to the service requires
@@ -507,6 +520,7 @@ impl Writer {
     ///     Ok(())
     /// }
     /// ```
+    #[cfg(feature = "futures")]
     pub fn into_bytes_sink(self) -> FuturesBytesSink {
         FuturesBytesSink::new(self.inner)
     }
@@ -965,10 +979,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_writer_terminal_state_rejects_writes_across_chunking_and_adapters() -> Result<()>
-    {
-        use futures::{AsyncWriteExt, SinkExt};
-
+    async fn test_writer_terminal_state_rejects_writes_across_chunking() -> Result<()> {
         let op = Operator::new(services::Memory::default())?;
 
         // 1. Default writer: close() is terminal for non-empty writes and keeps empty direct writes no-ops.
@@ -1027,7 +1038,15 @@ mod tests {
             .expect_err("chunked write after abort must fail immediately");
         assert_eq!(err.kind(), ErrorKind::Unexpected);
 
-        // 4. Adapter conversions after close() and abort() must reject at submission (feed, not flush).
+        Ok(())
+    }
+
+    #[cfg(feature = "futures")]
+    #[tokio::test]
+    async fn test_writer_terminal_state_rejects_adapter_writes() -> Result<()> {
+        use futures::{AsyncWriteExt, SinkExt};
+        let op = Operator::new(services::Memory::default())?;
+        // Adapter conversions after close() and abort() must reject at submission (feed, not flush).
         let mut w = op.writer("closed-async").await?;
         w.write("old").await?;
         w.close().await?;
@@ -1061,7 +1080,7 @@ mod tests {
         assert_eq!(err.kind(), std::io::ErrorKind::Other);
         assert_eq!(op.read("closed-bytes-sink").await?.to_bytes(), "old");
 
-        // 5. Adapter conversion after abort() must reject at submission too.
+        // Adapter conversion after abort() must reject at submission too.
         let mut w = op.writer("aborted-async").await?;
         w.write("old").await?;
         w.abort().await?;
@@ -1091,196 +1110,6 @@ mod tests {
             .await
             .expect_err("FuturesBytesSink::feed after abort must reject immediately");
         assert_eq!(err.kind(), std::io::ErrorKind::Other);
-
-        Ok(())
-    }
-
-    #[cfg(feature = "blocking")]
-    #[test]
-    fn test_blocking_into_std_write_terminal_drops_in_tokio_runtime() -> Result<()> {
-        use std::sync::atomic::{AtomicBool, Ordering};
-
-        #[derive(Debug)]
-        struct DropCheckService {
-            inner: Servicer,
-            fail_abort: bool,
-            dropped: Arc<AtomicBool>,
-            dropped_in_runtime: Arc<AtomicBool>,
-        }
-
-        impl Service for DropCheckService {
-            type Reader = oio::Reader;
-            type Writer = oio::Writer;
-            type Lister = ();
-            type Deleter = ();
-            type Copier = ();
-            type Composer = ();
-
-            fn info(&self) -> ServiceInfo {
-                self.inner.info()
-            }
-
-            fn capability(&self) -> Capability {
-                self.inner.capability()
-            }
-
-            fn hints(&self) -> Hints {
-                self.inner.hints()
-            }
-
-            async fn create_dir(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: OpCreateDir,
-            ) -> Result<RpCreateDir> {
-                unreachable!()
-            }
-
-            async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {
-                unreachable!()
-            }
-
-            fn read(
-                &self,
-                ctx: &OperationContext,
-                path: &str,
-                args: OpRead,
-            ) -> Result<Self::Reader> {
-                self.inner.read(ctx, path, args)
-            }
-
-            fn write(
-                &self,
-                ctx: &OperationContext,
-                path: &str,
-                args: OpWrite,
-            ) -> Result<Self::Writer> {
-                let inner = self.inner.write(ctx, path, args)?;
-                Ok(Box::new(DropCheckWriter {
-                    inner,
-                    fail_abort: self.fail_abort,
-                    dropped: self.dropped.clone(),
-                    dropped_in_runtime: self.dropped_in_runtime.clone(),
-                }))
-            }
-
-            fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
-                unreachable!()
-            }
-
-            fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
-                unreachable!()
-            }
-
-            fn copy(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: &str,
-                _: OpCopy,
-            ) -> Result<Self::Copier> {
-                unreachable!()
-            }
-
-            async fn rename(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: &str,
-                _: OpRename,
-            ) -> Result<RpRename> {
-                unreachable!()
-            }
-
-            async fn presign(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: OpPresign,
-            ) -> Result<RpPresign> {
-                unreachable!()
-            }
-        }
-
-        struct DropCheckWriter {
-            inner: oio::Writer,
-            fail_abort: bool,
-            dropped: Arc<AtomicBool>,
-            dropped_in_runtime: Arc<AtomicBool>,
-        }
-
-        impl oio::Write for DropCheckWriter {
-            async fn write(&mut self, bs: Buffer) -> Result<()> {
-                self.inner.write(bs).await
-            }
-
-            async fn close(&mut self) -> Result<Metadata> {
-                self.inner.close().await
-            }
-
-            async fn abort(&mut self) -> Result<()> {
-                if self.fail_abort {
-                    return Err(Error::new(ErrorKind::Unexpected, "abort failed"));
-                }
-                self.inner.abort().await
-            }
-        }
-
-        impl Drop for DropCheckWriter {
-            fn drop(&mut self) {
-                self.dropped.store(true, Ordering::SeqCst);
-                self.dropped_in_runtime.store(
-                    tokio::runtime::Handle::try_current().is_ok(),
-                    Ordering::SeqCst,
-                );
-            }
-        }
-
-        for case in ["close", "abort_ok", "abort_err"] {
-            let dropped = Arc::new(AtomicBool::new(false));
-            let dropped_in_runtime = Arc::new(AtomicBool::new(false));
-
-            let op = Operator::new(services::Memory::default())?;
-            let (ctx, inner) = op.into_parts();
-            let op = Operator::from_parts(
-                ctx,
-                Arc::new(DropCheckService {
-                    inner,
-                    fail_abort: case == "abort_err",
-                    dropped: dropped.clone(),
-                    dropped_in_runtime: dropped_in_runtime.clone(),
-                }),
-            );
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            let blocking_op = {
-                let _guard = rt.enter();
-                crate::blocking::Operator::new(op)?
-            };
-
-            let mut w = blocking_op.writer(&format!("std-drop-{case}"))?;
-            w.write("old")?;
-            match case {
-                "close" => {
-                    w.close()?;
-                }
-                "abort_ok" => {
-                    w.abort()?;
-                }
-                "abort_err" => {
-                    assert!(w.abort().is_err());
-                }
-                _ => unreachable!(),
-            }
-
-            // Converting a terminal writer on a non-runtime thread must not drop it there;
-            // StdWriter::drop handles the final drop inside self.handle.block_on(...).
-            let std_w = w.into_std_write();
-            assert!(!dropped.load(Ordering::SeqCst), "case={case}");
-            drop(std_w);
-            assert!(dropped.load(Ordering::SeqCst), "case={case}");
-            assert!(dropped_in_runtime.load(Ordering::SeqCst), "case={case}");
-        }
 
         Ok(())
     }

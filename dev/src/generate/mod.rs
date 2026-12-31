@@ -17,13 +17,14 @@
 
 mod c;
 mod capabilities_docs;
-mod capability;
+pub(crate) mod capability;
 mod checksum;
 mod core_options;
 mod cpp;
 mod docs;
 mod dotnet;
-mod gcs_grpc;
+mod facade;
+pub(crate) mod gcs_grpc;
 mod java;
 mod layer_parser;
 mod layers_docs;
@@ -35,26 +36,96 @@ mod python;
 mod ruby;
 mod rustdoc;
 
-use crate::workspace_dir;
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+pub(crate) enum Output {
+    Write,
+    Check(BTreeMap<PathBuf, String>),
+}
+
+impl Output {
+    pub(crate) fn write(&mut self, path: impl AsRef<Path>, mut content: String) -> Result<()> {
+        let path = path.as_ref();
+        // Java's JNI templates are checked in as rendered. Other Rust bindings
+        // commit cargo fmt output, including for newly generated files.
+        let root = crate::workspace_dir();
+        if path.extension().is_some_and(|ext| ext == "rs")
+            && !path.starts_with(root.join("bindings/java"))
+        {
+            // cargo fmt uses the package's style edition. C still targets Rust 2021.
+            let style = if path.starts_with(root.join("bindings/c")) {
+                "2021"
+            } else {
+                "2024"
+            };
+            let mut child = Command::new("rustfmt")
+                .current_dir(&root)
+                .args([
+                    "--edition",
+                    "2024",
+                    "--style-edition",
+                    style,
+                    "--emit",
+                    "stdout",
+                    "--config-path",
+                ])
+                .arg(root.join("rustfmt.toml"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .context("install rustfmt with rustup component add rustfmt")?;
+            child.stdin.take().unwrap().write_all(content.as_bytes())?;
+            let formatted = child.wait_with_output()?;
+            ensure!(
+                formatted.status.success(),
+                "rustfmt failed for {}: {}",
+                path.display(),
+                String::from_utf8_lossy(&formatted.stderr)
+            );
+            content = String::from_utf8(formatted.stdout)?;
+        }
+        match self {
+            Self::Write => {
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(path, content)
+                    .with_context(|| format!("failed to write {}", path.display()))?;
+            }
+            Self::Check(files) => {
+                files.insert(path.to_owned(), content);
+            }
+        }
+        Ok(())
+    }
+}
 
 pub fn run(language: &str) -> Result<()> {
-    let workspace_dir = workspace_dir();
-
+    let root = crate::workspace_dir();
     if language == "gcs-grpc" {
-        return gcs_grpc::generate(workspace_dir);
+        return gcs_grpc::generate(&root, &root.join(gcs_grpc::GENERATED));
     }
+    bindings(root, language, &mut Output::Write)
+}
+
+pub(crate) fn bindings(workspace_dir: PathBuf, language: &str, out: &mut Output) -> Result<()> {
     if language == "ruby" || language == "rb" {
-        return ruby::generate(&workspace_dir);
+        return ruby::generate(out, &workspace_dir);
     }
     if language == "c" || language == "go" {
-        return c::generate(&workspace_dir);
+        return c::generate(out, &workspace_dir);
     }
     if language == "ocaml" {
-        return ocaml::generate(&workspace_dir);
+        return ocaml::generate(out, &workspace_dir);
     }
     if language == "cpp" {
-        return cpp::generate(&workspace_dir);
+        return cpp::generate(out, &workspace_dir);
     }
 
     let mut services = parser::Services::new();
@@ -65,15 +136,15 @@ pub fn run(language: &str) -> Result<()> {
     }
 
     match language {
-        "java" => java::generate(workspace_dir, services),
-        "nodejs" | "node" => nodejs::generate(&workspace_dir, services),
-        "python" | "py" => python::generate(workspace_dir, services),
-        "dotnet" | "cs" => dotnet::generate(workspace_dir, services),
+        "java" => java::generate(out, workspace_dir, services),
+        "nodejs" | "node" => nodejs::generate(out, &workspace_dir, services),
+        "python" | "py" => python::generate(out, workspace_dir, services),
+        "dotnet" | "cs" => dotnet::generate(out, workspace_dir, services),
         "docs" => {
             let layers = layer_parser::parse(&workspace_dir)?;
-            capabilities_docs::generate(&workspace_dir, &services)?;
-            layers_docs::generate(&workspace_dir, &layers)?;
-            docs::generate(workspace_dir, services)
+            capabilities_docs::generate(out, &workspace_dir, &services)?;
+            layers_docs::generate(out, &workspace_dir, &layers)?;
+            docs::generate(out, workspace_dir, services)
         }
         _ => anyhow::bail!("unsupported language: {}", language),
     }

@@ -31,6 +31,8 @@ use http::header::IF_NONE_MATCH;
 use http::header::IF_UNMODIFIED_SINCE;
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 use reqsign_core::{Context, ProvideCredentialDyn, Signer};
 use reqsign_huaweicloud_obs::{Credential, RequestSigner};
 use serde::Deserialize;
@@ -69,7 +71,9 @@ impl ObsCore {
     fn signer(&self, ctx: &OperationContext) -> Signer<Credential> {
         self.signers.get_or_init(ctx.http_transport(), |transport| {
             Signer::new(
-                self.sign_ctx.clone().with_http_send(transport),
+                self.sign_ctx
+                    .clone()
+                    .with_http_send(WeakHttpSendAdapter(transport)),
                 self.credential_provider.clone(),
                 self.request_signer.clone(),
             )
@@ -670,7 +674,7 @@ mod tests {
     /// Build a core whose signer only sees the given provider, so tests never
     /// depend on the ambient process environment.
     fn test_core(skip_signature: bool, provider: DefaultCredentialProvider) -> ObsCore {
-        let sign_ctx = opendal_core::raw::reqsign_context().with_env(StaticEnv {
+        let sign_ctx = opendal_reqsign::context().with_env(StaticEnv {
             home_dir: None,
             envs: HashMap::new(),
         });

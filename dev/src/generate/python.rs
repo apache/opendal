@@ -29,11 +29,12 @@ use crate::generate::rustdoc::{
 use anyhow::{Context, Result, bail};
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
+#[cfg(test)]
 use std::process::Command;
 use toml_edit::{DocumentMut, Item};
 
@@ -49,57 +50,6 @@ const LAYER_CONFIGS: &[&str] = &[
     "retry",
     "timeout",
 ];
-
-/// Subset of the `cargo metadata --format-version 1` output consumed here.
-/// The schema is controlled by cargo, so only the fields this generator reads
-/// are declared; serde ignores everything else.
-#[derive(Deserialize)]
-struct CargoMetadata {
-    packages: Vec<MetadataPackage>,
-    resolve: MetadataResolve,
-}
-
-#[derive(Deserialize)]
-struct MetadataPackage {
-    name: String,
-    id: String,
-}
-
-#[derive(Deserialize)]
-struct MetadataResolve {
-    nodes: Vec<MetadataResolveNode>,
-}
-
-#[derive(Deserialize)]
-struct MetadataResolveNode {
-    id: String,
-    features: Vec<String>,
-}
-
-fn cargo_metadata(workspace_dir: &Path, features: &[String]) -> Result<CargoMetadata> {
-    let mut command = Command::new("cargo");
-    command
-        .arg("metadata")
-        .arg("--format-version")
-        .arg("1")
-        .arg("--manifest-path")
-        .arg(workspace_dir.join("bindings/python/Cargo.toml"));
-    if !features.is_empty() {
-        command.arg("--features").arg(features.join(","));
-    }
-
-    let output = command
-        .output()
-        .context("failed to run `cargo metadata` for bindings/python")?;
-    if !output.status.success() {
-        bail!(
-            "`cargo metadata` failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    serde_json::from_slice(&output.stdout).context("failed to parse `cargo metadata` output")
-}
 
 /// Parse the `services-platform-*` feature names declared in the `[features]`
 /// table of `bindings/python/Cargo.toml`.
@@ -129,33 +79,6 @@ fn platform_features(workspace_dir: &Path) -> Result<Vec<String>> {
     }
 
     Ok(platforms)
-}
-
-/// Resolve the facade features enabled across the PyPI wheel platforms.
-/// `cargo metadata` only resolves features and never compiles, so services that
-/// build on a subset of the wheel platforms, such as Foyer, are still
-/// resolved on every host.
-///
-/// The enabled services are read from the resolve node of the `opendal` facade
-/// crate, whose `services-*` features are exactly one per service, instead of
-/// the binding's own feature namespace, which also carries aggregate sets such
-/// as `services-all` and `services-platform-*`.
-fn enabled_facade_features(workspace_dir: &Path) -> Result<Vec<String>> {
-    let platforms = platform_features(workspace_dir)?;
-    let metadata = cargo_metadata(workspace_dir, &platforms)?;
-
-    let package = metadata
-        .packages
-        .iter()
-        .find(|package| package.name == "opendal")
-        .with_context(|| "package `opendal` not found in `cargo metadata` output")?;
-    let node = metadata
-        .resolve
-        .nodes
-        .into_iter()
-        .find(|node| node.id == package.id)
-        .with_context(|| "resolve node for `opendal` not found in `cargo metadata` output")?;
-    Ok(node.features)
 }
 
 #[derive(Serialize)]
@@ -225,8 +148,14 @@ fn build_py_layer_configs(
     Ok(out)
 }
 
-pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
-    let features = enabled_facade_features(&workspace_dir)?;
+pub fn generate(
+    out: &mut crate::generate::Output,
+    workspace_dir: PathBuf,
+    services: Services,
+) -> Result<()> {
+    let platforms = platform_features(&workspace_dir)?;
+    let features =
+        out.facade_features(&workspace_dir.join("bindings/python"), &platforms.join(","))?;
     let enabled_features: HashSet<String> = features
         .iter()
         .filter(|name| name.starts_with("services-"))
@@ -236,7 +165,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
         bail!("no `services-*` feature enabled by the `{PLATFORM_FEATURE_PREFIX}*` features");
     }
     let srvs = sorted_services(services, |srv| {
-        enabled_features.contains(&service_feature(srv))
+        service_feature(srv).is_none_or(|feature| enabled_features.contains(&feature))
     });
     let layers = build_py_layer_configs(&workspace_dir, &features)?;
     let names = PyNames::parse(&workspace_dir)?;
@@ -285,7 +214,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     if !rendered.ends_with('\n') {
         rendered.push('\n');
     }
-    fs::write(output, rendered)?;
+    out.write(output, rendered)?;
 
     // Generate the service, context, and layer config TypedDicts (Python).
     let tmpl = env.get_template("python_config")?;
@@ -294,18 +223,18 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     if !rendered.ends_with('\n') {
         rendered.push('\n');
     }
-    fs::write(output, rendered)?;
+    out.write(output, rendered)?;
 
     // Generate the operator options that come from core (Rust), then the
     // typed operator options TypedDicts (Python).
-    let generated = generate_options_rs(&workspace_dir)?;
-    generate_options_py(&workspace_dir, &generated)?;
+    let generated = generate_options_rs(out, &workspace_dir)?;
+    generate_options_py(out, &workspace_dir, &generated)?;
 
     // Generate the `Capability` pyclass (Rust) from core.
-    generate_capability(&workspace_dir)?;
+    generate_capability(out, &workspace_dir)?;
 
     // Generate the `Metadata` pyclass (Rust) from core.
-    generate_metadata(&workspace_dir)?;
+    generate_metadata(out, &workspace_dir)?;
 
     Ok(())
 }
@@ -315,7 +244,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 /// exposed with its core doc comment and nothing is maintained by hand.
 ///
 /// The `.pyi` stub is derived from this pyclass by `just stub-gen`.
-fn generate_capability(workspace_dir: &Path) -> Result<()> {
+fn generate_capability(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let fields: Vec<_> = manifest
@@ -334,7 +263,7 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
         .render(context! { fields => Serde(&fields), hints => Serde(&manifest.hints) })?;
 
     let output = workspace_dir.join("bindings/python/src/capability.rs");
-    fs::write(output, format!("{rendered}\n"))?;
+    out.write(output, format!("{rendered}\n"))?;
     Ok(())
 }
 
@@ -416,7 +345,7 @@ fn metadata_field(accessor: metadata::MetadataAccessor) -> Result<MetadataField>
 ///
 /// The derived `is_file` and `is_dir` getters are part of the template, and
 /// the `.pyi` stub is derived from this pyclass by `just stub-gen`.
-fn generate_metadata(workspace_dir: &Path) -> Result<()> {
+fn generate_metadata(out: &mut crate::generate::Output, workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let fields: Vec<MetadataField> = metadata::parse_accessors(&source)?
         .into_iter()
@@ -433,7 +362,7 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         .render(context! { fields => Serde(&fields) })?;
 
     let output = workspace_dir.join("bindings/python/src/metadata.rs");
-    fs::write(output, format!("{rendered}\n"))?;
+    out.write(output, format!("{rendered}\n"))?;
     Ok(())
 }
 
@@ -651,15 +580,11 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
         ],
         unmirrored: &[],
         docs: &[],
-        // Python cannot turn off recursive list simulation, so the
-        // `list_with_recursive` requirement never applies to it. Its place
-        // keeps what the dropped `SimulateLayer` sentence says.
+        // Replace Rust-specific `Fallbacks::glob_list` wording with plain client-side wording.
         rewrites: &[(
-            "Combining a multi-directory pattern with `start_after`, `versions`, \
-             or `deleted` during client-side simulation also requires \
-             `op.capability().list_with_recursive`.",
-            "Services with native glob support handle patterns directly; \
-             otherwise OpenDAL evaluates patterns client-side.",
+            "otherwise OpenDAL evaluates patterns\n\
+             client-side when `Fallbacks::glob_list` is enabled.",
+            "otherwise OpenDAL evaluates patterns\nclient-side.",
         )],
     },
     PyOptions {
@@ -2103,7 +2028,10 @@ fn render_options_rs(classes: &[PyClass]) -> Result<String> {
 
 /// Render `bindings/python/src/options/generated.rs`, the option classes
 /// generated from `rust/core/src/types/options.rs`.
-fn generate_options_rs(workspace_dir: &Path) -> Result<Vec<PyClass>> {
+fn generate_options_rs(
+    out: &mut crate::generate::Output,
+    workspace_dir: &Path,
+) -> Result<Vec<PyClass>> {
     let source = workspace_dir.join("rust/core/src/types/options.rs");
     let names = PyNames::parse(workspace_dir)?;
     let classes = generated_classes(&core_options::parse(&source)?, &names)?;
@@ -2112,8 +2040,7 @@ fn generate_options_rs(workspace_dir: &Path) -> Result<Vec<PyClass>> {
         .with_context(|| format!("failed to read {}", checksum.display()))?;
     check_checksum_variants(&text)?;
     let output = workspace_dir.join("bindings/python/src/options/generated.rs");
-    fs::create_dir_all(output.parent().expect("output has a parent"))?;
-    fs::write(output, render_options_rs(&classes)?)?;
+    out.write(output, render_options_rs(&classes)?)?;
     Ok(classes)
 }
 
@@ -2199,9 +2126,13 @@ as `opendal.exceptions.Unexpected`, and leaves the commit status unknown.
 
 /// Generate `bindings/python/python/opendal/options.py`, the typed keyword
 /// arguments accepted by the operator methods, from the generated classes.
-fn generate_options_py(workspace_dir: &Path, generated: &[PyClass]) -> Result<()> {
+fn generate_options_py(
+    out: &mut crate::generate::Output,
+    workspace_dir: &Path,
+    generated: &[PyClass],
+) -> Result<()> {
     let output = workspace_dir.join("bindings/python/python/opendal/options.py");
-    fs::write(output, render_options_py(generated)?)?;
+    out.write(output, render_options_py(generated)?)?;
     Ok(())
 }
 
@@ -2713,9 +2644,14 @@ print(json.dumps(docs))
                 ("recursive", "Option<bool>", "list_with_recursive", ""),
                 ("versions", "Option<bool>", "list_with_versions", ""),
                 ("deleted", "Option<bool>", "list_with_deleted", ""),
-                ("glob", "Option<String>", "list_with_glob", "ConfigInvalid"),
+                (
+                    "glob",
+                    "Option<String>",
+                    "list_with_glob list_with_recursive",
+                    "ConfigInvalid",
+                ),
             ],
-            &["Self::", "SimulateLayer", "auto-simulate"],
+            &["Self::", "SimulateLayer", "auto-simulate", "Fallbacks"],
         );
     }
 
@@ -5942,13 +5878,13 @@ print(json.dumps(docs))
             r#"Needs [`Capability::list_with_deleted`](crate::Capability::list_with_deleted) and \ "x""#
                 .to_string(),
         ];
-        // The Python rewrite replaces the dropped `SimulateLayer` sentence
-        // and the `list_with_recursive` requirement.
+        // The Python rewrite drops the Rust-specific `Fallbacks::glob_list` reference.
         *field(list, "glob") = [
             "Reworded glob doc, independent of [`Self::recursive`].",
             "",
-            "Needs [`Capability::list_with_glob`](crate::Capability::list_with_glob). Uses",
-            "[`crate::layers::SimulateLayer`] otherwise. Combining a multi-directory pattern",
+            "Needs [`Capability::list_with_glob`](crate::Capability::list_with_glob). Services with native glob",
+            "support handle patterns directly; otherwise OpenDAL evaluates patterns",
+            "client-side when [`Fallbacks::glob_list`](crate::Fallbacks::glob_list) is enabled. Combining a multi-directory pattern",
             "with `start_after`, `versions`, or `deleted` during client-side simulation also",
             "requires `Capability::list_with_recursive`. Malformed or empty patterns fail with",
             "[`crate::ErrorKind::ConfigInvalid`].",
@@ -5971,9 +5907,12 @@ print(json.dumps(docs))
             [
                 "Reworded glob doc, independent of `recursive`.",
                 "",
-                "Needs `op.capability().list_with_glob`. Services with native glob support \
-                 handle patterns directly; otherwise OpenDAL evaluates patterns client-side. \
-                 Malformed or empty patterns fail with `opendal.exceptions.ConfigInvalid`.",
+                "Needs `op.capability().list_with_glob`. Services with native glob",
+                "support handle patterns directly; otherwise OpenDAL evaluates patterns",
+                "client-side. Combining a multi-directory pattern",
+                "with `start_after`, `versions`, or `deleted` during client-side simulation also",
+                "requires `op.capability().list_with_recursive`. Malformed or empty patterns fail with",
+                "`opendal.exceptions.ConfigInvalid`.",
             ]
         );
 
@@ -6928,6 +6867,7 @@ print(json.dumps(docs))
                     "list_with_versions",
                     "list_with_deleted",
                     "list_with_glob",
+                    "list_with_recursive",
                 ][..],
                 &["ConfigInvalid", "Unsupported"][..],
             ),

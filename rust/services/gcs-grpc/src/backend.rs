@@ -113,7 +113,7 @@ impl GcsGrpcBuilder {
     /// service tries the configured token, inline credentials, credentials file,
     /// and default credential discovery in that order.
     ///
-    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_google`].
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and [`crate::reqsign_google`].
     pub fn credential_provider(
         mut self,
         provider: impl ProvideCredential<Credential = Credential> + 'static,
@@ -175,7 +175,7 @@ impl GcsGrpcBuilder {
             .clone()
             .unwrap_or_else(|| DEFAULT_GCS_SCOPE.to_string());
 
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
@@ -278,7 +278,7 @@ impl Builder for GcsGrpcBuilder {
 }
 
 fn build_endpoint(endpoint: &str) -> Result<Endpoint> {
-    let mut endpoint_builder = Endpoint::from(parse_http_endpoint(endpoint)?);
+    let mut endpoint_builder = Endpoint::from(parse_http_endpoint(endpoint, None)?);
     if endpoint_builder.uri().scheme() == Some(&http::uri::Scheme::HTTPS) {
         endpoint_builder = endpoint_builder
             .tls_config(ClientTlsConfig::new().with_webpki_roots())
@@ -436,7 +436,6 @@ mod tests {
     use std::sync::Mutex;
 
     use bytes::Bytes;
-    use futures::executor::block_on;
     use http::header::AUTHORIZATION;
     use reqsign_core::{FileRead, HttpSend, StaticEnv};
 
@@ -539,7 +538,7 @@ mod tests {
             ),
         ] {
             let backend = builder.build_backend().unwrap();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(StaticEnv::default())
                 .with_http_send(MockHttpSend::default());
             let (mut parts, ()) = http::Request::get("https://storage.googleapis.com")
@@ -624,8 +623,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn vm_metadata_wires_scope_and_service_account_without_static_env() {
+    #[tokio::test]
+    async fn vm_metadata_wires_scope_and_service_account_without_static_env() {
         let backend = GcsGrpcBuilder::default()
             .bucket("example-bucket")
             .scope(TEST_SCOPE)
@@ -640,7 +639,7 @@ mod tests {
         );
 
         let http = MockHttpSend::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv::default())
             .with_http_send(http.clone());
         let (mut parts, ()) = http::Request::get("https://storage.googleapis.com")
@@ -648,7 +647,12 @@ mod tests {
             .unwrap()
             .into_parts();
 
-        block_on(backend.core.signer_with_context(ctx).sign(&mut parts, None)).unwrap();
+        backend
+            .core
+            .signer_with_context(ctx)
+            .sign(&mut parts, None)
+            .await
+            .unwrap();
 
         assert_eq!(
             parts
@@ -667,8 +671,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn env_and_well_known_providers_wire_scope_directly() {
+    #[tokio::test]
+    async fn env_and_well_known_providers_wire_scope_directly() {
         for (env_key, env_value, expected_path) in [
             (
                 "GOOGLE_APPLICATION_CREDENTIALS",
@@ -693,7 +697,7 @@ mod tests {
                 paths: Arc::default(),
             };
             let http = MockHttpSend::default();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(StaticEnv {
                     home_dir: None,
                     envs: HashMap::from([(env_key.to_string(), env_value.to_string())]),
@@ -705,7 +709,12 @@ mod tests {
                 .unwrap()
                 .into_parts();
 
-            block_on(backend.core.signer_with_context(ctx).sign(&mut parts, None)).unwrap();
+            backend
+                .core
+                .signer_with_context(ctx)
+                .sign(&mut parts, None)
+                .await
+                .unwrap();
 
             assert_eq!(
                 parts
@@ -722,8 +731,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn disable_config_load_and_disable_vm_metadata_skip_default_providers() {
+    #[tokio::test]
+    async fn disable_config_load_and_disable_vm_metadata_skip_default_providers() {
         let backend = GcsGrpcBuilder::default()
             .bucket("example-bucket")
             .scope(TEST_SCOPE)
@@ -744,7 +753,7 @@ mod tests {
             paths: Arc::default(),
         };
         let http = MockHttpSend::default();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([
@@ -762,8 +771,12 @@ mod tests {
             .unwrap()
             .into_parts();
 
-        let err =
-            block_on(backend.core.signer_with_context(ctx).sign(&mut parts, None)).unwrap_err();
+        let err = backend
+            .core
+            .signer_with_context(ctx)
+            .sign(&mut parts, None)
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), reqsign_core::ErrorKind::CredentialInvalid);
         assert!(file_read.paths.lock().unwrap().is_empty());
         assert!(http.requests.lock().unwrap().is_empty());

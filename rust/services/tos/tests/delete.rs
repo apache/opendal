@@ -15,7 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use futures::stream;
 use http::{Method, Request, Response};
 use opendal_core::{
     Buffer, ErrorKind, HttpBody, HttpTransport, HttpTransporter, OperationContext, Operator, Result,
@@ -24,11 +23,22 @@ use opendal_service_tos::Tos;
 
 struct DeleteResponse(&'static str);
 
+struct ResponseBody(Option<Buffer>);
+
+impl opendal_core::HttpBodyStream for ResponseBody {
+    fn poll_next(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<Buffer>>> {
+        std::task::Poll::Ready(self.0.take().map(Ok))
+    }
+}
+
 impl HttpTransport for DeleteResponse {
     async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
         assert_eq!(req.method(), Method::POST);
         assert_eq!(req.uri().query(), Some("delete"));
-        let body = HttpBody::new(stream::iter([Ok(Buffer::from(self.0))]), None);
+        let body = HttpBody::new(ResponseBody(Some(Buffer::from(self.0))), None);
         Ok(Response::new(body))
     }
 }

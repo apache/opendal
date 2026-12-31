@@ -27,6 +27,14 @@ armadietto (draft -22).
 - **Scope.** The service supports stat, read, list, write and delete. A write
   uploads the whole document in one PUT. The protocol has no copy, rename or
   append.
+- **Streaming writes.** Pass `(reader, start..end)` as
+  [`opendal_core::WriteInput`] to `Operator::write` or `Operator::write_with`.
+  Reader writes require a native target and an HTTP transport that implements
+  `fetch_stream`. Otherwise, the write returns `Unsupported`.
+  The service streams that exact range in one PUT regardless of `chunk` or
+  `concurrent`. Keep the source stable until the write completes. Retries and
+  HTTP 307 or 308 redirects reopen the range. After a cross-origin redirect,
+  the service omits both `Authorization` and `Origin` for the rest of the chain.
 - **Authorization.** The service sends `token` as an OAuth bearer token. It
   does not perform WebFinger discovery or the OAuth flow; obtain the storage
   root URL and a token first, then pass them as `endpoint` and `token`.
@@ -42,9 +50,8 @@ armadietto (draft -22).
 - **Name conflicts.** A document and a folder cannot share a name, so writing
   `a` when `a/` holds documents, or `a/b` when `a` is a document, fails. The
   server answers `409`, which the service reports as `Conflict`.
-- **Empty documents.** Writing an empty document works, but the service does
-  not advertise `write_can_empty`: OpenDAL would then simulate `create_dir`
-  by writing an empty document at the folder path, which servers reject.
+- **Empty documents.** An empty buffer or reader range writes an empty
+  document.
 - **Content type.** Writes send `content_type`, or
   `application/octet-stream` when it is unset. remoteStorage apps rely on the
   content type to read documents, so set it explicitly.

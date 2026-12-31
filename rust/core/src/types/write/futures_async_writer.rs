@@ -17,13 +17,15 @@
 
 use std::fmt;
 use std::io;
+#[cfg(feature = "futures")]
 use std::pin::Pin;
 use std::task::Context;
 use std::task::Poll;
 use std::task::ready;
 
-use futures::AsyncWrite;
-use futures::SinkExt;
+use super::buffer_sink::BufferSink;
+#[cfg(feature = "futures")]
+use futures_io::AsyncWrite;
 
 use crate::raw::*;
 use crate::*;
@@ -40,6 +42,7 @@ use crate::*;
 /// To use this adapter with a known payload size, set `chunk(size)` with
 /// [`Operator::writer_with`] so the underlying writer buffers the full payload
 /// in one chunk.
+#[cfg_attr(not(feature = "futures"), doc(hidden))]
 pub struct FuturesAsyncWriter {
     sink: BufferSink,
     buf: oio::FlexBuf,
@@ -62,25 +65,18 @@ impl FuturesAsyncWriter {
     }
 
     /// Return whether the underlying sink has been closed.
-    #[cfg(feature = "blocking")]
-    pub(crate) fn is_closed(&self) -> bool {
+    #[doc(hidden)]
+    pub fn is_closed(&self) -> bool {
         self.sink.is_closed()
     }
-}
 
-impl AsyncWrite for FuturesAsyncWriter {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        let this = self.get_mut();
-
+    #[doc(hidden)]
+    pub fn poll_write(&mut self, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
         if buf.is_empty() {
             return Poll::Ready(Ok(0));
         }
 
-        if this.sink.is_closed() {
+        if self.sink.is_closed() {
             return Poll::Ready(Err(format_std_io_error(Error::new(
                 ErrorKind::Unexpected,
                 "state invalid: sink has been closed",
@@ -89,7 +85,7 @@ impl AsyncWrite for FuturesAsyncWriter {
 
         // Bytes accepted here would stay in `buf` while the sink finishes
         // closing, so they would never reach the service.
-        if this.sink.is_closing() {
+        if self.sink.is_closing() {
             return Poll::Ready(Err(format_std_io_error(Error::new(
                 ErrorKind::Unexpected,
                 "state invalid: sink is closing",
@@ -97,59 +93,62 @@ impl AsyncWrite for FuturesAsyncWriter {
         }
 
         loop {
-            let n = this.buf.put(buf);
+            let n = self.buf.put(buf);
             if n > 0 {
                 return Poll::Ready(Ok(n));
             }
 
-            ready!(this.sink.poll_ready_unpin(cx)).map_err(format_std_io_error)?;
-
-            let bs = this.buf.get().expect("frozen buffer must be valid");
-            this.sink
-                .start_send_unpin(Buffer::from(bs))
-                .map_err(format_std_io_error)?;
-            this.buf.clean();
+            ready!(self.poll_send_buffer(cx))?;
         }
     }
 
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let this = self.get_mut();
-
-        loop {
-            // Make sure buf has been frozen.
-            this.buf.freeze();
-            let Some(bs) = this.buf.get() else {
-                return this.sink.poll_flush_unpin(cx).map_err(format_std_io_error);
-            };
-
-            ready!(this.sink.poll_ready_unpin(cx)).map_err(format_std_io_error)?;
-            this.sink
-                .start_send_unpin(Buffer::from(bs))
+    // Keep the frozen bytes until the sink accepts them, including across
+    // pending writes and retryable failures.
+    fn poll_send_buffer(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.buf.freeze();
+        if let Some(bs) = self.buf.get() {
+            ready!(self.sink.poll_flush(cx)).map_err(format_std_io_error)?;
+            self.sink
+                .start_send(Buffer::from(bs))
                 .map_err(format_std_io_error)?;
-            this.buf.clean();
+            self.buf.clean();
         }
+        Poll::Ready(Ok(()))
     }
 
-    fn poll_close(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let this = self.get_mut();
+    #[doc(hidden)]
+    pub fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        ready!(self.poll_send_buffer(cx))?;
+        self.sink.poll_flush(cx).map_err(format_std_io_error)
+    }
 
-        loop {
-            // Make sure buf has been frozen.
-            this.buf.freeze();
-            let Some(bs) = this.buf.get() else {
-                return this.sink.poll_close_unpin(cx).map_err(format_std_io_error);
-            };
-
-            ready!(this.sink.poll_ready_unpin(cx)).map_err(format_std_io_error)?;
-            this.sink
-                .start_send_unpin(Buffer::from(bs))
-                .map_err(format_std_io_error)?;
-            this.buf.clean();
-        }
+    #[doc(hidden)]
+    pub fn poll_close(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        ready!(self.poll_send_buffer(cx))?;
+        self.sink.poll_close(cx).map_err(format_std_io_error)
     }
 }
 
-#[cfg(test)]
+#[cfg(feature = "futures")]
+impl AsyncWrite for FuturesAsyncWriter {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.get_mut().poll_write(cx, buf)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().poll_flush(cx)
+    }
+
+    fn poll_close(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().poll_close(cx)
+    }
+}
+
+#[cfg(all(test, feature = "futures"))]
 mod tests {
     use std::pin::Pin;
     use std::sync::Arc;
@@ -208,7 +207,7 @@ mod tests {
 
         async fn close(&mut self) -> Result<Metadata> {
             self.close_started.store(true, Ordering::SeqCst);
-            futures::future::poll_fn(|_| {
+            std::future::poll_fn(|_| {
                 if self.close_gate.load(Ordering::SeqCst) {
                     Poll::Ready(())
                 } else {
@@ -299,8 +298,7 @@ mod tests {
         );
         let mut w = FuturesAsyncWriter::new(write_state);
 
-        let waker = futures::task::noop_waker();
-        let mut cx = Context::from_waker(&waker);
+        let mut cx = Context::from_waker(std::task::Waker::noop());
         let mut w = Pin::new(&mut w);
 
         // The payload stays in the 256 KiB buffer until close flushes it.

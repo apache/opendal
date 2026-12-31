@@ -42,6 +42,16 @@ impl Debug for OpfsConfig {
 impl opendal_core::Configurator for OpfsConfig {
     type Builder = OpfsBuilder;
 
+    fn from_uri(uri: &opendal_core::OperatorUri) -> opendal_core::Result<Self> {
+        if uri.authority().is_some() || uri.root().is_some() {
+            return Err(opendal_core::Error::new(
+                opendal_core::ErrorKind::Unsupported,
+                "OPFS uses the current origin and the root option",
+            ));
+        }
+        Self::from_iter(uri.options().clone())
+    }
+
     fn into_builder(self) -> Self::Builder {
         OpfsBuilder { config: self }
     }

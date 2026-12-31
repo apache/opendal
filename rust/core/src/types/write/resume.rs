@@ -18,7 +18,6 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::raw::oio::MultipartPart;
 use crate::{Error, ErrorKind, Result};
@@ -47,7 +46,7 @@ enum WriteResumeState {
         parts: Vec<MultipartPart>,
     },
     Block {
-        blocks: Vec<(Uuid, u64)>,
+        blocks: Vec<(String, u64)>,
     },
     GcsResumable {
         session_uri: String,
@@ -135,7 +134,7 @@ impl WriteResumeToken {
         Ok((upload_id.clone(), parts.clone()))
     }
 
-    pub(crate) fn block(blocks: &[(Uuid, u64)]) -> Self {
+    pub(crate) fn block(blocks: &[(String, u64)]) -> Self {
         Self {
             version: VERSION,
             state: WriteResumeState::Block {
@@ -144,7 +143,7 @@ impl WriteResumeToken {
         }
     }
 
-    pub(crate) fn blocks(&self) -> Result<Vec<(Uuid, u64)>> {
+    pub(crate) fn blocks(&self) -> Result<Vec<(String, u64)>> {
         if self.version != VERSION {
             return Err(invalid_token());
         }
@@ -155,11 +154,11 @@ impl WriteResumeToken {
             return Err(invalid_token());
         }
         let mut total = 0u64;
-        for &(_, size) in blocks {
-            if size == 0 {
+        for (id, size) in blocks {
+            if id.is_empty() || *size == 0 {
                 return Err(invalid_token());
             }
-            total = total.checked_add(size).ok_or_else(invalid_token)?;
+            total = total.checked_add(*size).ok_or_else(invalid_token)?;
         }
         Ok(blocks.clone())
     }
@@ -198,6 +197,105 @@ mod tests {
         wrong_version.version = VERSION + 1;
         assert_eq!(
             wrong_version.multipart_parts().err().unwrap().kind(),
+            ErrorKind::ConfigInvalid
+        );
+    }
+
+    #[test]
+    fn multipart_parts_rejects_invalid_tokens() {
+        let valid_part = MultipartPart {
+            part_number: 1,
+            etag: "etag-1".to_string(),
+            checksum: None,
+            size: Some(10),
+        };
+        assert!(
+            WriteResumeToken::multipart("", std::slice::from_ref(&valid_part))
+                .multipart_parts()
+                .is_err()
+        );
+
+        let part_num_two = MultipartPart {
+            part_number: 2,
+            ..valid_part.clone()
+        };
+        assert!(
+            WriteResumeToken::multipart("u1", &[part_num_two])
+                .multipart_parts()
+                .is_err()
+        );
+
+        let gap_part = MultipartPart {
+            part_number: 3,
+            ..valid_part.clone()
+        };
+        assert!(
+            WriteResumeToken::multipart("u1", &[valid_part.clone(), gap_part])
+                .multipart_parts()
+                .is_err()
+        );
+
+        let empty_etag = MultipartPart {
+            etag: String::new(),
+            ..valid_part.clone()
+        };
+        assert!(
+            WriteResumeToken::multipart("u1", &[empty_etag])
+                .multipart_parts()
+                .is_err()
+        );
+
+        let zero_size_part2 = MultipartPart {
+            part_number: 2,
+            size: Some(0),
+            ..valid_part.clone()
+        };
+        assert!(
+            WriteResumeToken::multipart("u1", &[valid_part.clone(), zero_size_part2])
+                .multipart_parts()
+                .is_err()
+        );
+
+        let block_token = WriteResumeToken::block(&[("block".to_string(), 16)]);
+        assert_eq!(
+            block_token.multipart_parts().err().unwrap().kind(),
+            ErrorKind::ConfigInvalid
+        );
+    }
+
+    #[test]
+    fn block_and_gcs_tokens_validate_and_redact() {
+        let id = "private/opaque+id";
+        let valid = WriteResumeToken::block(&[(id.to_string(), 32), (id.to_string(), 64)]);
+        assert_eq!(valid.offset(), 96);
+        assert!(!format!("{valid:?}").contains(id));
+        assert_eq!(
+            valid.blocks().unwrap(),
+            vec![(id.to_string(), 32), (id.to_string(), 64)]
+        );
+
+        assert!(WriteResumeToken::block(&[]).blocks().is_err());
+        assert!(
+            WriteResumeToken::block(&[(id.to_string(), 0)])
+                .blocks()
+                .is_err()
+        );
+        assert!(
+            WriteResumeToken::block(&[(id.to_string(), u64::MAX), (id.to_string(), 1)])
+                .blocks()
+                .is_err()
+        );
+
+        let gcs = gcs_write_resume_token("https://example.com/upload?id=secret", 128);
+        assert_eq!(gcs.offset(), 128);
+        assert!(!format!("{gcs:?}").contains("secret"));
+        assert_eq!(
+            gcs_write_resume_state(&gcs).unwrap(),
+            ("https://example.com/upload?id=secret", 128)
+        );
+        assert_eq!(gcs.blocks().err().unwrap().kind(), ErrorKind::ConfigInvalid);
+        assert_eq!(
+            gcs_write_resume_state(&valid).err().unwrap().kind(),
             ErrorKind::ConfigInvalid
         );
     }

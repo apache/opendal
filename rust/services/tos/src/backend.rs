@@ -81,7 +81,7 @@ impl TosBuilder {
     /// To keep TLS, change `http://` to `https://` before upgrading to Rust 0.61.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         if !endpoint.is_empty() {
-            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+            self.config.endpoint = Some(endpoint.to_string());
         }
         self
     }
@@ -154,17 +154,15 @@ impl Builder for TosBuilder {
         let endpoint = config
             .endpoint
             .unwrap_or_else(|| format!("tos-{region}.volces.com"));
-        validate_http_endpoint(&endpoint)?;
+        let uri = parse_http_endpoint(&endpoint, Some(http::uri::Scheme::HTTPS))?;
         let bucket = config.bucket;
-        let (scheme, domain) = match endpoint.split_once("://") {
-            Some((scheme, rest)) if scheme.eq_ignore_ascii_case("http") => ("http", rest),
-            Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https") => ("https", rest),
-            _ => ("https", endpoint.as_str()),
-        };
-        let endpoint = format!("{scheme}://{bucket}.{domain}");
+        let scheme = uri.scheme_str().unwrap();
+        let authority = uri.authority().unwrap();
+        let path = if uri.path() == "/" { "" } else { uri.path() };
+        let endpoint = format!("{scheme}://{bucket}.{authority}{path}");
         let root = normalize_root(&config.root.clone().unwrap_or_default());
 
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
 
@@ -594,11 +592,10 @@ mod tests {
         core: &TosCore,
         envs: HashMap<String, String>,
     ) -> reqsign_core::Result<http::request::Parts> {
-        let signer =
-            core.signer_with_context(opendal_core::raw::reqsign_context().with_env(StaticEnv {
-                home_dir: None,
-                envs,
-            }));
+        let signer = core.signer_with_context(opendal_reqsign::context().with_env(StaticEnv {
+            home_dir: None,
+            envs,
+        }));
 
         let req = core
             .tos_put_object_request("test", None, &OpWrite::default(), Buffer::new())
@@ -626,13 +623,39 @@ mod tests {
 
     #[test]
     fn request_and_presign_use_endpoint_scheme() {
-        for (endpoint, scheme, authority) in [
-            ("http://example.com:8080", "http", "bucket.example.com:8080"),
-            ("HtTp://example.com", "http", "bucket.example.com"),
-            ("https://example.com", "https", "bucket.example.com"),
-            ("HTTPS://example.com:443", "https", "bucket.example.com:443"),
-            ("example.com:8443", "https", "bucket.example.com:8443"),
-            ("", "https", "bucket.tos-cn-beijing.volces.com"),
+        for (endpoint, scheme, authority, path) in [
+            (
+                "http://example.com:8080",
+                "http",
+                "bucket.example.com:8080",
+                "/test",
+            ),
+            ("HtTp://example.com", "http", "bucket.example.com", "/test"),
+            (
+                "https://example.com",
+                "https",
+                "bucket.example.com",
+                "/test",
+            ),
+            (
+                "HTTPS://example.com:443",
+                "https",
+                "bucket.example.com:443",
+                "/test",
+            ),
+            (
+                "example.com:8443",
+                "https",
+                "bucket.example.com:8443",
+                "/test",
+            ),
+            (
+                "EXAMPLE.com:8443/Base/",
+                "https",
+                "bucket.example.com:8443",
+                "/Base/test",
+            ),
+            ("", "https", "bucket.tos-cn-beijing.volces.com", "/test"),
         ] {
             let core = build_core(
                 TosBuilder::default()
@@ -652,7 +675,7 @@ mod tests {
             for uri in [&parts.uri, presigned.uri()] {
                 assert_eq!(uri.scheme_str(), Some(scheme), "{endpoint}");
                 assert_eq!(uri.authority().unwrap().as_str(), authority);
-                assert_eq!(uri.path(), "/test");
+                assert_eq!(uri.path(), path);
             }
             assert!(
                 presigned

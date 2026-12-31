@@ -21,6 +21,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "rust/Cargo.toml"
       - "rust/opendal/Cargo.toml"
@@ -49,7 +50,7 @@ concurrency:
 jobs:
   ghac_v2:
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork
+    if: github.event_name != 'pull_request' || (!github.event.pull_request.head.repo.fork && !github.event.pull_request.draft)
     permissions:
       contents: read
       actions: write
@@ -67,6 +68,14 @@ jobs:
             core.exportVariable('ACTIONS_RESULTS_URL', process.env.ACTIONS_RESULTS_URL || '');
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
             core.exportVariable('ACTIONS_CACHE_SERVICE_V2', 'on');
+
+      - name: Configure Rust behavior tests
+        shell: bash
+        run: |
+          if [ "${TEST_HARNESS:-rust}" = rust ]; then
+            # Cache entries cannot be overwritten https://github.com/apache/opendal/issues/4822
+            echo "OPENDAL_TEST_SKIP=test_writer_write_with_overwrite" >> "$GITHUB_ENV"
+          fi
 
       - name: Test
         id: test

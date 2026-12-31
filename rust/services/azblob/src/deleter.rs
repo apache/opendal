@@ -281,15 +281,7 @@ mod tests {
                 builder = builder.header(*k, *v);
             }
             let bytes = Bytes::from(self.body.clone());
-            let size = bytes.len() as u64;
-            let body = if bytes.is_empty() {
-                HttpBody::new(futures::stream::iter(std::iter::empty()), Some(0))
-            } else {
-                HttpBody::new(
-                    futures::stream::iter(vec![Ok(Buffer::from(bytes))]),
-                    Some(size),
-                )
-            };
+            let body = HttpBody::from_buffer(Buffer::from(bytes));
             Ok(builder.body(body).expect("mock response must build"))
         }
     }

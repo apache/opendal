@@ -209,18 +209,13 @@ impl Service for RedbBackend {
         if p == build_absolute_path(&self.root, "") {
             Ok(RpStat::new(MetadataBuilder::dir().build()))
         } else {
-            let bs = self.core.get(&p)?;
-            match bs {
-                Some(bs) => {
-                    let metadata = if p.ends_with('/') {
-                        MetadataBuilder::dir()
-                    } else {
-                        MetadataBuilder::file(bs.len() as u64)
-                    };
-                    Ok(RpStat::new(metadata.build()))
-                }
-                None => Err(Error::new(ErrorKind::NotFound, "kv not found in redb")),
-            }
+            let guard = self.core.get(&p)?;
+            let metadata = if p.ends_with('/') {
+                MetadataBuilder::dir()
+            } else {
+                MetadataBuilder::file(guard.value().len() as u64)
+            };
+            Ok(RpStat::new(metadata.build()))
         }
     }
     fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
@@ -307,7 +302,7 @@ mod tests {
             } else {
                 builder.root(root)
             };
-            let op = Operator::new(builder)?.layer(layers::SimulateLayer::default());
+            let op = Operator::new(builder)?;
 
             op.create_dir("/").await?;
 
@@ -376,9 +371,8 @@ mod tests {
             } else {
                 builder.root(root)
             };
-            let srv: Servicer = Arc::new(builder.build()?);
-            let op = Operator::from_parts(OperationContext::default(), srv)
-                .layer(layers::SimulateLayer::default().with_stat_dir(false));
+            let op =
+                Operator::new(builder)?.with_fallbacks(Fallbacks::default().with_dir_stat(false));
 
             op.create_dir("a/").await?;
             assert_eq!(op.stat("a/").await?.mode(), EntryMode::DIR, "root {root}");

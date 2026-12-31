@@ -27,6 +27,21 @@ const path = require("node:path");
 
 const layersPath = path.resolve(__dirname, "../data/layers.json");
 
+function layerPage(layer) {
+  return {
+    slug: layer.slug,
+    name: layer.name,
+    description: layer.description,
+    note: layer.note,
+    feature: layer.feature ?? null,
+    registry_name: layer.registry_name ?? null,
+    deprecated: layer.deprecated ?? null,
+    groups: layer.groups ?? [],
+    configs: layer.configs ?? [],
+    examples: layer.examples ?? [],
+  };
+}
+
 module.exports = function layersDocsPlugin({ baseUrl }) {
   return {
     name: "opendal-layers-docs",
@@ -40,28 +55,29 @@ module.exports = function layersDocsPlugin({ baseUrl }) {
     },
 
     async contentLoaded({ content, actions }) {
-      const { bindings, layers } = content;
+      const { bindings, categories, layers } = content;
       const { createData, addRoute } = actions;
       const root = `${baseUrl}layers`;
       const labels = Object.fromEntries(bindings.map((b) => [b.id, b.label]));
       const summaries = [];
 
       for (const layer of layers) {
-        const ids = layer.examples.map((e) => e.binding);
+        const page = layerPage(layer);
+        const ids = page.examples.map((e) => e.binding);
         summaries.push({
-          slug: layer.slug,
-          description: layer.description,
+          slug: page.slug,
+          description: page.description,
           bindings: ids,
-          configCount: layer.configs.length,
-          deprecated: Boolean(layer.deprecated),
+          configCount: page.configs.length,
+          deprecated: Boolean(page.deprecated),
         });
         const data = await createData(
-          `layer-${layer.slug}.json`,
-          JSON.stringify({ ...layer, labels })
+          `layer-${page.slug}.json`,
+          JSON.stringify({ ...page, labels })
         );
         for (const suffix of ["", ...ids.map((id) => `/${id}`)]) {
           addRoute({
-            path: `${root}/${layer.slug}${suffix}`,
+            path: `${root}/${page.slug}${suffix}`,
             component: "@site/src/components/layers/LayerPage.jsx",
             modules: { data },
             exact: true,
@@ -71,7 +87,7 @@ module.exports = function layersDocsPlugin({ baseUrl }) {
 
       const data = await createData(
         "layers-index.json",
-        JSON.stringify({ bindings, layers: summaries })
+        JSON.stringify({ bindings, categories, layers: summaries })
       );
       addRoute({
         path: root,
@@ -82,3 +98,5 @@ module.exports = function layersDocsPlugin({ baseUrl }) {
     },
   };
 };
+
+module.exports.layerPage = layerPage;

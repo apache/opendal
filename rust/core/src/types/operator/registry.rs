@@ -21,7 +21,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use crate::raw::{Layer, Servicer};
 use crate::types::builder::{Builder, Configurator};
-use crate::types::{IntoOperatorUri, OperatorUri};
+use crate::types::{Fallbacks, IntoOperatorUri, OperatorUri};
 use crate::{Error, ErrorKind, OperationContext, Operator, Result};
 
 /// Function pointer that constructs an [`Operator`] from an [`OperatorUri`].
@@ -176,6 +176,12 @@ impl OperatorRegistry {
     /// their normalized names. Each factory receives the previous context and
     /// the normalized field keys without their scope prefix.
     ///
+    /// The `fallbacks` option selects the base [`Fallbacks`] preset (`default`,
+    /// `all`, or `none`; defaults to `default`), and `fallbacks.<name>` boolean
+    /// options (`true`/`false`, `on`/`off`, `yes`/`no`) override individual
+    /// fallbacks (`dir_stat`, `suffix_read`, `recursive_list`, `glob_list`,
+    /// `recursive_delete`) regardless of key order.
+    ///
     /// The `layers` option lists layers from inner to outer, just like chained
     /// [`Operator::layer`] calls. For example, `layers=timeout,retry` places
     /// retry outside timeout and both outside the default layers that
@@ -193,14 +199,17 @@ impl OperatorRegistry {
     /// # Errors
     ///
     /// Returns [`ErrorKind::ConfigInvalid`] for malformed scoped keys, even
-    /// for inactive layers, and for invalid, empty, or duplicate names in a
-    /// nonempty layer list. Scoped keys require a nonempty field and a name
-    /// containing only ASCII letters or digits, underscores, or hyphens. Returns
-    /// [`ErrorKind::Unsupported`] for an unregistered scheme, configured context,
-    /// or listed layer. URI conversion and factory errors propagate to the caller.
+    /// for inactive layers, for unrecognized `fallbacks` presets or
+    /// `fallbacks.<name>` fields and values, and for invalid, empty, or
+    /// duplicate names in a nonempty layer list. Scoped keys require a nonempty
+    /// field and a name containing only ASCII letters or digits, underscores,
+    /// or hyphens. Returns [`ErrorKind::Unsupported`] for an unregistered
+    /// scheme, configured context, or listed layer. URI conversion and factory
+    /// errors propagate to the caller.
     ///
     /// Only pass URIs and options from trusted sources. URI query parameters can
-    /// specify context and layers even when extra options are supplied. See the
+    /// specify context, fallbacks, and layers even when extra options are
+    /// supplied. See the
     /// [operator configuration specification][crate::docs::specs::operator_configuration].
     pub fn load(&self, uri: impl IntoOperatorUri) -> Result<Operator> {
         self.load_uri(uri.into_operator_uri()?)
@@ -210,12 +219,22 @@ impl OperatorRegistry {
         let mut context_options = BTreeMap::<_, HashMap<_, _>>::new();
         let mut layer_options = HashMap::<_, HashMap<_, _>>::new();
         let mut layer_names = Vec::new();
+        let mut fallbacks_preset = None;
+        let mut fallback_overrides = Vec::new();
 
         for (key, value) in uri.extract_options(|key| {
-            key == "layers" || key.starts_with("context.") || key.starts_with("layer.")
+            key == "layers"
+                || key == "fallbacks"
+                || key.starts_with("context.")
+                || key.starts_with("layer.")
+                || key.starts_with("fallbacks.")
         }) {
             if key == "layers" {
                 layer_names = parse_layer_names(&value)?;
+            } else if key == "fallbacks" {
+                fallbacks_preset = Some(parse_fallbacks_preset(&value)?);
+            } else if let Some(field) = key.strip_prefix("fallbacks.") {
+                fallback_overrides.push(parse_fallback_override(field, &value)?);
             } else if let Some(key) = key.strip_prefix("context.") {
                 let (name, field) = scoped_option(key, "context")?;
                 context_options
@@ -229,6 +248,11 @@ impl OperatorRegistry {
                     .or_default()
                     .insert(field.to_owned(), value);
             }
+        }
+
+        let mut fallbacks = fallbacks_preset.unwrap_or_default();
+        for (setter, enabled) in fallback_overrides {
+            fallbacks = setter(fallbacks, enabled);
         }
 
         // Each lookup clones its factory while locked. The guard is gone before
@@ -249,7 +273,7 @@ impl OperatorRegistry {
             layers.push(factory(options)?);
         }
 
-        Ok(Operator::assemble(service, context, layers))
+        Ok(Operator::assemble(service, context, fallbacks, layers))
     }
 }
 
@@ -374,6 +398,68 @@ fn parse_layer_names(value: &str) -> Result<Vec<String>> {
         }
     }
     Ok(names)
+}
+
+fn parse_fallbacks_preset(value: &str) -> Result<Fallbacks> {
+    let trimmed = value.trim_ascii();
+    if trimmed.eq_ignore_ascii_case("default") {
+        Ok(Fallbacks::default())
+    } else if trimmed.eq_ignore_ascii_case("all") {
+        Ok(Fallbacks::all())
+    } else if trimmed.eq_ignore_ascii_case("none") {
+        Ok(Fallbacks::none())
+    } else {
+        Err(
+            Error::new(ErrorKind::ConfigInvalid, "invalid fallbacks preset")
+                .with_operation("OperatorRegistry::load")
+                .with_context("option", "fallbacks")
+                .with_context("expected", "default, all, or none"),
+        )
+    }
+}
+
+type FallbackSetter = fn(Fallbacks, bool) -> Fallbacks;
+
+fn parse_fallback_override(field: &str, value: &str) -> Result<(FallbackSetter, bool)> {
+    let setter: FallbackSetter = match field {
+        "dir_stat" => Fallbacks::with_dir_stat,
+        "suffix_read" => Fallbacks::with_suffix_read,
+        "recursive_list" => Fallbacks::with_recursive_list,
+        "glob_list" => Fallbacks::with_glob_list,
+        "recursive_delete" => Fallbacks::with_recursive_delete,
+        _ => {
+            return Err(
+                Error::new(ErrorKind::ConfigInvalid, "invalid fallbacks option key")
+                    .with_operation("OperatorRegistry::load")
+                    .with_context(
+                        "expected",
+                        "fallbacks.dir_stat, fallbacks.suffix_read, fallbacks.recursive_list, fallbacks.glob_list, or fallbacks.recursive_delete",
+                    ),
+            );
+        }
+    };
+
+    let trimmed = value.trim_ascii();
+    let enabled = if trimmed.eq_ignore_ascii_case("true")
+        || trimmed.eq_ignore_ascii_case("on")
+        || trimmed.eq_ignore_ascii_case("yes")
+    {
+        true
+    } else if trimmed.eq_ignore_ascii_case("false")
+        || trimmed.eq_ignore_ascii_case("off")
+        || trimmed.eq_ignore_ascii_case("no")
+    {
+        false
+    } else {
+        return Err(
+            Error::new(ErrorKind::ConfigInvalid, "invalid fallbacks option value")
+                .with_operation("OperatorRegistry::load")
+                .with_context("option", format!("fallbacks.{field}"))
+                .with_context("expected", "true, false, on, off, yes, or no"),
+        );
+    };
+
+    Ok((setter, enabled))
 }
 
 #[cfg(test)]

@@ -25,7 +25,7 @@ use std::fmt::Debug;
 
 use http::Uri;
 use http::response::Parts;
-use opendal_core::raw::RedactedEndpoint;
+use opendal_core::raw::{RedactedEndpoint, parse_http_endpoint};
 use opendal_core::{Error, ErrorKind, Result};
 
 /// Configuration parsed from Azure storage connection string.
@@ -136,6 +136,13 @@ pub enum AzureStorageService {
 ///
 /// Returns `None` if the endpoint doesn't match known Azure Storage suffixes.
 pub fn azure_account_name_from_endpoint(endpoint: &str) -> Option<String> {
+    let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP)).ok()?;
+    azure_account_name_from_uri(&uri)
+}
+
+/// Infer the account from a normalized Azure Storage endpoint returned by
+/// [`parse_http_endpoint`]. Custom ports and path-style endpoints need an explicit account.
+pub fn azure_account_name_from_uri(uri: &Uri) -> Option<String> {
     /// Known Azure Storage endpoint suffixes.
     const KNOWN_ENDPOINT_SUFFIXES: &[&str] = &[
         "core.windows.net",       // Azure public cloud
@@ -143,16 +150,21 @@ pub fn azure_account_name_from_endpoint(endpoint: &str) -> Option<String> {
         "core.chinacloudapi.cn",  // Azure China
     ];
 
-    let endpoint: &str = endpoint
-        .strip_prefix("http://")
-        .or_else(|| endpoint.strip_prefix("https://"))
-        .unwrap_or(endpoint);
+    let default_port = match uri.scheme_str()? {
+        "https" => 443,
+        "http" => 80,
+        _ => return None,
+    };
+    if uri.path() != "/" || uri.port_u16().is_some_and(|port| port != default_port) {
+        return None;
+    }
 
-    let (account_name, service_endpoint) = endpoint.split_once('.')?;
-    let (_storage_service, endpoint_suffix) = service_endpoint.split_once('.')?;
+    let (account_name, service_endpoint) = uri.host()?.split_once('.')?;
+    let (service, endpoint_suffix) = service_endpoint.split_once('.')?;
 
     if !account_name.is_empty()
-        && KNOWN_ENDPOINT_SUFFIXES.contains(&endpoint_suffix.trim_end_matches('/'))
+        && matches!(service, "blob" | "dfs" | "file" | "queue" | "table")
+        && KNOWN_ENDPOINT_SUFFIXES.contains(&endpoint_suffix)
     {
         Some(account_name.to_string())
     } else {
@@ -321,7 +333,7 @@ fn censor_sas_uri(uri: &Uri) -> String {
         // There is a large set of query parameters specified for SAS URIs.
         // Some of them may be useful to an attacker, but the most important part is the signature.
         // Without a signature, an attacker will not be able to replay the request.
-        // For now, just remove the signature.
+        // For now, just remove `sig` query keys case-insensitively and omit a trailing `?` when empty.
         //
         // https://learn.microsoft.com/en-us/rest/api/storageservices/create-account-sas
         // https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas
@@ -330,11 +342,20 @@ fn censor_sas_uri(uri: &Uri) -> String {
         let path = uri.path();
         let new_query: String = query
             .split("&")
-            .filter(|p| !p.starts_with("sig="))
+            .filter(|p| {
+                p.split_once('=')
+                    .map(|(k, _)| !k.eq_ignore_ascii_case("sig"))
+                    .unwrap_or(true)
+            })
             .collect::<Vec<_>>()
             .join("&");
         let mut parts = uri.clone().into_parts();
-        parts.path_and_query = Some(format!("{path}?{new_query}").try_into().unwrap());
+        let path_and_query = if new_query.is_empty() {
+            path.to_string()
+        } else {
+            format!("{path}?{new_query}")
+        };
+        parts.path_and_query = Some(path_and_query.try_into().unwrap());
         Uri::from_parts(parts).unwrap().to_string()
     } else {
         uri.to_string()
@@ -608,6 +629,14 @@ mod tests {
             ("https://account.blob.core.windows.net", Some("account")),
             ("https://.blob.core.windows.net", None),
             (
+                "HTTPS://ACCOUNT.BLOB.CORE.WINDOWS.NET:443/",
+                Some("account"),
+            ),
+            ("account.file.core.windows.net:80", Some("account")),
+            ("https://account.blob.core.windows.net:8443", None),
+            ("https://account.blob.core.windows.net/path", None),
+            ("https://account.custom.core.windows.net", None),
+            (
                 "https://account.blob.core.usgovcloudapi.net",
                 Some("account"),
             ),
@@ -636,6 +665,22 @@ mod tests {
             .parse()
             .unwrap();
         let expected = "https://foo.bar/path?foo=foo&bar=bar";
+        assert_eq!(censor_sas_uri(&uri), expected);
+    }
+
+    #[test]
+    fn test_azure_uri_context_removes_case_insensitive_sig() {
+        let uri: Uri = "https://foo.bar/path?SIG=SENSITIVE&foo=foo"
+            .parse()
+            .unwrap();
+        let expected = "https://foo.bar/path?foo=foo";
+        assert_eq!(censor_sas_uri(&uri), expected);
+    }
+
+    #[test]
+    fn test_azure_uri_context_drops_empty_query() {
+        let uri: Uri = "https://foo.bar/path?sig=SENSITIVE".parse().unwrap();
+        let expected = "https://foo.bar/path";
         assert_eq!(censor_sas_uri(&uri), expected);
     }
 }

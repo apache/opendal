@@ -35,7 +35,6 @@ default = [
   "services-gcs",
   "services-ghac",
   "services-http",
-  "services-memory",
   "services-obs",
   "services-oss",
   "services-remotestorage",
@@ -98,7 +97,6 @@ services-gcs = ["opendal/services-gcs"]
 services-gcs-grpc = ["opendal/services-gcs-grpc"]
 services-ghac = ["opendal/services-ghac"]
 services-http = ["opendal/services-http"]
-services-memory = ["opendal/services-memory"]
 services-obs = ["opendal/services-obs"]
 services-oss = ["opendal/services-oss"]
 services-s3 = ["opendal/services-s3"]

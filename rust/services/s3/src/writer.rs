@@ -798,7 +798,7 @@ mod tests {
                         .unwrap();
                     return Ok(Response::builder()
                         .header(ETAG, format!("part-{number}-{}", req.body().len()))
-                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .body(HttpBody::empty())
                         .unwrap());
                 }
                 (&Method::POST, "uploadId=private") => {
@@ -824,10 +824,7 @@ mod tests {
             };
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(body.len() as u64),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .unwrap())
         }
     }
@@ -835,9 +832,12 @@ mod tests {
     fn resume_operator() -> Result<Operator> {
         struct EagerExecutor;
         impl Execute for EagerExecutor {
-            fn execute(&self, future: opendal_core::raw::BoxedStaticFuture<()>) {
-                use futures::FutureExt;
-                future.now_or_never().expect("transport completes inline");
+            fn execute(&self, mut future: opendal_core::raw::BoxedStaticFuture<()>) {
+                let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+                assert!(
+                    future.as_mut().poll(&mut cx).is_ready(),
+                    "transport completes inline"
+                );
             }
         }
         Ok(Operator::new(
@@ -948,13 +948,9 @@ mod tests {
                     let body = Buffer::from(Bytes::from_static(
                         b"<InitiateMultipartUploadResult><UploadId>u1</UploadId></InitiateMultipartUploadResult>",
                     ));
-                    let size = body.len() as u64;
                     Ok(Response::builder()
                         .status(StatusCode::OK)
-                        .body(HttpBody::new(
-                            futures::stream::iter(vec![Ok(body)]),
-                            Some(size),
-                        ))
+                        .body(HttpBody::from_buffer(body))
                         .expect("mock response must build"))
                 }
                 (&Method::PUT, q) if q.contains("partNumber=") => {
@@ -965,7 +961,7 @@ mod tests {
                         response = response.header("x-amz-checksum-crc32c", receipt);
                     }
                     Ok(response
-                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .body(HttpBody::empty())
                         .expect("mock response must build"))
                 }
                 (&Method::POST, q) if q.contains("uploadId=u1") => {
@@ -973,13 +969,9 @@ mod tests {
                         .complete_body
                         .expect("a failed part check must prevent CompleteMultipartUpload");
                     let body = Buffer::from(Bytes::from_static(complete_body.as_bytes()));
-                    let size = body.len() as u64;
                     Ok(Response::builder()
                         .status(StatusCode::OK)
-                        .body(HttpBody::new(
-                            futures::stream::iter(vec![Ok(body)]),
-                            Some(size),
-                        ))
+                        .body(HttpBody::from_buffer(body))
                         .expect("mock response must build"))
                 }
                 (method, q) => panic!("unexpected request: {method} ?{q}"),
@@ -1117,7 +1109,7 @@ mod tests {
                     assert_eq!(req.uri().query(), Some("uploadId=u1"));
                     return Ok(Response::builder()
                         .status(StatusCode::NO_CONTENT)
-                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .body(HttpBody::empty())
                         .unwrap());
                 }
                 MultipartCompleteTransport {
@@ -1221,7 +1213,7 @@ mod tests {
                 resp = resp.header("x-amz-checksum-crc32c", echo);
             }
             Ok(resp
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .expect("mock response must build"))
         }
     }
@@ -1287,7 +1279,7 @@ mod tests {
             Ok(Response::builder()
                 .status(StatusCode::OK)
                 .header(ETAG, "\"single-put-etag\"")
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .expect("mock response must build"))
         }
     }

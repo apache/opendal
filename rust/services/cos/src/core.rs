@@ -40,6 +40,8 @@ use opendal_core::BytesRange;
 use opendal_core::Result;
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
 
 pub mod constants {
     pub const COS_QUERY_VERSION_ID: &str = "versionId";
@@ -75,7 +77,9 @@ impl CosCore {
     fn signer(&self, ctx: &OperationContext) -> Signer<Credential> {
         self.signers.get_or_init(ctx.http_transport(), |transport| {
             Signer::new(
-                self.sign_ctx.clone().with_http_send(transport),
+                self.sign_ctx
+                    .clone()
+                    .with_http_send(WeakHttpSendAdapter(transport)),
                 self.credential_provider.clone(),
                 self.request_signer.clone(),
             )
@@ -897,7 +901,7 @@ mod tests {
             bucket: "test".to_owned(),
             root: "/".to_owned(),
             endpoint: "https://cos.example.com".to_owned(),
-            sign_ctx: opendal_core::raw::reqsign_context(),
+            sign_ctx: opendal_reqsign::context(),
             credential_provider: Arc::new(reqsign_tencent_cos::StaticCredentialProvider::new(
                 "test", "test",
             )),

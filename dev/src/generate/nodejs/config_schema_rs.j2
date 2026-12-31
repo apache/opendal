@@ -40,7 +40,9 @@ under the License.
 pub(crate) fn map_config_fields(scheme: &str) -> &'static [&'static str] {
     match scheme {
 {%- for entry in map_fields %}
+{%- if entry.feature %}
         #[cfg(feature = "{{ entry.feature }}")]
+{%- endif %}
         "{{ entry.scheme }}" => &[{% for field in entry.fields %}"{{ field }}"{% if not loop.last %}, {% endif %}{% endfor %}],
 {%- endfor %}
         _ => &[],
@@ -51,7 +53,9 @@ pub(crate) fn map_config_fields(scheme: &str) -> &'static [&'static str] {
 pub(crate) fn duration_config_fields(scheme: &str) -> &'static [&'static str] {
     match scheme {
 {%- for entry in duration_fields %}
+{%- if entry.feature %}
         #[cfg(feature = "{{ entry.feature }}")]
+{%- endif %}
         "{{ entry.scheme }}" => &[{% for field in entry.fields %}"{{ field }}"{% if not loop.last %}, {% endif %}{% endfor %}],
 {%- endfor %}
         _ => &[],

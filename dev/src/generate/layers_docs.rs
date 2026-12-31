@@ -37,10 +37,70 @@ use heck::{ToLowerCamelCase, ToUpperCamelCase};
 use serde::Serialize;
 use toml_edit::{DocumentMut, Item};
 
+use super::Output;
 use super::layer_parser::{Layer, LayerConfigField, LayerConfigType};
 use super::parser::AttrDeprecated;
 
 const DEFAULT_GROUP: &str = "General";
+
+#[derive(Serialize)]
+struct CategoryMeta {
+    id: &'static str,
+    label: &'static str,
+    slugs: &'static [&'static str],
+}
+
+/// Ordered catalog categories shown on `/layers` and in `llms-layers.txt`.
+const CATEGORIES: &[CategoryMeta] = &[
+    CategoryMeta {
+        id: "resilience",
+        label: "Resilience & Traffic",
+        slugs: &[
+            "retry",
+            "timeout",
+            "concurrent-limit",
+            "throttle",
+            "aimd",
+            "hedge",
+            "tail-cut",
+        ],
+    },
+    CategoryMeta {
+        id: "observability",
+        label: "Observability",
+        slugs: &[
+            "logging",
+            "metrics",
+            "tracing",
+            "otel-metrics",
+            "otel-trace",
+            "prometheus",
+            "prometheus-client",
+            "fastmetrics",
+            "fastrace",
+            "dtrace",
+            "async-backtrace",
+            "await-tree",
+            "hotpath",
+        ],
+    },
+    CategoryMeta {
+        id: "caching",
+        label: "Caching & Routing",
+        slugs: &["cache", "foyer", "route", "immutable-index"],
+    },
+    CategoryMeta {
+        id: "data",
+        label: "Data & Compatibility",
+        slugs: &[
+            "checksum",
+            "mime-guess",
+            "capability-override",
+            "sanity-check",
+            "chaos",
+        ],
+    },
+];
 
 /// Default `layers-*` features enabled by `rust/opendal/Cargo.toml`'s `default` feature.
 const FACADE_DEFAULT_LAYERS: &[&str] = &[
@@ -117,6 +177,7 @@ const BINDINGS: &[Binding] = &[
 #[derive(Serialize)]
 pub struct LayersOutput {
     bindings: Vec<BindingMeta>,
+    categories: &'static [CategoryMeta],
     layers: Vec<LayerDoc>,
 }
 
@@ -198,16 +259,12 @@ struct BindingConfigMeta {
 }
 
 /// Generate `website/data/layers.json` from parsed layers.
-pub fn generate(workspace_dir: &Path, layers: &[Layer]) -> Result<()> {
+pub(crate) fn generate(out: &mut Output, workspace_dir: &Path, layers: &[Layer]) -> Result<()> {
     let output = build_output(workspace_dir, layers)?;
 
     let path = workspace_dir.join("website/data/layers.json");
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
     let json = serde_json::to_string_pretty(&output)?;
-    fs::write(&path, format!("{json}\n"))
-        .with_context(|| format!("failed to write {}", path.display()))?;
+    out.write(&path, format!("{json}\n"))?;
     log::info!(
         "generated {} with {} layers",
         path.display(),
@@ -270,6 +327,7 @@ pub fn build_output(workspace_dir: &Path, layers: &[Layer]) -> Result<LayersOutp
                 language: b.language.to_string(),
             })
             .collect(),
+        categories: CATEGORIES,
         layers: layer_docs,
     })
 }
@@ -792,7 +850,7 @@ fn render_rust(layer: &Layer, registry: Option<String>) -> LayerExample {
         "immutable-index" => format!(
             "use opendal::layers::{name};\n\nlet mut index = {name}::new();\nindex.insert(\"reports/summary.csv\".to_string());\nlet op = op.layer(index);"
         ),
-        "logging" | "simulate" => {
+        "logging" => {
             format!("use opendal::layers::{name};\n\nlet op = op.layer({name}::default());")
         }
         "otel-metrics" => format!(
@@ -876,10 +934,6 @@ fn render_rust_full(layer: &Layer) -> Option<String> {
         ),
         "concurrent-limit" => (
             format!("let layer = {}::new(16)\n", layer.name),
-            ";\nlet op = op.layer(layer);".to_string(),
-        ),
-        "simulate" => (
-            format!("let layer = {}::default()\n", layer.name),
             ";\nlet op = op.layer(layer);".to_string(),
         ),
         "checksum" => (
@@ -1708,6 +1762,17 @@ mod tests {
 
         assert_eq!(output.bindings.len(), BINDINGS.len());
         assert_eq!(output.layers.len(), layers.len());
+
+        // Every parsed layer must appear in exactly one catalog category.
+        let mut categorized: Vec<&str> = output
+            .categories
+            .iter()
+            .flat_map(|c| c.slugs.iter().copied())
+            .collect();
+        categorized.sort_unstable();
+        let mut actual_slugs: Vec<&str> = output.layers.iter().map(|l| l.slug.as_str()).collect();
+        actual_slugs.sort_unstable();
+        assert_eq!(categorized, actual_slugs);
 
         for layer in &output.layers {
             assert!(

@@ -147,13 +147,9 @@ mod tests {
                 0 => (StatusCode::SERVICE_UNAVAILABLE, ""),
                 _ => (StatusCode::OK, LISTING),
             };
-            let size = body.len() as u64;
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .expect("response must build"))
         }
     }

@@ -18,9 +18,6 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use futures::Future;
-use futures::future::{Either, select};
-
 use crate::raw::oio::ReadStream;
 use crate::raw::*;
 use crate::*;
@@ -75,12 +72,11 @@ impl<W: PositionWrite> PositionTask<W> {
         let Some(timeout) = self.executor.timeout() else {
             return fut.await;
         };
-        match select(std::pin::pin!(fut), timeout).await {
-            Either::Left((result, _)) => result,
-            Either::Right(_) => Err(Error::new(ErrorKind::Unexpected, "write position timeout")
+        race_timeout(fut, timeout).await.unwrap_or_else(|| {
+            Err(Error::new(ErrorKind::Unexpected, "write position timeout")
                 .with_context("offset", offset)
-                .set_temporary()),
-        }
+                .set_temporary())
+        })
     }
 
     async fn run(&self) -> Result<()> {
@@ -480,7 +476,7 @@ mod tests {
         async fn write_all_at(&self, offset: u64, buf: Buffer) -> Result<()> {
             self.attempts.fetch_add(1, Ordering::SeqCst);
             if offset == self.stall_offset && !self.stalled.swap(true, Ordering::SeqCst) {
-                futures::future::pending::<()>().await;
+                std::future::pending::<()>().await;
             }
 
             let mut data = self.data.lock().unwrap();

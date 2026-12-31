@@ -79,7 +79,8 @@ def _all_service_cases() -> list[dict[str, Any]]:
         {
             "service": service,
             "setup": setup,
-            "feature": "services-{}".format(service.replace("_", "-")),
+            # The binding jobs also pass this value to Cargo. Memory is built in.
+            "feature": "default" if service == "memory" else "services-{}".format(service.replace("_", "-")),
             "live": is_live_setup(
                 service,
                 setup,

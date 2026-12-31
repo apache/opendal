@@ -350,7 +350,7 @@ impl GdriveCore {
         url = url.push("q", &percent_encode_path(&q));
         url = url.push(
             "fields",
-            "nextPageToken,files(id,name,mimeType,size,modifiedTime,parents)",
+            "nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime,parents)",
         );
         if !next_page_token.is_empty() {
             url = url.push("pageToken", &percent_encode_path(next_page_token));
@@ -1056,6 +1056,8 @@ impl GdriveRevision {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GdriveFileList {
+    #[serde(default)]
+    pub(crate) incomplete_search: bool,
     pub(crate) files: Vec<GdriveFile>,
     pub(crate) next_page_token: Option<String>,
 }
@@ -1220,10 +1222,7 @@ mod tests {
                 } else {
                     r#"{"nextPageToken":"more","files":[{"id":"newer","name":"target","mimeType":"text/plain"}]}"#
                 };
-                Ok(Response::new(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(body.len() as u64),
-                )))
+                Ok(Response::new(HttpBody::from_buffer(Buffer::from(body))))
             }
         }
 
@@ -1267,10 +1266,7 @@ mod tests {
                 };
                 Ok(Response::builder()
                     .status(status)
-                    .body(HttpBody::new(
-                        futures::stream::iter([Ok(Buffer::from(body))]),
-                        Some(body.len() as u64),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from(body)))
                     .unwrap())
             }
         }
@@ -1320,10 +1316,7 @@ mod tests {
                         r#"{"files":[]}"#
                     }
                 };
-                Ok(Response::new(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(body.len() as u64),
-                )))
+                Ok(Response::new(HttpBody::from_buffer(Buffer::from(body))))
             }
         }
 

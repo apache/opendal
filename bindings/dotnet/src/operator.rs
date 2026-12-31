@@ -1484,13 +1484,13 @@ impl ListerState {
         let mut entries = Vec::new();
         while entries.len() < max {
             match lister.next().await {
-                Some(Ok(entry)) => entries.push(entry),
-                Some(Err(err)) if entries.is_empty() => return Err(err),
-                Some(Err(err)) => {
+                Ok(Some(entry)) => entries.push(entry),
+                Ok(None) => break,
+                Err(err) if entries.is_empty() => return Err(err),
+                Err(err) => {
                     *error = Some(err);
                     break;
                 }
-                None => break,
             }
         }
         Ok(entries)

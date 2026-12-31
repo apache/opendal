@@ -33,7 +33,6 @@ all-features = true
 
 [dependencies]
 asyncband = { workspace = true, features = ["event", "mutex"] }
-futures = { workspace = true }
 http = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 
@@ -41,7 +40,12 @@ opendal-core = { path = "../../core", version = "0.60.0", default-features = fal
 web-time = "1.1.0"
 
 [dev-dependencies]
-futures = { workspace = true, features = ["executor"] }
 opendal-layer-retry = { path = "../retry", version = "0.60.0" }
 opendal-service-http = { path = "../../services/http", version = "0.60.0" }
-tokio = { workspace = true, features = ["macros", "rt", "test-util", "time"] }
+tokio = { workspace = true, features = [
+  "macros",
+  "rt",
+  "sync",
+  "test-util",
+  "time",
+] }

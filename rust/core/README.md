@@ -47,16 +47,18 @@ behavior explicitly:
   `OperationContext`.
 
 The following dependencies compose S3, retry, and the reqwest HTTP transport.
-For OpenDAL versions using Reqsign 0.21, enable `reqsign-rustcrypto` on
-`opendal-core` to sign S3 requests with RustCrypto.
+Enable `default-crypto` on `opendal-reqsign` to use OpenDAL's default signing
+provider (AWS-LC on native targets, matching `reqwest`'s default Rustls
+provider, and RustCrypto on `wasm32`).
 
 ```shell
-cargo add opendal-core --features reqsign-rustcrypto
+cargo add opendal-core
+cargo add opendal-reqsign --features default-crypto
 cargo add opendal-service-s3 opendal-layer-retry opendal-http-transport-reqwest
 ```
 
-To choose your own crypto provider, omit `reqsign-rustcrypto` and call
-`opendal_core::reqsign_core::crypto::install_default(provider)` once before
+To choose your own crypto provider, omit `default-crypto` and call
+`opendal_reqsign::reqsign_core::crypto::install_default(provider)` once before
 building operators.
 
 ```rust,ignore

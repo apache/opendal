@@ -24,7 +24,7 @@ const test = require("node:test");
 const { parse } = require("smol-toml");
 const layersDocsPlugin = require("./layers-docs-plugin");
 
-test("the catalog covers the facade's layer features and both core layers", () => {
+test("the catalog covers the facade's layer features and core layer", () => {
   const manifest = path.resolve(__dirname, "../../rust/opendal/Cargo.toml");
   const { features } = parse(fs.readFileSync(manifest, "utf8"));
   const slugs = Object.keys(features)
@@ -33,7 +33,7 @@ test("the catalog covers the facade's layer features and both core layers", () =
   const { layers } = layersDocsPlugin({ baseUrl: "/" }).loadContent();
   assert.deepEqual(
     layers.map((layer) => layer.slug),
-    [...slugs, "capability-override", "simulate"].sort()
+    [...slugs, "capability-override"].sort()
   );
 });
 
@@ -53,6 +53,12 @@ test("language filters lead to exactly the published layer examples under the si
   });
 
   const index = routes.get("/preview/layers");
+  assert.equal(new Set(index.categories.map(({ id }) => id)).size, index.categories.length);
+  assert.deepEqual(
+    index.categories.flatMap(({ slugs }) => slugs).sort(),
+    index.layers.map(({ slug }) => slug).sort(),
+    "Each layer appears in exactly one category"
+  );
   for (const entry of content.layers) {
     const page = `/preview/layers/${entry.slug}`;
     const layer = routes.get(page);

@@ -149,7 +149,6 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
-    use futures::stream;
     use http::Response;
     use http::StatusCode;
 
@@ -180,11 +179,10 @@ mod tests {
                 .pop_front()
                 .unwrap_or_else(|| "[]".to_string());
             let body = Buffer::from(body_str);
-            let size = body.len() as u64;
             Response::builder()
                 .status(StatusCode::OK)
                 .header(http::header::CONTENT_TYPE, "application/json")
-                .body(HttpBody::new(stream::iter([Ok(body)]), Some(size)))
+                .body(HttpBody::from_buffer(body))
                 .map_err(new_request_build_error)
         }
     }

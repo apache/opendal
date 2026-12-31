@@ -22,7 +22,8 @@ import Layout from "@theme/Layout";
 import Heading from "@theme/Heading";
 import Link from "@docusaurus/Link";
 import CodeBlock from "@theme/CodeBlock";
-import Breadcrumb from "../ui/Breadcrumb";
+import languages from "@site/data/bindings";
+import CatalogBreadcrumb from "../ui/CatalogBreadcrumb";
 import BindingExamples from "../ui/BindingExamples";
 import styles from "../services/styles.module.css";
 
@@ -190,12 +191,7 @@ export default function LayerPage({ data }) {
   return (
     <Layout title={`${slug} | Layers`} description={description}>
       <article className={styles.page}>
-        <Breadcrumb
-          aria-label="Breadcrumb"
-          rootLabel="Layers"
-          rootHref="/layers"
-          items={[{ label: slug }]}
-        />
+        <CatalogBreadcrumb section="Layers" rootHref="/layers/" slug={slug} />
         <header className={styles.header}>
           <h1 className={styles.title}>
             {slug}
@@ -268,7 +264,7 @@ export default function LayerPage({ data }) {
                 )}
 
                 <p className={styles.hint}>
-                  {example.binding === "rust" ? (
+                  {example.binding === "rust" && (
                     <>
                       {feature && (
                         <>
@@ -276,13 +272,12 @@ export default function LayerPage({ data }) {
                         </>
                       )}
                       Start with a <Link to="/services">configured operator</Link>{" "}
-                      named <code>op</code>.
+                      named <code>op</code>.{" "}
                     </>
-                  ) : (
-                    <Link to={`/docs/bindings/${example.binding}`}>
-                      {bindingLabel} guide
-                    </Link>
                   )}
+                  <Link to={languages[example.binding].guide}>
+                    {bindingLabel} guide
+                  </Link>
                   {" · "}
                   <Link to="/docs/concepts#layer">How layers compose</Link>
                   {registryName && (

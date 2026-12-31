@@ -19,7 +19,6 @@ use std::collections::HashMap;
 use std::fmt::Debug;
 use std::fmt::Write;
 use std::sync::Arc;
-use std::sync::LazyLock;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -40,7 +39,6 @@ use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialChain;
 use reqsign_core::ProvideCredentialDyn;
 use reqsign_file_read_tokio::TokioFileRead;
-use url::Url;
 
 use crate::S3_SCHEME;
 use crate::config::S3Config;
@@ -59,17 +57,6 @@ use crate::writer::S3Writers;
 use opendal_core::raw::oio::Copy;
 use opendal_core::raw::*;
 use opendal_core::*;
-
-/// Allow constructing correct region endpoint if user gives a global endpoint.
-static ENDPOINT_TEMPLATES: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
-    let mut m = HashMap::new();
-    // AWS S3 Service.
-    m.insert(
-        "https://s3.amazonaws.com",
-        "https://s3.{region}.amazonaws.com",
-    );
-    m
-});
 
 const DEFAULT_BATCH_MAX_OPERATIONS: usize = 1000;
 
@@ -126,6 +113,8 @@ impl S3Builder {
 
     /// Set the base endpoint. Providers require an HTTP(S) URL without the bucket
     /// and ignore AWS endpoint variables. Generic S3 also accepts a bare host.
+    /// Use ASCII or Punycode hosts. Unicode and percent-encoded hosts return
+    /// `ConfigInvalid` when the builder constructs the service.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         if !endpoint.is_empty() {
             // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
@@ -555,7 +544,7 @@ impl S3Builder {
     /// The last call wins. The custom provider replaces explicit access keys,
     /// default credential discovery, and the configured AssumeRole provider.
     /// S3 Express uses the selected credentials to create a session.
-    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_aws_v4`].
+    /// Use the types from [`opendal_reqsign::reqsign_core`] and [`crate::reqsign_aws_v4`].
     pub fn credential_provider(
         mut self,
         provider: impl ProvideCredential<Credential = Credential> + 'static,
@@ -580,106 +569,58 @@ impl S3Builder {
         true
     }
 
-    /// S3 defaults bare hosts to HTTPS and uses the normalized URL for requests.
-    fn parse_endpoint(endpoint: &str) -> Result<Url> {
-        if endpoint
-            .split_once("://")
-            .is_some_and(|(scheme, _)| !scheme.contains('/'))
-        {
-            parse_http_endpoint_url(endpoint)
-        } else {
-            parse_http_endpoint_url(&format!("https://{endpoint}"))
-        }
-    }
-
-    fn strip_bucket_host_prefix(endpoint: &str, bucket: &str) -> Option<String> {
-        let mut url = Url::parse(endpoint).ok()?;
-        let host = url.host_str()?;
-        let stripped = host
-            .strip_prefix(bucket)
-            .and_then(|rest| rest.strip_prefix('.'))?;
-        if stripped.is_empty() {
-            return None;
-        }
-        let stripped = stripped.to_owned();
-        url.set_host(Some(&stripped)).ok()?;
-        Some(url.to_string().trim_end_matches('/').to_string())
-    }
-
-    fn has_aws_bucket_host(endpoint: &str, bucket: &str) -> bool {
-        let Ok(url) = Url::parse(endpoint) else {
-            return false;
-        };
-        let Some(host) = url.host_str() else {
-            return false;
-        };
-        host.strip_prefix(bucket)
-            .and_then(|rest| rest.strip_prefix('.'))
-            .is_some_and(Self::is_aws_host)
-    }
-
     /// Build endpoint with given region.
     fn build_endpoint(config: &S3Config, region: &str) -> Result<String> {
-        let bucket = {
-            debug_assert!(Self::is_bucket_valid(config), "bucket must be valid");
-
-            config.bucket.as_str()
-        };
-
-        let mut endpoint = match &config.endpoint {
-            Some(endpoint) => Self::parse_endpoint(endpoint)?
-                .as_str()
-                .trim_end_matches('/')
-                .to_owned(),
-            None => "https://s3.amazonaws.com".to_string(),
-        };
-
-        // Trim a leading `{bucket}.` host label only for virtual-host mode or
-        // AWS endpoints; preserve non-AWS custom endpoints as given in default
-        // path-style mode.
-        if (config.enable_virtual_host_style.unwrap_or(false)
-            || Self::has_aws_bucket_host(&endpoint, bucket))
-            && let Some(stripped) = Self::strip_bucket_host_prefix(&endpoint, bucket)
+        debug_assert!(Self::is_bucket_valid(config), "bucket must be valid");
+        let bucket = config.bucket.as_str();
+        let virtual_host = config.enable_virtual_host_style.unwrap_or(false);
+        let endpoint = parse_http_endpoint(
+            config.endpoint.as_deref().unwrap_or("s3.amazonaws.com"),
+            Some(http::uri::Scheme::HTTPS),
+        )?;
+        let scheme = endpoint.scheme_str().unwrap();
+        let mut host = endpoint.host().unwrap();
+        // A custom endpoint can start with the bucket name even in path-style mode.
+        if let Some(stripped) = host.strip_prefix(bucket).and_then(|s| s.strip_prefix('.'))
+            && !stripped.is_empty()
+            && (virtual_host || Self::is_aws_host(stripped))
         {
-            endpoint = stripped;
+            host = stripped;
         }
 
-        // Update with endpoint templates.
-        endpoint = if let Some(template) = ENDPOINT_TEMPLATES.get(endpoint.as_str()) {
-            template.replace("{region}", region)
+        let mut result = format!("{scheme}://");
+        if virtual_host {
+            write!(result, "{bucket}.").unwrap();
+        }
+        if scheme == "https"
+            && host == "s3.amazonaws.com"
+            && endpoint.path() == "/"
+            && matches!(endpoint.port_u16(), None | Some(443))
+        {
+            write!(result, "s3.{region}.amazonaws.com").unwrap();
         } else {
-            // If we don't know where about this endpoint, just leave
-            // them as it.
-            endpoint.to_string()
-        };
-
-        // Apply virtual host style.
-        if config.enable_virtual_host_style.unwrap_or(false) {
-            endpoint = endpoint.replace("//", &format!("//{bucket}."))
-        } else {
-            write!(endpoint, "/{bucket}").expect("write into string must succeed");
-        };
-
-        Ok(endpoint)
+            result.push_str(host);
+            if let Some(port) = endpoint.port_u16() {
+                write!(result, ":{port}").unwrap();
+            }
+            result.push_str(endpoint.path().trim_end_matches('/'));
+        }
+        if !virtual_host {
+            write!(result, "/{bucket}").unwrap();
+        }
+        Ok(result)
     }
 
     fn is_standard_aws_s3_endpoint(config: &S3Config, region: &str, endpoint: &str) -> bool {
-        let Ok(endpoint) = Url::parse(endpoint) else {
+        let Ok(endpoint) = parse_http_endpoint(endpoint, None) else {
             return false;
         };
-        if endpoint.scheme() != "https"
-            || endpoint.port().is_some()
-            || !endpoint.username().is_empty()
-            || endpoint.password().is_some()
-            || endpoint.query().is_some()
-            || endpoint.fragment().is_some()
+        if endpoint.scheme_str() != Some("https")
+            || endpoint.port_u16().is_some_and(|port| port != 443)
         {
             return false;
         }
-
-        let Some(host) = endpoint.host_str() else {
-            return false;
-        };
+        let host = endpoint.host().unwrap();
         let host = if config.enable_virtual_host_style.unwrap_or(false) {
             if endpoint.path() != "/" {
                 return false;
@@ -726,23 +667,17 @@ impl S3Builder {
 
         let endpoint = match &config.endpoint {
             Some(endpoint) => {
-                let endpoint = Self::parse_endpoint(endpoint)?;
-                let Some(host) = endpoint.host_str() else {
-                    return Ok(None);
-                };
+                let endpoint = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTPS))?;
+                let host = endpoint.host().unwrap();
                 let host = host
                     .strip_prefix(&format!("{}.", config.bucket))
                     .unwrap_or(host);
                 if !Self::is_aws_host(host) {
                     return Ok(None);
                 }
-                if endpoint.scheme() != "https"
+                if endpoint.scheme_str() != Some("https")
                     || endpoint.path() != "/"
-                    || endpoint.query().is_some()
-                    || endpoint.fragment().is_some()
-                    || endpoint.port().is_some_and(|port| port != 443)
-                    || !endpoint.username().is_empty()
-                    || endpoint.password().is_some()
+                    || endpoint.port_u16().is_some_and(|port| port != 443)
                 {
                     return Err(Self::invalid_s3_express_config(
                         "unsupported AWS endpoint for an S3 directory bucket",
@@ -831,21 +766,24 @@ impl S3Builder {
         Self::detect_region_with_client(endpoint, bucket, &client).await
     }
 
-    fn detect_region_by_endpoint(endpoint: &str) -> Option<String> {
+    fn detect_region_by_host(scheme: &str, host: &str) -> Option<String> {
         // If this bucket is R2, we can return auto directly.
         //
         // Reference: <https://developers.cloudflare.com/r2/api/s3/api/>
-        if endpoint.ends_with("r2.cloudflarestorage.com") {
+        if host.ends_with("r2.cloudflarestorage.com") {
             return Some("auto".to_string());
         }
 
         // If this bucket is AWS, we can try to match the endpoint.
-        if endpoint == "https://s3.amazonaws.com" {
+        if scheme != "https" {
+            return None;
+        }
+        if host == "s3.amazonaws.com" {
             return Some("us-east-1".to_string());
         }
 
-        if let Some(region) = endpoint
-            .strip_prefix("https://s3.")
+        if let Some(region) = host
+            .strip_prefix("s3.")
             .and_then(|v| v.strip_suffix(".amazonaws.com"))
             && !region.contains('.')
         {
@@ -856,17 +794,15 @@ impl S3Builder {
         //
         // - `oss-ap-southeast-1.aliyuncs.com` => `oss-ap-southeast-1`
         // - `oss-cn-hangzhou-internal.aliyuncs.com` => `oss-cn-hangzhou`
-        if let Some(v) = endpoint.strip_prefix("https://") {
-            if let Some(region) = v.strip_suffix("-internal.aliyuncs.com")
-                && !region.contains('.')
-            {
-                return Some(region.to_string());
-            }
-            if let Some(region) = v.strip_suffix(".aliyuncs.com")
-                && !region.contains('.')
-            {
-                return Some(region.to_string());
-            }
+        if let Some(region) = host.strip_suffix(".aliyuncs.com")
+            && !region.contains('.')
+        {
+            return Some(
+                region
+                    .strip_suffix("-internal")
+                    .unwrap_or(region)
+                    .to_owned(),
+            );
         }
 
         // If this bucket is Neon Object Storage, the region is part of the branch endpoint.
@@ -875,9 +811,8 @@ impl S3Builder {
         // - `br-xxx.storage.c-6.us-east-2.aws.neon.tech` => `us-east-2`
         //
         // Reference: <https://neon.com/docs/storage/s3-compatibility>
-        if let Some(region) = endpoint
-            .strip_prefix("https://")
-            .and_then(|host| host.strip_suffix(".aws.neon.tech"))
+        if let Some(region) = host
+            .strip_suffix(".aws.neon.tech")
             .and_then(|value| value.split_once(".storage."))
             .and_then(|(_, value)| value.split_once('.'))
             .map(|(_, region)| region)
@@ -893,28 +828,34 @@ impl S3Builder {
         bucket: &str,
         client: &HttpTransporter,
     ) -> Option<String> {
-        let url = Self::parse_endpoint(endpoint).ok()?;
-        let endpoint = url.as_str().trim_end_matches('/');
-        let stripped = Self::strip_bucket_host_prefix(endpoint, bucket);
-
-        // Try to detect region by endpoint, preferring the bucket-stripped host
-        // so dotted buckets (e.g. `s3.logs`) on virtual-hosted AWS endpoints
-        // resolve cleanly before falling back to the unstripped endpoint.
-        if let Some(ref stripped) = stripped
-            && let Some(region) = Self::detect_region_by_endpoint(stripped)
+        let endpoint = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTPS)).ok()?;
+        let host = endpoint.host()?;
+        let scheme = endpoint.scheme_str()?;
+        let stripped = host.strip_prefix(bucket).and_then(|s| s.strip_prefix('.'));
+        // Prefer the bucket-stripped host for dotted buckets such as "s3.logs".
+        if endpoint.path() == "/"
+            && matches!(
+                (scheme, endpoint.port_u16()),
+                (_, None) | ("https", Some(443)) | ("http", Some(80))
+            )
         {
-            return Some(region);
-        }
-        if let Some(region) = Self::detect_region_by_endpoint(endpoint) {
-            return Some(region);
+            for candidate in stripped.into_iter().chain([host]) {
+                if let Some(region) = Self::detect_region_by_host(scheme, candidate) {
+                    return Some(region);
+                }
+            }
         }
 
-        // Preserve host, port, and base path for non-AWS custom endpoints in
-        // path-style HeadBucket requests; only trim `{bucket}.` for AWS hosts.
-        let head_endpoint = if Self::has_aws_bucket_host(endpoint, bucket) {
-            stripped.as_deref().unwrap_or(endpoint)
+        // Preserve the configured port and base path for HeadBucket.
+        let head_endpoint = if let Some(host) = stripped.filter(|host| Self::is_aws_host(host)) {
+            let mut base = format!("{scheme}://{host}");
+            if let Some(port) = endpoint.port_u16() {
+                write!(base, ":{port}").unwrap();
+            }
+            base.push_str(endpoint.path().trim_end_matches('/'));
+            base
         } else {
-            endpoint
+            format_http_endpoint(&endpoint)
         };
         let url = format!("{head_endpoint}/{bucket}");
 
@@ -1093,13 +1034,13 @@ impl S3Builder {
                     "expected a relative container credential path",
                 ));
             }
-            parse_http_endpoint(&format!("http://localhost{path}"))?;
+            parse_http_endpoint(&format!("http://localhost{path}"), None)?;
         }
         if let Some(endpoint) = &config.container_credentials_endpoint {
-            parse_http_endpoint(endpoint)?;
+            parse_http_endpoint(endpoint, None)?;
         }
         if let Some(endpoint) = &config.container_metadata_uri_override {
-            parse_http_endpoint(endpoint)?;
+            parse_http_endpoint(endpoint, None)?;
         }
 
         let (endpoint, s3_express_config) = if let Some(endpoint) = resolved_endpoint {
@@ -1134,7 +1075,7 @@ impl S3Builder {
         // The base signer context carries local config readers and command
         // execution. HTTP sending is injected from OperationContext when S3Core
         // signs each operation.
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_file_read(TokioFileRead)
             .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
@@ -1698,9 +1639,7 @@ mod tests {
             if let Some(last_modified) = self.0 {
                 response = response.header(http::header::LAST_MODIFIED, last_modified);
             }
-            Ok(response
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
-                .unwrap())
+            Ok(response.body(HttpBody::empty()).unwrap())
         }
     }
 
@@ -1760,9 +1699,7 @@ mod tests {
                 response = response.header(http::header::LAST_MODIFIED, last_modified);
             }
             let body = Buffer::from(Bytes::from_static(b"123456789"));
-            Ok(response
-                .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(9)))
-                .unwrap())
+            Ok(response.body(HttpBody::from_buffer(body)).unwrap())
         }
     }
 
@@ -1839,10 +1776,7 @@ mod tests {
             let body = Buffer::from(Bytes::from_static(payload));
             Ok(response
                 .header(http::header::CONTENT_LENGTH, length)
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(body)]),
-                    Some(payload.len() as u64),
-                ))
+                .body(HttpBody::from_buffer(body))
                 .unwrap())
         }
     }
@@ -2131,11 +2065,7 @@ mod tests {
                 .presign_read("test", std::time::Duration::from_secs(60))
                 .await
                 .unwrap();
-            let url = url::Url::parse(&request.uri().to_string()).unwrap();
-            let credential = url
-                .query_pairs()
-                .find_map(|(key, value)| (key == "X-Amz-Credential").then(|| value.into_owned()))
-                .unwrap();
+            let credential = crate::tests::signed_query_value(request.uri(), "X-Amz-Credential");
             assert_eq!(credential.split('/').nth(2), Some(expected));
         }
     }
@@ -2225,13 +2155,9 @@ mod tests {
 
         fn response(status: StatusCode, body: impl Into<Bytes>) -> Response<HttpBody> {
             let body = Buffer::from(body.into());
-            let size = body.len() as u64;
             Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    futures::stream::iter(vec![Ok(body)]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(body))
                 .expect("mock response must build")
         }
     }
@@ -3718,7 +3644,7 @@ mod tests {
             .disable_ec2_metadata()
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 ..Default::default()
@@ -3844,7 +3770,7 @@ mod tests {
                 .disable_ec2_metadata()
                 .build_inner(S3_SCHEME)
                 .unwrap();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv {
                     home_dir: Some("test-home".into()),
                     envs: HashMap::from([("AWS_PROFILE".to_string(), profile.to_string())]),
@@ -3889,7 +3815,7 @@ mod tests {
                 .disable_ec2_metadata()
                 .build_inner(S3_SCHEME)
                 .unwrap();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv {
                     home_dir: Some("test-home".into()),
                     envs: HashMap::from([("AWS_PROFILE".to_string(), profile.to_string())]),
@@ -3938,7 +3864,7 @@ mod tests {
             .disable_ec2_metadata()
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 envs: env.clone(),
@@ -3976,7 +3902,7 @@ mod tests {
             .disable_ec2_metadata()
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 envs: env,
@@ -4013,7 +3939,7 @@ mod tests {
             .container_credentials_endpoint("http://169.254.170.2/v2/credentials/test")
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = opendal_core::raw::reqsign_context()
+        let ctx = opendal_reqsign::context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 envs: HashMap::from([
@@ -4067,7 +3993,7 @@ mod tests {
                 .region("cn-hangzhou")
                 .build_inner(S3_SCHEME)
                 .unwrap();
-            let ctx = opendal_core::raw::reqsign_context()
+            let ctx = opendal_reqsign::context()
                 .with_env(reqsign_core::StaticEnv {
                     home_dir: Some("test-home".into()),
                     envs: HashMap::from([
@@ -4117,10 +4043,9 @@ mod tests {
             assert_eq!(request.uri().host(), Some("sts.us-west-2.amazonaws.com"));
             assert!(request.uri().query().unwrap().contains("Action=AssumeRole"));
             let body = Buffer::from(self.body);
-            let size = body.len() as u64;
             Ok(Response::builder()
                 .status(self.status)
-                .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(size)))
+                .body(HttpBody::from_buffer(body))
                 .unwrap())
         }
     }
@@ -4193,11 +4118,7 @@ mod tests {
             .presign_read("test", std::time::Duration::from_secs(60))
             .await
             .unwrap();
-        let url = Url::parse(&request.uri().to_string()).unwrap();
-        let credential = url
-            .query_pairs()
-            .find_map(|(key, value)| (key == "X-Amz-Credential").then_some(value))
-            .unwrap();
+        let credential = crate::tests::signed_query_value(request.uri(), "X-Amz-Credential");
         assert_eq!(credential.split('/').next(), Some("custom-access-key"));
     }
 
@@ -4245,7 +4166,7 @@ mod tests {
             Ok(Response::builder()
                 .status(StatusCode::OK)
                 .header(http::header::CONTENT_LENGTH, "0")
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .unwrap())
         }
     }
@@ -4347,10 +4268,9 @@ mod tests {
                 let body = Buffer::from(
                     r#"{"AccessKeyId":"ecs-ak","SecretAccessKey":"ecs-sk","Token":"ecs-token","Expiration":"2099-01-01T00:00:00Z"}"#,
                 );
-                let size = body.len() as u64;
                 return Ok(Response::builder()
                     .status(StatusCode::OK)
-                    .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(size)))
+                    .body(HttpBody::from_buffer(body))
                     .unwrap());
             }
             if host == "sts.us-west-2.amazonaws.com" {
@@ -4376,10 +4296,9 @@ mod tests {
                     self.sts_access_key
                 );
                 let body = Buffer::from(xml);
-                let size = body.len() as u64;
                 return Ok(Response::builder()
                     .status(StatusCode::OK)
-                    .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(size)))
+                    .body(HttpBody::from_buffer(body))
                     .unwrap());
             }
 
@@ -4393,7 +4312,7 @@ mod tests {
             Ok(Response::builder()
                 .status(StatusCode::OK)
                 .header(http::header::CONTENT_LENGTH, "0")
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .unwrap())
         }
     }
@@ -4513,11 +4432,8 @@ mod tests {
                 presigned.header()
             );
 
-            let url = url::Url::parse(&presigned.uri().to_string()).unwrap();
-            let signed_headers = url
-                .query_pairs()
-                .find_map(|(k, v)| (k == "X-Amz-SignedHeaders").then(|| v.into_owned()))
-                .expect("presigned URL must contain X-Amz-SignedHeaders");
+            let signed_headers =
+                crate::tests::signed_query_value(presigned.uri(), "X-Amz-SignedHeaders");
             assert!(
                 !signed_headers
                     .split(';')
@@ -4576,11 +4492,8 @@ mod tests {
             if provider == "ceph-rgw" {
                 assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
                 assert_eq!(signed.header()["x-amz-sdk-checksum-algorithm"], "CRC32C");
-                let uri = url::Url::parse(&signed.uri().to_string()).unwrap();
-                let signed_headers = uri
-                    .query_pairs()
-                    .find_map(|(name, value)| (name == "X-Amz-SignedHeaders").then_some(value))
-                    .expect("presigned URL contains its signed header names");
+                let signed_headers =
+                    crate::tests::signed_query_value(signed.uri(), "X-Amz-SignedHeaders");
                 for header in ["x-amz-checksum-crc32c", "x-amz-sdk-checksum-algorithm"] {
                     assert!(
                         signed_headers.split(';').any(|name| name == header),
@@ -5078,7 +4991,7 @@ mod tests {
                     .status(StatusCode::OK)
                     .header(http::header::CONTENT_LENGTH, "0")
                     .header("x-amz-bucket-region", "us-west-2")
-                    .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                    .body(HttpBody::empty())
                     .unwrap())
             }
         }

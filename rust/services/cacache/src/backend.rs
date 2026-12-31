@@ -289,10 +289,12 @@ mod tests {
             assert_eq!(stat_meta.mode(), EntryMode::FILE);
             assert_eq!(stat_meta.content_length(), 5);
 
-            // Verify Operator with SimulateLayer::with_stat_dir(false) also observes DIR.
-            let srv: Servicer = Arc::new(service);
-            let op = Operator::from_parts(OperationContext::default(), srv)
-                .layer(layers::SimulateLayer::default().with_stat_dir(false));
+            // Verify Operator with dir_stat fallback disabled also observes DIR.
+            drop(service);
+            let op = Operator::new(
+                CacacheBuilder::default().datadir(dir.path().to_str().expect("valid utf-8 path")),
+            )?
+            .with_fallbacks(Fallbacks::default().with_dir_stat(false));
             assert_eq!(op.stat("/").await?.mode(), EntryMode::DIR);
             assert_eq!(op.stat("a/").await?.mode(), EntryMode::DIR);
             assert_eq!(op.stat("a/file.txt").await?.mode(), EntryMode::FILE);

@@ -222,16 +222,6 @@ impl XetTokenScope {
     }
 }
 
-#[derive(serde::Deserialize, Debug)]
-pub(super) struct CommitResponse {
-    #[allow(dead_code)]
-    #[serde(rename = "commitOid")]
-    pub commit_oid: Option<String>,
-    #[allow(dead_code)]
-    #[serde(rename = "commitUrl")]
-    pub commit_url: Option<String>,
-}
-
 #[derive(Deserialize, Eq, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PathInfo {
@@ -412,10 +402,10 @@ impl ResolvedFiles {
 impl HttpDownload {
     fn from_response(resp: &Response<HttpBody>) -> Option<Self> {
         let redirect = resp.extensions().get::<HttpRedirect>()?;
-        let uri = redirect.uri().original_uri().parse::<http::Uri>().ok()?;
+        let uri = redirect.original_uri().parse::<http::Uri>().ok()?;
         if uri.scheme_str() != Some("https")
             || uri.authority()?.as_str().contains('@')
-            || redirect.uri().original_uri().len() > HTTP_DOWNLOAD_MAX_URI_BYTES
+            || redirect.original_uri().len() > HTTP_DOWNLOAD_MAX_URI_BYTES
         {
             return None;
         }
@@ -677,7 +667,7 @@ impl HfCore {
         op: Operation,
         service_operation: &'static str,
     ) -> Result<http::request::Builder> {
-        let url = HttpUri::new(url);
+        let url = RedactedHttpUri::new(url);
         debug!(
             "hf request: service_operation={service_operation} operation={op} method={method} url={}",
             url.redacted_uri()
@@ -751,7 +741,7 @@ impl HfCore {
             format!("{}{path}", self.endpoint)
         };
 
-        let target = HttpUri::new(target);
+        let target = RedactedHttpUri::new(target);
         debug!("hf request redirected: url={}", target.redacted_uri());
         let (mut parts, body) = retry.into_parts();
         parts.uri = target
@@ -1110,10 +1100,6 @@ impl HfCore {
                 parts,
             ));
         }
-        let (_, mut body) = resp.into_parts();
-        let buffer = body.to_buffer().await?;
-        serde_json::from_reader::<_, CommitResponse>(buffer.reader())
-            .map_err(new_json_deserialize_error)?;
         Ok(())
     }
 
@@ -1241,7 +1227,7 @@ pub(crate) mod test_utils {
 
     impl HttpTransport for MockHttpTransport {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
-            // Yield once so concurrent callers (`futures::join!` in the
+            // Yield once so concurrent callers (`tokio::join!` in the
             // single-flight tests) actually interleave instead of running to
             // completion one at a time -- without this, a fully synchronous
             // mock never gives the executor a chance to poll a second caller
@@ -1258,7 +1244,7 @@ pub(crate) mod test_utils {
                     return Ok(Response::builder()
                         .status(StatusCode::INTERNAL_SERVER_ERROR)
                         .header("x-error-message", "mock injected failure")
-                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .body(HttpBody::empty())
                         .unwrap());
                 }
             }
@@ -1288,56 +1274,28 @@ pub(crate) mod test_utils {
                     .status(StatusCode::OK)
                     .header(header::CONTENT_LENGTH, size)
                     .header("x-xet-hash", info.hash)
-                    .body(HttpBody::new(
-                        futures::stream::iter(vec![Ok(buffer)]),
-                        Some(size),
-                    ))
+                    .body(HttpBody::from_buffer(buffer))
                     .unwrap());
             }
 
             // Return a minimal valid JSON response for API requests
-            let (body, content_length) = if url.contains("/paths-info/") || url.contains("/tree/") {
-                let data =
-                    Bytes::from(r#"[{"type":"file","oid":"abc123","size":100,"path":"test.txt"}]"#);
-                let size = data.len() as u64;
-                let buffer = Buffer::from(data);
-                (
-                    HttpBody::new(futures::stream::iter(vec![Ok(buffer)]), Some(size)),
-                    size,
-                )
+            let data = if url.contains("/paths-info/") || url.contains("/tree/") {
+                Bytes::from(r#"[{"type":"file","oid":"abc123","size":100,"path":"test.txt"}]"#)
             } else if url.contains("/commit/") {
-                let data = Bytes::from(r#"{}"#);
-                let size = data.len() as u64;
-                let buffer = Buffer::from(data);
-                (
-                    HttpBody::new(futures::stream::iter(vec![Ok(buffer)]), Some(size)),
-                    size,
-                )
+                Bytes::from("{}")
             } else if url.contains("xet-read-token") || url.contains("xet-write-token") {
                 let exp = *self.xet_token_expires_at.lock().unwrap();
-                let data = Bytes::from(format!(
+                Bytes::from(format!(
                     r#"{{"casUrl":"https://cas.example.com","exp":{exp},"accessToken":"mock-token"}}"#
-                ));
-                let size = data.len() as u64;
-                let buffer = Buffer::from(data);
-                (
-                    HttpBody::new(futures::stream::iter(vec![Ok(buffer)]), Some(size)),
-                    size,
-                )
+                ))
             } else {
-                let data = Bytes::from_static(b"hello");
-                let size = data.len() as u64;
-                let buffer = Buffer::from(data);
-                (
-                    HttpBody::new(futures::stream::iter(vec![Ok(buffer)]), Some(size)),
-                    size,
-                )
+                Bytes::from_static(b"hello")
             };
 
             Ok(Response::builder()
                 .status(StatusCode::OK)
-                .header(header::CONTENT_LENGTH, content_length)
-                .body(body)
+                .header(header::CONTENT_LENGTH, data.len())
+                .body(HttpBody::from_buffer(Buffer::from(data)))
                 .unwrap())
         }
     }
@@ -1522,18 +1480,13 @@ mod tests {
                         .status(self.status)
                         .header(header::LOCATION, self.location)
                         .header(header::CONTENT_LENGTH, 0)
-                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .body(HttpBody::empty())
                 }
                 "https://huggingface.co/api/models/test-user/Uppercase-Repo/commit/main" => {
                     Response::builder()
                         .status(StatusCode::OK)
                         .header(header::CONTENT_LENGTH, 2)
-                        .body(HttpBody::new(
-                            futures::stream::iter(vec![Ok(Buffer::from(Bytes::from_static(
-                                b"{}",
-                            )))]),
-                            Some(2),
-                        ))
+                        .body(HttpBody::from_buffer(Buffer::from("{}")))
                 }
                 other => panic!("unexpected request to {other}"),
             };
@@ -1936,7 +1889,7 @@ mod tests {
         );
         mock_client.set_xet_token_expires_at(u64::MAX);
 
-        let (r1, r2, r3) = futures::join!(
+        let (r1, r2, r3) = tokio::join!(
             core.cached_xet_token(&ctx, XetTokenScope::Read),
             core.cached_xet_token(&ctx, XetTokenScope::Read),
             core.cached_xet_token(&ctx, XetTokenScope::Read),
@@ -2044,7 +1997,7 @@ impl ErrorContext {
 
 /// Parse an error response using its service request context.
 pub(crate) fn parse_error(ctx: ErrorContext, mut parts: http::response::Parts) -> Error {
-    let location = HttpUri::from_response_location(&mut parts).cloned();
+    let location = RedactedHttpUri::from_response_location(&mut parts).cloned();
     // HF sets x-error-message on every error response with a short human-readable
     // description. Using the header avoids reading the response body, which can be
     // a large HTML error page (e.g. 52 KB on 404s from the /resolve/ endpoint).

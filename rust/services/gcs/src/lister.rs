@@ -212,7 +212,6 @@ impl oio::PageList for GcsListPage {
 mod tests {
     use std::collections::VecDeque;
 
-    use futures::stream;
     use http::Response;
     use http::StatusCode;
 
@@ -228,10 +227,9 @@ mod tests {
     impl HttpTransport for StaticListTransport {
         async fn fetch(&self, _: http::Request<Buffer>) -> Result<Response<HttpBody>> {
             let body = Buffer::from(self.0.clone());
-            let size = body.len() as u64;
             Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(stream::iter([Ok(body)]), Some(size)))
+                .body(HttpBody::from_buffer(body))
                 .map_err(new_request_build_error)
         }
     }
@@ -243,7 +241,7 @@ mod tests {
             endpoint: "https://storage.googleapis.com".to_string(),
             bucket: "test-bucket".to_string(),
             root: "/".to_string(),
-            sign_ctx: opendal_core::raw::reqsign_context(),
+            sign_ctx: opendal_reqsign::context(),
             credential_provider: Arc::new(
                 ProvideCredentialChain::new().push(TokenCredentialProvider::new("test-token")),
             ),

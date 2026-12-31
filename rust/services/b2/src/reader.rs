@@ -153,7 +153,6 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use futures::stream;
     use http::Request;
     use opendal_core::options::ReadOptions;
 
@@ -240,10 +239,7 @@ mod tests {
             let len = body.len() as u64;
             response
                 .header("content-length", len)
-                .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from(body))]),
-                    Some(len),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .map_err(new_request_build_error)
         }
     }

@@ -17,13 +17,13 @@
 
 use std::num::NonZeroU64;
 use std::ops::Range;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Context;
 use std::task::Poll;
+use std::task::ready;
 
-use futures::Stream;
-use futures::ready;
+#[cfg(feature = "futures")]
+use futures_core::Stream;
 
 use crate::layers::check_complete;
 use crate::raw::oio::Read as _;
@@ -497,7 +497,7 @@ impl oio::ReadStream for ChunkedReader {
 
 /// BufferStream is a stream of buffers, created by [`Reader::into_stream`]
 ///
-/// `BufferStream` implements `Stream` trait.
+/// Use [`BufferStream::next`] to read each buffer. The `futures` feature also enables `Stream`.
 pub struct BufferStream {
     ctx: Arc<ReadContext>,
     /// # Notes to maintainers
@@ -719,62 +719,66 @@ impl BufferStream {
         self.state = State::Idle(Some(reader));
         result
     }
-}
 
-impl Stream for BufferStream {
-    type Item = Result<Buffer>;
+    /// Return the next buffer, or `None` at the end of the stream.
+    ///
+    /// Canceling the wait preserves the pending operation for the next call.
+    pub async fn next(&mut self) -> Result<Option<Buffer>> {
+        std::future::poll_fn(|cx| self.poll_next_inner(cx))
+            .await
+            .transpose()
+    }
 
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let this = self.get_mut();
-        if matches!(this.state, State::Done) {
+    pub(crate) fn poll_next_inner(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        if matches!(self.state, State::Done) {
             return Poll::Ready(None);
         }
 
-        let remaining = if this.exact {
+        let remaining = if self.exact {
             None
         } else {
-            this.size.map(|size| size - this.read)
+            self.size.map(|size| size - self.read)
         };
         if remaining == Some(0) {
-            this.state = State::Done;
+            self.state = State::Done;
             return Poll::Ready(None);
         }
 
         loop {
-            match &mut this.state {
+            match &mut self.state {
                 State::Idle(reader) => {
                     let mut reader = reader.take().expect("reader must exist while idle");
                     let fut = async move {
                         let ret = reader.read().await;
                         (reader, ret)
                     };
-                    this.state = State::Reading(Box::pin(fut));
+                    self.state = State::Reading(Box::pin(fut));
                 }
                 State::Reading(fut) => {
                     let fut = fut.as_mut();
                     let (mut reader, buf) = ready!(fut.poll(cx));
-                    this.sync_revalidated_range(&mut reader);
+                    self.sync_revalidated_range(&mut reader);
                     return match buf {
                         Ok(mut buf) => {
-                            let expected = if this.exact {
-                                this.size
-                            } else if let Some(suffix_size) = this.suffix_size {
+                            let expected = if self.exact {
+                                self.size
+                            } else if let Some(suffix_size) = self.suffix_size {
                                 // Shared reader metadata may describe an earlier response.
-                                this.suffix_object_length
+                                self.suffix_object_length
                                     .map(|length| suffix_size.min(length))
                             } else {
                                 None
                             };
                             if buf.is_empty() {
-                                this.state = State::Done;
-                                let error = check_complete(expected, this.read).err();
+                                self.state = State::Done;
+                                let error = check_complete(expected, self.read).err();
                                 return Poll::Ready(error.map(Err));
                             }
-                            if let Some(max_size) = expected.or(this.suffix_size) {
+                            if let Some(max_size) = expected.or(self.suffix_size) {
                                 let chunk_len = buf.len() as u64;
-                                if chunk_len > max_size.saturating_sub(this.read) {
-                                    this.state = State::Done;
-                                    let actual = this.read.saturating_add(chunk_len);
+                                if chunk_len > max_size.saturating_sub(self.read) {
+                                    self.state = State::Done;
+                                    let actual = self.read.saturating_add(chunk_len);
                                     return Poll::Ready(Some(Err(Error::new(
                                         ErrorKind::Unexpected,
                                         "reader got too much data",
@@ -785,13 +789,13 @@ impl Stream for BufferStream {
                             } else if let Some(remaining) = remaining {
                                 buf.truncate((buf.len() as u64).min(remaining) as usize);
                             }
-                            this.state = State::Idle(Some(reader));
-                            this.read += buf.len() as u64;
+                            self.state = State::Idle(Some(reader));
+                            self.read += buf.len() as u64;
                             Poll::Ready(Some(Ok(buf)))
                         }
                         Err(err) => {
                             let errored = matches!(&reader, TwoWays::Two(v) if v.is_errored());
-                            this.state = if errored {
+                            self.state = if errored {
                                 State::Done
                             } else {
                                 State::Idle(Some(reader))
@@ -802,8 +806,8 @@ impl Stream for BufferStream {
                 }
                 State::PreparingMetadata(fut) => {
                     let (mut reader, result) = ready!(fut.as_mut().poll(cx));
-                    this.sync_revalidated_range(&mut reader);
-                    this.state = State::Idle(Some(reader));
+                    self.sync_revalidated_range(&mut reader);
+                    self.state = State::Idle(Some(reader));
                     match result {
                         Ok(_) => {}
                         Err(err) if err.kind() == ErrorKind::Unsupported => {}
@@ -816,6 +820,15 @@ impl Stream for BufferStream {
     }
 }
 
+#[cfg(feature = "futures")]
+impl Stream for BufferStream {
+    type Item = Result<Buffer>;
+
+    fn poll_next(self: std::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.get_mut().poll_next_inner(cx)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -824,8 +837,8 @@ mod tests {
 
     use bytes::Buf;
     use bytes::Bytes;
+    #[cfg(feature = "futures")]
     use futures::StreamExt;
-    use futures::TryStreamExt;
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -916,15 +929,20 @@ mod tests {
 
         {
             let mut metadata = std::pin::pin!(stream.metadata());
-            assert!(futures::poll!(&mut metadata).is_pending());
+            assert!(
+                metadata
+                    .as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                    .is_pending()
+            );
         }
 
         let metadata = stream.metadata().await?;
         assert_eq!(metadata.content_length(), 10);
 
-        let buf = stream.next().await.expect("stream must yield a buffer")?;
+        let buf = stream.next().await?.expect("stream must yield a buffer");
         assert_eq!(buf.to_bytes(), Bytes::from_static(b"oWor"));
-        assert!(stream.next().await.is_none());
+        assert!(stream.next().await?.is_none());
 
         Ok(())
     }
@@ -936,15 +954,20 @@ mod tests {
 
         {
             let mut metadata = std::pin::pin!(stream.metadata());
-            assert!(futures::poll!(&mut metadata).is_pending());
+            assert!(
+                metadata
+                    .as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                    .is_pending()
+            );
         }
 
-        let buf = stream.next().await.expect("stream must yield a buffer")?;
+        let buf = stream.next().await?.expect("stream must yield a buffer");
         assert_eq!(buf.to_bytes(), Bytes::from_static(b"oWor"));
 
         let metadata = stream.metadata().await?;
         assert_eq!(metadata.content_length(), 10);
-        assert!(stream.next().await.is_none());
+        assert!(stream.next().await?.is_none());
 
         Ok(())
     }
@@ -956,7 +979,11 @@ mod tests {
 
         {
             let mut next = std::pin::pin!(stream.next());
-            assert!(futures::poll!(&mut next).is_pending());
+            assert!(
+                next.as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                    .is_pending()
+            );
         }
 
         let err = stream
@@ -965,12 +992,12 @@ mod tests {
             .expect_err("metadata must be unavailable while reading");
         assert_eq!(err.kind(), ErrorKind::Unsupported);
 
-        let buf = stream.next().await.expect("stream must yield a buffer")?;
+        let buf = stream.next().await?.expect("stream must yield a buffer");
         assert_eq!(buf.to_bytes(), Bytes::from_static(b"oWor"));
 
         let metadata = stream.metadata().await?;
         assert_eq!(metadata.content_length(), 10);
-        assert!(stream.next().await.is_none());
+        assert!(stream.next().await?.is_none());
 
         Ok(())
     }
@@ -988,8 +1015,11 @@ mod tests {
         let srv = op.service().clone();
         let ctx = Arc::new(new_read_context(ctx, srv, "test", OpReader::new())?);
 
-        let s = BufferStream::create(ctx, 4..8, None).await?;
-        let bufs: Vec<_> = s.try_collect().await.unwrap();
+        let mut s = BufferStream::create(ctx, 4..8, None).await?;
+        let mut bufs = Vec::new();
+        while let Some(buf) = s.next().await? {
+            bufs.push(buf);
+        }
         assert_eq!(bufs.len(), 1);
         assert_eq!(bufs[0].chunk(), "o".as_bytes());
 
@@ -1011,20 +1041,16 @@ mod tests {
         ));
         let mut stream = BufferStream::create(ctx, 0..4, None).await?;
 
-        let err = stream
-            .next()
-            .await
-            .expect("stream must yield")
-            .expect_err("first open must fail");
+        let err = stream.next().await.expect_err("first open must fail");
         assert!(err.is_temporary());
 
         let buf = stream
             .next()
             .await
-            .expect("stream must yield")
-            .expect("retry must succeed");
+            .expect("retry must succeed")
+            .expect("stream must yield");
         assert_eq!(buf.to_bytes().as_ref(), &content[..4]);
-        assert!(stream.next().await.is_none());
+        assert!(stream.next().await?.is_none());
         assert_eq!(
             fault.opened_ranges(),
             vec![BytesRange::new(0, Some(4)), BytesRange::new(0, Some(4))]
@@ -1044,7 +1070,7 @@ mod tests {
 
         let mut data = Vec::new();
         loop {
-            match stream.try_next().await {
+            match stream.next().await {
                 Ok(Some(buf)) => data.extend_from_slice(&buf.to_vec()),
                 Ok(None) => break,
                 Err(err) if err.is_temporary() => continue,
@@ -1077,7 +1103,12 @@ mod tests {
 
         {
             let mut metadata = std::pin::pin!(reader.metadata());
-            assert!(futures::poll!(metadata.as_mut()).is_pending());
+            assert!(
+                metadata
+                    .as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                    .is_pending()
+            );
         }
 
         let metadata = reader.metadata().await?;
@@ -1104,13 +1135,21 @@ mod tests {
 
         {
             let mut metadata = std::pin::pin!(stream.metadata());
-            assert!(futures::poll!(metadata.as_mut()).is_pending());
+            assert!(
+                metadata
+                    .as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                    .is_pending()
+            );
         }
 
         let metadata = stream.metadata().await?;
         assert_eq!(metadata.content_length(), 10);
 
-        let bufs: Vec<Buffer> = stream.try_collect().await?;
+        let mut bufs = Vec::new();
+        while let Some(buf) = stream.next().await? {
+            bufs.push(buf);
+        }
         let data: Buffer = bufs.into_iter().flatten().collect();
 
         assert_eq!(data.to_vec(), b"HelloWorld");
@@ -1170,7 +1209,9 @@ mod tests {
             {
                 let mut read = std::pin::pin!(reader.read());
                 assert!(
-                    futures::poll!(read.as_mut()).is_pending(),
+                    read.as_mut()
+                        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                        .is_pending(),
                     "first chunk read should stay pending for concurrent={concurrent}"
                 );
             }
@@ -1337,9 +1378,7 @@ mod tests {
                 emit_metadata,
             }) as Servicer;
             let ctx = OperationContext::default().with_executor(crate::test_executor());
-            Operator::from_parts(ctx, srv)
-                .layer(crate::layers::SimulateLayer::default())
-                .layer(crate::layers::CompleteLayer)
+            Operator::assemble(srv, ctx, Fallbacks::default(), vec![])
         };
 
         // Growth (8 -> 12) with chunk(2) and concurrent(2): Suffix(4) returns b"89AB".
@@ -1423,39 +1462,41 @@ mod tests {
         let mut stream = make_stream().await?;
         let first = stream
             .next()
-            .await
-            .expect("stream must yield truncated bytes")?;
+            .await?
+            .expect("stream must yield truncated bytes");
         assert_eq!(first.to_bytes().as_ref(), b"0123");
 
         let err = stream
             .next()
             .await
-            .expect("stream must yield check_complete error")
             .expect_err("truncated bounded read must fail");
         assert_eq!(err.kind(), ErrorKind::Unexpected);
 
         assert!(
-            stream.next().await.is_none(),
+            stream.next().await?.is_none(),
             "stream must terminate after EOF check_complete error"
         );
 
-        let items: Vec<Result<Buffer>> = make_stream().await?.collect().await;
-        assert_eq!(items.len(), 2);
-        assert_eq!(
-            items[0]
-                .as_ref()
-                .expect("first item must succeed")
-                .to_bytes()
-                .as_ref(),
-            b"0123"
-        );
-        assert_eq!(
-            items[1]
-                .as_ref()
-                .expect_err("second item must fail check_complete")
-                .kind(),
-            ErrorKind::Unexpected
-        );
+        #[cfg(feature = "futures")]
+        {
+            let items: Vec<Result<Buffer>> = make_stream().await?.collect().await;
+            assert_eq!(items.len(), 2);
+            assert_eq!(
+                items[0]
+                    .as_ref()
+                    .expect("first item must succeed")
+                    .to_bytes()
+                    .as_ref(),
+                b"0123"
+            );
+            assert_eq!(
+                items[1]
+                    .as_ref()
+                    .expect_err("second item must fail check_complete")
+                    .kind(),
+                ErrorKind::Unexpected
+            );
+        }
 
         Ok(())
     }
@@ -1510,62 +1551,57 @@ mod tests {
 
         // Failure on the first chunk terminates after yielding NotFound.
         let mut stream = make_stream(0, ErrorKind::NotFound).await?;
-        let err = stream
-            .next()
-            .await
-            .expect("stream must yield permanent error")
-            .expect_err("first chunk must fail");
+        let err = stream.next().await.expect_err("first chunk must fail");
         assert_eq!(err.kind(), ErrorKind::NotFound);
         assert!(!err.is_temporary());
         assert!(
-            stream.next().await.is_none(),
+            stream.next().await?.is_none(),
             "stream must terminate after unrecoverable concurrent chunk error"
         );
 
-        let items: Vec<Result<Buffer>> = make_stream(0, ErrorKind::NotFound).await?.collect().await;
-        assert_eq!(items.len(), 1);
-        assert_eq!(
-            items[0].as_ref().expect_err("first item must fail").kind(),
-            ErrorKind::NotFound
-        );
-
+        #[cfg(feature = "futures")]
+        {
+            let items: Vec<Result<Buffer>> =
+                make_stream(0, ErrorKind::NotFound).await?.collect().await;
+            assert_eq!(items.len(), 1);
+            assert_eq!(
+                items[0].as_ref().expect_err("first item must fail").kind(),
+                ErrorKind::NotFound
+            );
+        }
         // Failure on a later chunk yields prior data, yields PermissionDenied, then terminates.
         let mut stream = make_stream(4, ErrorKind::PermissionDenied).await?;
-        let first = stream
-            .next()
-            .await
-            .expect("stream must yield first chunk")?;
+        let first = stream.next().await?.expect("stream must yield first chunk");
         assert_eq!(first.to_bytes().as_ref(), b"0123");
 
-        let err = stream
-            .next()
-            .await
-            .expect("stream must yield permanent error")
-            .expect_err("second chunk must fail");
+        let err = stream.next().await.expect_err("second chunk must fail");
         assert_eq!(err.kind(), ErrorKind::PermissionDenied);
         assert!(!err.is_temporary());
         assert!(
-            stream.next().await.is_none(),
+            stream.next().await?.is_none(),
             "stream must terminate after later unrecoverable concurrent chunk error"
         );
 
-        let items: Vec<Result<Buffer>> = make_stream(4, ErrorKind::PermissionDenied)
-            .await?
-            .collect()
-            .await;
-        assert_eq!(items.len(), 2);
-        assert_eq!(
-            items[0]
-                .as_ref()
-                .expect("first item must succeed")
-                .to_bytes()
-                .as_ref(),
-            b"0123"
-        );
-        assert_eq!(
-            items[1].as_ref().expect_err("second item must fail").kind(),
-            ErrorKind::PermissionDenied
-        );
+        #[cfg(feature = "futures")]
+        {
+            let items: Vec<Result<Buffer>> = make_stream(4, ErrorKind::PermissionDenied)
+                .await?
+                .collect()
+                .await;
+            assert_eq!(items.len(), 2);
+            assert_eq!(
+                items[0]
+                    .as_ref()
+                    .expect("first item must succeed")
+                    .to_bytes()
+                    .as_ref(),
+                b"0123"
+            );
+            assert_eq!(
+                items[1].as_ref().expect_err("second item must fail").kind(),
+                ErrorKind::PermissionDenied
+            );
+        }
 
         Ok(())
     }
@@ -1660,7 +1696,7 @@ mod tests {
                 new_fixed_stream_read_context(vec![Bytes::from_static(b"hi")], None, opens.clone());
             let mut stream =
                 BufferStream::create(ctx, BytesRange::new(u64::MAX, Some(0)), None).await?;
-            assert!(stream.next().await.is_none());
+            assert!(stream.next().await?.is_none());
             assert_eq!(opens.load(Ordering::SeqCst), 0);
 
             Ok(())
@@ -1722,11 +1758,10 @@ mod tests {
             let err = stream
                 .next()
                 .await
-                .expect("stream must yield error")
                 .expect_err("oversized suffix stream must fail");
             assert_eq!(err.kind(), ErrorKind::Unexpected);
             assert!(
-                stream.next().await.is_none(),
+                stream.next().await?.is_none(),
                 "stream must terminate after oversized suffix error"
             );
 
@@ -1737,18 +1772,14 @@ mod tests {
                 opens,
             );
             let mut stream = BufferStream::create(ctx, BytesRange::suffix(3), None).await?;
-            let first = stream
-                .next()
-                .await
-                .expect("stream must yield first chunk")?;
+            let first = stream.next().await?.expect("stream must yield first chunk");
             assert_eq!(first.to_bytes().as_ref(), b"ab");
             let err = stream
                 .next()
                 .await
-                .expect("stream must yield error")
                 .expect_err("oversized second chunk must fail");
             assert_eq!(err.kind(), ErrorKind::Unexpected);
-            assert!(stream.next().await.is_none());
+            assert!(stream.next().await?.is_none());
 
             Ok(())
         })
@@ -1771,16 +1802,15 @@ mod tests {
             let mut stream = BufferStream::create(ctx, BytesRange::suffix(3), None).await?;
             let first = stream
                 .next()
-                .await
-                .expect("stream must yield partial bytes")?;
+                .await?
+                .expect("stream must yield partial bytes");
             assert_eq!(first.to_bytes().as_ref(), b"lo");
             let err = stream
                 .next()
                 .await
-                .expect("stream must yield truncation error")
                 .expect_err("truncated suffix read must fail");
             assert_eq!(err.kind(), ErrorKind::Unexpected);
-            assert!(stream.next().await.is_none());
+            assert!(stream.next().await?.is_none());
 
             // Suffix larger than known content_length: truncated (4 of 5 bytes) fails.
             let ctx = new_fixed_stream_read_context(
@@ -1791,16 +1821,15 @@ mod tests {
             let mut stream = BufferStream::create(ctx, BytesRange::suffix(100), None).await?;
             let first = stream
                 .next()
-                .await
-                .expect("stream must yield partial bytes")?;
+                .await?
+                .expect("stream must yield partial bytes");
             assert_eq!(first.to_bytes().as_ref(), b"ello");
             let err = stream
                 .next()
                 .await
-                .expect("stream must yield truncation error")
                 .expect_err("short suffix read with known content_length must fail");
             assert_eq!(err.kind(), ErrorKind::Unexpected);
-            assert!(stream.next().await.is_none());
+            assert!(stream.next().await?.is_none());
 
             // Suffix larger than known content_length: oversized (6 > min(100, 5)) fails immediately.
             let ctx = new_fixed_stream_read_context(
@@ -1812,18 +1841,17 @@ mod tests {
             let err = stream
                 .next()
                 .await
-                .expect("stream must yield error")
                 .expect_err("oversized suffix relative to content_length must fail");
             assert_eq!(err.kind(), ErrorKind::Unexpected);
-            assert!(stream.next().await.is_none());
+            assert!(stream.next().await?.is_none());
 
             // Exact known content_length match (5 bytes for suffix(100)) succeeds.
             let ctx =
                 new_fixed_stream_read_context(vec![Bytes::from_static(b"hello")], meta, opens);
             let mut stream = BufferStream::create(ctx, BytesRange::suffix(100), None).await?;
-            let buf = stream.next().await.expect("stream must yield data")?;
+            let buf = stream.next().await?.expect("stream must yield data");
             assert_eq!(buf.to_bytes().as_ref(), b"hello");
-            assert!(stream.next().await.is_none());
+            assert!(stream.next().await?.is_none());
 
             Ok(())
         })
@@ -1841,11 +1869,10 @@ mod tests {
             let err = stream
                 .next()
                 .await
-                .expect("stream must yield error")
                 .expect_err("oversized bounded chunk must fail immediately");
             assert_eq!(err.kind(), ErrorKind::Unexpected);
             assert!(
-                stream.next().await.is_none(),
+                stream.next().await?.is_none(),
                 "stream must terminate after oversized bounded chunk error"
             );
 

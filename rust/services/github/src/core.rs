@@ -32,6 +32,7 @@ use serde::Serialize;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::new_request_sign_error;
 
 /// Core of [github contents](https://docs.github.com/en/rest/repos/contents?apiVersion=2022-11-28#create-or-update-file-contents) services support.
 #[derive(Clone)]
@@ -390,15 +391,22 @@ pub struct Tree {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct ListResponse {
-    pub git_url: String,
-    pub entries: Vec<Entry>,
+#[serde(tag = "type")]
+pub enum ListResponse {
+    #[serde(rename = "dir")]
+    Directory {
+        git_url: String,
+        entries: Vec<Entry>,
+    },
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Default, Debug, Clone, Deserialize)]
 pub struct Entry {
     pub path: String,
     pub sha: String,
+    pub git_url: Option<String>,
     pub size: u64,
     #[serde(rename = "type")]
     pub type_field: String,

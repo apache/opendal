@@ -49,6 +49,20 @@ use uuid::Uuid;
 
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_reqsign::WeakHttpSendAdapter;
+use opendal_reqsign::new_request_sign_error;
+
+// Checkpoints use UUID text. Azure uses standard Base64 of the 16 raw bytes.
+pub(crate) fn parse_block_id(id: &str) -> Result<Uuid> {
+    Uuid::try_parse(id).map_err(|_| Error::new(ErrorKind::ConfigInvalid, "invalid Azure block ID"))
+}
+
+fn encode_block_ids(blocks: &[(String, u64)]) -> Result<Vec<String>> {
+    blocks
+        .iter()
+        .map(|(id, _)| Ok(BASE64_STANDARD.encode(parse_block_id(id)?.as_bytes())))
+        .collect()
+}
 
 pub mod constants {
     pub const AZBLOB_COPY_MIN_BLOCK_SIZE: usize = 1;
@@ -121,7 +135,9 @@ impl AzblobCore {
     fn signer(&self, ctx: &OperationContext) -> Signer<Credential> {
         self.signers.get_or_init(ctx.http_transport(), |transport| {
             Signer::new(
-                self.sign_ctx.clone().with_http_send(transport),
+                self.sign_ctx
+                    .clone()
+                    .with_http_send(WeakHttpSendAdapter(transport)),
                 self.credential_provider.clone(),
                 self.request_signer.clone(),
             )
@@ -141,18 +157,47 @@ impl AzblobCore {
         &self,
         ctx: &OperationContext,
         req: Request<T>,
-        duration: Duration,
+        args: &OpPresign,
     ) -> Result<Request<T>> {
         if self.skip_signature {
             return Ok(req);
         }
 
         let (mut parts, body) = req.into_parts();
-
-        self.signer(ctx)
-            .sign(&mut parts, Some(duration))
-            .await
-            .map_err(|e| new_request_sign_error(e.into()))?;
+        let signer = self.signer(ctx);
+        let expires_in = Some(args.expire());
+        let (content_type, cache_control) = match args.operation() {
+            PresignOperation::Read(_, op) => {
+                (op.override_content_type(), op.override_cache_control())
+            }
+            PresignOperation::Stat(op) => (op.override_content_type(), op.override_cache_control()),
+            _ => (None, None),
+        };
+        if content_type.is_some() || cache_control.is_some() {
+            // These fields are part of the Service SAS signature. A supplied SAS is already signed.
+            let credential = signer
+                .credential_for(expires_in)
+                .await
+                .map_err(|e| new_request_sign_error(e.into()))?;
+            if matches!(credential, Credential::SharedKey { .. }) {
+                let mut uri = parts.uri.to_string();
+                for (key, value) in [("rsct", content_type), ("rscc", cache_control)] {
+                    if let Some(value) = value {
+                        uri.push(if uri.contains('?') { '&' } else { '?' });
+                        uri.push_str(key);
+                        uri.push('=');
+                        uri.push_str(&percent_encode_path(value));
+                    }
+                }
+                parts.uri = uri.parse().map_err(new_http_uri_invalid_error)?;
+            }
+            signer
+                .sign_with_credential(&mut parts, &credential, expires_in)
+                .await
+        } else {
+            signer.sign(&mut parts, expires_in).await
+        }
+        .map_err(|e| new_request_sign_error(e.into()))?;
 
         Ok(Request::from_parts(parts, body))
     }
@@ -184,7 +229,9 @@ impl AzblobCore {
                     let operation = UserDelegationSasGranter::new(account, grant.clone())
                         .with_trusted_endpoint(&self.endpoint);
                     let granter = Granter::new(
-                        self.sign_ctx.clone().with_http_send(transport),
+                        self.sign_ctx
+                            .clone()
+                            .with_http_send(WeakHttpSendAdapter(transport)),
                         self.credential_provider.clone(),
                         operation.clone(),
                     );
@@ -750,7 +797,7 @@ impl AzblobCore {
     fn azblob_complete_put_block_list_request(
         &self,
         path: &str,
-        block_ids: Vec<Uuid>,
+        blocks: &[(String, u64)],
         args: &OpWrite,
     ) -> Result<Request<Buffer>> {
         let url = format!("{}?comp=blocklist", self.build_path_url(path));
@@ -795,10 +842,7 @@ impl AzblobCore {
             req = req.header(IF_MATCH, v);
         }
 
-        let ids = block_ids
-            .into_iter()
-            .map(|id| BASE64_STANDARD.encode(id.as_bytes()))
-            .collect();
+        let ids = encode_block_ids(blocks)?;
         // Latest also matches committed blocks. Replaying a stale checkpoint
         // could otherwise replace the completed blob with just its prefix.
         let mut blocks = PutBlockListRequest::default();
@@ -825,10 +869,10 @@ impl AzblobCore {
         &self,
         ctx: &OperationContext,
         path: &str,
-        block_ids: Vec<Uuid>,
+        blocks: &[(String, u64)],
         args: &OpWrite,
     ) -> Result<Response<Buffer>> {
-        let req = self.azblob_complete_put_block_list_request(path, block_ids, args)?;
+        let req = self.azblob_complete_put_block_list_request(path, blocks, args)?;
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
     }
@@ -836,7 +880,7 @@ impl AzblobCore {
     fn azblob_complete_copy_block_list_request(
         &self,
         path: &str,
-        block_ids: Vec<Uuid>,
+        blocks: &[(String, u64)],
         args: &OpCopy,
     ) -> Result<Request<Buffer>> {
         let url = format!("{}?comp=blocklist", self.build_path_url(path));
@@ -853,10 +897,7 @@ impl AzblobCore {
         }
 
         let content = quick_xml::se::to_string(&PutBlockListRequest {
-            latest: block_ids
-                .into_iter()
-                .map(|block_id| BASE64_STANDARD.encode(block_id.as_bytes()))
-                .collect(),
+            latest: encode_block_ids(blocks)?,
             ..Default::default()
         })
         .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
@@ -877,10 +918,10 @@ impl AzblobCore {
         &self,
         ctx: &OperationContext,
         path: &str,
-        block_ids: Vec<Uuid>,
+        blocks: &[(String, u64)],
         args: &OpCopy,
     ) -> Result<Response<Buffer>> {
-        let req = self.azblob_complete_copy_block_list_request(path, block_ids, args)?;
+        let req = self.azblob_complete_copy_block_list_request(path, blocks, args)?;
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
     }
@@ -1182,7 +1223,7 @@ mod tests {
             encryption_key_sha256: None,
             encryption_algorithm: None,
             skip_signature: true,
-            sign_ctx: opendal_core::raw::reqsign_context(),
+            sign_ctx: opendal_reqsign::context(),
             credential_provider: Arc::new(StaticCredentialProvider::new_shared_key("acc", "a2V5")),
             request_signer: Arc::new(RequestSigner::new()),
             user_delegation_account: None,
@@ -1250,20 +1291,13 @@ mod tests {
                 assert_eq!(auth, "Bearer dummy-bearer");
                 assert!(auth.is_sensitive());
                 assert_eq!(req.headers()[http::header::AUTHORIZATION], auth);
-                return Ok(Response::new(HttpBody::new(
-                    futures::stream::empty(),
-                    Some(0),
-                )));
+                return Ok(Response::new(HttpBody::empty()));
             }
             assert_eq!(req.method(), http::Method::POST);
             assert_eq!(req.uri().host(), Some("login.example.invalid"));
             assert_eq!(req.uri().path(), "/dummy-tenant/oauth2/v2.0/token");
             let token = Buffer::from(r#"{"access_token":"dummy-bearer","expires_in":3600}"#);
-            let size = token.len() as u64;
-            Ok(Response::new(HttpBody::new(
-                futures::stream::iter([Ok(token)]),
-                Some(size),
-            )))
+            Ok(Response::new(HttpBody::from_buffer(token)))
         }
     }
 
@@ -1337,6 +1371,42 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
         assert!(err.is_permanent());
+    }
+
+    #[test]
+    fn block_queries_and_commit_lists_use_the_same_raw_uuid_bytes() -> Result<()> {
+        let core = test_core();
+        let id = "fbffffff-ffff-4fff-bfff-ffffffffffff";
+        let blocks = [(id.to_owned(), 1)];
+        let uuid = parse_block_id(id)?;
+        let write = OpWrite::default();
+        let copy = OpCopy::default();
+        for request in [
+            core.azblob_put_block_request("dest", uuid, Some(1), &write, Buffer::from("a"))?,
+            core.azblob_put_block_from_url_request(
+                "https://example.com/src",
+                "dest",
+                uuid,
+                BytesRange::new(0, Some(1)),
+            )?,
+        ] {
+            assert_eq!(
+                request.uri().query(),
+                Some("comp=block&blockid=%2B///////T/%2B//////////w%3D%3D")
+            );
+        }
+        for request in [
+            core.azblob_complete_put_block_list_request("dest", &blocks, &write)?,
+            core.azblob_complete_copy_block_list_request("dest", &blocks, &copy)?,
+        ] {
+            let body = request.into_body().to_bytes();
+            assert!(
+                std::str::from_utf8(&body)
+                    .unwrap()
+                    .contains("<Latest>+///////T/+//////////w==</Latest>")
+            );
+        }
+        Ok(())
     }
 
     #[test]
@@ -1566,7 +1636,7 @@ mod tests {
             .unwrap();
 
         let req = core
-            .azblob_complete_put_block_list_request("a.txt", vec![Uuid::nil()], &args)
+            .azblob_complete_put_block_list_request("a.txt", &[(Uuid::nil().to_string(), 1)], &args)
             .expect("must build");
 
         assert_eq!(
@@ -1596,7 +1666,7 @@ mod tests {
         .unwrap();
 
         let req = core
-            .azblob_complete_put_block_list_request("a.txt", vec![Uuid::nil()], &args)
+            .azblob_complete_put_block_list_request("a.txt", &[(Uuid::nil().to_string(), 1)], &args)
             .expect("must build");
 
         assert_eq!(
@@ -1767,8 +1837,12 @@ mod tests {
                 .expect("put blob request must build"),
             core.azblob_init_appendable_blob_request("a.txt", &write_args)
                 .expect("init append request must build"),
-            core.azblob_complete_put_block_list_request("a.txt", vec![Uuid::nil()], &write_args)
-                .expect("put block list request must build"),
+            core.azblob_complete_put_block_list_request(
+                "a.txt",
+                &[(Uuid::nil().to_string(), 1)],
+                &write_args,
+            )
+            .expect("put block list request must build"),
         ] {
             let values: Vec<_> = req.headers().get_all(IF_NONE_MATCH).iter().collect();
             assert_eq!(values, vec![&HeaderValue::from_static("*")]);
@@ -1796,8 +1870,12 @@ mod tests {
             )
             .await
             .expect("copy blob request must build"),
-            core.azblob_complete_copy_block_list_request("b.txt", vec![Uuid::nil()], &copy_args)
-                .expect("copy block list request must build"),
+            core.azblob_complete_copy_block_list_request(
+                "b.txt",
+                &[(Uuid::nil().to_string(), 1)],
+                &copy_args,
+            )
+            .expect("copy block list request must build"),
         ] {
             let values: Vec<_> = req.headers().get_all(IF_NONE_MATCH).iter().collect();
             assert_eq!(values, vec![&HeaderValue::from_static("*")]);

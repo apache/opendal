@@ -28,7 +28,7 @@ use std::task::Context;
 use std::task::Poll;
 
 use bytes::Bytes;
-use futures::channel::oneshot;
+use tokio::sync::oneshot;
 
 use crate::raw::oio;
 use crate::raw::*;

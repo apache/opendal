@@ -36,10 +36,7 @@ foyer = { version = "0.22.3" }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 
 [dev-dependencies]
-futures = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", features = [
-  "services-memory",
-] }
+opendal-core = { path = "../../core", version = "0.60.0" }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
 opendal-layer-retry = { path = "../retry", version = "0.60.0" }
 opendal-service-fs = { path = "../../services/fs", version = "0.60.0" }

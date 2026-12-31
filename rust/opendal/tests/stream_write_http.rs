@@ -40,10 +40,7 @@ impl HttpTransport for PartialSink {
         assert_eq!(req.method(), "PUT");
         let mut body = req.into_body();
         assert_eq!(body.read().await?.to_vec(), b"ab");
-        Ok(Response::new(HttpBody::new(
-            futures::stream::empty(),
-            Some(0),
-        )))
+        Ok(Response::new(HttpBody::empty()))
     }
 }
 
@@ -92,10 +89,7 @@ async fn routed_reader_uses_destination_upload_limits() -> Result<()> {
             self.0.lock().unwrap().push(body.size().unwrap());
             assert_eq!(body.size(), Some(PART as u64 + 1));
             while !body.read().await?.is_empty() {}
-            Ok(Response::new(HttpBody::new(
-                futures::stream::empty(),
-                Some(0),
-            )))
+            Ok(Response::new(HttpBody::empty()))
         }
     }
     opendal::install_default();

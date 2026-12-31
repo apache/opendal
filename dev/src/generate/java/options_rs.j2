@@ -99,7 +99,15 @@ pub(crate) fn make_{{ class.rs_name }}(
     env: &mut Env<'_>,
     options: &JObject,
 ) -> Result<opendal::options::{{ class.name }}> {
-{%- if class.name == "CopyOptions" %}
+{%- if class.name == "ComposeOptions" %}
+    let concurrent =
+        convert::read_positive_jint_to_usize(env, options, "concurrent", ErrorKind::ConfigInvalid)?;
+    let if_not_changed = convert::read_metadata_condition_field(env, options, "ifNotChanged")?;
+
+{%- elif class.name == "ComposeSourceOptions" %}
+    let if_not_changed = convert::read_metadata_condition_field(env, options, "ifNotChanged")?;
+
+{%- elif class.name == "CopyOptions" %}
     let concurrent =
         convert::read_positive_jint_to_usize(env, options, "concurrent", ErrorKind::ConfigInvalid)?;
     let chunk =

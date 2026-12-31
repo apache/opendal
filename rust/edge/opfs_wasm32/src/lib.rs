@@ -18,7 +18,6 @@
 #![cfg(target_arch = "wasm32")]
 #[cfg(test)]
 mod tests {
-    use futures::TryStreamExt;
     use opendal::Buffer;
     use opendal::Builder;
     use opendal::BytesRange;
@@ -102,7 +101,7 @@ mod tests {
                 .await
                 .expect("list");
             let mut found = false;
-            while let Some(item) = lister.try_next().await.expect("next entry") {
+            while let Some(item) = lister.next().await.expect("next entry") {
                 found |= item.path() == entry;
             }
             assert!(found, "missing {entry}");
@@ -244,6 +243,40 @@ mod tests {
                 .recursive(true)
                 .await
                 .expect("delete missing path");
+        }
+    }
+
+    #[wasm_bindgen_test]
+    async fn test_delete_recursive_configured_root() {
+        let prefix = format!("delete-root-{}/", web_sys::js_sys::Math::random());
+        let parent = Operator::new(Opfs::default().root(&prefix)).expect("parent");
+        let op = Operator::new(Opfs::default().root(&format!("{prefix}root/"))).expect("root");
+        parent.write("root-other", "keep").await.expect("sibling");
+        op.delete_with("/")
+            .recursive(true)
+            .await
+            .expect("missing root");
+        assert!(!parent.exists("root/").await.expect("missing root"));
+
+        op.write("nested/file", "delete")
+            .await
+            .expect("nested file");
+        op.write("file", "delete").await.expect("file");
+        for _ in 0..2 {
+            op.delete_with("/")
+                .recursive(true)
+                .await
+                .expect("clear root");
+            assert_eq!(
+                op.delete("/").await.unwrap_err().kind(),
+                ErrorKind::Unsupported
+            );
+            assert!(parent.exists("root/").await.expect("root directory"));
+            assert!(parent.list("root/").await.expect("list root").is_empty());
+            assert_eq!(
+                parent.read("root-other").await.expect("sibling").to_bytes(),
+                "keep"
+            );
         }
     }
 

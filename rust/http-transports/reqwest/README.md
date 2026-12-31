@@ -265,15 +265,16 @@ mode for your deployment.
 
 ### Request signing with a custom crypto provider
 
-Reqsign 0.21 selects a separate crypto provider for request signing. To use S3
+Reqsign selects a separate crypto provider for request signing. To use S3
 with the TLS configuration above, keep OpenDAL's default features disabled,
-enable `services-s3`, and add `reqsign-crypto-boring = "1.0"` under
-`[dependencies]`. Install the signing provider before constructing the operator
+enable `services-s3`, and add `opendal-reqsign` at the same version as `opendal`
+and `reqsign-crypto-boring = "1.0"` under `[dependencies]`.
+Install the signing provider before constructing the operator
 and attach the `OperationContext` containing your configured transport.
 
 ```rust,ignore
 use opendal::Operator;
-use opendal::reqsign_core::crypto::install_default;
+use opendal_reqsign::reqsign_core::crypto::install_default;
 use opendal::services::S3;
 use reqsign_crypto_boring::BoringCryptoProvider;
 
@@ -282,9 +283,10 @@ let op = Operator::new(S3::default().bucket("bucket").region("us-east-1"))?
     .with_context(context);
 ```
 
-With OpenDAL's default features disabled, enable `reqsign-rustcrypto` to use
-OpenDAL's default signing provider. When using a custom provider, inspect your
-resolved dependency graph if you need to exclude `reqsign-crypto-rustcrypto`.
+With OpenDAL's default features disabled, enable `reqsign-default-crypto` to
+use OpenDAL's default signing provider. When using a custom provider, inspect
+your resolved dependency graph if you need to exclude
+`reqsign-crypto-aws-lc-rs` and `reqsign-crypto-rustcrypto`.
 
 With the dependencies shown, Rustls uses its FIPS provider for TLS and BoringSSL
 signs requests with its FIPS mode disabled. In a live AWS S3 test on Linux
@@ -318,10 +320,11 @@ shared `Content-MD5` helpers even with default features disabled.
 - **Optional checksum layer.** Enable `layers-checksum` and attach
   `ChecksumLayer` to request native write checksums and locally verify supported
   digests on single-response whole-object reads. [Checksum layer](https://github.com/apache/opendal/tree/main/rust/layers/checksum)
-- **Customer-provided encryption keys.** The
-  `server_side_encryption_with_customer_key` builder helper computes a digest
-  directly over the raw key for a request header. S3 SSE-C uses MD5 and Azure
-  Blob CPK uses SHA-256.
+- **Customer-provided encryption keys.** S3 SSE-C computes the MD5 digest over
+  the raw key directly in `server_side_encryption_with_customer_key` using
+  `opendal-core`'s built-in MD5. Azure Blob CPK computes the SHA-256 digest in
+  `Builder::build` using the active Reqsign `CryptoProvider` when
+  `encryption_key_sha256` is not supplied explicitly.
 
 Follow the broader Rust source profile work in [#7592](https://github.com/apache/opendal/issues/7592).
 

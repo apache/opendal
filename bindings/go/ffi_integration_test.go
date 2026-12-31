@@ -376,18 +376,18 @@ func TestLiveCLibraryEndToEndAndNoLibffi(t *testing.T) {
 	}
 	_ = emptyLister.Close()
 
-	// 7. Delete on memory, and unsupported Copy/Rename/Presign/Copier on memory return errors cleanly.
-	if err := op.Copy(ctx, "dir/hello.txt", "dir/hello_copy.txt"); err == nil {
-		t.Fatal("Copy on memory operator succeeded, want unsupported error")
+	// 7. Copy, Rename and Delete on memory, and failed Presign/Copier calls return errors cleanly.
+	if err := op.Copy(ctx, "dir/hello.txt", "dir/hello_copy.txt"); err != nil {
+		t.Fatalf("Copy on memory operator failed: %v", err)
 	}
-	if err := op.Rename(ctx, "dir/hello.txt", "dir/hello_moved.txt"); err == nil {
-		t.Fatal("Rename on memory operator succeeded, want unsupported error")
+	if err := op.Rename(ctx, "dir/hello_copy.txt", "dir/hello_moved.txt"); err != nil {
+		t.Fatalf("Rename on memory operator failed: %v", err)
 	}
 	if _, err := op.PresignRead(ctx, "dir/hello.txt", time.Minute); err == nil {
 		t.Fatal("PresignRead on memory operator succeeded, want unsupported error")
 	}
-	if _, err := op.Copier(ctx, "dir/hello.txt", "dir/hello_copier.txt"); err == nil {
-		t.Fatal("Copier on memory operator succeeded, want unsupported error")
+	if _, err := op.Copier(ctx, "dir/hello.txt", "dir/hello.txt"); err == nil {
+		t.Fatal("Copier with the same source and target succeeded, want same file error")
 	}
 	if err := op.Delete(ctx, "dir/empty.txt"); err != nil {
 		t.Fatalf("Delete(dir/empty.txt) failed: %v", err)

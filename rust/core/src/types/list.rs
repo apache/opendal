@@ -15,19 +15,19 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::pin::Pin;
 use std::task::Context;
 use std::task::Poll;
 use std::task::ready;
 
-use futures::Stream;
+#[cfg(feature = "futures")]
+use futures_core::Stream;
 
 use crate::raw::*;
 use crate::*;
 
 /// `Lister` lists entries at a given path asynchronously.
 ///
-/// - `Lister` implements `Stream<Item = Result<Entry>>`.
+/// - With the `futures` feature, `Lister` implements `Stream<Item = Result<Entry>>`.
 /// - `Lister` returns `None` after it yields all entries or encounters an error.
 ///
 /// To resolve each non-deleted [`EntryMode::Unknown`] entry, listing calls
@@ -93,12 +93,17 @@ impl Lister {
             resumable,
         }
     }
-}
 
-impl Stream for Lister {
-    type Item = Result<Entry>;
+    /// Return the next entry, or `None` at the end of the stream.
+    ///
+    /// Canceling the wait preserves the pending operation for the next call.
+    pub async fn next(&mut self) -> Result<Option<Entry>> {
+        std::future::poll_fn(|cx| self.poll_next_inner(cx))
+            .await
+            .transpose()
+    }
 
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+    fn poll_next_inner(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Entry>>> {
         self.state = match std::mem::replace(&mut self.state, State::Failed) {
             State::Idle(mut lister) => State::Next(Box::pin(async move {
                 let entry = lister.next_dyn().await;
@@ -130,6 +135,15 @@ impl Stream for Lister {
     }
 }
 
+#[cfg(feature = "futures")]
+impl Stream for Lister {
+    type Item = Result<Entry>;
+
+    fn poll_next(self: std::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.get_mut().poll_next_inner(cx)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::error::Error as _;
@@ -138,7 +152,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use futures::{StreamExt, channel::oneshot};
+    use tokio::sync::oneshot;
 
     use super::*;
 
@@ -179,7 +193,11 @@ mod tests {
 
         {
             let mut next = pin!(lister.next());
-            assert!(futures::poll!(&mut next).is_pending());
+            assert!(
+                next.as_mut()
+                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                    .is_pending()
+            );
         }
         assert!(!dropped.load(Ordering::Relaxed));
         assert_eq!(
@@ -194,7 +212,7 @@ mod tests {
         let expected = failure.to_string();
         send_error.send(failure).unwrap();
 
-        let error = lister.next().await.unwrap().unwrap_err();
+        let error = lister.next().await.unwrap_err();
         assert_eq!(error.to_string(), expected);
         assert_eq!(
             lister.resume_token().unwrap_err().kind(),
@@ -206,7 +224,7 @@ mod tests {
             dropped.load(Ordering::Relaxed),
             "terminal error must release the inner lister while the stream is alive"
         );
-        assert!(lister.next().await.is_none());
-        assert!(lister.next().await.is_none());
+        assert!(lister.next().await.unwrap().is_none());
+        assert!(lister.next().await.unwrap().is_none());
     }
 }

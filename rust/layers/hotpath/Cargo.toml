@@ -32,7 +32,6 @@ version = { workspace = true }
 all-features = true
 
 [dependencies]
-futures = { workspace = true }
 hotpath = "0.33.0"
 http = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }

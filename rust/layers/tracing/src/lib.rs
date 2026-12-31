@@ -19,14 +19,11 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
-use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Context;
 use std::task::Poll;
 use std::time::Duration;
 
-use futures::Stream;
-use futures::StreamExt;
 use opendal_core::raw::*;
 use opendal_core::*;
 use tracing::Instrument;
@@ -189,7 +186,7 @@ impl TracingHttpTransport {
             Level::DEBUG,
             "http::fetch",
             method = %req.method(),
-            uri = %HttpUri::new(req.uri().to_string()).redacted_uri(),
+            uri = %RedactedHttpUri::new(req.uri().to_string()).redacted_uri(),
             version = ?req.version(),
         );
 
@@ -226,20 +223,15 @@ impl Execute for TracingExecutor {
     }
 }
 
-struct TracingStream<S> {
-    inner: S,
+struct TracingStream {
+    inner: Box<dyn HttpBodyStream>,
     span: Span,
 }
 
-impl<S> Stream for TracingStream<S>
-where
-    S: Stream<Item = Result<Buffer>> + Unpin + 'static,
-{
-    type Item = Result<Buffer>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let _enter = self.span.clone().entered();
-        self.inner.poll_next_unpin(cx)
+impl HttpBodyStream for TracingStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        let _enter = self.span.enter();
+        self.inner.poll_next(cx)
     }
 }
 

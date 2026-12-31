@@ -1,0 +1,246 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: Fork CI
+
+on:
+  push:
+    branches-ignore:
+      - main
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Base branch to diff against when selecting CI workflows"
+        required: false
+        default: "main"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-fork-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    if: github.repository != 'apache/opendal'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Plan fork CI workflows
+        id: plan
+        env:
+          BASE_REF: ${{ inputs.base_ref || 'main' }}
+          BEFORE_SHA: ${{ github.event.before || '' }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          base_sha=""
+          if git fetch --no-tags --prune origin "$BASE_REF" 2>/dev/null; then
+            base_sha=$(git merge-base "origin/$BASE_REF" HEAD 2>/dev/null || true)
+          fi
+          if [ -z "$base_sha" ] && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              base_sha="$BEFORE_SHA"
+            fi
+          fi
+          if [ -z "$base_sha" ] && git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            base_sha=$(git rev-parse HEAD~1)
+          fi
+
+          changed_files=""
+          if [ -n "$base_sha" ]; then
+            changed_files=$(git diff --name-only --no-renames "$base_sha" HEAD)
+          fi
+
+          args=(--files-stdin)
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            args+=(--always-check)
+          fi
+
+          PLAN=$(printf '%s\n' "$changed_files" | python3 .github/scripts/fork_ci/plan.py "${args[@]}")
+          echo "Base SHA: ${base_sha:-<none>}"
+          echo "Plan:"
+          echo "$PLAN" | jq .
+
+          {
+            echo "### Fork CI Plan"
+            echo ""
+            echo "- Base commit: \`${base_sha:-none}\`"
+            selected=$(echo "$PLAN" | jq -r '.selected | if length == 0 then "(none)" else join(", ") end')
+            echo "- Selected workflows: ${selected}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "plan=$PLAN" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).check
+    uses: ./.github/workflows/ci_check.yml
+
+  core:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).core
+    uses: ./.github/workflows/ci_core.yml
+    with:
+      skip_all_platforms: true
+
+  docsrs:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).docsrs
+    uses: ./.github/workflows/ci_docsrs.yml
+
+  odev:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).odev
+    uses: ./.github/workflows/ci_odev.yml
+    with:
+      run_reproduce: ${{ fromJson(needs.plan.outputs.plan).odev_reproduce }}
+
+  website:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).website
+    uses: ./.github/workflows/ci_website.yml
+    with:
+      skip-plugin-tests: true
+
+  edge:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).edge
+    uses: ./.github/workflows/test_edge.yml
+
+  behavior:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).behavior
+    uses: ./.github/workflows/test_behavior.yml
+    with:
+      mode: pr
+      retry_attempts: 1
+      base_ref: ${{ inputs.base_ref || 'main' }}
+
+  binding_c:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_c
+    uses: ./.github/workflows/ci_bindings_c.yml
+    with:
+      skip_regeneration: ${{ fromJson(needs.plan.outputs.plan).check }}
+
+  binding_cpp:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_cpp
+    uses: ./.github/workflows/ci_bindings_cpp.yml
+    with:
+      skip_regeneration: ${{ fromJson(needs.plan.outputs.plan).check }}
+
+  binding_d:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_d
+    uses: ./.github/workflows/ci_bindings_d.yml
+
+  binding_dart:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_dart
+    uses: ./.github/workflows/ci_bindings_dart.yml
+
+  binding_dotnet:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_dotnet
+    uses: ./.github/workflows/ci_bindings_dotnet.yml
+
+  binding_go:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_go
+    uses: ./.github/workflows/ci_bindings_go.yml
+    with:
+      skip_regeneration: ${{ fromJson(needs.plan.outputs.plan).check }}
+
+  binding_haskell:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_haskell
+    uses: ./.github/workflows/ci_bindings_haskell.yml
+
+  binding_java:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_java
+    uses: ./.github/workflows/ci_bindings_java.yml
+    with:
+      full_matrix: ${{ fromJson(needs.plan.outputs.plan).java_full }}
+
+  binding_lua:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_lua
+    uses: ./.github/workflows/ci_bindings_lua.yml
+
+  binding_moonbit:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_moonbit
+    uses: ./.github/workflows/ci_bindings_moonbit.yml
+
+  binding_nodejs:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_nodejs
+    uses: ./.github/workflows/ci_bindings_nodejs.yml
+    with:
+      skip_regeneration: ${{ fromJson(needs.plan.outputs.plan).check }}
+
+  binding_ocaml:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_ocaml
+    uses: ./.github/workflows/ci_bindings_ocaml.yml
+    with:
+      skip_regeneration: ${{ fromJson(needs.plan.outputs.plan).check }}
+
+  binding_php:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_php
+    uses: ./.github/workflows/ci_bindings_php.yml
+
+  binding_python:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_python
+    uses: ./.github/workflows/ci_bindings_python.yml
+
+  binding_ruby:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_ruby
+    uses: ./.github/workflows/ci_bindings_ruby.yml
+    with:
+      skip_regeneration: ${{ fromJson(needs.plan.outputs.plan).check }}
+
+  binding_swift:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_swift
+    uses: ./.github/workflows/ci_bindings_swift.yml
+
+  binding_web:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_web
+    uses: ./.github/workflows/ci_bindings_web.yml
+
+  binding_zig:
+    needs: [plan]
+    if: github.repository != 'apache/opendal' && fromJson(needs.plan.outputs.plan).binding_zig
+    uses: ./.github/workflows/ci_bindings_zig.yml

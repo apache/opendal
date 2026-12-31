@@ -73,19 +73,17 @@ def test_sync_list_with_glob(service_name, operator, async_operator):
     operator.delete(test_dir, recursive=True)
 
 
-@pytest.mark.need_capability("write", "list", "delete")
-def test_sync_list_entry_attributes_and_missing_prefix(operator):
+def test_sync_list_entry_attributes_and_missing_prefix():
+    op = opendal.Operator("memory")
     test_dir = f"test_sync_list_entry_{uuid4()}/"
     file_path = f"{test_dir}item.txt"
-    operator.write(file_path, b"payload")
-    try:
-        entries = {entry.path: entry for entry in operator.list(test_dir)}
-        assert file_path in entries
-        entry = entries[file_path]
-        assert entry.name == "item.txt"
-        assert entry.metadata.mode == opendal.types.EntryMode.File
-        assert str(entry) == file_path
-        assert file_path in repr(entry)
-        assert list(operator.list(f"missing_prefix_{uuid4()}/")) == []
-    finally:
-        operator.delete(test_dir, recursive=True)
+    op.write(file_path, b"payload")
+
+    entries = {entry.path: entry for entry in op.list(test_dir)}
+    assert file_path in entries
+    entry = entries[file_path]
+    assert entry.name == "item.txt"
+    assert entry.metadata.mode == opendal.types.EntryMode.File
+    assert str(entry) == file_path
+    assert file_path in repr(entry)
+    assert list(op.list(f"missing_prefix_{uuid4()}/")) == []

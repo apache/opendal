@@ -91,6 +91,9 @@ impl oio::Write for SftpWriter {
     }
 
     async fn abort(&mut self) -> Result<()> {
+        // Wait for the server to release the handle before callers delete the
+        // file. SFTP cannot roll back writes already sent to the server.
+        self.close().await?;
         Err(Error::new(
             ErrorKind::Unsupported,
             "SftpWriter doesn't support abort",
@@ -171,6 +174,34 @@ mod tests {
         writer.close().await.unwrap();
 
         assert_eq!(server.state.lock().unwrap().file, [head, tail].concat());
+    }
+
+    #[tokio::test]
+    async fn abort_reports_close_failure_even_on_retry() {
+        let server = TestServer::start(Faults {
+            fail_close: true,
+            ..Default::default()
+        })
+        .await;
+        let mut writer = writer(&server).await;
+        writer.write(Buffer::from("data")).await.unwrap();
+
+        for _ in 0..2 {
+            let err = writer.abort().await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected, "{err:?}");
+            assert!(!err.is_temporary(), "{err:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_abort_leaves_close_unconfirmed() {
+        let server = TestServer::start(Faults::default()).await;
+        let mut writer = writer(&server).await;
+        // The current-thread runtime cannot deliver the reply on the first poll.
+        assert!(futures::poll!(Box::pin(writer.abort())).is_pending());
+        let err = writer.abort().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
     }
 
     #[tokio::test]

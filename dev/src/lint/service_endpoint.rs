@@ -302,17 +302,18 @@ impl<'ast> Visit<'ast> for FileScan {
         if self.check_http_endpoint_calls {
             let method = call.method.to_string();
             let line = call.method.span().start().line;
-            if method == "replace"
-                && call.args.len() == 2
-                && string_literal(&call.args[0]).as_deref() == Some("//")
-            {
-                self.findings.push((
-                    line,
-                    "manual endpoint rewrite via `.replace(\"//\", ...)` bypasses parse_http_endpoint"
-                        .to_string(),
-                ));
-            } else if receiver_mentions_endpoint(&call.receiver) {
+            if receiver_mentions_endpoint(&call.receiver) {
                 match method.as_str() {
+                    "replace"
+                        if call.args.len() == 2
+                            && string_literal(&call.args[0]).as_deref() == Some("//") =>
+                    {
+                        self.findings.push((
+                            line,
+                            "manual endpoint rewrite via `.replace(\"//\", ...)` bypasses parse_http_endpoint"
+                                .to_string(),
+                        ));
+                    }
                     "split_once"
                         if call.args.len() == 1
                             && string_literal(&call.args[0]).as_deref() == Some("://") =>
@@ -497,6 +498,7 @@ mod tests {
         let source = r#"
             fn parse_response(href: &str, server: &str) -> bool {
                 let _ = href.split_once("://");
+                let _ = href.replace("//", "/");
                 server.starts_with("https://")
             }
             fn build(endpoint: &str) {
@@ -505,7 +507,7 @@ mod tests {
         "#;
         let http_scan = scan_source(source, true);
         assert_eq!(http_scan.findings.len(), 1);
-        assert_eq!(http_scan.findings[0].0, 7);
+        assert_eq!(http_scan.findings[0].0, 8);
 
         let non_http_scan = scan_source(source, false);
         assert!(non_http_scan.findings.is_empty());

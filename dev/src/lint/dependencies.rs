@@ -68,6 +68,7 @@ const URL_FREE_HTTP_SERVICES: &str = concat!(
     "services-d1,",
     "services-dbfs,",
     "services-gcs,",
+    "services-gcs-grpc,",
     "services-gdrive,",
     "services-ghac,",
     "services-github,",

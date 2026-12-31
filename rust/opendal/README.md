@@ -101,8 +101,9 @@ OpenDAL talks to built-in and community backends through one API. A selection of
 | Key-Value & Database       | redis, mysql, postgresql, redb, dashmap, …                     |
 | Cache                      | memcached, moka, foyer, ghac                                   |
 
-See [Services](https://opendal.apache.org/services) for the full list of built-in
-and community services and each service's configuration keys.
+[Services](https://opendal.apache.org/services) provides configuration references
+for built-in services and installation instructions, quickstarts, and links for
+community services.
 
 ## Layers
 

@@ -133,7 +133,7 @@ OpenDAL connects to built-in and community services through one `Operator`. A se
 | Databases | mysql, postgresql |
 | Key-value and embedded | redis, memcached, moka, redb, dashmap, foyer |
 
-See the [services documentation][Services Docs] for every built-in and community service and its configuration keys.
+The [services documentation][Services Docs] provides configuration references for built-in services and installation instructions, quickstarts, and links for community services.
 
 Layers wrap an operator to add cross-cutting behavior: [RetryLayer], [TimeoutLayer], [ConcurrentLimitLayer], [ThrottleLayer], [LoggingLayer], [TracingLayer], [MetricsLayer], [PrometheusLayer], [OtelMetricsLayer], [MimeGuessLayer], [RouteLayer], [FoyerLayer], and [more][Layers Docs]. These links point to the Rust core; each binding guide lists the layers it exposes.
 

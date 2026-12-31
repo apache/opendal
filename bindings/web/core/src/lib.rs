@@ -99,7 +99,12 @@ fn metadata(meta: Metadata) -> JsValue {
 pub struct Adapter(Operator);
 
 impl Adapter {
-    pub fn load(schemes: &[&str], uri: &str, options: Vec<String>) -> Result<Self, JsValue> {
+    pub fn load(
+        schemes: &[&str],
+        uri: &str,
+        options: Vec<String>,
+        _transport: JsValue,
+    ) -> Result<Self, JsValue> {
         let (pairs, []) = options.as_chunks::<2>() else {
             return Err(OpenDALError::new("ConfigInvalid", "load", "Expected option pairs").into());
         };
@@ -113,12 +118,30 @@ impl Adapter {
                 OpenDALError::new("Unsupported", "load", "Service excluded from bundle").into(),
             );
         }
+        #[cfg(feature = "http")]
+        let needs_http = uri.scheme() == "s3";
         let op = OperatorRegistry::get()
             .load(uri)
             .map_err(|err| error("load", err))?;
         let ctx = op
             .base_context()
             .with_executor(Executor::with(WebExecutor::default()));
+        #[cfg(feature = "http")]
+        let ctx = if needs_http {
+            use opendal_core::HttpTransporter;
+            use opendal_http_transport_web::WebTransport;
+
+            let callback = _transport.dyn_into::<js_sys::Function>().map_err(|_| {
+                OpenDALError::new(
+                    "ConfigInvalid",
+                    "load",
+                    "Expected an HTTP transport callback",
+                )
+            })?;
+            ctx.with_http_transport(HttpTransporter::new(WebTransport::new(callback)))
+        } else {
+            ctx
+        };
         Ok(Self(op.with_context(ctx)))
     }
 }

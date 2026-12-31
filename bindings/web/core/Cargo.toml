@@ -22,11 +22,15 @@ name = "opendal-wasm-service"
 publish = false
 version = "0.1.0"
 
+[features]
+http = ["dep:opendal-http-transport-web"]
+
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 futures = { version = "0.3", default-features = false, features = ["std"] }
 js-sys = "0.3"
 opendal-core.workspace = true
 opendal-executor-web = { path = "../../../rust/executors/web" }
+opendal-http-transport-web = { path = "../../../rust/http-transports/web", optional = true }
 wasm-bindgen.workspace = true
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["AbortSignal"] }

@@ -38,7 +38,8 @@ public sealed class Executor : SafeHandle
     /// </summary>
     /// <remarks>
     /// Pass the executor to an <see cref="Operator"/> constructor to control the runtime that
-    /// executes that operator's native tasks.
+    /// executes that operator's native tasks. An executor does not give the operator its own HTTP
+    /// connection pool: by default, operators for services such as S3 share HTTP connections across executors.
     /// </remarks>
     /// <param name="threads">Number of Tokio worker threads. Must be greater than zero.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="threads"/> is less than or equal to zero.</exception>

@@ -22,12 +22,11 @@ mod dependencies;
 mod generated;
 mod service;
 
+use crate::TempDir;
 use anyhow::{Result, bail};
 use std::cell::LazyCell;
 use std::fmt::Write;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
 
 struct Lint {
     name: &'static str,
@@ -86,23 +85,6 @@ impl Violation {
             headline: headline.into(),
             snippet: format!("{line:>4} | {}", source.trim()),
         }
-    }
-}
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> Result<Self> {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let path = std::env::temp_dir().join(format!("odev-lint-{}-{nanos}", std::process::id()));
-        fs::create_dir(&path)?;
-        Ok(Self(path))
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

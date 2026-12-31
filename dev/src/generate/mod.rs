@@ -23,6 +23,7 @@ mod core_options;
 mod cpp;
 mod docs;
 mod dotnet;
+mod facade;
 pub(crate) mod gcs_grpc;
 mod java;
 mod metadata;

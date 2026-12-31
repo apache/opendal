@@ -26,15 +26,14 @@ use super::rustdoc::{
     ServiceDocTarget, error_kind_variants, resolve_service_code_span, rewrite_code_spans,
     rewrite_service_doc,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use heck::ToLowerCamelCase;
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use std::path::Path;
-use std::process::Command;
 
 pub fn generate(
     out: &mut crate::generate::Output,
@@ -51,30 +50,6 @@ pub fn generate(
 
 /// Feature-gated declarative layers supported by the Node.js binding.
 const LAYER_CONFIGS: &[&str] = &["concurrent_limit", "retry", "throttle", "timeout"];
-
-/// Subset of `cargo metadata --format-version 1` output consumed by config codegen.
-#[derive(Deserialize)]
-struct CargoMetadata {
-    packages: Vec<MetadataPackage>,
-    resolve: MetadataResolve,
-}
-
-#[derive(Deserialize)]
-struct MetadataPackage {
-    name: String,
-    id: String,
-}
-
-#[derive(Deserialize)]
-struct MetadataResolve {
-    nodes: Vec<MetadataResolveNode>,
-}
-
-#[derive(Deserialize)]
-struct MetadataResolveNode {
-    id: String,
-    features: Vec<String>,
-}
 
 #[derive(Debug, Clone, Serialize)]
 struct TsConfigField {
@@ -103,40 +78,6 @@ struct ServiceFieldList {
     scheme: String,
     feature: String,
     fields: Vec<String>,
-}
-
-fn enabled_facade_features(workspace_dir: &Path) -> Result<Vec<String>> {
-    let output = Command::new("cargo")
-        .arg("metadata")
-        .arg("--format-version")
-        .arg("1")
-        .arg("--manifest-path")
-        .arg(workspace_dir.join("bindings/nodejs/Cargo.toml"))
-        .arg("--features")
-        .arg("services-all")
-        .output()
-        .context("failed to run `cargo metadata` for bindings/nodejs")?;
-    if !output.status.success() {
-        bail!(
-            "`cargo metadata` failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    let metadata: CargoMetadata = serde_json::from_slice(&output.stdout)
-        .context("failed to parse `cargo metadata` output")?;
-    let package = metadata
-        .packages
-        .iter()
-        .find(|package| package.name == "opendal")
-        .context("package `opendal` not found in `cargo metadata` output")?;
-    let node = metadata
-        .resolve
-        .nodes
-        .into_iter()
-        .find(|node| node.id == package.id)
-        .context("resolve node for `opendal` not found in `cargo metadata` output")?;
-    Ok(node.features)
 }
 
 fn snake_to_kebab_case(input: &str) -> String {
@@ -381,7 +322,7 @@ fn generate_config(
     workspace_dir: &Path,
     services: Services,
 ) -> Result<()> {
-    let features = enabled_facade_features(workspace_dir)?;
+    let features = out.facade_features(&workspace_dir.join("bindings/nodejs"), "services-all")?;
     let enabled_features: HashSet<String> = features
         .iter()
         .filter(|name| name.starts_with("services-"))

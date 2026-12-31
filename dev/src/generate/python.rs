@@ -28,11 +28,12 @@ use crate::generate::rustdoc::{
 use anyhow::{Context, Result, bail};
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
+#[cfg(test)]
 use std::process::Command;
 use toml_edit::{DocumentMut, Item};
 
@@ -48,57 +49,6 @@ const LAYER_CONFIGS: &[&str] = &[
     "retry",
     "timeout",
 ];
-
-/// Subset of the `cargo metadata --format-version 1` output consumed here.
-/// The schema is controlled by cargo, so only the fields this generator reads
-/// are declared; serde ignores everything else.
-#[derive(Deserialize)]
-struct CargoMetadata {
-    packages: Vec<MetadataPackage>,
-    resolve: MetadataResolve,
-}
-
-#[derive(Deserialize)]
-struct MetadataPackage {
-    name: String,
-    id: String,
-}
-
-#[derive(Deserialize)]
-struct MetadataResolve {
-    nodes: Vec<MetadataResolveNode>,
-}
-
-#[derive(Deserialize)]
-struct MetadataResolveNode {
-    id: String,
-    features: Vec<String>,
-}
-
-fn cargo_metadata(workspace_dir: &Path, features: &[String]) -> Result<CargoMetadata> {
-    let mut command = Command::new("cargo");
-    command
-        .arg("metadata")
-        .arg("--format-version")
-        .arg("1")
-        .arg("--manifest-path")
-        .arg(workspace_dir.join("bindings/python/Cargo.toml"));
-    if !features.is_empty() {
-        command.arg("--features").arg(features.join(","));
-    }
-
-    let output = command
-        .output()
-        .context("failed to run `cargo metadata` for bindings/python")?;
-    if !output.status.success() {
-        bail!(
-            "`cargo metadata` failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    serde_json::from_slice(&output.stdout).context("failed to parse `cargo metadata` output")
-}
 
 /// Parse the `services-platform-*` feature names declared in the `[features]`
 /// table of `bindings/python/Cargo.toml`.
@@ -130,39 +80,14 @@ fn platform_features(workspace_dir: &Path) -> Result<Vec<String>> {
     Ok(platforms)
 }
 
-/// Resolve the facade features enabled across the PyPI wheel platforms.
-/// `cargo metadata` only resolves features and never compiles, so services that
-/// build on a subset of the wheel platforms, such as Foyer, are still
-/// resolved on every host.
-///
-/// The enabled services are read from the resolve node of the `opendal` facade
-/// crate, whose `services-*` features are exactly one per service, instead of
-/// the binding's own feature namespace, which also carries aggregate sets such
-/// as `services-all` and `services-platform-*`.
-fn enabled_facade_features(workspace_dir: &Path) -> Result<Vec<String>> {
-    let platforms = platform_features(workspace_dir)?;
-    let metadata = cargo_metadata(workspace_dir, &platforms)?;
-
-    let package = metadata
-        .packages
-        .iter()
-        .find(|package| package.name == "opendal")
-        .with_context(|| "package `opendal` not found in `cargo metadata` output")?;
-    let node = metadata
-        .resolve
-        .nodes
-        .into_iter()
-        .find(|node| node.id == package.id)
-        .with_context(|| "resolve node for `opendal` not found in `cargo metadata` output")?;
-    Ok(node.features)
-}
-
 pub fn generate(
     out: &mut crate::generate::Output,
     workspace_dir: PathBuf,
     services: Services,
 ) -> Result<()> {
-    let features = enabled_facade_features(&workspace_dir)?;
+    let platforms = platform_features(&workspace_dir)?;
+    let features =
+        out.facade_features(&workspace_dir.join("bindings/python"), &platforms.join(","))?;
     let enabled_features: HashSet<String> = features
         .iter()
         .filter(|name| name.starts_with("services-"))

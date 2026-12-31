@@ -636,11 +636,13 @@ mod tests {
         assert_eq!(meta.content_length(), 7);
         assert_eq!(meta.etag(), Some("etag-1"));
 
-        let recorded = requests.lock().unwrap();
-        assert_eq!(recorded.len(), 2);
-        let target = simple_target("file.txt");
-        assert_simple_put(&recorded[0], &target, true, None, b"2345678");
-        assert_simple_put(&recorded[1], &target, true, None, b"2345678");
+        {
+            let recorded = requests.lock().unwrap();
+            assert_eq!(recorded.len(), 2);
+            let target = simple_target("file.txt");
+            assert_simple_put(&recorded[0], &target, true, None, b"2345678");
+            assert_simple_put(&recorded[1], &target, true, None, b"2345678");
+        }
 
         let (op_cond, _) = destination([ExpectedRequest::Stream(empty_response(
             StatusCode::PRECONDITION_FAILED,

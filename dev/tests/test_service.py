@@ -104,7 +104,7 @@ fn driver() {
     (tmp_path / "src/helper.rs").write_text("#![cfg(test)]\nuse governor;")
     result = run(tmp_path, tmp_path)
     assert result.returncode == 0, result.stderr
-    assert result.stdout == "ok: 7 lints passed\n"
+    assert result.stdout == "ok: 8 lints passed\n"
 
 
 def test_production_dependencies(tmp_path):
@@ -151,11 +151,78 @@ quick_cache = "1"
         ("use log::{warn as report, debug};", "operational_log"),
         ("#[tracing::instrument] fn run() {}", "tracing"),
         ('fn run() { metrics::counter!("requests"); }', "metrics"),
+        ("use sqlx::Transaction;", "sql_transaction"),
+        ("use sqlx::Acquire;", "sql_transaction"),
+        ("use sqlx::Connection;", "sql_transaction"),
     ],
 )
 def test_service_policy(tmp_path, source, rule):
     crate(tmp_path, source)
     assert [lint.name for lint, _ in service.check([tmp_path])] == [f"service_no_{rule}"]
+
+
+def test_sql_transaction_orchestration(tmp_path):
+    crate(
+        tmp_path,
+        """
+use db::Transaction;
+/// Docs mentioning START TRANSACTION and FOR UPDATE stay ignored.
+#[doc = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"]
+async fn bad(pool: &Pool) {
+    let _tx = pool.begin().await;
+    let _tx2 = pool.begin_with("BEGIN ISOLATION LEVEL READ COMMITTED").await;
+    let _q1 = format!("SELECT key FROM {tbl} WHERE key = ? FOR UPDATE");
+    let _q2 = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; START TRANSACTION";
+    let _q3 = "BEGIN\\nIMMEDIATE";
+}
+async fn ok() {
+    let _q1 = "SELECT value FROM tbl WHERE key = $1 LIMIT 1";
+    let _q2 = "INSERT INTO tbl (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)";
+    let _q3 = "BEFORE UPDATE trigger description";
+    let _q4 = "not ready for updates";
+}
+#[cfg(test)]
+mod tests {
+    async fn test_only(pool: &Pool) {
+        let _tx = pool.begin().await;
+        let _q = "SELECT 1 FOR UPDATE";
+    }
+}
+""",
+        '[dependencies]\ndb = { package = "sqlx", version = "0.9" }',
+    )
+    hits = sorted((rule.name, v.snippet.split(" | ", 1)[1]) for rule, v in service.check([tmp_path]))
+    assert hits == [
+        (
+            "service_no_sql_transaction",
+            'let _q1 = format!("SELECT key FROM {tbl} WHERE key = ? FOR UPDATE");',
+        ),
+        (
+            "service_no_sql_transaction",
+            'let _q2 = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; START TRANSACTION";',
+        ),
+        ("service_no_sql_transaction", 'let _q3 = "BEGIN\\nIMMEDIATE";'),
+        ("service_no_sql_transaction", "let _tx = pool.begin().await;"),
+        (
+            "service_no_sql_transaction",
+            'let _tx2 = pool.begin_with("BEGIN ISOLATION LEVEL READ COMMITTED").await;',
+        ),
+        ("service_no_sql_transaction", "use db::Transaction;"),
+    ]
+
+
+def test_non_sql_service_ignores_plain_begin_and_english_text(tmp_path):
+    crate(
+        tmp_path,
+        """
+fn run(parser: &mut Parser) {
+    parser.begin();
+    let _msg = "waiting for update on resource";
+}
+""",
+        '[dependencies]\nhttp = "1"',
+    )
+    assert not list(service.check([tmp_path]))
 
 
 @pytest.mark.parametrize(

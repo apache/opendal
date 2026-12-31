@@ -18,6 +18,11 @@ only for transient failures when the caller can safely repeat the step.
 `RetryLayer` decides when to retry. Never probe after a failed mutation and
 resend it based on the result.
 
-Withhold a `Capability` if the protocol cannot meet its contract. For example,
-if a missing target rejects an entire delete batch and the backend returns no
-per-item outcomes, use single deletes instead of reconstructing the batch.
+Withhold a `Capability` if the protocol cannot meet its contract natively. For
+example, if a missing target rejects an entire delete batch and the backend
+returns no per-item outcomes, use single deletes instead of reconstructing the
+batch. Do not manufacture missing capabilities such as `copy`, `rename`, or
+`if_not_exists` on database or key-value backends using manual SQL transactions,
+isolation-level overrides, `FOR UPDATE` locking, post-failure existence probes,
+driver cancellation workarounds, or reading full values into memory to delete
+and re-insert them under another key.

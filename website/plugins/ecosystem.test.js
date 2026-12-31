@@ -97,12 +97,20 @@ test("invalid entries fail with the offending field", (t) => {
   const cases = [
     ["name must match the file", "other-name", validEntry(), /`name` must equal the file name/],
     [
-      "unpublished packages cannot show a version",
+      "unpublished packages are rejected",
       "example-integration",
       change((e) => {
         e.package.published = false;
       }),
-      /`package.version` must be omitted[\s\S]*`verifiedVersion` must be `unreleased`/,
+      /`package\.published` must be true/,
+    ],
+    [
+      "unreleased verifiedVersion is rejected",
+      "example-integration",
+      change((e) => {
+        e.verifiedVersion = "unreleased";
+      }),
+      /`verifiedVersion` must be a published release version/,
     ],
     [
       "published packages need a registry link",
@@ -118,7 +126,7 @@ test("invalid entries fail with the offending field", (t) => {
       change((e) => {
         e.kind = "service";
       }),
-      /`kind` must be one of integration, tool/,
+      /`kind` must be one of integration, extension, tool/,
     ],
     [
       "quickstart is limited to 15 non-blank lines",

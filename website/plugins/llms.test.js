@@ -68,7 +68,7 @@ async function checkGuides(t, publication) {
     "services/s3/",
     "services/s3/rust/",
     "services/s3/python",
-    "services/aistore/",
+    "services/etcd/",
     "layers/retry/",
     "layers/retry/rust",
     "layers/retry/java/",
@@ -228,7 +228,7 @@ async function checkGuides(t, publication) {
     }
     if (id === "rust") {
       expected.push("docs/specifications/conditional-operations/");
-      assert.ok(!destinations.includes(`${publication}ecosystem/opendal-service-aistore/`));
+      assert.ok(!destinations.includes(`${publication}ecosystem/opendal-service-etcd/`));
     }
     for (const target of expected) {
       assert.ok(destinations.includes(publication + target), `${file} -> ${target}`);

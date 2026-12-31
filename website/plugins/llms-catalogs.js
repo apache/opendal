@@ -140,7 +140,7 @@ function communityBlocks(blocks) {
 }
 
 function packageLabel(pkg) {
-  return `${REGISTRIES[pkg.ecosystem]} \`${pkg.coordinate}\` ${pkg.published ? pkg.version : "(unpublished, build from source)"}`;
+  return `${REGISTRIES[pkg.ecosystem]} \`${pkg.coordinate}\` ${pkg.version}`;
 }
 
 function communityMarkdown(entry, url, category) {
@@ -157,7 +157,7 @@ function communityMarkdown(entry, url, category) {
     .map(([key, label]) => `[${label}](${links[key]})`);
   return [
     `# ${scheme ?? name} — ${title}`,
-    `> Maintained by ${maintainer} outside the Apache Software Foundation. Community releases are not ASF releases.`,
+    `> Maintained by ${maintainer} outside the Apache Software Foundation. Community releases are not ASF releases, and the Apache OpenDAL PMC does not maintain, endorse, support, or handle security issues for this project.`,
     scheme &&
       "Install this service separately. The `opendal` crate does not include it as a `services-*` feature.",
     entry.summary,
@@ -302,7 +302,7 @@ function writeLayers(data, base, page, write) {
 function writeEcosystem(ecosystem, base, page, write) {
   const projectIndex = [
     "# Community integrations and tools",
-    "\nThe Apache Software Foundation does not endorse these projects. Community releases are not ASF releases.\n",
+    "\nThe Apache Software Foundation and the Apache OpenDAL PMC do not endorse, maintain, support, or handle security issues for these projects. Community releases are not ASF releases.\n",
   ];
   const projects = ecosystem.map((entry) => {
     const route = `ecosystem/${entry.slug}`;

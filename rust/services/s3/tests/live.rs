@@ -18,8 +18,8 @@
 use std::collections::HashMap;
 use std::env;
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
@@ -34,7 +34,13 @@ use opendal_core::{
 use opendal_layer_retry::RetryLayer;
 use opendal_service_s3::{S3_SCHEME, register_s3_service};
 use rand::prelude::*;
+use tokio::runtime::Runtime;
 use uuid::Uuid;
+
+// Cases run in parallel and share the default HTTP client. Its pooled connections
+// belong to the runtime that opened them, so that runtime must outlive every case.
+static RUNTIME: LazyLock<Runtime> =
+    LazyLock::new(|| Runtime::new().expect("failed to build the Tokio runtime"));
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Setup {
@@ -138,32 +144,29 @@ fn live(
         let Some(setup) = setup else {
             return Ok(Completion::ignored_with("requires OPENDAL_TEST=s3"));
         };
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?
-            .block_on(async {
-                let mut fixture = Fixture::new(setup)?;
-                let op = Operator::via_iter(S3_SCHEME, fixture.config.clone())?
-                    .layer(RetryLayer::new().with_max_times(4).with_jitter());
-                let cap = op.info().capability();
-                ensure!(
-                    cap.write_with_checksum() && cap.write_can_multi(),
-                    "S3 setup requires multipart checksums"
-                );
-                ensure!(
-                    cap.stat_with_version() != (setup == Setup::Express),
-                    "S3 Express configuration does not match setup"
-                );
-                let result = AssertUnwindSafe(case(op.clone(), &mut fixture))
-                    .catch_unwind()
-                    .await;
-                let cleanup = fixture.cleanup(&op).await;
-                if let Err(err) = &cleanup {
-                    eprintln!("S3 cleanup failed for {}: {err:#}", op.info().root());
-                }
-                result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
-                cleanup
-            })?;
+        RUNTIME.block_on(async {
+            let mut fixture = Fixture::new(setup)?;
+            let op = Operator::via_iter(S3_SCHEME, fixture.config.clone())?
+                .layer(RetryLayer::new().with_max_times(4).with_jitter());
+            let cap = op.info().capability();
+            ensure!(
+                cap.write_with_checksum() && cap.write_can_multi(),
+                "S3 setup requires multipart checksums"
+            );
+            ensure!(
+                cap.stat_with_version() != (setup == Setup::Express),
+                "S3 Express configuration does not match setup"
+            );
+            let result = AssertUnwindSafe(case(op.clone(), &mut fixture))
+                .catch_unwind()
+                .await;
+            let cleanup = fixture.cleanup(&op).await;
+            if let Err(err) = &cleanup {
+                eprintln!("S3 cleanup failed for {}: {err:#}", op.info().root());
+            }
+            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+            cleanup
+        })?;
         Ok(Completion::Completed)
     })
     .with_ignored_flag(setup.is_none())

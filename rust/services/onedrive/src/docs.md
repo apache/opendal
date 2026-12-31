@@ -29,6 +29,19 @@ For write-related operations, such as:
 
 OpenDAL's OneDrive service replaces the destination folder instead of rename it.
 
+### Streaming Writes
+
+Pass `(reader, start..end)` as [`opendal_core::WriteInput`] to `Operator::write`
+or `Operator::write_with` to stream a replayable range without buffering the full
+object in memory. Reader writes require a native target and an HTTP transport
+that implements `fetch_stream`; otherwise, the write returns `Unsupported`.
+
+OneDrive streams ranges up to 4 MiB in one PUT and splits larger ranges into
+sequential upload-session fragments, ignoring `chunk` and `concurrent`. Keep the
+source stable until the write completes. Retries and HTTP 307 or 308 redirects
+reopen the affected range. After a cross-origin redirect on a simple upload, the
+service omits `Authorization` for the rest of the chain.
+
 ### Consistency Issues with Concurrent Requests
 
 OneDrive does not guarantee consistency when handling a large number of concurrent requests write operations.

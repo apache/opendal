@@ -50,6 +50,9 @@ serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt"] }
 uuid = { workspace = true, features = ["v4"] }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { workspace = true, features = ["js"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqsign-command-execute-tokio = { version = "4.0.0", default-features = false }
 

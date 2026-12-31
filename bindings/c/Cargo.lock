@@ -3362,7 +3362,6 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_json",
- "uuid",
 ]
 
 [[package]]
@@ -3840,6 +3839,7 @@ dependencies = [
  "moka",
  "opendal-core",
  "serde",
+ "uuid",
 ]
 
 [[package]]

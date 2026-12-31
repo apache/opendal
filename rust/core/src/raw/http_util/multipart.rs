@@ -15,8 +15,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::hash::BuildHasher;
+use std::hash::RandomState;
 use std::mem;
 use std::str::FromStr;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 use bytes::Bytes;
 use bytes::BytesMut;
@@ -53,8 +57,11 @@ impl<T: Part> Default for Multipart<T> {
 impl<T: Part> Multipart<T> {
     /// Create a new multipart with random boundary.
     pub fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed) as u64;
+        let random = RandomState::new().hash_one(sequence);
         Multipart {
-            boundary: format!("opendal-{}", uuid::Uuid::new_v4()),
+            boundary: format!("opendal-{random:016x}{sequence:016x}"),
             parts: Vec::default(),
         }
     }
@@ -702,6 +709,21 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[test]
+    fn generated_boundaries_are_distinct_and_safe_for_unquoted_headers() {
+        let first = Multipart::<FormDataPart>::new().boundary;
+        let second = Multipart::<FormDataPart>::new().boundary;
+        assert_ne!(first, second);
+        for boundary in [first, second] {
+            assert!((1..=70).contains(&boundary.len()));
+            assert!(
+                boundary
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            );
+        }
+    }
 
     #[test]
     fn test_multipart_formdata_basic() -> Result<()> {

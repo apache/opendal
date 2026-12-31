@@ -818,8 +818,20 @@
           "minimal": "import opendal\n\nop = opendal.Operator(\"memory\")\nop = op.layer(opendal.layers.ConcurrentLimitLayer(16))",
           "registry": "import opendal\n\nop = opendal.Operator(\n    \"memory\",\n    **{\n        \"layers\": \"concurrent_limit\",\n        # Create a layer with the specified number of default operation permits.\n        \"layer.concurrent_limit.permits\": \"16\",\n        # Set a dedicated concurrency limit for reads.\n        # \"layer.concurrent_limit.read_permits\": \"16\",\n        # Set a dedicated concurrency limit for writes.\n        # \"layer.concurrent_limit.write_permits\": \"16\",\n        # Set a dedicated concurrency limit for lists.\n        # \"layer.concurrent_limit.list_permits\": \"16\",\n        # Set a concurrent limit for HTTP requests.\n        # \"layer.concurrent_limit.http_permits\": \"16\",\n    },\n)",
           "configs": {
+            "list_permits": {
+              "name": "list_permits",
+              "type": "int"
+            },
             "permits": {
               "name": "limit",
+              "type": "int"
+            },
+            "read_permits": {
+              "name": "read_permits",
+              "type": "int"
+            },
+            "write_permits": {
+              "name": "write_permits",
               "type": "int"
             }
           }

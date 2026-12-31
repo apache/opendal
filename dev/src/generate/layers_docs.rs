@@ -1262,7 +1262,12 @@ fn render_python(layer: &Layer, registry: Option<String>) -> Option<LayerExample
                 "import opendal\n\nop = opendal.Operator(\"memory\")\nop = op.layer(opendal.layers.CapabilityOverrideLayer(\"write_with_if_not_exists=false\"))".to_string(),
             ),
             "concurrent-limit" => (
-                &[("permits", "limit", "int", None)],
+                &[
+                    ("permits", "limit", "int", None),
+                    ("read_permits", "read_permits", "int", None),
+                    ("write_permits", "write_permits", "int", None),
+                    ("list_permits", "list_permits", "int", None),
+                ],
                 "import opendal\n\nop = opendal.Operator(\"memory\")\nop = op.layer(opendal.layers.ConcurrentLimitLayer(16))".to_string(),
             ),
             "mime-guess" => (

@@ -26,13 +26,17 @@ runs:
       working-directory: fixtures/s3
       run: docker compose -f docker-compose-ceph-rados.yml up -d --wait
 
-    # ceph/demo has support for CEPH_DEMO_BUCKET, but it doesn't work as expected.
-    - name: Create bucket
+    - name: Setup test bucket
       shell: bash
-      working-directory: fixtures/s3
+      env:
+        AWS_ACCESS_KEY_ID: "demo"
+        AWS_SECRET_ACCESS_KEY: "demo"
+        # RGW rejects the CLI's default `aws-global` location constraint.
+        AWS_DEFAULT_REGION: "us-east-1"
+        AWS_EC2_METADATA_DISABLED: "true"
       run: |
-        docker exec ceph-demo s3cmd mb s3://demo
-        docker exec ceph-demo s3cmd setversioning s3://demo enable
+        aws --endpoint-url http://127.0.0.1:8080/ s3 mb s3://demo
+        aws --endpoint-url http://127.0.0.1:8080/ s3api put-bucket-versioning --bucket demo --versioning-configuration Status=Enabled
 
     - name: Setup
       shell: bash

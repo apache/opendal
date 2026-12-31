@@ -26,20 +26,31 @@ runs:
       working-directory: fixtures/s3
       run: docker compose -f docker-compose-ceph-rados.yml up -d --wait
 
-    # ceph/demo has support for CEPH_DEMO_BUCKET, but it doesn't work as expected.
-    - name: Create bucket
+    - name: Setup test bucket
       shell: bash
-      working-directory: fixtures/s3
-      run: docker exec ceph-demo s3cmd mb s3://demo
+      env:
+        AWS_ACCESS_KEY_ID: "demo"
+        AWS_SECRET_ACCESS_KEY: "demo"
+        # RGW rejects the CLI's default `aws-global` location constraint.
+        AWS_DEFAULT_REGION: "us-east-1"
+        AWS_EC2_METADATA_DISABLED: "true"
+      run: |
+        aws --endpoint-url http://127.0.0.1:8080/ s3 mb s3://demo
 
     - name: Setup
       shell: bash
+      # Ceph RGW 21.2.2 ignores destination preconditions on CopyObject https://github.com/ceph/ceph/pull/75868
       run: |
         cat << EOF >> $GITHUB_ENV
+        OPENDAL_S3_PROVIDER=ceph-rgw
         OPENDAL_S3_BUCKET=demo
         OPENDAL_S3_ENDPOINT=http://127.0.0.1:8080
         OPENDAL_S3_ACCESS_KEY_ID=demo
         OPENDAL_S3_SECRET_ACCESS_KEY=demo
         OPENDAL_S3_REGION=us-east-1
-        OPENDAL_TEST_CAPABILITY_OVERRIDES=stat_with_version=false,read_with_version=false,delete_with_version=false,list_with_versions=false,list_with_deleted=false,copy_with_source_version=false,restore=false,restore_with_version=false,restore_with_if_not_exists=false,write_with_if_match=false,write_can_append=false
+        OPENDAL_TEST_CAPABILITY_OVERRIDES=stat_with_version=false,read_with_version=false,delete_with_version=false,list_with_versions=false,list_with_deleted=false,copy_with_source_version=false,restore=false,restore_with_version=false,restore_with_if_not_exists=false,write_can_append=false,copy_with_if_not_exists=false,copy_with_if_match=false
         EOF
+        if [ "${TEST_HARNESS:-rust}" = rust ]; then
+          # RGW accepts a conditional delete of a missing object and a stale source ETag on UploadPartCopy https://github.com/apache/opendal/issues/5575
+          echo "OPENDAL_TEST_SKIP=test_delete_with_if_match_missing,test_delete_if_not_changed,test_writer_copy_from_mismatched_if_match_preserves_target" >> "$GITHUB_ENV"
+        fi

@@ -295,13 +295,12 @@ impl KoofrCore {
             percent_encode_path(filename)
         );
 
+        let disposition = format!("form-data; name=\"file\"; filename=\"{filename}\"");
+        // Multipart filenames can contain UTF-8 bytes outside the ASCII header string grammar.
+        let disposition = header::HeaderValue::from_bytes(disposition.as_bytes())
+            .map_err(|err| new_request_build_error(err.into()))?;
         let file_part = FormDataPart::new("file")
-            .header(
-                header::CONTENT_DISPOSITION,
-                format!("form-data; name=\"file\"; filename=\"{filename}\"")
-                    .parse()
-                    .unwrap(),
-            )
+            .header(header::CONTENT_DISPOSITION, disposition)
             .content(bs);
 
         let multipart = Multipart::new().part(file_part);
@@ -512,9 +511,83 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use http::StatusCode;
 
     use super::*;
+
+    /// Serves the login and mount lookups and records uploaded bodies.
+    #[derive(Clone, Default)]
+    struct UploadTransport {
+        uploads: Arc<Mutex<Vec<Bytes>>>,
+    }
+
+    impl HttpTransport for UploadTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let body = match req.uri().path() {
+                "/token" => r#"{"token":"token"}"#,
+                "/api/v2/mounts" => r#"{"mounts":[{"id":"mount","isPrimary":true}]}"#,
+                "/content/api/v2/mounts/mount/files/put" => {
+                    self.uploads.lock().await.push(req.into_body().to_bytes());
+                    "{}"
+                }
+                path => panic!("unexpected request to {path}"),
+            };
+            Ok(Response::new(HttpBody::new(
+                futures::stream::iter([Ok(Buffer::from(body))]),
+                Some(body.len() as u64),
+            )))
+        }
+    }
+
+    fn upload_core() -> KoofrCore {
+        KoofrCore {
+            info: ServiceInfo::new("koofr", "/", ""),
+            capability: Capability::default(),
+            root: "/".to_string(),
+            endpoint: "http://example.com".to_string(),
+            email: "user".to_string(),
+            password: "example-secret".to_string(),
+            credential: Mutex::new(Credential::default()),
+            signing_context: Context::new(),
+            mount_id: OnceCell::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_put_non_ascii_filename() {
+        let transport = UploadTransport::default();
+        let ctx =
+            OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone()));
+
+        upload_core()
+            .put(&ctx, "dir/中文.txt", Buffer::from("content"))
+            .await
+            .unwrap();
+
+        let uploads = transport.uploads.lock().await;
+        assert_eq!(uploads.len(), 1);
+        let body = std::str::from_utf8(&uploads[0]).unwrap();
+        assert!(body.contains("filename=\"中文.txt\""), "{body}");
+    }
+
+    #[tokio::test]
+    async fn test_put_invalid_filename() {
+        let transport = UploadTransport::default();
+        let ctx =
+            OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone()));
+
+        let err = upload_core()
+            .put(&ctx, "private\nname", Buffer::from("content"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(!err.is_temporary());
+        assert!(!format!("{err:?}").contains("private"));
+        assert!(transport.uploads.lock().await.is_empty());
+    }
 
     #[tokio::test]
     async fn test_parse_error() {

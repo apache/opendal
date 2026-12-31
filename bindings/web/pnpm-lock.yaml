@@ -28,6 +28,12 @@ importers:
         specifier: workspace:*
         version: link:../../opendal
 
+  services/s3:
+    dependencies:
+      '@opendal/web':
+        specifier: workspace:*
+        version: link:../../opendal
+
 packages:
 
   typescript@5.9.2:

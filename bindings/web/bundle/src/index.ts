@@ -124,9 +124,9 @@ const bundle: ServicePackage = {
     }
     return {
       async [Symbol.asyncDispose]() {},
-      async createAdapter(uri, options) {
+      async createAdapter(uri, options, transport) {
         const pairs = options.flat();
-        const op = call("load", () => load(uri, pairs));
+        const op = call("load", () => load(uri, pairs, transport));
         const cap = call("capability", () => op.capability());
         return {
           info: () => call("info", () => op.info()),

@@ -22,6 +22,7 @@ use wasm_bindgen::prelude::*;
 
 #[cfg(any(
     feature = "services-opfs",
+    feature = "services-s3",
     feature = "layers-retry",
     feature = "layers-timeout"
 ))]
@@ -30,6 +31,8 @@ pub fn register() {
     let registry = opendal_core::OperatorRegistry::get();
     #[cfg(feature = "services-opfs")]
     opendal_service_opfs::register_opfs_service(registry);
+    #[cfg(feature = "services-s3")]
+    opendal_service_s3::register_s3_service(registry);
     #[cfg(feature = "layers-retry")]
     opendal_layer_retry::register_retry_layer(registry);
     #[cfg(feature = "layers-timeout")]
@@ -37,12 +40,14 @@ pub fn register() {
 }
 
 #[wasm_bindgen]
-pub fn load(uri: &str, options: Vec<String>) -> Result<Adapter, JsValue> {
+pub fn load(uri: &str, options: Vec<String>, transport: JsValue) -> Result<Adapter, JsValue> {
     let schemes = &[
         #[cfg(feature = "services-memory")]
         "memory",
         #[cfg(feature = "services-opfs")]
         "opfs",
+        #[cfg(feature = "services-s3")]
+        "s3",
     ];
-    Adapter::load(schemes, uri, options)
+    Adapter::load(schemes, uri, options, transport)
 }

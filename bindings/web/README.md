@@ -165,6 +165,43 @@ core always includes Memory, but an OPFS-only package rejects Memory loads.
 Use separate registries for Rust and standalone JavaScript Memory because
 both register the same scheme.
 
+## Build the S3 adapter
+
+Build the private browser package from `bindings/web` after the host setup above.
+
+```sh
+pnpm --filter @opendal/wasm-s3 build
+```
+
+This runs `opendal-web build --services s3 --target browser` without optional
+layers or other services. Serve the output as for OPFS and map
+`@opendal/wasm-s3` to `./services/s3/dist/index.js`. The host supplies a
+`JsHttpTransport` per adapter. The current `OperatorRegistry.load` supplies a
+rejecting HTTP callback, so use the adapter interface directly.
+
+```js
+import { Operator } from "@opendal/web";
+import s3 from "@opendal/wasm-s3";
+
+async function statObject(uri, options, transport, path) {
+  const instance = await s3.instantiate({});
+  const adapter = await instance.createAdapter(uri, Object.entries(options), transport);
+  const op = new Operator(adapter, instance);
+  try {
+    return await op.stat(path);
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+}
+```
+
+Rust parses the S3 URI and options and signs requests with reqsign and
+RustCrypto. Only pass trusted endpoints and callbacks. The callback receives
+signed headers, the request body and an abort signal. It must preserve the
+request and response bytes and honor cancellation. No storage request falls
+back to global fetch. Use temporary, narrowly scoped credentials and never
+embed long-lived keys in browser code. The same write budget applies as for OPFS.
+
 ## Select Rust layers
 
 For either target, `--layers` includes the named Rust layer factories in the
@@ -278,6 +315,11 @@ module at the directory root run
 `await (await import("./services/opfs/tests/browser.mjs")).test()`. The test
 uses a random OPFS directory and temporarily intercepts writable stream
 calls to exercise failure and cancellation after the first slice.
+
+With the S3 import map above, run
+`await (await import("./services/s3/tests/browser.mjs")).test()` in Chromium.
+The test intercepts signed requests before network I/O and checks callback
+isolation, cancellation and the write budget.
 
 To test custom packages, build the three service selections and the layered
 package into fresh directories.

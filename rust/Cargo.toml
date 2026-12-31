@@ -23,6 +23,7 @@ exclude = ["examples/fips-tls"]
 members = [
   "opendal",
   "benches/vs_*",
+  "blocking",
   "core",
   "edge/*",
   "executors/*",

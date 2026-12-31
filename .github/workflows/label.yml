@@ -35,7 +35,7 @@ permissions: {}
 
 jobs:
   catalog:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.repository == 'apache/opendal'
     concurrency:
       group: label-catalog
       cancel-in-progress: false

@@ -40,7 +40,7 @@ import lombok.Data;
 @Data
 {%- endif %}
 @Builder(toBuilder = true)
-public {{ "final " if class.name in ["CopyOptions", "ReaderOptions", "RenameOptions", "RestoreOptions"] else "" }}class {{ class.name }} {
+public {{ "final " if class.name in ["ComposeOptions", "ComposeSourceOptions", "CopyOptions", "ReaderOptions", "RenameOptions", "RestoreOptions"] else "" }}class {{ class.name }} {
 {#- StatOptions has published setters. #}
 {%- set field_modifiers = "private" if class.name == "StatOptions" else "public final" %}
 {% for p in class.properties %}

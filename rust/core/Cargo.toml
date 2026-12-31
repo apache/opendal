@@ -43,9 +43,6 @@ default = ["auto-simulate"]
 # Automatically install SimulateLayer when constructing operators.
 auto-simulate = []
 
-# Enable opendal's blocking support.
-blocking = ["dep:tokio"]
-
 # Deprecated: memory service is always enabled.
 services-memory = []
 
@@ -74,7 +71,6 @@ jiff = { version = "1.0.1", default-features = false, features = [
 percent-encoding = "2"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread"], optional = true }
 url = { workspace = true }
 uuid = { workspace = true, features = ["v4", "serde"] }
 
@@ -91,4 +87,9 @@ divan = "0.1"
 pretty_assertions = "1"
 rand = { workspace = true }
 sha2 = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = [
+  "macros",
+  "rt-multi-thread",
+  "sync",
+  "time",
+] }

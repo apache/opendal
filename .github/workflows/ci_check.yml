@@ -89,9 +89,10 @@ jobs:
         run: just lint
       - name: Test service policy lint
         run: cargo test --locked --manifest-path dev/Cargo.toml services_lint
-      - name: Test behavior planner and nightly reporter
+      - name: Test behavior planner, fork CI planner, and nightly reporter
         run: |
           python3 -m unittest discover -s .github/scripts/test_behavior -p 'test_*.py'
+          python3 -m unittest discover -s .github/scripts/fork_ci -p 'test_*.py'
           python3 -m unittest discover -s .github/scripts/nightly -p 'test_*.py'
           python3 -m unittest discover -s .github/scripts -p 'test_check_docsrs.py'
 

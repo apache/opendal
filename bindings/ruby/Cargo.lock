@@ -1269,6 +1269,7 @@ name = "opendal"
 version = "0.60.0"
 dependencies = [
  "ctor",
+ "opendal-blocking",
  "opendal-core",
  "opendal-executor-tokio",
  "opendal-http-transport-reqwest",
@@ -1294,6 +1295,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "opendal-blocking"
+version = "0.60.0"
+dependencies = [
+ "bytes",
+ "futures",
+ "opendal-core",
+ "tokio",
+]
+
+[[package]]
 name = "opendal-core"
 version = "0.60.0"
 dependencies = [
@@ -1306,7 +1317,6 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_json",
- "tokio",
  "url",
  "uuid",
 ]

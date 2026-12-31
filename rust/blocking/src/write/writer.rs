@@ -16,8 +16,8 @@
 // under the License.
 
 use super::std_writer::StdWriter;
-use crate::Writer as AsyncWriter;
-use crate::*;
+use opendal_core::Writer as AsyncWriter;
+use opendal_core::*;
 
 /// BlockingWriter is designed to write data into given path in an blocking
 /// manner.
@@ -27,7 +27,7 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// Return the active upload checkpoint. See [`crate::Writer::resume_token`]
+    /// Return the active upload checkpoint. See [`opendal_core::Writer::resume_token`]
     /// for session lifetime, capability requirements and errors.
     pub fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         self.inner
@@ -58,8 +58,7 @@ impl Writer {
     ///
     /// ```
     /// use bytes::Bytes;
-    /// use opendal_core::blocking;
-    /// use opendal_core::blocking::Operator;
+    /// use opendal_blocking as blocking;
     /// use opendal_core::Result;
     ///
     /// fn test(op: blocking::Operator) -> Result<()> {
@@ -90,7 +89,7 @@ impl Writer {
     /// Backend cleanup errors are returned and abort can be retried. Once abort
     /// starts, writes and close return [`ErrorKind::Unexpected`].
     ///
-    /// This has the same semantics as [`crate::Writer::abort`].
+    /// This has the same semantics as [`opendal_core::Writer::abort`].
     pub fn abort(&mut self) -> Result<()> {
         let Some(inner) = self.inner.as_mut() else {
             return Err(Error::new(ErrorKind::Unexpected, "writer has been dropped"));
@@ -143,17 +142,13 @@ mod tests {
         let op = {
             let _guard = runtime.enter();
             let op = Operator::new(services::Memory::default())?;
-            blocking::Operator::new(op)?
+            crate::Operator::new(op)?
         };
         let path = "target";
         op.write(path, "original")?;
-        let mut writer = op.writer_options(
-            path,
-            options::WriteOptions {
-                chunk: Some(8),
-                ..Default::default()
-            },
-        )?;
+        let mut options = options::WriteOptions::default();
+        options.chunk = Some(8);
+        let mut writer = op.writer_options(path, options)?;
         writer.write("unfinished write")?;
 
         writer.abort()?;

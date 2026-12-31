@@ -1,5 +1,18 @@
 # Unreleased
 
+## Use the separate blocking crate in Rust 0.61
+
+If you enable the `blocking` feature on `opendal`, keep using
+`opendal::blocking`. The facade now re-exports `opendal-blocking`.
+
+If you depend directly on `opendal-core`, remove its `blocking` feature and
+add `opendal-blocking` at the same version. Replace the old module import
+with `use opendal_blocking as blocking;`. Construct `blocking::Operator`
+while a Tokio runtime is entered and keep the runtime alive during use.
+
+Blocking writes continue to accept `impl Into<opendal_core::WriteInput>`,
+including buffers, async or blocking reader ranges, and `WriteInput`.
+
 ## `FastmetricsLayer` uses `fastmetrics` 0.8 in Rust 0.61
 
 If you pass a `Registry` to `FastmetricsLayerBuilder::register`, update your
@@ -102,7 +115,7 @@ saved offset in final size checks and count only new bytes in transfer metrics.
 
 Operator write methods now accept `impl Into<WriteInput>`. Existing `Into<Buffer>` arguments still work. Code naming the underlying `FutureWrite` argument tuple must replace `(WriteOptions, Buffer)` with `(WriteOptions, WriteInput)`. Incremental writers still accept buffers.
 
-Native WebDAV accepts `(reader, start..end)` as one PUT regardless of chunk settings. Native S3 sends one PUT up to the effective chunk size and schedules larger inputs as independent multipart ranges. Choose a chunk size large enough for at most 10,000 parts. Streamed input rejects append, explicit or required write checksums and S3 `checksum_algorithm` before I/O. Pin the source version or ETag, or keep it unchanged until completion. Use separate source and destination concurrency pools. Replaying an ambiguous write can create another version or fail a condition after an earlier successful commit. Metadata updates can fail after the PUT has committed.
+Native WebDAV and remoteStorage accept `(reader, start..end)` as one PUT regardless of chunk settings. Native S3 sends one PUT up to the effective chunk size and schedules larger inputs as independent multipart ranges. Choose a chunk size large enough for at most 10,000 parts. Streamed input rejects append, explicit or required write checksums and S3 `checksum_algorithm` before I/O. Pin the source version or ETag, or keep it unchanged until completion. Use separate source and destination concurrency pools. Replaying an ambiguous write can create another version or fail a condition after an earlier successful commit. Metadata updates can fail after the PUT has committed.
 
 The filesystem service (`fs`) also accepts reader ranges with `direct_io` disabled. Without `atomic_write_dir`, a source failure can leave a partial file. For large transfers with `TimeoutLayer`, set `chunk` to split the range or increase the write deadline with `with_operation_timeout`.
 
@@ -283,11 +296,16 @@ of `/` without a version selector clears a configured directory in place. It
 buffers all direct child paths before deleting them. If the configured root is
 the root of the Azure file system, `azdls` returns `Unsupported`.
 
-The `dropbox`, `gdrive`, and `hf3fs` services reject root deletion. On these
-services, delete named children individually. On `opfs`, recursively deleting `/`
-clears the contents of the origin root or configured subdirectory and preserves
-the root directory itself. Non-recursive deletion of a configured subdirectory
-root returns `Unsupported`.
+The `dropbox` and `hf3fs` services reject root deletion. On these services,
+delete named children individually.
+
+On `opfs`, recursively deleting `/` clears the contents of the origin root or
+configured subdirectory and preserves the root directory itself. Non-recursive
+deletion of a configured subdirectory root returns `Unsupported`.
+
+When `gdrive` uses a folder as its configured root, recursively deleting `/`
+moves the folder's children to the trash and keeps the folder. Clearing the
+root of My Drive or a shared drive returns `Unsupported`.
 
 For `opendal::Operator`, enable recursion on `delete_with`.
 
@@ -542,8 +560,9 @@ Import these types from `std::time` on native targets. For browser clocks on
 `wasm32-unknown-unknown`, depend on `web-time` and import them from `web_time`.
 
 Remove `internal-tokio-rt` from the features you request on `opendal-core`
-or `opendal`. Enable `blocking` for the blocking API. If your code uses the
-Tokio runtime directly, add `tokio` with the runtime features you need.
+or `opendal`. For the blocking API, enable `blocking` on `opendal` or add
+`opendal-blocking` if you use `opendal-core` directly. If your code uses
+the Tokio runtime directly, add `tokio` with the runtime features you need.
 
 ## S3 custom endpoints in path-style mode
 

@@ -42,7 +42,6 @@ use super::deleter::AzfileDeleter;
 use super::lister::AzfileLister;
 use super::reader::*;
 use super::writer::AzfileWriter;
-use super::writer::AzfileWriters;
 use opendal_core::raw::*;
 use opendal_core::*;
 use opendal_service_azure_common::{
@@ -407,7 +406,7 @@ pub struct AzfileBackend {
 
 impl Service for AzfileBackend {
     type Reader = oio::StreamReader<AzfileReader>;
-    type Writer = AzfileWriters;
+    type Writer = oio::OneShotWriter<AzfileWriter>;
     type Lister = oio::PageLister<AzfileLister>;
     type Deleter = oio::OneShotDeleter<AzfileDeleter>;
     type Copier = ();
@@ -499,18 +498,8 @@ impl Service for AzfileBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let w = AzfileWriter::new(
-            self.core.clone(),
-            ctx.clone(),
-            args.clone(),
-            path.to_string(),
-        );
-        let w = if args.append() {
-            AzfileWriters::Two(oio::AppendWriter::new(w))
-        } else {
-            AzfileWriters::One(oio::OneShotWriter::new(w))
-        };
-        Ok(w)
+        let w = AzfileWriter::new(self.core.clone(), ctx.clone(), args, path.to_string());
+        Ok(oio::OneShotWriter::new(w))
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {

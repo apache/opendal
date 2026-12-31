@@ -60,6 +60,8 @@ async function checkGuides(t, publication) {
     "search/",
     "download",
     "download/",
+    "community/contributors/alice/",
+    "community/contributors/~bob-smith",
     "services/",
     "layers/",
     "ecosystem/",
@@ -72,7 +74,8 @@ async function checkGuides(t, publication) {
     "layers/retry/java/",
     "ecosystem/opendalfs/",
   ];
-  const routes = ["docs/core/", "community/", ...excluded];
+  const included = ["docs/core/", "community/", "community/contributors/"];
+  const routes = [...included, ...excluded];
   for (const route of routes) {
     const dir = path.join(outDir, route);
     fs.mkdirSync(dir, { recursive: true });
@@ -127,7 +130,7 @@ async function checkGuides(t, publication) {
     siteConfig.headTags.find((tag) => tag.attributes.title === "LLMs Index").attributes.href,
     publication.pathname + "llms.txt",
   );
-  for (const route of ["docs/core/", "community/", "blog/post/"]) {
+  for (const route of [...included, "blog/post/"]) {
     assert.ok(index.includes(publication + route), route);
     assert.ok(fullUrls.includes(publication + route), route);
   }

@@ -23,6 +23,9 @@
 
 pub use opendal_core::*;
 
+#[cfg(feature = "blocking")]
+pub use opendal_blocking as blocking;
+
 #[cfg(feature = "tests")]
 pub extern crate opendal_testkit as tests;
 

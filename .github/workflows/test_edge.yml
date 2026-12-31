@@ -21,6 +21,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "rust/Cargo.toml"
       - "rust/opendal/Cargo.toml"
@@ -55,6 +56,7 @@ concurrency:
 
 jobs:
   test_file_write_on_full_disk:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     steps:
@@ -81,6 +83,7 @@ jobs:
           OPENDAL_FS_ROOT: /tmp/test_dir
 
   test_opfs_on_wasm:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -103,6 +106,7 @@ jobs:
         run: wasm-pack test --headless --chrome --chromedriver "$CHROMEWEBDRIVER/chromedriver" -- --locked --features worker
 
   test_memory_behavior_on_wasm:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -122,6 +126,7 @@ jobs:
         run: wasm-pack test --headless --chrome --chromedriver "$CHROMEWEBDRIVER/chromedriver" -- --locked --test browser
 
   test_web_executor:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -141,6 +146,7 @@ jobs:
         run: wasm-pack test --headless --chrome --chromedriver "$CHROMEWEBDRIVER/chromedriver" -- --locked
 
   test_s3_read_on_wasm:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:

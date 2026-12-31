@@ -21,6 +21,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "rust/Cargo.toml"
       - "rust/opendal/Cargo.toml"
@@ -49,7 +50,7 @@ concurrency:
 jobs:
   ghac_v2:
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork
+    if: github.event_name != 'pull_request' || (!github.event.pull_request.head.repo.fork && !github.event.pull_request.draft)
     permissions:
       contents: read
       actions: write

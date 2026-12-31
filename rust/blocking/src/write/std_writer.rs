@@ -19,9 +19,9 @@ use std::io::Write;
 
 use futures::AsyncWriteExt;
 
-use crate::*;
+use opendal_core::*;
 
-/// `StdWriter` adapts a [`crate::blocking::Writer`] to [`std::io::Write`].
+/// `StdWriter` adapts a [`crate::Writer`] to [`std::io::Write`].
 ///
 /// Users can use this adapter in cases where they need to use [`std::io::Write`] related trait.
 ///
@@ -36,6 +36,7 @@ use crate::*;
 pub struct StdWriter {
     handle: tokio::runtime::Handle,
     w: Option<FuturesAsyncWriter>,
+    closed: bool,
     /// Whether an attempted `close` left the sink open.
     ///
     /// A failed `close` leaves the sink open, so Drop must not close it again: the retry could
@@ -57,6 +58,7 @@ impl StdWriter {
         StdWriter {
             handle,
             w: Some(w.into_futures_async_write()),
+            closed: false,
             close_failed: false,
             has_error: false,
         }
@@ -73,6 +75,7 @@ impl StdWriter {
         };
 
         let result = self.handle.block_on(w.close());
+        self.closed = result.is_ok();
         self.close_failed = result.is_err();
         result
     }
@@ -112,7 +115,7 @@ impl Drop for StdWriter {
 
         // Only close a writer the caller left healthy. Retrying a failed `close`, `write`, or
         // `flush` here could store data the caller knows is incomplete or was told had failed.
-        let should_close = !self.close_failed && !self.has_error;
+        let should_close = !self.closed && !self.close_failed && !self.has_error;
 
         self.handle.block_on(async move {
             // Data that has been written but not sent yet lives in the writer's
@@ -121,7 +124,7 @@ impl Drop for StdWriter {
             //
             // A writer that `close` already closed is skipped: closing a closed
             // writer returns an error instead of closing it again.
-            if should_close && !v.is_closed() {
+            if should_close {
                 let _ = v.close().await;
             }
 
@@ -139,9 +142,9 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::*;
-    use crate::blocking;
-    use crate::raw::*;
-    use crate::services;
+    use crate as blocking;
+    use opendal_core::raw::*;
+    use opendal_core::services;
 
     const PAYLOAD: &[u8] = b"hello, world";
 
@@ -149,7 +152,7 @@ mod tests {
     /// has to send.
     const WRITER_BUFFER_SIZE: usize = 256 * 1024;
 
-    fn new_operator() -> crate::Result<blocking::Operator> {
+    fn new_operator() -> opendal_core::Result<blocking::Operator> {
         let op = Operator::new(services::Memory::default())?;
         blocking::Operator::new(op)
     }
@@ -212,14 +215,8 @@ mod tests {
             write_failures,
             fail_close,
         };
-        let write_state = WriteState::new(Box::new(writer), None, false);
-
-        StdWriter {
-            handle: tokio::runtime::Handle::current(),
-            w: Some(FuturesAsyncWriter::new(write_state)),
-            close_failed: false,
-            has_error: false,
-        }
+        let op = crate::tests::operator_with_writer(writer).unwrap();
+        op.writer("target").unwrap().into_std_write()
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

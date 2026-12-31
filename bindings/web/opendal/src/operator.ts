@@ -154,7 +154,7 @@ export class Operator implements AsyncDisposable {
         }),
       };
     }
-    if (range.kind === "suffix") reader.checkRange(range);
+    if (size !== undefined) reader.checkRange(range);
     const result = await reader.open(range, signal);
     if (signal?.aborted) {
       // Report cancellation promptly even if cleanup fails or takes time.
@@ -205,6 +205,7 @@ export class Operator implements AsyncDisposable {
         }
       } else {
         await writer.write(bytes, signal);
+        signal?.throwIfAborted();
       }
       return await writer.close(signal);
     } catch (error) {
@@ -220,7 +221,12 @@ export class Operator implements AsyncDisposable {
       }
       if (offset > 0 && offset < bytes.byteLength && error instanceof OpenDALError) {
         // Rust sees separate writes, but the caller cannot replay just the failed slice.
-        Object.assign(error, { retryStatus: "Persistent" });
+        throw Object.assign(new OpenDALError(error.kind, error.operation, error.message), {
+          retryStatus: "Persistent",
+          requestSigningFailure: error.requestSigningFailure,
+          context: error.context,
+          cause: error,
+        });
       }
       throw error;
     }
@@ -241,9 +247,15 @@ export class Operator implements AsyncDisposable {
       .then(async () => {
         try {
           await this.#adapter[Symbol.asyncDispose]();
-        } finally {
-          await this.#instance[Symbol.asyncDispose]();
+        } catch (error) {
+          try {
+            await this.#instance[Symbol.asyncDispose]();
+          } catch {
+            // Keep the adapter failure if instance cleanup also fails.
+          }
+          throw error;
         }
+        await this.#instance[Symbol.asyncDispose]();
       })
       .finally(() => {
         this.#disposal = "disposed";

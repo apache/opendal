@@ -64,16 +64,7 @@ public:
     const std::string& service_name() const { return service_name_; }
     const std::unordered_map<std::string, std::string>& config() const { return config_; }
     std::unordered_map<std::string, std::string> operator_config() const {
-        auto options = config_;
-        // Sled can retain the database lock after an operator is dropped.
-        // A logical root cannot isolate successive opens of the same database.
-        if (service_name_ == "sled" && !disable_random_root_) {
-            auto dir = options.find("datadir");
-            if (dir != options.end() && !dir->second.empty()) {
-                dir->second = (std::filesystem::path(dir->second) / generate_uuid()).string();
-            }
-        }
-        return options;
+        return config_;
     }
 
     const std::string& capability_overrides() const {

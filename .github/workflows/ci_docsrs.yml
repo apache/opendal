@@ -66,5 +66,4 @@ jobs:
         run: |
           python3 .github/scripts/check_docsrs.py \
             --toolchain nightly \
-            --manifest-path rust/opendal/Cargo.toml \
-            --manifest-path rust/services/rocksdb/Cargo.toml
+            --manifest-path rust/opendal/Cargo.toml

@@ -858,70 +858,6 @@
       }
     },
     {
-      "name": "cacache",
-      "scheme": "cacache",
-      "native": {
-        "delete": true,
-        "file_and_dir_coexist": true,
-        "read": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true
-      }
-    },
-    {
-      "name": "cloudflare-kv",
-      "scheme": "cloudflare-kv",
-      "native": {
-        "create_dir": true,
-        "delete": true,
-        "dir_stat": true,
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_recursive": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_modified_since": true,
-        "read_with_if_none_match": true,
-        "read_with_if_unmodified_since": true,
-        "shared": true,
-        "stat": true,
-        "stat_with_if_match": true,
-        "stat_with_if_modified_since": true,
-        "stat_with_if_none_match": true,
-        "stat_with_if_unmodified_since": true,
-        "write": true,
-        "write_can_empty": true
-      },
-      "limits": {
-        "delete_max_size": {
-          "display": "10,000"
-        },
-        "write_total_max_size": {
-          "display": "25 MiB"
-        }
-      }
-    },
-    {
-      "name": "compfs",
-      "scheme": "compfs",
-      "native": {
-        "copy": true,
-        "create_dir": true,
-        "delete": true,
-        "dir_stat": true,
-        "list": true,
-        "read": true,
-        "rename": true,
-        "rename_with_if_not_exists": "Linux only",
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true,
-        "write_can_multi": true
-      }
-    },
-    {
       "name": "cos",
       "scheme": "cos",
       "native": {
@@ -981,24 +917,6 @@
       }
     },
     {
-      "name": "d1",
-      "scheme": "d1",
-      "native": {
-        "delete": true,
-        "file_and_dir_coexist": true,
-        "read": true,
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true
-      },
-      "limits": {
-        "write_total_max_size": {
-          "display": "1 MB"
-        }
-      }
-    },
-    {
       "name": "dashmap",
       "scheme": "dashmap",
       "native": {
@@ -1012,20 +930,6 @@
         "stat": true,
         "write": true,
         "write_can_empty": true
-      }
-    },
-    {
-      "name": "dbfs",
-      "scheme": "dbfs",
-      "native": {
-        "create_dir": true,
-        "delete": true,
-        "dir_stat": true,
-        "list": true,
-        "rename": true,
-        "shared": true,
-        "stat": true,
-        "write": true
       }
     },
     {
@@ -1045,36 +949,6 @@
         "shared": true,
         "stat": true,
         "write": true
-      }
-    },
-    {
-      "name": "etcd",
-      "scheme": "etcd",
-      "native": {
-        "create_dir": true,
-        "delete": true,
-        "dir_stat": true,
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_recursive": true,
-        "read": true,
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true
-      }
-    },
-    {
-      "name": "foundationdb",
-      "scheme": "foundationdb",
-      "native": {
-        "delete": true,
-        "file_and_dir_coexist": true,
-        "read": true,
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true
       }
     },
     {
@@ -1273,19 +1147,6 @@
       }
     },
     {
-      "name": "git",
-      "scheme": "git",
-      "native": {
-        "dir_stat": true,
-        "list": true,
-        "list_with_glob": true,
-        "read": true,
-        "read_with_suffix": true,
-        "shared": true,
-        "stat": true
-      }
-    },
-    {
       "name": "github",
       "scheme": "github",
       "native": {
@@ -1320,19 +1181,6 @@
         "write": true,
         "write_can_multi": true,
         "write_with_if_not_exists": true
-      }
-    },
-    {
-      "name": "gridfs",
-      "scheme": "gridfs",
-      "native": {
-        "delete": true,
-        "file_and_dir_coexist": true,
-        "read": true,
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true
       }
     },
     {
@@ -1398,27 +1246,6 @@
       }
     },
     {
-      "name": "hf3fs",
-      "scheme": "hf3fs",
-      "native": {
-        "create_dir": true,
-        "delete": true,
-        "delete_with_recursive": true,
-        "dir_stat": true,
-        "list": true,
-        "list_with_glob": true,
-        "list_with_recursive": true,
-        "list_with_start_after": true,
-        "read": true,
-        "rename": true,
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true,
-        "write_can_multi": true
-      }
-    },
-    {
       "name": "http",
       "scheme": "http",
       "native": {
@@ -1455,23 +1282,6 @@
         "stat": true,
         "write": true,
         "write_can_empty": true
-      }
-    },
-    {
-      "name": "lakefs",
-      "scheme": "lakefs",
-      "native": {
-        "copy": true,
-        "delete": true,
-        "file_and_dir_coexist": true,
-        "list": true,
-        "read": true,
-        "read_with_if_match": true,
-        "read_with_if_none_match": true,
-        "read_with_suffix": true,
-        "shared": true,
-        "stat": true,
-        "write": true
       }
     },
     {
@@ -1513,22 +1323,6 @@
       }
     },
     {
-      "name": "mini_moka",
-      "scheme": "mini-moka",
-      "native": {
-        "create_dir": true,
-        "delete": true,
-        "dir_stat": true,
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_recursive": true,
-        "read": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true
-      }
-    },
-    {
       "name": "moka",
       "scheme": "moka",
       "native": {
@@ -1539,19 +1333,6 @@
         "list": true,
         "list_with_recursive": true,
         "read": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true
-      }
-    },
-    {
-      "name": "mongodb",
-      "scheme": "mongodb",
-      "native": {
-        "delete": true,
-        "file_and_dir_coexist": true,
-        "read": true,
-        "shared": true,
         "stat": true,
         "write": true,
         "write_can_empty": true
@@ -1810,18 +1591,6 @@
       }
     },
     {
-      "name": "persy",
-      "scheme": "persy",
-      "native": {
-        "delete": true,
-        "file_and_dir_coexist": true,
-        "read": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true
-      }
-    },
-    {
       "name": "postgresql",
       "scheme": "postgresql",
       "native": {
@@ -1965,21 +1734,6 @@
       }
     },
     {
-      "name": "rocksdb",
-      "scheme": "rocksdb",
-      "native": {
-        "create_dir": true,
-        "delete": true,
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_recursive": true,
-        "read": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true
-      }
-    },
-    {
       "name": "s3",
       "scheme": "s3",
       "native": {
@@ -2091,37 +1845,6 @@
       }
     },
     {
-      "name": "sled",
-      "scheme": "sled",
-      "native": {
-        "create_dir": true,
-        "delete": true,
-        "file_and_dir_coexist": true,
-        "list": true,
-        "list_with_recursive": true,
-        "read": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true
-      }
-    },
-    {
-      "name": "sqlite",
-      "scheme": "sqlite",
-      "native": {
-        "create_dir": true,
-        "delete": true,
-        "dir_stat": true,
-        "file_and_dir_coexist": true,
-        "read": true,
-        "rename": true,
-        "rename_with_if_not_exists": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true
-      }
-    },
-    {
       "name": "supabase",
       "scheme": "supabase",
       "native": {
@@ -2193,19 +1916,6 @@
         "write_total_max_size": {
           "display": "50,000 GiB"
         }
-      }
-    },
-    {
-      "name": "surrealdb",
-      "scheme": "surrealdb",
-      "native": {
-        "delete": true,
-        "file_and_dir_coexist": true,
-        "read": true,
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true
       }
     },
     {
@@ -2338,41 +2048,6 @@
         },
         "write_multi_min_size": {
           "display": "1 MiB"
-        }
-      }
-    },
-    {
-      "name": "vercel-artifacts",
-      "scheme": "vercel-artifacts",
-      "native": {
-        "file_and_dir_coexist": true,
-        "read": true,
-        "read_with_suffix": true,
-        "shared": true,
-        "stat": true,
-        "write": true
-      }
-    },
-    {
-      "name": "vercel-blob",
-      "scheme": "vercel-blob",
-      "native": {
-        "copy": true,
-        "create_dir": true,
-        "delete": true,
-        "file_and_dir_coexist": true,
-        "list": true,
-        "read": true,
-        "read_with_suffix": true,
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true,
-        "write_can_multi": true
-      },
-      "limits": {
-        "write_multi_min_size": {
-          "display": "5 MiB"
         }
       }
     },

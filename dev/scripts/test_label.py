@@ -218,7 +218,7 @@ class LabelTests(unittest.TestCase):
             "services/goosefs",
             "services/huggingface",
             "services/memory",
-            "services/cloudflare_kv",
+            "services/hdfs_native",
             "bindings/zig",
             "bindings/moonbit",
             "ci/nightly",

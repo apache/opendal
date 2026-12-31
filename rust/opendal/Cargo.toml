@@ -36,10 +36,6 @@ unused_async = "warn"
 
 [package.metadata.docs.rs]
 all-features = true
-# Skip compiling RocksDB C++ from source on docs.rs: librocksdb-sys spawns
-# NUM_JOBS parallel c++ compilers and OOMs the 6.4 GB sandbox, while
-# `cargo rustdoc --lib` only runs bindgen and never links librocksdb.
-cargo-args = ["--config", 'env.ROCKSDB_LIB_DIR="/usr/lib"']
 
 [features]
 # Enable OpenDAL's default Reqsign signing crypto provider (AWS-LC on native
@@ -85,7 +81,6 @@ http-transport-reqwest-rustls-no-provider = [
   "opendal-http-transport-reqwest/rustls-no-provider",
 ]
 layers-aimd = ["dep:opendal-layer-aimd"]
-layers-async-backtrace = ["dep:opendal-layer-async-backtrace"]
 layers-await-tree = ["dep:opendal-layer-await-tree"]
 layers-cache = ["dep:opendal-layer-cache"]
 layers-chaos = ["dep:opendal-layer-chaos"]
@@ -124,19 +119,9 @@ services-baidu-netdisk = [
   "dep:opendal-service-baidu-netdisk",
   "dep:opendal-reqsign",
 ]
-services-cacache = ["dep:opendal-service-cacache"]
-services-cloudflare-kv = [
-  "dep:opendal-service-cloudflare-kv",
-  "dep:opendal-reqsign",
-]
-services-compfs = ["dep:opendal-service-compfs"]
 services-cos = ["dep:opendal-service-cos", "dep:opendal-reqsign"]
-services-d1 = ["dep:opendal-service-d1"]
 services-dashmap = ["dep:opendal-service-dashmap"]
-services-dbfs = ["dep:opendal-service-dbfs"]
 services-dropbox = ["dep:opendal-service-dropbox", "dep:opendal-reqsign"]
-services-etcd = ["dep:opendal-service-etcd"]
-services-foundationdb = ["dep:opendal-service-foundationdb"]
 services-foyer = ["dep:opendal-service-foyer"]
 services-fs = ["dep:opendal-service-fs"]
 services-ftp = ["dep:opendal-service-ftp"]
@@ -144,29 +129,22 @@ services-gcs = ["dep:opendal-service-gcs", "dep:opendal-reqsign"]
 services-gcs-grpc = ["dep:opendal-service-gcs-grpc", "dep:opendal-reqsign"]
 services-gdrive = ["dep:opendal-service-gdrive", "dep:opendal-reqsign"]
 services-ghac = ["dep:opendal-service-ghac", "dep:opendal-reqsign"]
-services-git = ["dep:opendal-service-git"]
 services-github = ["dep:opendal-service-github", "dep:opendal-reqsign"]
 services-goosefs = ["dep:opendal-service-goosefs"]
-services-gridfs = ["dep:opendal-service-gridfs"]
 services-hdfs = ["dep:opendal-service-hdfs"]
 services-hdfs-native = ["dep:opendal-service-hdfs-native"]
 services-hf = ["dep:opendal-service-hf"]
-services-hf3fs = ["dep:opendal-service-hf3fs"]
 services-http = ["dep:opendal-service-http"]
 services-huggingface = ["services-hf"]
 services-koofr = ["dep:opendal-service-koofr", "dep:opendal-reqsign"]
-services-lakefs = ["dep:opendal-service-lakefs"]
 services-memcached = ["dep:opendal-service-memcached"]
-services-mini-moka = ["dep:opendal-service-mini-moka"]
 services-moka = ["dep:opendal-service-moka"]
-services-mongodb = ["dep:opendal-service-mongodb"]
 services-mysql = ["dep:opendal-service-mysql"]
 services-obs = ["dep:opendal-service-obs", "dep:opendal-reqsign"]
 services-onedrive = ["dep:opendal-service-onedrive", "dep:opendal-reqsign"]
 services-opfs = ["dep:opendal-service-opfs"]
 services-oss = ["dep:opendal-service-oss", "dep:opendal-reqsign"]
 services-pcloud = ["dep:opendal-service-pcloud"]
-services-persy = ["dep:opendal-service-persy"]
 services-postgresql = ["dep:opendal-service-postgresql"]
 services-redb = ["dep:opendal-service-redb"]
 services-redis = ["dep:opendal-service-redis", "opendal-service-redis?/rustls"]
@@ -175,24 +153,12 @@ services-redis-native-tls = [
   "opendal-service-redis?/native-tls",
 ]
 services-remotestorage = ["dep:opendal-service-remotestorage"]
-services-rocksdb = ["dep:opendal-service-rocksdb"]
 services-s3 = ["dep:opendal-service-s3", "dep:opendal-reqsign"]
 services-seafile = ["dep:opendal-service-seafile", "dep:opendal-reqsign"]
 services-sftp = ["dep:opendal-service-sftp"]
-services-sled = ["dep:opendal-service-sled"]
-services-sqlite = ["dep:opendal-service-sqlite"]
-services-surrealdb = ["dep:opendal-service-surrealdb"]
 services-swift = ["dep:opendal-service-swift", "dep:opendal-reqsign"]
 services-tos = ["dep:opendal-service-tos", "dep:opendal-reqsign"]
 services-upyun = ["dep:opendal-service-upyun", "dep:opendal-reqsign"]
-services-vercel-artifacts = [
-  "dep:opendal-service-vercel-artifacts",
-  "dep:opendal-reqsign",
-]
-services-vercel-blob = [
-  "dep:opendal-service-vercel-blob",
-  "dep:opendal-reqsign",
-]
 services-webdav = ["dep:opendal-service-webdav"]
 services-webhdfs = ["dep:opendal-service-webhdfs"]
 services-yandex-disk = [
@@ -222,7 +188,6 @@ opendal-core = { path = "../core", version = "0.60.0", default-features = false 
 opendal-executor-tokio = { path = "../executors/tokio", version = "0.60.0", optional = true }
 opendal-http-transport-reqwest = { path = "../http-transports/reqwest", version = "0.60.0", optional = true, default-features = false }
 opendal-layer-aimd = { path = "../layers/aimd", version = "0.60.0", optional = true, default-features = false }
-opendal-layer-async-backtrace = { path = "../layers/async-backtrace", version = "0.60.0", optional = true, default-features = false }
 opendal-layer-await-tree = { path = "../layers/await-tree", version = "0.60.0", optional = true, default-features = false }
 opendal-layer-cache = { path = "../layers/cache", version = "0.60.0", optional = true, default-features = false }
 opendal-layer-chaos = { path = "../layers/chaos", version = "0.60.0", optional = true, default-features = false }
@@ -256,16 +221,9 @@ opendal-service-azdls = { path = "../services/azdls", version = "0.60.0", option
 opendal-service-azfile = { path = "../services/azfile", version = "0.60.0", optional = true, default-features = false }
 opendal-service-b2 = { path = "../services/b2", version = "0.60.0", optional = true, default-features = false }
 opendal-service-baidu-netdisk = { path = "../services/baidu-netdisk", version = "0.60.0", optional = true, default-features = false }
-opendal-service-cacache = { path = "../services/cacache", version = "0.60.0", optional = true, default-features = false }
-opendal-service-cloudflare-kv = { path = "../services/cloudflare-kv", version = "0.60.0", optional = true, default-features = false }
-opendal-service-compfs = { path = "../services/compfs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-cos = { path = "../services/cos", version = "0.60.0", optional = true, default-features = false }
-opendal-service-d1 = { path = "../services/d1", version = "0.60.0", optional = true, default-features = false }
 opendal-service-dashmap = { path = "../services/dashmap", version = "0.60.0", optional = true, default-features = false }
-opendal-service-dbfs = { path = "../services/dbfs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-dropbox = { path = "../services/dropbox", version = "0.60.0", optional = true, default-features = false }
-opendal-service-etcd = { path = "../services/etcd", version = "0.60.0", optional = true, default-features = false }
-opendal-service-foundationdb = { path = "../services/foundationdb", version = "0.60.0", optional = true, default-features = false }
 opendal-service-foyer = { path = "../services/foyer", version = "0.60.0", optional = true, default-features = false }
 opendal-service-fs = { path = "../services/fs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-ftp = { path = "../services/ftp", version = "0.60.0", optional = true, default-features = false }
@@ -273,43 +231,30 @@ opendal-service-gcs = { path = "../services/gcs", version = "0.60.0", optional =
 opendal-service-gcs-grpc = { path = "../services/gcs-grpc", version = "0.60.0", optional = true, default-features = false }
 opendal-service-gdrive = { path = "../services/gdrive", version = "0.60.0", optional = true, default-features = false }
 opendal-service-ghac = { path = "../services/ghac", version = "0.60.0", optional = true, default-features = false }
-opendal-service-git = { path = "../services/git", version = "0.60.0", optional = true, default-features = false }
 opendal-service-github = { path = "../services/github", version = "0.60.0", optional = true, default-features = false }
 opendal-service-goosefs = { path = "../services/goosefs", version = "0.60.0", optional = true, default-features = false }
-opendal-service-gridfs = { path = "../services/gridfs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-hdfs = { path = "../services/hdfs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-hdfs-native = { path = "../services/hdfs-native", version = "0.60.0", optional = true, default-features = false }
 opendal-service-hf = { path = "../services/hf", version = "0.60.0", optional = true, default-features = false }
-opendal-service-hf3fs = { path = "../services/hf3fs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-http = { path = "../services/http", version = "0.60.0", optional = true, default-features = false }
 opendal-service-koofr = { path = "../services/koofr", version = "0.60.0", optional = true, default-features = false }
-opendal-service-lakefs = { path = "../services/lakefs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-memcached = { path = "../services/memcached", version = "0.60.0", optional = true, default-features = false }
-opendal-service-mini-moka = { path = "../services/mini_moka", version = "0.60.0", optional = true, default-features = false }
 opendal-service-moka = { path = "../services/moka", version = "0.60.0", optional = true, default-features = false }
-opendal-service-mongodb = { path = "../services/mongodb", version = "0.60.0", optional = true, default-features = false }
 opendal-service-mysql = { path = "../services/mysql", version = "0.60.0", optional = true, default-features = false }
 opendal-service-obs = { path = "../services/obs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-onedrive = { path = "../services/onedrive", version = "0.60.0", optional = true, default-features = false }
 opendal-service-oss = { path = "../services/oss", version = "0.60.0", optional = true, default-features = false }
 opendal-service-pcloud = { path = "../services/pcloud", version = "0.60.0", optional = true, default-features = false }
-opendal-service-persy = { path = "../services/persy", version = "0.60.0", optional = true, default-features = false }
 opendal-service-postgresql = { path = "../services/postgresql", version = "0.60.0", optional = true, default-features = false }
 opendal-service-redb = { path = "../services/redb", version = "0.60.0", optional = true, default-features = false }
 opendal-service-redis = { path = "../services/redis", version = "0.60.0", optional = true, default-features = false }
 opendal-service-remotestorage = { path = "../services/remotestorage", version = "0.60.0", optional = true, default-features = false }
-opendal-service-rocksdb = { path = "../services/rocksdb", version = "0.60.0", optional = true, default-features = false }
 opendal-service-s3 = { path = "../services/s3", version = "0.60.0", optional = true, default-features = false }
 opendal-service-seafile = { path = "../services/seafile", version = "0.60.0", optional = true, default-features = false }
 opendal-service-sftp = { path = "../services/sftp", version = "0.60.0", optional = true, default-features = false }
-opendal-service-sled = { path = "../services/sled", version = "0.60.0", optional = true, default-features = false }
-opendal-service-sqlite = { path = "../services/sqlite", version = "0.60.0", optional = true, default-features = false }
-opendal-service-surrealdb = { path = "../services/surrealdb", version = "0.60.0", optional = true, default-features = false }
 opendal-service-swift = { path = "../services/swift", version = "0.60.0", optional = true, default-features = false }
 opendal-service-tos = { path = "../services/tos", version = "0.60.0", optional = true, default-features = false }
 opendal-service-upyun = { path = "../services/upyun", version = "0.60.0", optional = true, default-features = false }
-opendal-service-vercel-artifacts = { path = "../services/vercel-artifacts", version = "0.60.0", optional = true, default-features = false }
-opendal-service-vercel-blob = { path = "../services/vercel-blob", version = "0.60.0", optional = true, default-features = false }
 opendal-service-webdav = { path = "../services/webdav", version = "0.60.0", optional = true, default-features = false }
 opendal-service-webhdfs = { path = "../services/webhdfs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-yandex-disk = { path = "../services/yandex-disk", version = "0.60.0", optional = true, default-features = false }

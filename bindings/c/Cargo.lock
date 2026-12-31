@@ -3538,6 +3538,7 @@ dependencies = [
 name = "opendal-service-baidu-netdisk"
 version = "0.60.0"
 dependencies = [
+ "asyncband 0.9.0",
  "bytes",
  "form_urlencoded",
  "hex",

@@ -56,7 +56,6 @@ jobs:
         with:
           need-nextest: true
           need-protoc: true
-          need-rocksdb: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup uv
@@ -83,7 +82,6 @@ jobs:
         with:
           need-nextest: true
           need-protoc: true
-          need-rocksdb: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup 1Password Connect

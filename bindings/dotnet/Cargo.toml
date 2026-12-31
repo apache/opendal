@@ -74,8 +74,6 @@ opendal = { version = ">=0", path = "../../rust/opendal", features = [
   "services-dashmap",
   "services-dropbox",
   "services-etcd",
-  # FIXME this requires a preinstalled fdb library
-  # "services-foundationdb",
   # FIXME requires openssl.
   # "services-ftp",
   "services-gdrive",
@@ -93,8 +91,6 @@ opendal = { version = ">=0", path = "../../rust/opendal", features = [
   "services-mysql",
   "services-redb",
   "services-redis",
-  # FIXME: rocksdb will lead to "cannot allocate memory in static TLS block" while linking.
-  # "services-rocksdb",
   "services-sftp",
   "services-sled",
   "services-vercel-artifacts",

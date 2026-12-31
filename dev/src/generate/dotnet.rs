@@ -1062,7 +1062,7 @@ fn capability_refs(lines: &[String]) -> Vec<String> {
 fn enabled_service(srv: &str) -> bool {
     match srv {
         // not enabled in bindings/dotnet/Cargo.toml
-        "foundationdb" | "foyer" | "ftp" | "git" | "hdfs" | "hf3fs" | "rocksdb" => false,
+        "foyer" | "ftp" | "hdfs" => false,
         _ => true,
     }
 }

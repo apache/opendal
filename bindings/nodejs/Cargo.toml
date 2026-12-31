@@ -53,8 +53,6 @@ services-all = [
   "services-dropbox",
   # FIXME this service need protoc
   # "services-etcd",
-  # FIXME this requires a preinstalled fdb library
-  # "services-foundationdb",
   # "services-ftp",
   "services-gcs-grpc",
   "services-gdrive",
@@ -72,8 +70,6 @@ services-all = [
   "services-mysql",
   "services-redb",
   "services-redis",
-  # FIXME how to support rocksdb services in bindings?
-  # "services-rocksdb",
   "services-sled",
   "services-swift",
   "services-tos",
@@ -113,7 +109,6 @@ services-compfs = ["opendal/services-compfs"]
 services-dashmap = ["opendal/services-dashmap"]
 services-dropbox = ["opendal/services-dropbox"]
 services-etcd = ["opendal/services-etcd"]
-services-foundationdb = ["opendal/services-foundationdb"]
 services-ftp = ["opendal/services-ftp"]
 services-gdrive = ["opendal/services-gdrive"]
 services-goosefs = ["opendal/services-goosefs"]
@@ -134,7 +129,6 @@ services-postgresql = ["opendal/services-postgresql"]
 services-redb = ["opendal/services-redb"]
 services-redis = ["opendal/services-redis"]
 services-remotestorage = ["opendal/services-remotestorage"]
-services-rocksdb = ["opendal/services-rocksdb"]
 services-seafile = ["opendal/services-seafile"]
 services-sftp = ["opendal/services-sftp"]
 services-sled = ["opendal/services-sled"]

@@ -1214,49 +1214,6 @@
       ]
     },
     {
-      "name": "foundationdb",
-      "scheme": "foundationdb",
-      "groups": [
-        "General"
-      ],
-      "configs": [
-        {
-          "name": "root",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "root of the backend."
-        },
-        {
-          "name": "config_path",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "config_path for the backend."
-        }
-      ],
-      "examples": [
-        {
-          "binding": "rust",
-          "language": "rust",
-          "minimal": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"foundationdb\", [\n])?;",
-          "full": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"foundationdb\", [\n    // root of the backend.\n    // (\"root\".to_string(), \"...\".to_string()),\n\n    // config_path for the backend.\n    // (\"config_path\".to_string(), \"...\".to_string()),\n])?;"
-        },
-        {
-          "binding": "python",
-          "language": "python",
-          "minimal": "import opendal\n\noperator = opendal.Operator(\n    \"foundationdb\",\n)",
-          "full": "import opendal\n\noperator = opendal.Operator(\n    \"foundationdb\",\n    # root of the backend.\n    # root=\"...\",\n\n    # config_path for the backend.\n    # config_path=\"...\",\n)"
-        },
-        {
-          "binding": "nodejs",
-          "language": "javascript",
-          "minimal": "import { Operator } from \"opendal\";\n\nconst operator = new Operator(\"foundationdb\", {\n});",
-          "full": "import { Operator } from \"opendal\";\n\nconst operator = new Operator(\"foundationdb\", {\n  // root of the backend.\n  // root: \"...\",\n\n  // config_path for the backend.\n  // config_path: \"...\",\n});"
-        }
-      ]
-    },
-    {
       "name": "foyer",
       "scheme": "foyer",
       "groups": [
@@ -1932,69 +1889,6 @@
       ]
     },
     {
-      "name": "git",
-      "scheme": "git",
-      "groups": [
-        "General"
-      ],
-      "configs": [
-        {
-          "name": "repository",
-          "type": "string",
-          "required": true,
-          "group": "General",
-          "example": "https://huggingface.co/hf-internal-testing/tiny-random-bert",
-          "comments": "Git repository URL or local path.\n\nExamples:\n\n- `https://github.com/apache/opendal.git`\n- `https://huggingface.co/hf-internal-testing/tiny-random-bert`\n- `file:///path/to/repository.git`\n\nThis is required."
-        },
-        {
-          "name": "reference",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "default": "HEAD",
-          "comments": "Git reference to resolve.\n\nThe value can be a branch, tag, commit hash, or `HEAD`. The reference is\nresolved once when the operator first accesses the repository. Later\noperations use the same immutable snapshot and do not refresh it.\n\nThe default is `HEAD`."
-        },
-        {
-          "name": "root",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "default": "/",
-          "comments": "Root path within the repository.\n\nAll operations are relative to this path. The default is `/`."
-        },
-        {
-          "name": "username",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "Username used for the Git fetch and same-origin LFS requests.\n\nCredentials are not sent to a cross-origin LFS download action. This is\noptional."
-        },
-        {
-          "name": "password",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "Password or personal access token used for the Git fetch and\nsame-origin LFS requests.\n\nCredentials are not sent to a cross-origin LFS download action. This is\noptional."
-        },
-        {
-          "name": "resolve_lfs",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "default": "true",
-          "comments": "Whether to resolve Git LFS pointer files.\n\nWhen enabled, the service detects Git LFS pointers and streams the\nreferenced object. When disabled, the pointer file itself is returned.\nThe default is `true`."
-        }
-      ],
-      "examples": [
-        {
-          "binding": "rust",
-          "language": "rust",
-          "minimal": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"git\", [\n    (\"repository\".to_string(), \"https://huggingface.co/hf-internal-testing/tiny-random-bert\".to_string()),\n])?;",
-          "full": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"git\", [\n    // Git repository URL or local path.\n    //\n    // Examples:\n    //\n    // - `https://github.com/apache/opendal.git`\n    // - `https://huggingface.co/hf-internal-testing/tiny-random-bert`\n    // - `file:///path/to/repository.git`\n    //\n    // This is required.\n    (\"repository\".to_string(), \"https://huggingface.co/hf-internal-testing/tiny-random-bert\".to_string()),\n\n    // Git reference to resolve.\n    //\n    // The value can be a branch, tag, commit hash, or `HEAD`. The reference is\n    // resolved once when the operator first accesses the repository. Later\n    // operations use the same immutable snapshot and do not refresh it.\n    //\n    // The default is `HEAD`.\n    // (\"reference\".to_string(), \"HEAD\".to_string()),\n\n    // Root path within the repository.\n    //\n    // All operations are relative to this path. The default is `/`.\n    // (\"root\".to_string(), \"/\".to_string()),\n\n    // Username used for the Git fetch and same-origin LFS requests.\n    //\n    // Credentials are not sent to a cross-origin LFS download action. This is\n    // optional.\n    // (\"username\".to_string(), \"...\".to_string()),\n\n    // Password or personal access token used for the Git fetch and\n    // same-origin LFS requests.\n    //\n    // Credentials are not sent to a cross-origin LFS download action. This is\n    // optional.\n    // (\"password\".to_string(), \"...\".to_string()),\n\n    // Whether to resolve Git LFS pointer files.\n    //\n    // When enabled, the service detects Git LFS pointers and streams the\n    // referenced object. When disabled, the pointer file itself is returned.\n    // The default is `true`.\n    // (\"resolve_lfs\".to_string(), \"true\".to_string()),\n])?;"
-        }
-      ]
-    },
-    {
       "name": "github",
       "scheme": "github",
       "groups": [
@@ -2473,51 +2367,6 @@
           "language": "go",
           "minimal": "import opendal \"github.com/apache/opendal/bindings/go\"\n\noperator, err := opendal.NewOperator(\"hf\", opendal.OperatorOptions{\n})",
           "full": "import opendal \"github.com/apache/opendal/bindings/go\"\n\noperator, err := opendal.NewOperator(\"hf\", opendal.OperatorOptions{\n\t// Repo type of this backend. Required.\n\t// \"repo_type\": \"...\",\n\n\t// Repo id of this backend.\n\t//\n\t// This is required.\n\t// \"repo_id\": \"...\",\n\n\t// Revision of this backend.\n\t//\n\t// Default is main.\n\t// \"revision\": \"...\",\n\n\t// Root of this backend. Can be \"/path/to/dir\".\n\t//\n\t// Default is \"/\".\n\t// \"root\": \"...\",\n\n\t// Token of this backend.\n\t//\n\t// This is optional.\n\t// \"token\": \"...\",\n\n\t// Endpoint of the Hugging Face Hub.\n\t//\n\t// The default is `https://huggingface.co`.\n\t// \"endpoint\": \"...\",\n\n\t// Download mode. Either `xet` (default) or `http`.\n\t//\n\t// When unset, the mode is resolved from the `HF_HUB_DISABLE_XET`\n\t// environment variable: a non-empty value forces `http`, otherwise it\n\t// defaults to `xet`. An explicit value here takes precedence.\n\t//\n\t// See <https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables#hfhubdisablexet>.\n\t// \"download_mode\": \"...\",\n\n\t// Enable caching of resolved HTTP download addresses and XET file metadata.\n\t//\n\t// Defaults to `false`. Set to `true` to share resolve results across readers\n\t// on the same backend. Changed files may remain invisible while cached\n\t// results are reused. A reader retains XET metadata or a supported HTTP\n\t// redirect destination from its first read for its lifetime. Create a new\n\t// reader to resolve the path again when this option is disabled.\n\t// See [`HfBuilder::enable_resolve_cache`] for freshness semantics.\n\t// \"enable_resolve_cache\": \"true\",\n\n\t// Disable loading config from the environment.\n\t//\n\t// When set, the service ignores `HF_ENDPOINT`, `HF_HUB_DISABLE_XET`,\n\t// `HF_TOKEN`, `HF_TOKEN_PATH`, and the `token` file under `HF_HOME`,\n\t// `$XDG_CACHE_HOME/huggingface` or `~/.cache/huggingface`.\n\t// \"disable_config_load\": \"true\",\n})"
-        }
-      ]
-    },
-    {
-      "name": "hf3fs",
-      "scheme": "hf3fs",
-      "groups": [
-        "General"
-      ],
-      "configs": [
-        {
-          "name": "root",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "Existing absolute directory on a mounted DeepSeek 3FS (Fire-Flyer File System) instance. Required."
-        },
-        {
-          "name": "library_path",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "USRBIO shared library path. Defaults to `libhf3fs_api_shared.so`."
-        },
-        {
-          "name": "queue_depth",
-          "type": "integer",
-          "required": false,
-          "group": "General",
-          "comments": "Maximum in-flight requests per read or write ring. Defaults to 32."
-        },
-        {
-          "name": "block_size",
-          "type": "integer",
-          "required": false,
-          "group": "General",
-          "comments": "Maximum bytes per request. Defaults to 1 MiB.\nShared memory usage is approximately `3 * queue_depth * block_size`."
-        }
-      ],
-      "examples": [
-        {
-          "binding": "rust",
-          "language": "rust",
-          "minimal": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"hf3fs\", [\n])?;",
-          "full": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"hf3fs\", [\n    // Existing absolute directory on a mounted DeepSeek 3FS (Fire-Flyer File System) instance. Required.\n    // (\"root\".to_string(), \"...\".to_string()),\n\n    // USRBIO shared library path. Defaults to `libhf3fs_api_shared.so`.\n    // (\"library_path\".to_string(), \"...\".to_string()),\n\n    // Maximum in-flight requests per read or write ring. Defaults to 32.\n    // (\"queue_depth\".to_string(), \"1000\".to_string()),\n\n    // Maximum bytes per request. Defaults to 1 MiB.\n    // Shared memory usage is approximately `3 * queue_depth * block_size`.\n    // (\"block_size\".to_string(), \"1000\".to_string()),\n])?;"
         }
       ]
     },
@@ -4269,49 +4118,6 @@
       ]
     },
     {
-      "name": "rocksdb",
-      "scheme": "rocksdb",
-      "groups": [
-        "General"
-      ],
-      "configs": [
-        {
-          "name": "datadir",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "The path to the rocksdb data directory."
-        },
-        {
-          "name": "root",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "the working directory of the service. Can be \"/path/to/dir\"\n\ndefault is \"/\""
-        }
-      ],
-      "examples": [
-        {
-          "binding": "rust",
-          "language": "rust",
-          "minimal": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"rocksdb\", [\n])?;",
-          "full": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"rocksdb\", [\n    // The path to the rocksdb data directory.\n    // (\"datadir\".to_string(), \"...\".to_string()),\n\n    // the working directory of the service. Can be \"/path/to/dir\"\n    //\n    // default is \"/\"\n    // (\"root\".to_string(), \"...\".to_string()),\n])?;"
-        },
-        {
-          "binding": "python",
-          "language": "python",
-          "minimal": "import opendal\n\noperator = opendal.Operator(\n    \"rocksdb\",\n)",
-          "full": "import opendal\n\noperator = opendal.Operator(\n    \"rocksdb\",\n    # The path to the rocksdb data directory.\n    # datadir=\"...\",\n\n    # the working directory of the service. Can be \"/path/to/dir\"\n    #\n    # default is \"/\"\n    # root=\"...\",\n)"
-        },
-        {
-          "binding": "nodejs",
-          "language": "javascript",
-          "minimal": "import { Operator } from \"opendal\";\n\nconst operator = new Operator(\"rocksdb\", {\n});",
-          "full": "import { Operator } from \"opendal\";\n\nconst operator = new Operator(\"rocksdb\", {\n  // The path to the rocksdb data directory.\n  // datadir: \"...\",\n\n  // the working directory of the service. Can be \"/path/to/dir\"\n  //\n  // default is \"/\"\n  // root: \"...\",\n});"
-        }
-      ]
-    },
-    {
       "name": "s3",
       "scheme": "s3",
       "groups": [
@@ -5159,92 +4965,6 @@
           "language": "cpp",
           "minimal": "#include \"opendal.hpp\"\n\nstd::unordered_map<std::string, std::string> config{\n    {\"bucket\", \"example-bucket\"},\n    {\"project_ref\", \"example-project\"},\n    {\"region\", \"us-west-1\"},\n};\nopendal::Operator op(\"supabase\", config);",
           "full": "#include \"opendal.hpp\"\n\nstd::unordered_map<std::string, std::string> config{\n    // --- General ---\n    // Root within the bucket. The default is `/`.\n    // {\"root\", \"/\"},\n\n    // Bucket name.\n    {\"bucket\", \"example-bucket\"},\n\n    // Supabase project reference. Required unless `endpoint` is set.\n    {\"project_ref\", \"example-project\"},\n\n    // Region from the project’s S3 settings, used for signing.\n    {\"region\", \"us-west-1\"},\n\n    // Explicit HTTP(S) base endpoint. The default is\n    // `https://<project_ref>.storage.supabase.co/storage/v1/s3`.\n    // {\"endpoint\", \"...\"},\n    // --- Credentials ---\n    // Access key ID. Set this field together with `secret_access_key`.\n    // {\"access_key_id\", \"...\"},\n\n    // Secret access key. Set this field together with `access_key_id`.\n    // {\"secret_access_key\", \"...\"},\n\n    // User JWT for Supabase session authentication. Requires `access_key_id`\n    // and `secret_access_key`.\n    // {\"session_token\", \"...\"},\n\n    // Disable loading credentials from AWS environment variables and shared profile files.\n    //\n    // Set both `access_key_id` and `secret_access_key` when enabled.\n    // {\"disable_config_load\", \"false\"},\n};\nopendal::Operator op(\"supabase\", config);"
-        }
-      ]
-    },
-    {
-      "name": "surrealdb",
-      "scheme": "surrealdb",
-      "groups": [
-        "General"
-      ],
-      "configs": [
-        {
-          "name": "connection_string",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "The connection string for surrealdb."
-        },
-        {
-          "name": "username",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "The username for surrealdb."
-        },
-        {
-          "name": "password",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "The password for surrealdb."
-        },
-        {
-          "name": "namespace",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "The namespace for surrealdb."
-        },
-        {
-          "name": "database",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "The database for surrealdb."
-        },
-        {
-          "name": "table",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "The table for surrealdb."
-        },
-        {
-          "name": "key_field",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "The key field for surrealdb."
-        },
-        {
-          "name": "value_field",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "The value field for surrealdb."
-        },
-        {
-          "name": "root",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "comments": "The root for surrealdb."
-        }
-      ],
-      "examples": [
-        {
-          "binding": "rust",
-          "language": "rust",
-          "minimal": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"surrealdb\", [\n])?;",
-          "full": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"surrealdb\", [\n    // The connection string for surrealdb.\n    // (\"connection_string\".to_string(), \"...\".to_string()),\n\n    // The username for surrealdb.\n    // (\"username\".to_string(), \"...\".to_string()),\n\n    // The password for surrealdb.\n    // (\"password\".to_string(), \"...\".to_string()),\n\n    // The namespace for surrealdb.\n    // (\"namespace\".to_string(), \"...\".to_string()),\n\n    // The database for surrealdb.\n    // (\"database\".to_string(), \"...\".to_string()),\n\n    // The table for surrealdb.\n    // (\"table\".to_string(), \"...\".to_string()),\n\n    // The key field for surrealdb.\n    // (\"key_field\".to_string(), \"...\".to_string()),\n\n    // The value field for surrealdb.\n    // (\"value_field\".to_string(), \"...\".to_string()),\n\n    // The root for surrealdb.\n    // (\"root\".to_string(), \"...\".to_string()),\n])?;"
-        },
-        {
-          "binding": "python",
-          "language": "python",
-          "minimal": "import opendal\n\noperator = opendal.Operator(\n    \"surrealdb\",\n)",
-          "full": "import opendal\n\noperator = opendal.Operator(\n    \"surrealdb\",\n    # The connection string for surrealdb.\n    # connection_string=\"...\",\n\n    # The username for surrealdb.\n    # username=\"...\",\n\n    # The password for surrealdb.\n    # password=\"...\",\n\n    # The namespace for surrealdb.\n    # namespace=\"...\",\n\n    # The database for surrealdb.\n    # database=\"...\",\n\n    # The table for surrealdb.\n    # table=\"...\",\n\n    # The key field for surrealdb.\n    # key_field=\"...\",\n\n    # The value field for surrealdb.\n    # value_field=\"...\",\n\n    # The root for surrealdb.\n    # root=\"...\",\n)"
         }
       ]
     },

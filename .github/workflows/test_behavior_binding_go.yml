@@ -61,7 +61,6 @@ jobs:
         uses: ./.github/actions/setup
         with:
           need-protoc: true
-          need-rocksdb: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup 1Password Connect

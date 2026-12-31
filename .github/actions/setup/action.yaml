@@ -18,10 +18,6 @@
 name: Setup Rust Builder
 description: "Prepare Rust Build Environment"
 inputs:
-  need-rocksdb:
-    description: "This setup needs rocksdb or not"
-  need-foundationdb:
-    description: "This setup needs foundationdb or not"
   need-nextest:
     description: "This setup needs nextest or not"
   need-protoc:
@@ -52,14 +48,6 @@ runs:
         echo "CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse" >> $GITHUB_ENV
         # Make sure rust has been setup
         cargo version
-
-    # Make sure all required lib has been installed.
-    - name: Setup Linux
-      if: runner.os == 'Linux'
-      shell: bash
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y libclang-dev libgflags-dev libsnappy-dev zlib1g-dev libbz2-dev liblz4-dev libzstd-dev
 
     - name: Setup Protoc
       if: inputs.need-protoc == 'true'
@@ -158,61 +146,3 @@ runs:
       uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
       with:
         tool: cargo-semver-checks@0.52.0
-
-    - name: Setup rocksdb on linux
-      if: runner.os == 'Linux' && inputs.need-rocksdb == 'true'
-      shell: bash
-      run: |
-        # Set rocksdb lib path
-        echo "ROCKSDB_LIB_DIR=/tmp/rocksdb/lib" >> $GITHUB_ENV
-
-    - name: Cache rocksdb
-      id: cache-rocksdb
-      uses: actions/cache@v6
-      if: runner.os == 'Linux' && inputs.need-rocksdb == 'true'
-      with:
-        path: /tmp/rocksdb
-        key: r3-rocksdb-10.4.2-${{ runner.os }}-${{ runner.arch }}
-
-    - name: Build rocksdb if not cached
-      if: steps.cache-rocksdb.outputs.cache-hit != 'true' && runner.os == 'Linux' && inputs.need-rocksdb == 'true'
-      shell: bash
-      run: |
-        set -e
-
-        cd /tmp
-        curl https://github.com/facebook/rocksdb/archive/refs/tags/v10.4.2.tar.gz -L -o rocksdb.tar.gz
-        tar -xzf rocksdb.tar.gz
-        cd rocksdb-10.4.2
-
-        mkdir /tmp/rocksdb
-        cmake -DCMAKE_INSTALL_PREFIX=/tmp/rocksdb -DPORTABLE=1
-        make -j$(nproc)
-        make install
-
-        cd ..
-        rm -rf /tmp/rocksdb-10.4.2
-
-    - name: Cache foundationdb
-      id: cache-foundationdb
-      uses: actions/cache@v6
-      if: runner.os == 'Linux' && inputs.need-foundationdb == 'true'
-      with:
-        path: /etc/foundationdb
-        key: r0-foundationdb-7.3.69
-
-    - name: Build foundationdb if not cached
-      if: steps.cache-foundationdb.outputs.cache-hit != 'true' && runner.os == 'Linux' && inputs.need-foundationdb == 'true'
-      shell: bash
-      run: |
-        set -e
-
-        cd /tmp
-
-        curl https://github.com/apple/foundationdb/releases/download/7.3.69/foundationdb-clients_7.3.69-1_amd64.deb -L -o foundationdb-clients_7.3.69-1_amd64.deb
-        curl https://github.com/apple/foundationdb/releases/download/7.3.69/foundationdb-server_7.3.69-1_amd64.deb -L -o foundationdb-server_7.3.69-1_amd64.deb
-
-        sudo dpkg -i foundationdb-clients_7.3.69-1_amd64.deb foundationdb-server_7.3.69-1_amd64.deb
-
-        rm foundationdb-clients_7.3.69-1_amd64.deb
-        rm foundationdb-server_7.3.69-1_amd64.deb

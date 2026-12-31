@@ -36,10 +36,6 @@ unused_async = "warn"
 
 [package.metadata.docs.rs]
 all-features = true
-# Skip compiling RocksDB C++ from source on docs.rs: librocksdb-sys spawns
-# NUM_JOBS parallel c++ compilers and OOMs the 6.4 GB sandbox, while
-# `cargo rustdoc --lib` only runs bindgen and never links librocksdb.
-cargo-args = ["--config", 'env.ROCKSDB_LIB_DIR="/usr/lib"']
 
 [features]
 # Enable OpenDAL's default Reqsign signing crypto provider (AWS-LC on native
@@ -85,7 +81,6 @@ http-transport-reqwest-rustls-no-provider = [
   "opendal-http-transport-reqwest/rustls-no-provider",
 ]
 layers-aimd = ["dep:opendal-layer-aimd"]
-layers-async-backtrace = ["dep:opendal-layer-async-backtrace"]
 layers-await-tree = ["dep:opendal-layer-await-tree"]
 layers-cache = ["dep:opendal-layer-cache"]
 layers-chaos = ["dep:opendal-layer-chaos"]
@@ -136,7 +131,6 @@ services-dashmap = ["dep:opendal-service-dashmap"]
 services-dbfs = ["dep:opendal-service-dbfs"]
 services-dropbox = ["dep:opendal-service-dropbox", "dep:opendal-reqsign"]
 services-etcd = ["dep:opendal-service-etcd"]
-services-foundationdb = ["dep:opendal-service-foundationdb"]
 services-foyer = ["dep:opendal-service-foyer"]
 services-fs = ["dep:opendal-service-fs"]
 services-ftp = ["dep:opendal-service-ftp"]
@@ -144,14 +138,12 @@ services-gcs = ["dep:opendal-service-gcs", "dep:opendal-reqsign"]
 services-gcs-grpc = ["dep:opendal-service-gcs-grpc", "dep:opendal-reqsign"]
 services-gdrive = ["dep:opendal-service-gdrive", "dep:opendal-reqsign"]
 services-ghac = ["dep:opendal-service-ghac", "dep:opendal-reqsign"]
-services-git = ["dep:opendal-service-git"]
 services-github = ["dep:opendal-service-github", "dep:opendal-reqsign"]
 services-goosefs = ["dep:opendal-service-goosefs"]
 services-gridfs = ["dep:opendal-service-gridfs"]
 services-hdfs = ["dep:opendal-service-hdfs"]
 services-hdfs-native = ["dep:opendal-service-hdfs-native"]
 services-hf = ["dep:opendal-service-hf"]
-services-hf3fs = ["dep:opendal-service-hf3fs"]
 services-http = ["dep:opendal-service-http"]
 services-huggingface = ["services-hf"]
 services-koofr = ["dep:opendal-service-koofr", "dep:opendal-reqsign"]
@@ -177,13 +169,11 @@ services-redis-native-tls = [
   "opendal-service-redis?/native-tls",
 ]
 services-remotestorage = ["dep:opendal-service-remotestorage"]
-services-rocksdb = ["dep:opendal-service-rocksdb"]
 services-s3 = ["dep:opendal-service-s3", "dep:opendal-reqsign"]
 services-seafile = ["dep:opendal-service-seafile", "dep:opendal-reqsign"]
 services-sftp = ["dep:opendal-service-sftp"]
 services-sled = ["dep:opendal-service-sled"]
 services-sqlite = ["dep:opendal-service-sqlite"]
-services-surrealdb = ["dep:opendal-service-surrealdb"]
 services-swift = ["dep:opendal-service-swift", "dep:opendal-reqsign"]
 services-tos = ["dep:opendal-service-tos", "dep:opendal-reqsign"]
 services-upyun = ["dep:opendal-service-upyun", "dep:opendal-reqsign"]
@@ -224,7 +214,6 @@ opendal-core = { path = "../core", version = "0.60.0", default-features = false 
 opendal-executor-tokio = { path = "../executors/tokio", version = "0.60.0", optional = true }
 opendal-http-transport-reqwest = { path = "../http-transports/reqwest", version = "0.60.0", optional = true, default-features = false }
 opendal-layer-aimd = { path = "../layers/aimd", version = "0.60.0", optional = true, default-features = false }
-opendal-layer-async-backtrace = { path = "../layers/async-backtrace", version = "0.60.0", optional = true, default-features = false }
 opendal-layer-await-tree = { path = "../layers/await-tree", version = "0.60.0", optional = true, default-features = false }
 opendal-layer-cache = { path = "../layers/cache", version = "0.60.0", optional = true, default-features = false }
 opendal-layer-chaos = { path = "../layers/chaos", version = "0.60.0", optional = true, default-features = false }
@@ -267,7 +256,6 @@ opendal-service-dashmap = { path = "../services/dashmap", version = "0.60.0", op
 opendal-service-dbfs = { path = "../services/dbfs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-dropbox = { path = "../services/dropbox", version = "0.60.0", optional = true, default-features = false }
 opendal-service-etcd = { path = "../services/etcd", version = "0.60.0", optional = true, default-features = false }
-opendal-service-foundationdb = { path = "../services/foundationdb", version = "0.60.0", optional = true, default-features = false }
 opendal-service-foyer = { path = "../services/foyer", version = "0.60.0", optional = true, default-features = false }
 opendal-service-fs = { path = "../services/fs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-ftp = { path = "../services/ftp", version = "0.60.0", optional = true, default-features = false }
@@ -275,14 +263,12 @@ opendal-service-gcs = { path = "../services/gcs", version = "0.60.0", optional =
 opendal-service-gcs-grpc = { path = "../services/gcs-grpc", version = "0.60.0", optional = true, default-features = false }
 opendal-service-gdrive = { path = "../services/gdrive", version = "0.60.0", optional = true, default-features = false }
 opendal-service-ghac = { path = "../services/ghac", version = "0.60.0", optional = true, default-features = false }
-opendal-service-git = { path = "../services/git", version = "0.60.0", optional = true, default-features = false }
 opendal-service-github = { path = "../services/github", version = "0.60.0", optional = true, default-features = false }
 opendal-service-goosefs = { path = "../services/goosefs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-gridfs = { path = "../services/gridfs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-hdfs = { path = "../services/hdfs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-hdfs-native = { path = "../services/hdfs-native", version = "0.60.0", optional = true, default-features = false }
 opendal-service-hf = { path = "../services/hf", version = "0.60.0", optional = true, default-features = false }
-opendal-service-hf3fs = { path = "../services/hf3fs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-http = { path = "../services/http", version = "0.60.0", optional = true, default-features = false }
 opendal-service-koofr = { path = "../services/koofr", version = "0.60.0", optional = true, default-features = false }
 opendal-service-lakefs = { path = "../services/lakefs", version = "0.60.0", optional = true, default-features = false }
@@ -300,13 +286,11 @@ opendal-service-postgresql = { path = "../services/postgresql", version = "0.60.
 opendal-service-redb = { path = "../services/redb", version = "0.60.0", optional = true, default-features = false }
 opendal-service-redis = { path = "../services/redis", version = "0.60.0", optional = true, default-features = false }
 opendal-service-remotestorage = { path = "../services/remotestorage", version = "0.60.0", optional = true, default-features = false }
-opendal-service-rocksdb = { path = "../services/rocksdb", version = "0.60.0", optional = true, default-features = false }
 opendal-service-s3 = { path = "../services/s3", version = "0.60.0", optional = true, default-features = false }
 opendal-service-seafile = { path = "../services/seafile", version = "0.60.0", optional = true, default-features = false }
 opendal-service-sftp = { path = "../services/sftp", version = "0.60.0", optional = true, default-features = false }
 opendal-service-sled = { path = "../services/sled", version = "0.60.0", optional = true, default-features = false }
 opendal-service-sqlite = { path = "../services/sqlite", version = "0.60.0", optional = true, default-features = false }
-opendal-service-surrealdb = { path = "../services/surrealdb", version = "0.60.0", optional = true, default-features = false }
 opendal-service-swift = { path = "../services/swift", version = "0.60.0", optional = true, default-features = false }
 opendal-service-tos = { path = "../services/tos", version = "0.60.0", optional = true, default-features = false }
 opendal-service-upyun = { path = "../services/upyun", version = "0.60.0", optional = true, default-features = false }

@@ -1,5 +1,19 @@
 # Unreleased
 
+## Move heavy and standalone crates to `opendal-contrib` in Rust 0.61
+
+The following crates have been moved out of `apache/opendal` into community-supported repositories under [`opendal-contrib`](https://github.com/opendal-contrib) (keeping their existing crates.io names) and removed from the `opendal` facade crate's features and automatic scheme registration:
+
+- `opendal-service-hf3fs` (`services-hf3fs`) → [opendal-contrib/opendal-service-hf3fs](https://github.com/opendal-contrib/opendal-service-hf3fs). For filesystem-only access on a mounted 3FS directory without USRBIO, use the built-in `fs` service instead. Note that published `opendal-service-hf3fs 0.60.0` delegated root deletion to `fs` (clearing children under the configured root); the community `main` branch rejects deleting the configured root.
+- `opendal-service-rocksdb` (`services-rocksdb`) → [opendal-contrib/opendal-service-rocksdb](https://github.com/opendal-contrib/opendal-service-rocksdb)
+- `opendal-service-foundationdb` (`services-foundationdb`) → [opendal-contrib/opendal-service-foundationdb](https://github.com/opendal-contrib/opendal-service-foundationdb)
+- `opendal-service-surrealdb` (`services-surrealdb`) → [opendal-contrib/opendal-service-surrealdb](https://github.com/opendal-contrib/opendal-service-surrealdb)
+- `opendal-service-git` (`services-git`) → [opendal-contrib/opendal-service-git](https://github.com/opendal-contrib/opendal-service-git)
+- `opendal-executor-compio` and `opendal-http-transport-cyper` → [opendal-contrib/opendal-compio](https://github.com/opendal-contrib/opendal-compio)
+- `opendal-layer-async-backtrace` (`layers-async-backtrace`) → [opendal-contrib/opendal-layer-async-backtrace](https://github.com/opendal-contrib/opendal-layer-async-backtrace)
+
+To continue using any of these crates, depend on the standalone crate directly alongside `opendal-core` (or `opendal`) and construct operators via `Operator::new(...)`, or register the scheme on `OperatorRegistry` for `Operator::from_uri` / `Operator::via_iter`.
+
 ## Switch the default Reqsign crypto provider to AWS-LC in Rust 0.61
 
 OpenDAL now uses Reqsign 0.22 (`reqsign-core` 4.1) and selects AWS-LC

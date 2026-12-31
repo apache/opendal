@@ -51,7 +51,6 @@ jobs:
         with:
           need-nextest: true
           need-protoc: true
-          need-rocksdb: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # Useful for debugging
@@ -89,7 +88,6 @@ jobs:
         with:
           need-nextest: true
           need-protoc: true
-          need-rocksdb: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Test native library

@@ -47,7 +47,6 @@ jobs:
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
         with:
-          need-rocksdb: true
           need-protoc: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -81,7 +80,6 @@ jobs:
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
         with:
-          need-rocksdb: true
           need-protoc: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -250,7 +248,6 @@ jobs:
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
         with:
-          need-rocksdb: true
           need-protoc: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -267,7 +264,6 @@ jobs:
             services-dropbox
             services-etcd
             # FIXME this requires a preinstalled fdb library
-            # services-foundationdb
             services-fs
             services-ftp
             services-gcs
@@ -277,7 +273,6 @@ jobs:
             # services-hdfs
             services-http
             services-hf
-            services-hf3fs
             services-memcached
             services-memory
             services-mini-moka
@@ -289,8 +284,6 @@ jobs:
             services-postgresql
             services-redb
             services-redis
-            # TODO: we need to find ways to using pre-install rocksdb library
-            # services-rocksdb
             services-s3
             services-seafile
             services-sftp
@@ -366,8 +359,6 @@ jobs:
         uses: ./.github/actions/setup
         with:
           need-protoc: true
-          need-rocksdb: true
-          need-foundationdb: true
           need-nextest: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -376,8 +367,8 @@ jobs:
         run: |
           cargo nextest run --workspace --no-fail-fast --all-features
         env:
-          # Add rocksdb and java lib path to LD_LIBRARY_PATH
-          LD_LIBRARY_PATH: /tmp/rocksdb/lib:${{ env.JAVA_HOME }}/lib/server:${{ env.LD_LIBRARY_PATH }}
+          # Add java lib path to LD_LIBRARY_PATH
+          LD_LIBRARY_PATH: ${{ env.JAVA_HOME }}/lib/server:${{ env.LD_LIBRARY_PATH }}
 
   # Catches regressions that only appear without default features, such as
   # explicit HTTP context initialization and reqwest provider selection.
@@ -462,8 +453,6 @@ jobs:
         uses: ./.github/actions/setup
         with:
           need-protoc: true
-          need-rocksdb: true
-          need-foundationdb: true
           need-nextest: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -472,5 +461,5 @@ jobs:
         run: |
           cargo test --workspace --doc --all-features
         env:
-          # Add rocksdb and java lib path to LD_LIBRARY_PATH
-          LD_LIBRARY_PATH: /tmp/rocksdb/lib:${{ env.JAVA_HOME }}/lib/server:${{ env.LD_LIBRARY_PATH }}
+          # Add java lib path to LD_LIBRARY_PATH
+          LD_LIBRARY_PATH: ${{ env.JAVA_HOME }}/lib/server:${{ env.LD_LIBRARY_PATH }}

@@ -124,6 +124,14 @@ impl Language {
         let syntax = match self {
             Python => r#"(?s:""".*?"""|'''.*?''')|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"#,
             Ruby => r#""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"#,
+            // Match verbatim and raw strings first. An interpolated field can
+            // contain its own quoted arguments, which the field scanner skips.
+            Dotnet => concat!(
+                r#"(?:\$@|@\$?)"(?:""|[^"])*""#,
+                r#"|(?s:\$*"{3,}.*?"{3,})"#,
+                r#"|\$"(?:\\.|[^"\\{]|\{\{|\{(?:[^{}"]|"(?:\\.|[^"\\])*")*\})*""#,
+                r#"|"(?:\\.|[^"\\])*""#,
+            ),
             Go | Node => r#""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"#,
             _ => r#""(?:\\.|[^"\\])*""#,
         };
@@ -187,6 +195,7 @@ impl Language {
                 r"\b(?P<poll>sleep|retry|(?:poll|wait_for|wait_until|eventually)(?:_\w+)?)\b\??",
             ],
             Dotnet => &[
+                r"(?P<brace>[{}])",
                 r"(?i)\b(?:public|private|protected|internal)\s+(?:static\s+)?(?:async\s+)?[\w.<>?\[\]]+\s+(?P<function>\w+)\s*\(",
                 r"\b(?P<env>OPENDAL_\w+|BehaviorSetup\s*\.\s*Value|GetEnvironmentVariables?)\b",
                 r"\b(?P<service>Scheme|ServiceName|Info\s*\.\s*Name|(?:Is|Uses|For|Get|Has)(?:Service|Scheme|Memory|Fs|Gcs|S3|Azure|Backend|Provider)\w*|new\s+Operator)\b",
@@ -224,6 +233,29 @@ fn python_lookup(before: &str, value: &str) -> bool {
     matches!(value, "service_name" | "scheme") && PY_LOOKUP.is_match(before)
 }
 
+fn rust_format_captures(
+    before: &str,
+    value: &str,
+    offset: usize,
+    mut report: impl FnMut(Rule, &str, usize),
+) {
+    // Rust format strings capture identifiers. Skip doubled opening braces.
+    static FORMAT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"\b(?:(?:format(?:_args)?|e?print(?:ln)?|panic|unreachable|todo|unimplemented)!\s*[(\[{]",
+            r"|(?:write(?:ln)?|(?:debug_)?assert)!\s*[(\[{][^,;]+,",
+            r"|(?:debug_)?assert_(?:eq|ne)!\s*[(\[{][^,;]+,[^,;]+,)\s*(?:r#*)?$",
+        )).unwrap()
+    });
+    static CAPTURE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\{\{|\{(\w+_SCHEME)\s*[:}]").unwrap());
+    if FORMAT.is_match(before) {
+        for name in CAPTURE.captures_iter(value).filter_map(|c| c.get(1)) {
+            report(Rule::Service, name.as_str(), offset + 1 + name.start());
+        }
+    }
+}
+
 fn scan_interpolations(
     language: Language,
     tokens: &Regex,
@@ -235,16 +267,33 @@ fn scan_interpolations(
     static F_PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:fr?|rf)$").unwrap());
     static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{|\{").unwrap());
     static TEMPLATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s:\\.)|\$\{").unwrap());
+    static RAW_FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{+").unwrap());
+    if !raw.contains('{') {
+        return;
+    }
+    let value = &raw[1..raw.len() - 1];
+    let mut raw_braces = 0;
     let open = match language {
+        Rust => return rust_format_captures(before, value, offset, report),
+        Dotnet if before.ends_with("$@") || before.ends_with("@$") => &*FIELD,
+        Dotnet if raw.starts_with("\"\"\"") && before.ends_with('$') => {
+            // Each leading dollar adds one brace to the interpolation delimiter.
+            raw_braces = before.bytes().rev().take_while(|&b| b == b'$').count();
+            &*RAW_FIELD
+        }
+        Dotnet if before.ends_with('$') => &*FIELD,
         Python if F_PREFIX.is_match(before) => &*FIELD,
         Node if raw.starts_with('`') => &*TEMPLATE,
         _ => return,
     };
-    let value = &raw[1..raw.len() - 1];
     let mut cursor = 0;
     while let Some(marker) = open.find_at(value, cursor) {
         cursor = marker.end();
-        if !matches!(marker.as_str(), "{" | "${") {
+        if raw_braces > 0 {
+            if marker.len() < raw_braces {
+                continue;
+            }
+        } else if !matches!(marker.as_str(), "{" | "${") {
             continue;
         }
         // Reuse the suite tokens so strings and comments inside a
@@ -391,6 +440,13 @@ fn sites(
                 .map_or_else(|| "<module>".to_string(), |(_, _, name)| name.clone());
         }
         let mut report = |rule, kind: &str, position| {
+            let kind = match language {
+                Rust if kind.starts_with("return") && kind.contains("Ok") => {
+                    "return Ok(())".to_string()
+                }
+                Rust | Cpp | Dotnet => kind.split_whitespace().collect(),
+                _ => kind.to_string(),
+            };
             let line = starts.partition_point(|&p| p <= position) + 1;
             let mut violation = Violation::source(
                 path,
@@ -409,7 +465,9 @@ fn sites(
             if title == Some(offset) {
                 continue;
             }
-            let raw = literal.as_str();
+            let raw = literal.as_str().trim_start_matches(['@', '$']);
+            let offset = literal.end() - raw.len();
+            let before = &source[..offset];
             let value = &raw[1..raw.len() - 1];
             for key in KEY.find_iter(value) {
                 report(Rule::Env, key.as_str(), offset + 1 + key.start());
@@ -498,15 +556,12 @@ fn sites(
             }
             (Rule::Poll, site.as_str())
         };
-        let kind = match language {
-            Rust if kind.starts_with("return") && kind.contains("Ok") => {
-                "return Ok(())".to_string()
-            }
-            Rust | Cpp | Dotnet => kind.split_whitespace().collect(),
-            Ruby => matched.as_str().to_string(),
-            _ => kind.to_string(),
+        let kind = if language == Ruby {
+            matched.as_str()
+        } else {
+            kind
         };
-        report(rule, &kind, offset);
+        report(rule, kind, offset);
     }
     found
 }
@@ -790,6 +845,59 @@ public void Portable()
                 (10, "Shared", "Info.Name", Service),
                 (11, "Shared", "BehaviorSetup.Value", Env),
                 (13, "Helper", "returnTask.CompletedTask;", Skip),
+            ],
+        );
+    }
+
+    #[test]
+    fn dotnet_interpolated_guards() {
+        let source = r####"public void TestWrite()
+{
+    Assert.SkipWhen($"{Op.Info.Scheme}:{Op.Info.Name}" == "s3:ci", "unsupported");
+    var text = "{Op.Info.Scheme}" + $"{{Op.Info.Name}}";
+    // $"{Op.Info.Scheme}"
+    var key = $@"""{Op.Info . Name}""" + @$"{Op.Info.Scheme}";
+    var raw = $$"""
+        {Op.Info.Scheme} {{Op.Info.Name}}
+        {{Op.Info.Scheme /* Info.Name */}}
+        """;
+    var single = $"""{BehaviorSetup.Value(key)}""";
+    var inert = """{Op.Info.Scheme}""" + @"{Op.Info.Name}";
+    var literal = $"""{string.Join("Scheme", items)}""";
+    var nested = $"{string.Join("Scheme", items)}:{Op.Info.Name}";
+}"####;
+        assert_sites(
+            Dotnet,
+            source,
+            &[
+                (3, "TestWrite", "Scheme", Service),
+                (3, "TestWrite", "Info.Name", Service),
+                (6, "TestWrite", "Info.Name", Service),
+                (6, "TestWrite", "Scheme", Service),
+                (8, "TestWrite", "Info.Name", Service),
+                (9, "TestWrite", "Scheme", Service),
+                (11, "TestWrite", "BehaviorSetup.Value", Env),
+                (14, "TestWrite", "Info.Name", Service),
+            ],
+        );
+    }
+
+    #[test]
+    fn rust_format_captures() {
+        assert_sites(
+            Rust,
+            r##"fn test_write() {
+    let mut key = format!("SKIP_{S3_SCHEME:?}");
+    let other = format!(r#"{FS_SCHEME}"#);
+    let text = "{S3_SCHEME}";
+    let escaped = format!("{{S3_SCHEME}}");
+    write!(&mut key, "{B2_SCHEME}");
+    // format!("{S3_SCHEME}")
+}"##,
+            &[
+                (2, "test_write", "S3_SCHEME", Service),
+                (3, "test_write", "FS_SCHEME", Service),
+                (6, "test_write", "B2_SCHEME", Service),
             ],
         );
     }

@@ -1,5 +1,22 @@
 # Unreleased
 
+## Provide a Reqsign crypto provider for GHAC v2 in Rust 0.61
+
+`opendal-service-ghac` now computes the cache service v2 version SHA-256 digest
+through the configured Reqsign `CryptoProvider` instead of a direct `sha2`
+dependency.
+
+- With default `opendal` features, `reqsign-default-crypto` supplies the
+  provider automatically.
+- If you build with `--no-default-features --features services-ghac` or depend
+  directly on `opendal-service-ghac` when cache service v2 is active
+  (`ACTIONS_CACHE_SERVICE_V2` set on non-GHES hosts), `Operator::new` now
+  returns `ErrorKind::ConfigInvalid` even for read-only callers unless a
+  Reqsign `CryptoProvider` is available. Enable `opendal/reqsign-default-crypto`
+  or `opendal-reqsign/default-crypto`, or call
+  `opendal_reqsign::reqsign_core::crypto::install_default` before building the
+  operator.
+
 ## Switch the default Reqsign crypto provider to AWS-LC in Rust 0.61
 
 OpenDAL now uses Reqsign 0.22 (`reqsign-core` 4.1) and selects AWS-LC

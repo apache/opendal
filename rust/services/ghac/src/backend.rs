@@ -119,18 +119,15 @@ impl GhacBuilder {
         }
         self
     }
-}
-
-impl Builder for GhacBuilder {
-    type Config = GhacConfig;
-
-    fn build(self) -> Result<impl Service> {
+    fn build_with(
+        self,
+        service_version: GhacVersion,
+        crypto_ctx: &opendal_reqsign::reqsign_core::Context,
+    ) -> Result<GhacBackend> {
         debug!("backend build started: {self:?}");
 
         let root = normalize_root(&self.config.root.unwrap_or_default());
         debug!("backend use root {root}");
-
-        let service_version = get_cache_service_version();
         debug!("backend use service version {service_version:?}");
 
         let mut version = self
@@ -141,7 +138,7 @@ impl Builder for GhacBuilder {
         debug!("backend use version {version}");
         // ghac requires to use hex digest of Sha256 as version.
         if matches!(service_version, GhacVersion::V2) {
-            version = hash_v2_version(&opendal_reqsign::context(), &version)?;
+            version = hash_v2_version(crypto_ctx, &version)?;
         }
 
         let cache_url = self
@@ -180,6 +177,14 @@ impl Builder for GhacBuilder {
         Ok(GhacBackend {
             core: Arc::new(core),
         })
+    }
+}
+
+impl Builder for GhacBuilder {
+    type Config = GhacConfig;
+
+    fn build(self) -> Result<impl Service> {
+        self.build_with(get_cache_service_version(), &opendal_reqsign::context())
     }
 }
 
@@ -355,43 +360,9 @@ impl Service for GhacBackend {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
-    use std::sync::Mutex;
-
     use opendal_reqsign::reqsign_core;
 
     use super::*;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-    struct EnvGuard {
-        saved: Vec<(&'static str, Option<OsString>)>,
-    }
-
-    impl EnvGuard {
-        fn set(vars: &[(&'static str, Option<&str>)]) -> Self {
-            let mut saved = Vec::with_capacity(vars.len());
-            for &(key, value) in vars {
-                saved.push((key, env::var_os(key)));
-                match value {
-                    Some(v) => unsafe { env::set_var(key, v) },
-                    None => unsafe { env::remove_var(key) },
-                }
-            }
-            Self { saved }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            for (key, value) in self.saved.drain(..).rev() {
-                match value {
-                    Some(v) => unsafe { env::set_var(key, v) },
-                    None => unsafe { env::remove_var(key) },
-                }
-            }
-        }
-    }
 
     #[derive(Debug)]
     struct FailingCryptoProvider {
@@ -422,70 +393,71 @@ mod tests {
 
     #[test]
     fn build_hashes_v2_version_with_reqsign_crypto_provider() {
-        let _lock = ENV_LOCK.lock().unwrap();
-        let _env = EnvGuard::set(&[
-            ("GITHUB_SERVER_URL", Some("https://github.com")),
-            (ACTIONS_CACHE_SERVICE_V2, Some("1")),
-        ]);
+        let crypto_ctx = opendal_reqsign::context();
 
-        let default_op = Operator::new(
-            GhacBuilder::default()
-                .endpoint("https://results.actions.githubusercontent.com")
-                .runtime_token("token"),
-        )
-        .expect("v2 ghac builder with default version must build");
+        let default_backend = GhacBuilder::default()
+            .endpoint("https://results.actions.githubusercontent.com")
+            .runtime_token("token")
+            .build_with(GhacVersion::V2, &crypto_ctx)
+            .expect("v2 ghac builder with default version must build");
         assert_eq!(
-            default_op.info().name(),
+            default_backend.info().name().as_ref(),
             "cb0e3883218d631e28f95c0dfdd51500409c61362e59f6cb643944fc2a657713"
         );
 
-        let custom_op = Operator::new(
-            GhacBuilder::default()
-                .endpoint("https://results.actions.githubusercontent.com")
-                .runtime_token("token")
-                .version("abc"),
-        )
-        .expect("v2 ghac builder with custom version must build");
+        let custom_backend = GhacBuilder::default()
+            .endpoint("https://results.actions.githubusercontent.com")
+            .runtime_token("token")
+            .version("abc")
+            .build_with(GhacVersion::V2, &crypto_ctx)
+            .expect("v2 ghac builder with custom version must build");
         assert_eq!(
-            custom_op.info().name(),
+            custom_backend.info().name().as_ref(),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
     }
 
     #[test]
-    fn build_keeps_v1_version_unhashed() {
-        let _lock = ENV_LOCK.lock().unwrap();
-        let _env = EnvGuard::set(&[
-            ("GITHUB_SERVER_URL", Some("https://github.com")),
-            (ACTIONS_CACHE_SERVICE_V2, None),
-        ]);
-
-        let op = Operator::new(
-            GhacBuilder::default()
-                .endpoint("https://artifactcache.actions.githubusercontent.com")
-                .runtime_token("token")
-                .version("abc"),
-        )
-        .expect("v1 ghac builder must build");
-        assert_eq!(op.info().name(), "abc");
+    fn build_keeps_v1_version_unhashed_without_crypto_provider() {
+        let missing_ctx = reqsign_core::Context::new();
+        let backend = GhacBuilder::default()
+            .endpoint("https://artifactcache.actions.githubusercontent.com")
+            .runtime_token("token")
+            .version("abc")
+            .build_with(GhacVersion::V1, &missing_ctx)
+            .expect("v1 ghac builder must build without a crypto provider");
+        assert_eq!(backend.info().name().as_ref(), "abc");
     }
 
     #[test]
-    fn hash_v2_version_maps_crypto_provider_errors() {
+    fn build_v2_maps_crypto_provider_errors() {
+        let builder = || {
+            GhacBuilder::default()
+                .endpoint("https://results.actions.githubusercontent.com")
+                .runtime_token("token")
+                .version("abc")
+        };
+
         let missing_ctx = reqsign_core::Context::new();
-        let err = hash_v2_version(&missing_ctx, "abc").unwrap_err();
+        let err = builder()
+            .build_with(GhacVersion::V2, &missing_ctx)
+            .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
 
         let invalid_ctx = reqsign_core::Context::new().with_crypto(FailingCryptoProvider {
             config_invalid: true,
         });
-        let err = hash_v2_version(&invalid_ctx, "abc").unwrap_err();
+        let err = builder()
+            .build_with(GhacVersion::V2, &invalid_ctx)
+            .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
 
         let unexpected_ctx = reqsign_core::Context::new().with_crypto(FailingCryptoProvider {
             config_invalid: false,
         });
-        let err = hash_v2_version(&unexpected_ctx, "abc").unwrap_err();
+        let err = builder()
+            .build_with(GhacVersion::V2, &unexpected_ctx)
+            .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unexpected);
     }
 }

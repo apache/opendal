@@ -218,6 +218,7 @@ ffi::options::FfiWriteOptions ToFfiOptions(const WriteOptions &options) {
       options.concurrent,
       ToFfiOptionalUsize(options.chunk),
       ToFfiOptionalWriteChecksum(options.checksum),
+      ToFfiOptionalString(options.content_language),
   };
 }
 

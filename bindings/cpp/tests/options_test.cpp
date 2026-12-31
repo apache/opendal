@@ -1228,10 +1228,9 @@ TEST(OptionsTest, WriteOptionsPositionalInitializerReachesBridge) {
   EXPECT_EQ(ffi.chunk.value, std::size_t{16});
   EXPECT_EQ(options.checksum, std::nullopt);
   EXPECT_FALSE(ffi.checksum.has_value);
+  EXPECT_EQ(options.content_language, std::nullopt);
+  EXPECT_FALSE(ffi.content_language.has_value);
 }
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
 
 TEST(OptionsTest, WriteOptionsChecksumFollowsChunk) {
   const opendal::Checksum checksum{"crc32c", {0xff, 0x00, 0x01, 0x80}};
@@ -1259,13 +1258,42 @@ TEST(OptionsTest, WriteOptionsChecksumFollowsChunk) {
   EXPECT_EQ(std::vector<std::uint8_t>(ffi.checksum.digest.begin(),
                                       ffi.checksum.digest.end()),
             checksum.digest);
+  EXPECT_EQ(options.content_language, std::nullopt);
+  EXPECT_FALSE(ffi.content_language.has_value);
+}
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+TEST(OptionsTest, WriteOptionsContentLanguageFollowsChecksum) {
+  const opendal::WriteOptions options{
+      /*append=*/false,
+      /*cache_control=*/{},
+      /*content_type=*/{},
+      /*content_disposition=*/{},
+      /*content_encoding=*/{},
+      /*user_metadata=*/{},
+      /*if_match=*/{},
+      /*if_none_match=*/{},
+      /*if_not_exists=*/false,
+      /*concurrent=*/1,
+      /*chunk=*/16,
+      /*checksum=*/opendal::WriteChecksum::Any(),
+      /*content_language=*/"fr-CA, en",
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+  ASSERT_TRUE(ffi.checksum.has_value);
+  EXPECT_EQ(ffi.checksum.kind, 0);
+  ASSERT_TRUE(ffi.content_language.has_value);
+  EXPECT_EQ(std::string(ffi.content_language.value), "fr-CA, en");
 }
 
 TEST(OptionsTest, WriteOptionsStructuredBindingsKeepMemberOrder) {
   opendal::WriteOptions options;
   auto &[append, cache_control, content_type, content_disposition,
          content_encoding, user_metadata, if_match, if_none_match,
-         if_not_exists, concurrent, chunk, checksum] = options;
+         if_not_exists, concurrent, chunk, checksum, content_language] = options;
 
   static_assert(
       std::is_same_v<
@@ -1274,14 +1302,15 @@ TEST(OptionsTest, WriteOptionsStructuredBindingsKeepMemberOrder) {
                      decltype(content_encoding), decltype(user_metadata),
                      decltype(if_match), decltype(if_none_match),
                      decltype(if_not_exists), decltype(concurrent),
-                     decltype(chunk), decltype(checksum)>,
+                     decltype(chunk), decltype(checksum),
+                     decltype(content_language)>,
           std::tuple<
               bool, OptionalString, OptionalString, OptionalString,
               OptionalString,
               std::optional<std::unordered_map<std::string, std::string>>,
               OptionalString, OptionalString, bool, std::size_t,
               std::optional<std::size_t>,
-              std::optional<opendal::WriteChecksum>>>);
+              std::optional<opendal::WriteChecksum>, OptionalString>>);
 
   EXPECT_EQ(&append, &options.append);
   EXPECT_EQ(&cache_control, &options.cache_control);
@@ -1295,6 +1324,7 @@ TEST(OptionsTest, WriteOptionsStructuredBindingsKeepMemberOrder) {
   EXPECT_EQ(&concurrent, &options.concurrent);
   EXPECT_EQ(&chunk, &options.chunk);
   EXPECT_EQ(&checksum, &options.checksum);
+  EXPECT_EQ(&content_language, &options.content_language);
 }
 
 TEST(OptionsTest, DefaultWriteOptionsReachBridgeAbsent) {
@@ -1316,6 +1346,8 @@ TEST(OptionsTest, DefaultWriteOptionsReachBridgeAbsent) {
   EXPECT_FALSE(ffi.chunk.has_value);
   EXPECT_EQ(options.checksum, std::nullopt);
   EXPECT_FALSE(ffi.checksum.has_value);
+  EXPECT_EQ(options.content_language, std::nullopt);
+  EXPECT_FALSE(ffi.content_language.has_value);
 }
 
 TEST(OptionsTest, WriteChecksumErrorsOnMemory) {

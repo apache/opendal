@@ -554,6 +554,7 @@ fn absent_write_options() -> ffi::FfiWriteOptions {
             algorithm: "ignored".to_string(),
             digest: vec![1],
         },
+        content_language: bridge_string(None),
     }
 }
 
@@ -577,6 +578,7 @@ fn test_write_options_carry_every_field() {
             algorithm: String::new(),
             digest: Vec::new(),
         },
+        content_language: bridge_string(Some("fr-CA, en")),
     };
 
     let mut expected = WriteOptions::default();
@@ -595,21 +597,24 @@ fn test_write_options_carry_every_field() {
     expected.concurrent = 4;
     expected.chunk = Some(16);
     expected.checksum = Some(WriteChecksum::Any);
+    expected.content_language = Some("fr-CA, en".to_string());
     assert_eq!(WriteOptions::try_from(opts).unwrap(), expected);
 }
 
 #[test]
 fn test_write_options_keep_explicit_empty_values() {
-    // An empty map and a zero chunk are set values.
+    // An empty map, a zero chunk and an empty string are set values.
     let opts = ffi::FfiWriteOptions {
         user_metadata: bridge_string_map(Some(&[])),
         chunk: bridge_usize(Some(0)),
+        content_language: bridge_string(Some("")),
         ..absent_write_options()
     };
 
     let options = WriteOptions::try_from(opts).unwrap();
     assert_eq!(options.user_metadata, Some(HashMap::new()));
     assert_eq!(options.chunk, Some(0));
+    assert_eq!(options.content_language.as_deref(), Some(""));
 }
 
 #[test]

@@ -517,6 +517,21 @@ class IOTest < ActiveSupport::TestCase
     $/, $. = separator, number
   end
 
+  test "binary reads reject incompatible record separators before consuming input" do
+    separator, number = $/, $.
+    $/ = "é"
+    File.binwrite("#{@root}/records", "aéb")
+    @op.open("records", "rb") do |io|
+      assert_raise(ArgumentError) { io.gets }
+      assert_raise(ArgumentError) { io.gets(0) }
+      assert_raise(ArgumentError) { io.readlines("é") }
+      assert_equal 0, io.lineno
+      assert_equal "aé".b, io.gets("é".b)
+    end
+  ensure
+    $/, $. = separator, number
+  end
+
   test "paragraph mode only chomps a complete paragraph separator" do
     separator, number = $/, $.
     $/ = ""

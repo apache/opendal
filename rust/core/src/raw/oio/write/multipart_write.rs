@@ -17,10 +17,6 @@
 
 use std::sync::Arc;
 
-use futures::Future;
-use futures::FutureExt;
-use futures::select;
-
 use crate::raw::*;
 use crate::*;
 
@@ -283,26 +279,17 @@ impl<W: MultipartWrite> MultipartWriter<W> {
                             part.size.get_or_insert(size);
                             Ok(part)
                         };
-                        match input.executor.timeout() {
-                            None => {
-                                let result = fut.await;
-                                (input, result)
-                            }
+                        let result = match input.executor.timeout() {
+                            None => fut.await,
                             Some(timeout) => {
-                                let result = select! {
-                                    result = fut.fuse() => {
-                                        result
-                                    }
-                                    _ = timeout.fuse() => {
-                                        Err(Error::new(
-                                            ErrorKind::Unexpected, "write part timeout")
-                                                .with_context("part_number", input.part_number.to_string())
-                                                .set_temporary())
-                                    }
-                                };
-                                (input, result)
+                                race_timeout(fut, timeout).await.unwrap_or_else(|| {
+                                    Err(Error::new(ErrorKind::Unexpected, "write part timeout")
+                                        .with_context("part_number", input.part_number.to_string())
+                                        .set_temporary())
+                                })
                             }
-                        }
+                        };
+                        (input, result)
                     }
                 })
             }),

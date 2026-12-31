@@ -20,7 +20,7 @@ use std::panic::AssertUnwindSafe;
 
 use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
-use futures::FutureExt;
+use futures_util::FutureExt;
 use libtest_mimic::{Arguments, Completion, Trial};
 use opendal_core::{Checksum, ChecksumAlgo, ErrorKind, Operator, OperatorRegistry, WriteChecksum};
 use opendal_service_oss::{OSS_SCHEME, register_oss_service};

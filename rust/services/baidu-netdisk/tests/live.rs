@@ -51,7 +51,7 @@ async fn test_baidu_netdisk_filename_copy() -> anyhow::Result<()> {
     use std::panic::AssertUnwindSafe;
 
     use anyhow::Context;
-    use futures::FutureExt;
+    use futures_util::FutureExt;
     use opendal_core::{ErrorKind, Operator};
     use opendal_layer_retry::RetryLayer;
     use opendal_service_baidu_netdisk::BaiduNetdisk;

@@ -53,6 +53,7 @@ auto-register-services = ["dep:ctor"]
 blocking = ["dep:opendal-blocking"]
 default = [
   "auto-register-services",
+  "futures",
   "http-transport-reqwest",
   "executors-tokio",
   "layers-concurrent-limit",
@@ -63,6 +64,7 @@ default = [
 ]
 # Install Tokio as the process-wide default executor through install_default().
 executors-tokio = ["dep:opendal-executor-tokio"]
+futures = ["opendal-core/futures"]
 # Default http-transport-reqwest transport feature, used for:
 # - install default http transport
 # - feature gate for various of bindings dependency
@@ -199,7 +201,7 @@ services-yandex-disk = [
   "dep:opendal-service-yandex-disk",
   "dep:opendal-reqsign",
 ]
-tests = ["blocking", "opendal-testkit"]
+tests = ["blocking", "futures", "opendal-testkit"]
 
 [lib]
 bench = false

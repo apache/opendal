@@ -235,6 +235,22 @@ mod tests {
         body_polled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     }
 
+    struct TrackedBody {
+        data: Option<Buffer>,
+        polled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl opendal_core::HttpBodyStream for TrackedBody {
+        fn poll_next(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<Buffer>>> {
+            self.polled
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            std::task::Poll::Ready(self.data.take().map(Ok))
+        }
+    }
+
     impl HttpTransport for Always200Transport {
         async fn fetch(&self, _req: http::Request<Buffer>) -> Result<Response<HttpBody>> {
             let mut builder = Response::builder().status(StatusCode::OK);
@@ -244,18 +260,10 @@ mod tests {
             } else {
                 None
             };
-            let data = bytes::Bytes::from_static(self.body);
-            let body_polled = self.body_polled.clone();
-            let mut yielded = false;
-            let body = futures::stream::poll_fn(move |_cx| {
-                body_polled.store(true, std::sync::atomic::Ordering::Relaxed);
-                if yielded {
-                    std::task::Poll::Ready(None)
-                } else {
-                    yielded = true;
-                    std::task::Poll::Ready(Some(Ok(Buffer::from(data.clone()))))
-                }
-            });
+            let body = TrackedBody {
+                data: Some(Buffer::from(self.body)),
+                polled: self.body_polled.clone(),
+            };
             Ok(builder.body(HttpBody::new(body, body_len)).unwrap())
         }
     }
@@ -274,7 +282,7 @@ mod tests {
             {
                 return Ok(Response::builder()
                     .status(StatusCode::NOT_MODIFIED)
-                    .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                    .body(HttpBody::empty())
                     .unwrap());
             }
 
@@ -315,10 +323,7 @@ mod tests {
             if let Some(cr) = content_range {
                 builder = builder.header(CONTENT_RANGE, cr);
             }
-            let body = HttpBody::new(
-                futures::stream::iter([Ok(Buffer::from(bytes::Bytes::copy_from_slice(slice)))]),
-                Some(slice.len() as u64),
-            );
+            let body = HttpBody::from_buffer(Buffer::from(bytes::Bytes::copy_from_slice(slice)));
             Ok(builder.body(body).unwrap())
         }
     }
@@ -333,7 +338,7 @@ mod tests {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Ok(Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .unwrap())
         }
     }

@@ -15,10 +15,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use crc_fast::{CrcAlgorithm, Digest};
-use futures::stream;
+use futures_core::Stream;
 
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -692,7 +694,6 @@ struct WriteObjectRequestState {
     finish_write: bool,
     crc32c: Option<u32>,
     first_message: Option<write_object_request::FirstMessage>,
-    emitted: bool,
 }
 
 fn write_object_requests(
@@ -701,7 +702,7 @@ fn write_object_requests(
     finish_write: bool,
     crc32c: Option<u32>,
     first_message: write_object_request::FirstMessage,
-) -> Result<impl futures::Stream<Item = WriteObjectRequest> + Send + 'static> {
+) -> Result<WriteObjectRequestState> {
     if !finish_write && !body.len().is_multiple_of(WRITE_CHUNK_ALIGNMENT) {
         return Err(Error::new(
             ErrorKind::Unexpected,
@@ -714,56 +715,56 @@ fn write_object_requests(
         })?)
         .ok_or_else(|| Error::new(ErrorKind::Unexpected, "GCS write offset exceeds i64"))?;
 
-    Ok(stream::unfold(
-        WriteObjectRequestState {
-            body,
-            write_offset,
-            finish_write,
-            crc32c,
-            first_message: Some(first_message),
-            emitted: false,
-        },
-        |mut state| async move {
-            if state.emitted && state.body.is_empty() {
-                return None;
-            }
+    Ok(WriteObjectRequestState {
+        body,
+        write_offset,
+        finish_write,
+        crc32c,
+        first_message: Some(first_message),
+    })
+}
 
-            state.emitted = true;
-            let (content, content_len) = if state.body.is_empty() {
-                (None, 0)
-            } else {
-                let size = state.body.len().min(MAX_WRITE_CHUNK_SIZE);
-                (Some(state.body.split_to(size).to_bytes()), size)
-            };
-            let finish_write = state.finish_write && state.body.is_empty();
-            let object_checksums = if finish_write {
-                state.crc32c.map(|crc32c| ObjectChecksums {
-                    crc32c: Some(crc32c),
-                })
-            } else {
-                None
-            };
-            let request = WriteObjectRequest {
-                write_offset: state.write_offset,
-                finish_write,
-                object_checksums,
-                first_message: state.first_message.take(),
-                data: content.map(|content| {
-                    write_object_request::Data::ChecksummedData(ChecksummedData { content })
-                }),
-            };
-            if content_len != 0 {
-                state.write_offset = state
-                    .write_offset
-                    .checked_add(
-                        i64::try_from(content_len)
-                            .expect("validated GCS write chunk size must fit in i64"),
-                    )
-                    .expect("validated GCS write offset must fit in i64");
-            }
-            Some((request, state))
-        },
-    ))
+impl Stream for WriteObjectRequestState {
+    type Item = WriteObjectRequest;
+
+    fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if self.first_message.is_none() && self.body.is_empty() {
+            return Poll::Ready(None);
+        }
+        let (content, content_len) = if self.body.is_empty() {
+            (None, 0)
+        } else {
+            let size = self.body.len().min(MAX_WRITE_CHUNK_SIZE);
+            (Some(self.body.split_to(size).to_bytes()), size)
+        };
+        let finish_write = self.finish_write && self.body.is_empty();
+        let object_checksums = if finish_write {
+            self.crc32c.map(|crc32c| ObjectChecksums {
+                crc32c: Some(crc32c),
+            })
+        } else {
+            None
+        };
+        let request = WriteObjectRequest {
+            write_offset: self.write_offset,
+            finish_write,
+            object_checksums,
+            first_message: self.first_message.take(),
+            data: content.map(|content| {
+                write_object_request::Data::ChecksummedData(ChecksummedData { content })
+            }),
+        };
+        if content_len != 0 {
+            self.write_offset = self
+                .write_offset
+                .checked_add(
+                    i64::try_from(content_len)
+                        .expect("validated GCS write chunk size must fit in i64"),
+                )
+                .expect("validated GCS write offset must fit in i64");
+        }
+        Poll::Ready(Some(request))
+    }
 }
 
 #[cfg(test)]
@@ -771,9 +772,16 @@ mod tests {
     use super::*;
     use crate::mock_tests::test_writer;
     use bytes::Bytes;
-    use futures::StreamExt;
-    use futures::executor::block_on;
     use opendal_core::raw::oio::Write as _;
+    use std::future::poll_fn;
+
+    async fn collect_requests(mut stream: WriteObjectRequestState) -> Vec<WriteObjectRequest> {
+        let mut requests = Vec::new();
+        while let Some(request) = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+            requests.push(request);
+        }
+        requests
+    }
 
     fn request_content(request: &WriteObjectRequest) -> Option<&Bytes> {
         request.data.as_ref().map(|data| match data {
@@ -781,11 +789,14 @@ mod tests {
         })
     }
 
-    #[test]
-    fn writer_keeps_the_first_write_on_the_one_shot_path() {
+    #[tokio::test]
+    async fn writer_keeps_the_first_write_on_the_one_shot_path() {
         let mut writer = test_writer("http://127.0.0.1:1", "test", None);
 
-        block_on(writer.write(Buffer::from(Bytes::from_static(b"hello world")))).unwrap();
+        writer
+            .write(Buffer::from(Bytes::from_static(b"hello world")))
+            .await
+            .unwrap();
 
         assert!(writer.upload_id.is_none());
         assert!(writer.pending.is_none());
@@ -795,14 +806,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn write_object_requests_builds_a_finite_put_stream() {
+    #[tokio::test]
+    async fn write_object_requests_builds_a_finite_put_stream() {
         let body = Buffer::from(vec![
             Bytes::from(vec![1; MAX_WRITE_CHUNK_SIZE - 1]),
             Bytes::from(vec![2; 2]),
             Bytes::from(vec![3; MAX_WRITE_CHUNK_SIZE + 16]),
         ]);
-        let requests = block_on(
+        let requests = collect_requests(
             write_object_requests(
                 body,
                 0,
@@ -810,9 +821,9 @@ mod tests {
                 Some(0x1234_5678),
                 write_object_request::FirstMessage::WriteObjectSpec(WriteObjectSpec::default()),
             )
-            .unwrap()
-            .collect::<Vec<_>>(),
-        );
+            .unwrap(),
+        )
+        .await;
 
         assert!(matches!(
             requests[0].first_message,
@@ -848,9 +859,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn write_object_requests_finishes_an_empty_object() {
-        let requests = block_on(
+    #[tokio::test]
+    async fn write_object_requests_finishes_an_empty_object() {
+        let requests = collect_requests(
             write_object_requests(
                 Buffer::new(),
                 0,
@@ -858,9 +869,9 @@ mod tests {
                 Some(0),
                 write_object_request::FirstMessage::WriteObjectSpec(WriteObjectSpec::default()),
             )
-            .unwrap()
-            .collect::<Vec<_>>(),
-        );
+            .unwrap(),
+        )
+        .await;
 
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].write_offset, 0);
@@ -873,8 +884,8 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn resumable_request_stream_requires_aligned_non_final_data() {
+    #[tokio::test]
+    async fn resumable_request_stream_requires_aligned_non_final_data() {
         assert!(
             write_object_requests(
                 Buffer::from(vec![0; WRITE_CHUNK_ALIGNMENT - 1]),
@@ -886,7 +897,7 @@ mod tests {
             .is_err()
         );
 
-        let requests = block_on(
+        let requests = collect_requests(
             write_object_requests(
                 Buffer::from(vec![0; WRITE_CHUNK_ALIGNMENT]),
                 23,
@@ -894,9 +905,9 @@ mod tests {
                 None,
                 write_object_request::FirstMessage::UploadId("upload-id".to_string()),
             )
-            .unwrap()
-            .collect::<Vec<_>>(),
-        );
+            .unwrap(),
+        )
+        .await;
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].write_offset, 23);
         assert!(!requests[0].finish_write);

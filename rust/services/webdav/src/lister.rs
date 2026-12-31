@@ -194,7 +194,6 @@ impl oio::PageList for WebdavLister {
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
-    use futures::stream;
     use http::{Request, Response, StatusCode};
 
     use super::super::backend::WebdavBuilder;
@@ -207,13 +206,9 @@ mod tests {
     impl HttpTransport for StaticPropfindTransport {
         async fn fetch(&self, _req: Request<Buffer>) -> Result<Response<HttpBody>> {
             let data = Bytes::from(self.body.clone());
-            let size = data.len() as u64;
             Ok(Response::builder()
                 .status(StatusCode::MULTI_STATUS)
-                .body(HttpBody::new(
-                    stream::iter([Ok(Buffer::from(data))]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(data)))
                 .unwrap())
         }
     }

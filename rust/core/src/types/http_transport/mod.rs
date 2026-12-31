@@ -34,6 +34,7 @@ use crate::types::Result;
 
 mod body;
 pub use body::HttpBody;
+pub use body::HttpBodyStream;
 
 mod uri;
 pub use uri::{HttpRedirect, HttpUri};

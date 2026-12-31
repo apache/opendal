@@ -15,8 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use futures::StreamExt;
-
 use opendal_core::Buffer;
 use opendal_core::*;
 
@@ -52,7 +50,7 @@ impl Iterator for BufferIterator {
             )));
         };
 
-        self.handle.block_on(inner.next())
+        self.handle.block_on(inner.next()).transpose()
     }
 }
 

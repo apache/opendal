@@ -17,24 +17,105 @@
 
 use crate::raw::MaybeSend;
 use crate::raw::oio::ReadStream;
-use crate::{Buffer, Error, ErrorKind, HttpBody, HttpTransporter, Reader, Result};
-use futures::{Stream, StreamExt, stream};
+use crate::{
+    Buffer, BufferStream, Error, ErrorKind, HttpBody, HttpBodyStream, HttpTransporter, Reader,
+    Result,
+};
 use http::{Request, Response, StatusCode, Uri};
 use std::ops::Range;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, ready};
 use url::Url;
 
-// A BufferStream may own a Send-only read future. HttpBody is also Sync,
-// but polling always has exclusive access and never needs to lock.
-fn upload_body(
-    stream: impl Stream<Item = Result<Buffer>> + MaybeSend + 'static,
-    size: Option<u64>,
-) -> HttpBody {
-    let mut stream = Mutex::new(Box::pin(stream));
-    HttpBody::new(
-        stream::poll_fn(move |cx| stream.get_mut().unwrap().as_mut().poll_next(cx)),
-        size,
-    )
+// Pending reads can be Send-only. Polling has exclusive access, so neither
+// adapter needs to acquire its mutex.
+struct UploadStream(Mutex<BufferStream>);
+
+impl HttpBodyStream for UploadStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        self.0.get_mut().unwrap().poll_next_inner(cx)
+    }
+}
+
+async fn read_mapped<R: ReadStream>(mut reader: R) -> (R, Result<Buffer>) {
+    let result = reader.read().await;
+    (reader, result)
+}
+
+struct MappedStream<R, F> {
+    read: Option<Mutex<Pin<Box<F>>>>,
+    next: fn(R) -> F,
+}
+
+impl<R, F> HttpBodyStream for MappedStream<R, F>
+where
+    R: ReadStream + 'static,
+    F: Future<Output = (R, Result<Buffer>)> + MaybeSend + 'static,
+{
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        let Some(read) = &mut self.read else {
+            return Poll::Ready(None);
+        };
+        let read = read.get_mut().unwrap();
+        let (reader, result) = ready!(read.as_mut().poll(cx));
+        match result {
+            Ok(buf) if !buf.is_empty() => {
+                // Reuse the pinned storage. The next read starts only when polled.
+                read.set((self.next)(reader));
+                Poll::Ready(Some(Ok(buf)))
+            }
+            terminal => {
+                self.read = None;
+                Poll::Ready(terminal.err().map(Err))
+            }
+        }
+    }
+}
+
+struct ExactUpload {
+    input: Box<dyn HttpBodyStream>,
+    remaining: u64,
+    last: Option<Buffer>,
+    progress: Arc<Mutex<Result<bool>>>,
+}
+
+impl HttpBodyStream for ExactUpload {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        loop {
+            if self.remaining == 0 && self.last.is_none() {
+                return Poll::Ready(None);
+            }
+            let error = match ready!(self.input.poll_next(cx)) {
+                Some(Err(err)) => err,
+                Some(Ok(buf)) if buf.is_empty() => continue,
+                Some(Ok(buf)) if buf.len() as u64 <= self.remaining => {
+                    self.remaining -= buf.len() as u64;
+                    if self.remaining > 0 {
+                        return Poll::Ready(Some(Ok(buf)));
+                    }
+                    // Content-Length lets a server commit before a transport polls EOF.
+                    self.last = Some(buf);
+                    continue;
+                }
+                Some(Ok(_)) => Error::new(ErrorKind::Unexpected, "upload source exceeded range"),
+                None => {
+                    if let Some(buf) = self.last.take() {
+                        *self.progress.lock().unwrap() = Ok(true);
+                        return Poll::Ready(Some(Ok(buf)));
+                    }
+                    Error::new(ErrorKind::Unexpected, "upload source ended early")
+                }
+            };
+            self.remaining = 0;
+            self.last = None;
+            *self.progress.lock().unwrap() = Err(error);
+            return Poll::Ready(Some(Err(Error::new(
+                ErrorKind::Unexpected,
+                "upload source failed",
+            ))));
+        }
+    }
 }
 
 /// Wrap every range opened for an upload, including retries and redirects.
@@ -50,11 +131,11 @@ pub fn map_upload_stream<R: ReadStream + 'static>(
             None => body,
         };
 
-        upload_body(
-            stream::try_unfold(map(body), |mut reader| async move {
-                let buf = reader.read().await?;
-                Ok((!buf.is_empty()).then_some((buf, reader)))
-            }),
+        HttpBody::new(
+            MappedStream {
+                read: Some(Mutex::new(Box::pin(read_mapped(map(body))))),
+                next: read_mapped,
+            },
             None,
         )
     }));
@@ -64,7 +145,10 @@ pub fn map_upload_stream<R: ReadStream + 'static>(
 impl Reader {
     pub(crate) async fn open_upload_stream(mut self, range: Range<u64>) -> Result<HttpBody> {
         let map = self.upload_map.take();
-        let input = upload_body(self.into_stream(range).await?, None);
+        let input = HttpBody::new(
+            UploadStream(Mutex::new(self.into_stream(range).await?)),
+            None,
+        );
         Ok(match map {
             Some(map) => map(input),
             None => input,
@@ -79,47 +163,20 @@ async fn source_body(
     state: Arc<Mutex<Result<bool>>>,
 ) -> Result<HttpBody> {
     if size == 0 {
-        Ok(HttpBody::new(stream::empty(), Some(0)))
+        Ok(HttpBody::empty())
     } else {
         // Count bytes after any adapter has split its pending buffer. A successful
         // source read alone does not mean the transport has consumed the request.
         let input = reader.open_upload_stream(range).await?;
-        let chunks = stream::try_unfold((input, size), |(mut input, remaining)| async move {
-            if remaining == 0 {
-                return Ok(None);
-            }
-            let buf = input.read().await?;
-            if buf.is_empty() {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "upload source ended early",
-                ));
-            }
-            let remaining = remaining
-                .checked_sub(buf.len() as u64)
-                .ok_or_else(|| Error::new(ErrorKind::Unexpected, "upload source exceeded range"))?;
-            // Content-Length lets a server commit before a transport polls EOF.
-            if remaining == 0 && !input.read().await?.is_empty() {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "upload source exceeded range",
-                ));
-            }
-            Ok(Some(((buf, remaining), (input, remaining))))
-        })
-        .map(move |item| match item {
-            Ok((buf, remaining)) => {
-                if remaining == 0 {
-                    *state.lock().unwrap() = Ok(true);
-                }
-                Ok(buf)
-            }
-            Err(err) => {
-                *state.lock().unwrap() = Err(err);
-                Err(Error::new(ErrorKind::Unexpected, "upload source failed"))
-            }
-        });
-        Ok(upload_body(chunks, Some(size)))
+        Ok(HttpBody::new(
+            ExactUpload {
+                input: input.into_stream(),
+                remaining: size,
+                last: None,
+                progress: state,
+            },
+            Some(size),
+        ))
     }
 }
 
@@ -193,11 +250,12 @@ mod tests {
     impl oio::StreamRead for Source {
         async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
             assert_eq!(range, BytesRange::from(7..13));
-            let chunks = stream::iter([
+            let chunks = [
                 Ok(Buffer::from("abc")),
                 Ok(Buffer::from("def")),
                 Err(Error::new(self.0, "source verification")),
-            ]);
+            ]
+            .into_iter();
             Ok((RpRead::default(), Box::new(HttpBody::new(chunks, Some(6)))))
         }
     }
@@ -216,6 +274,37 @@ mod tests {
             Err(Error::new(ErrorKind::Unexpected, "network send failed").set_temporary())
         }
     }
+    #[tokio::test]
+    async fn mapped_upload_resumes_pending_reads_and_stops_after_error() -> Result<()> {
+        struct Delayed(HttpBody);
+        impl ReadStream for Delayed {
+            async fn read(&mut self) -> Result<Buffer> {
+                let buf = self.0.read().await?;
+                // Cancel after consuming the input, before handing it to the transport.
+                tokio::task::yield_now().await;
+                if buf.is_empty() {
+                    return Err(Error::new(ErrorKind::ChecksumMismatch, "bad checksum"));
+                }
+                Ok(buf)
+            }
+        }
+
+        let op = Operator::new(services::Memory::default())?;
+        op.write("input", "abc").await?;
+        let reader = map_upload_stream(op.reader("input").await?, Delayed);
+        let mut body = reader.open_upload_stream(0..3).await?;
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        assert!(std::pin::pin!(body.read()).poll(&mut cx).is_pending());
+        assert_eq!(body.read().await?.to_bytes(), "abc");
+        assert!(std::pin::pin!(body.read()).poll(&mut cx).is_pending());
+        assert_eq!(
+            body.read().await.unwrap_err().kind(),
+            ErrorKind::ChecksumMismatch
+        );
+        assert!(body.read().await?.is_empty());
+        Ok(())
+    }
+
     #[tokio::test]
     async fn preserves_source_failure_before_releasing_last_bytes() -> Result<()> {
         let op = Operator::new(services::Memory::default())?;

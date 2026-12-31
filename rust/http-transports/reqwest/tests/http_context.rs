@@ -52,10 +52,7 @@ fn register_fixture_context(name: &str) -> Executor {
 
     impl HttpTransport for Marker {
         async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
-            let body = HttpBody::new(
-                futures::stream::iter([Ok(Buffer::from("original"))]),
-                Some(8),
-            );
+            let body = HttpBody::from_buffer(Buffer::from("original"));
             Ok(Response::new(body))
         }
     }

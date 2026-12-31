@@ -203,11 +203,22 @@ mod tests {
         op.reader("input").await
     }
 
+    struct EmptyBody;
+
+    impl HttpBodyStream for EmptyBody {
+        fn poll_next(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<Buffer>>> {
+            std::task::Poll::Ready(None)
+        }
+    }
+
     fn response(status: StatusCode) -> Response<HttpBody> {
         Response::builder()
             .status(status)
             .header(header::ETAG, "\"v1\"")
-            .body(HttpBody::new(futures::stream::empty(), Some(0)))
+            .body(HttpBody::new(EmptyBody, Some(0)))
             .unwrap()
     }
 
@@ -314,7 +325,7 @@ mod tests {
     #[tokio::test]
     async fn successful_put_is_not_retried_on_response_errors() -> Result<()> {
         let mut truncated = response(StatusCode::CREATED);
-        *truncated.body_mut() = HttpBody::new(futures::stream::empty(), Some(1));
+        *truncated.body_mut() = HttpBody::new(EmptyBody, Some(1));
         let mut invalid_etag = response(StatusCode::OK);
         invalid_etag.headers_mut().insert(
             header::ETAG,

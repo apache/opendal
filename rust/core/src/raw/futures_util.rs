@@ -16,28 +16,39 @@
 // under the License.
 
 use std::collections::VecDeque;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
+use std::task::Poll;
 
 use asyncband::mutex::Mutex;
-use futures::FutureExt;
 
 use crate::*;
 
-/// BoxedFuture is the type alias of [`futures::future::BoxFuture`].
+/// A pinned future that can borrow data for `'a`.
 #[cfg(not(target_arch = "wasm32"))]
-pub type BoxedFuture<'a, T> = futures::future::BoxFuture<'a, T>;
+pub type BoxedFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+/// A pinned future that can borrow data for `'a`.
 #[cfg(target_arch = "wasm32")]
-/// BoxedFuture is the type alias of [`futures::future::LocalBoxFuture`].
-pub type BoxedFuture<'a, T> = futures::future::LocalBoxFuture<'a, T>;
+pub type BoxedFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
-/// BoxedStaticFuture is the type alias of [`futures::future::BoxFuture`].
-#[cfg(not(target_arch = "wasm32"))]
-pub type BoxedStaticFuture<T> = futures::future::BoxFuture<'static, T>;
-#[cfg(target_arch = "wasm32")]
-/// BoxedStaticFuture is the type alias of [`futures::future::LocalBoxFuture`].
-pub type BoxedStaticFuture<T> = futures::future::LocalBoxFuture<'static, T>;
+/// A pinned future that owns its inputs.
+pub type BoxedStaticFuture<T> = BoxedFuture<'static, T>;
+
+pub(crate) async fn race_timeout<F: Future>(
+    fut: F,
+    mut timeout: BoxedStaticFuture<()>,
+) -> Option<F::Output> {
+    let mut fut = std::pin::pin!(fut);
+    std::future::poll_fn(|cx| {
+        if let Poll::Ready(result) = fut.as_mut().poll(cx) {
+            return Poll::Ready(Some(result));
+        }
+        timeout.as_mut().poll(cx).map(|_| None)
+    })
+    .await
+}
 
 /// MaybeSend is a marker to determine whether a type is `Send` or not.
 /// We use this trait to wrap the `Send` requirement for wasm32 target.
@@ -189,15 +200,14 @@ impl<I: Send + 'static, O: Send + 'static> ConcurrentTasks<I, O> {
 
     fn spawn_task(&self, input: I) -> Result<Task<Result<O, (I, Error)>>> {
         let completed = self.completed_but_unretrieved.clone();
-        let fut = (self.factory)(input)
-            // Completed tasks can remain queued while the caller produces more work.
+        let fut = (self.factory)(input);
+        self.executor.execute(async move {
+            let (input, result) = fut.await;
             // Only failures need to retain their input for a retry.
-            .map(|(input, result)| result.map_err(|err| (input, err)))
-            .inspect(move |_| {
-                completed.fetch_add(1, Ordering::Relaxed);
-            });
-
-        self.executor.execute(fut)
+            let result = result.map_err(|err| (input, err));
+            completed.fetch_add(1, Ordering::Relaxed);
+            result
+        })
     }
 
     /// Execute the task with given input.
@@ -312,6 +322,18 @@ mod tests {
     use crate::raw::Duration;
 
     #[tokio::test]
+    async fn ready_work_wins_over_a_ready_timeout() {
+        assert_eq!(
+            race_timeout(async { 42 }, Box::pin(async {})).await,
+            Some(42)
+        );
+        assert_eq!(
+            race_timeout(std::future::pending::<()>(), Box::pin(async {})).await,
+            None
+        );
+    }
+
+    #[tokio::test]
     async fn test_concurrent_tasks() {
         let executor = crate::test_executor();
 
@@ -359,9 +381,14 @@ mod tests {
         struct EagerExecutor(Arc<AtomicUsize>);
 
         impl Execute for EagerExecutor {
-            fn execute(&self, future: BoxedStaticFuture<()>) {
+            fn execute(&self, mut future: BoxedStaticFuture<()>) {
                 self.0.fetch_add(1, Ordering::Relaxed);
-                assert!(future.now_or_never().is_some());
+                assert!(
+                    future
+                        .as_mut()
+                        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                        .is_ready()
+                );
             }
         }
 
@@ -504,7 +531,7 @@ mod tests {
                 executor,
                 2,
                 2,
-                |(id, gate): (usize, Option<futures::channel::oneshot::Receiver<()>>)| {
+                |(id, gate): (usize, Option<tokio::sync::oneshot::Receiver<()>>)| {
                     Box::pin(async move {
                         if let Some(rx) = gate {
                             let _ = rx.await;
@@ -530,8 +557,8 @@ mod tests {
 
             // Submitting `concurrent` blocked tasks must fill all slots without
             // leaking prefetch capacity from cleared tasks.
-            let (tx1, rx1) = futures::channel::oneshot::channel();
-            let (tx2, rx2) = futures::channel::oneshot::channel();
+            let (tx1, rx1) = tokio::sync::oneshot::channel();
+            let (tx2, rx2) = tokio::sync::oneshot::channel();
             tasks.execute((2, Some(rx1))).await.unwrap();
             tasks.execute((3, Some(rx2))).await.unwrap();
             assert!(!tasks.has_remaining());

@@ -373,9 +373,9 @@ mod tests {
                 });
 
             let body = if req.method() == Method::HEAD {
-                HttpBody::new(futures::stream::empty(), Some(0))
+                HttpBody::empty()
             } else {
-                HttpBody::new(futures::stream::iter([Ok(Buffer::from("hello"))]), Some(5))
+                HttpBody::from_buffer(Buffer::from("hello"))
             };
 
             Ok(Response::builder()
@@ -505,8 +505,7 @@ mod tests {
             if let Some(lm) = self.last_modified {
                 b = b.header(header::LAST_MODIFIED, lm);
             }
-            Ok(b.body(HttpBody::new(futures::stream::empty(), Some(0)))
-                .unwrap())
+            Ok(b.body(HttpBody::empty()).unwrap())
         }
     }
 

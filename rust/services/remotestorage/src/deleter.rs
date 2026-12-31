@@ -78,7 +78,7 @@ mod tests {
                 .push(req.uri().path().to_string());
             Ok(Response::builder()
                 .status(StatusCode::NOT_FOUND)
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .expect("response must build"))
         }
     }

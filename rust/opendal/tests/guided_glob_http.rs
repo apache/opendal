@@ -160,10 +160,7 @@ impl HttpTransport for Transport {
                 SecondPage::TimeoutOnFirstAttempt => {}
             }
         }
-        Ok(http::Response::new(HttpBody::new(
-            futures::stream::empty(),
-            Some(0),
-        )))
+        Ok(http::Response::new(HttpBody::empty()))
     }
 }
 

@@ -717,10 +717,9 @@ mod tests {
             }
             let mut response = Response::builder()
                 .status(self.status)
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(Bytes::from_static(body.as_bytes())))]),
-                    Some(body.len() as u64),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(Bytes::from_static(
+                    body.as_bytes(),
+                ))))
                 .unwrap();
             response.headers_mut().clone_from(&self.headers);
             Ok(response)

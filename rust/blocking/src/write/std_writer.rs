@@ -17,7 +17,7 @@
 
 use std::io::Write;
 
-use futures::AsyncWriteExt;
+use std::future::poll_fn;
 
 use opendal_core::*;
 
@@ -36,7 +36,6 @@ use opendal_core::*;
 pub struct StdWriter {
     handle: tokio::runtime::Handle,
     w: Option<FuturesAsyncWriter>,
-    closed: bool,
     /// Whether an attempted `close` left the sink open.
     ///
     /// A failed `close` leaves the sink open, so Drop must not close it again: the retry could
@@ -57,8 +56,7 @@ impl StdWriter {
     pub(crate) fn new(handle: tokio::runtime::Handle, w: Writer) -> Self {
         StdWriter {
             handle,
-            w: Some(w.into_futures_async_write()),
-            closed: false,
+            w: Some(w.into_buffered_writer()),
             close_failed: false,
             has_error: false,
         }
@@ -74,8 +72,7 @@ impl StdWriter {
             return Err(Error::new(ErrorKind::Unexpected, "writer has been dropped").into());
         };
 
-        let result = self.handle.block_on(w.close());
-        self.closed = result.is_ok();
+        let result = self.handle.block_on(poll_fn(|cx| w.poll_close(cx)));
         self.close_failed = result.is_err();
         result
     }
@@ -87,7 +84,7 @@ impl Write for StdWriter {
             return Err(Error::new(ErrorKind::Unexpected, "writer has been dropped").into());
         };
 
-        let written = self.handle.block_on(w.write(buf));
+        let written = self.handle.block_on(poll_fn(|cx| w.poll_write(cx, buf)));
         // An empty write transfers nothing, so it cannot prove the writer recovered.
         if !buf.is_empty() {
             self.has_error = written.is_err();
@@ -100,7 +97,7 @@ impl Write for StdWriter {
             return Err(Error::new(ErrorKind::Unexpected, "writer has been dropped").into());
         };
 
-        let flushed = self.handle.block_on(w.flush());
+        let flushed = self.handle.block_on(poll_fn(|cx| w.poll_flush(cx)));
         self.has_error = flushed.is_err();
         flushed
     }
@@ -115,7 +112,7 @@ impl Drop for StdWriter {
 
         // Only close a writer the caller left healthy. Retrying a failed `close`, `write`, or
         // `flush` here could store data the caller knows is incomplete or was told had failed.
-        let should_close = !self.closed && !self.close_failed && !self.has_error;
+        let should_close = !self.close_failed && !self.has_error;
 
         self.handle.block_on(async move {
             // Data that has been written but not sent yet lives in the writer's
@@ -124,8 +121,8 @@ impl Drop for StdWriter {
             //
             // A writer that `close` already closed is skipped: closing a closed
             // writer returns an error instead of closing it again.
-            if should_close {
-                let _ = v.close().await;
+            if should_close && !v.is_closed() {
+                let _ = poll_fn(|cx| v.poll_close(cx)).await;
             }
 
             drop(v);

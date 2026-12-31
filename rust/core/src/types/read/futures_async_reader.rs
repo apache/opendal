@@ -18,6 +18,7 @@
 use std::fmt;
 use std::io;
 use std::io::SeekFrom;
+#[cfg(feature = "futures")]
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Context;
@@ -26,10 +27,8 @@ use std::task::ready;
 
 use bytes::Buf;
 use bytes::Bytes;
-use futures::AsyncBufRead;
-use futures::AsyncRead;
-use futures::AsyncSeek;
-use futures::StreamExt;
+#[cfg(feature = "futures")]
+use futures_io::{AsyncBufRead, AsyncRead, AsyncSeek};
 
 use crate::raw::*;
 use crate::*;
@@ -49,6 +48,7 @@ use crate::*;
 /// use the planned end until the read learns a longer length.
 ///
 /// FuturesAsyncReader also implements [`Unpin`], [`Send`] and [`Sync`]
+#[cfg_attr(not(feature = "futures"), doc(hidden))]
 pub struct FuturesAsyncReader {
     ctx: Arc<ReadContext>,
 
@@ -80,7 +80,8 @@ struct StreamingSuffix {
     skip: u64,
 }
 
-/// Safety: FuturesAsyncReader only exposes `&mut self` to the outside world,
+// SAFETY: Only exclusive access can poll the pending futures. Shared access
+// reads the buffered bytes and offsets, which are Sync.
 unsafe impl Sync for FuturesAsyncReader {}
 
 impl fmt::Debug for FuturesAsyncReader {
@@ -94,11 +95,6 @@ impl fmt::Debug for FuturesAsyncReader {
 }
 
 impl FuturesAsyncReader {
-    /// NOTE: don't allow users to create FuturesAsyncReader directly.
-    ///
-    /// # TODO
-    ///
-    /// Extend this API to accept `impl RangeBounds`.
     #[inline]
     pub(super) async fn new(ctx: Arc<ReadContext>, range: impl Into<BytesRange>) -> Result<Self> {
         let range = range.into();
@@ -193,7 +189,7 @@ impl FuturesAsyncReader {
         }
 
         loop {
-            let mut next = ready!(self.stream.poll_next_unpin(cx));
+            let mut next = ready!(self.stream.poll_next_inner(cx));
             if let Some(suffix) = &mut self.suffix {
                 if let Some(length) = self.stream.suffix_length() {
                     suffix.length = Some(suffix.offset + length);
@@ -253,7 +249,7 @@ impl FuturesAsyncReader {
     }
 
     async fn next_buffer(&mut self) -> io::Result<Option<Buffer>> {
-        futures::future::poll_fn(|cx| self.poll_next_buffer(cx)).await
+        std::future::poll_fn(|cx| self.poll_next_buffer(cx)).await
     }
 
     /// Take all unread bytes, including chunks staged by an interrupted
@@ -358,8 +354,8 @@ impl FuturesAsyncReader {
             // failed or cancelled seek can resume after the buffered bytes.
             let mut stream = self.replace_suffix_stream(buffered_end);
             self.end_fut = Some(Box::pin(async move {
-                while let Some(buf) = stream.next().await {
-                    length += buf?.len() as u64;
+                while let Some(buf) = stream.next().await? {
+                    length += buf.len() as u64;
                     if let Some(length) = stream.suffix_length() {
                         return Ok(length);
                     }
@@ -429,24 +425,26 @@ impl FuturesAsyncReader {
         self.pos += buffer.len() as u64;
         Ok(buffer)
     }
-}
 
-impl AsyncBufRead for FuturesAsyncReader {
-    fn poll_fill_buf(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<&[u8]>> {
-        let this = self.get_mut();
-        this.merge_read_to_end_parts();
-        loop {
-            if this.buf.has_remaining() {
-                return Poll::Ready(Ok(this.buf.chunk()));
-            }
-            this.buf = match ready!(this.poll_next_buffer(cx))? {
-                Some(buf) => buf,
-                None => return Poll::Ready(Ok(&[])),
+    #[doc(hidden)]
+    pub fn poll_fill(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.merge_read_to_end_parts();
+        while self.buf.is_empty() {
+            let Some(buf) = ready!(self.poll_next_buffer(cx))? else {
+                break;
             };
+            self.buf = buf;
         }
+        Poll::Ready(Ok(()))
     }
 
-    fn consume(mut self: Pin<&mut Self>, amt: usize) {
+    #[doc(hidden)]
+    pub fn chunk(&self) -> &[u8] {
+        self.buf.chunk()
+    }
+
+    #[doc(hidden)]
+    pub fn consume(&mut self, amt: usize) {
         self.merge_read_to_end_parts();
         self.buf.advance(amt);
         // Make sure buf has been dropped before starting new request.
@@ -457,39 +455,18 @@ impl AsyncBufRead for FuturesAsyncReader {
         }
         self.pos += amt as u64;
     }
-}
 
-/// TODO: implement vectored read.
-impl AsyncRead for FuturesAsyncReader {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<io::Result<usize>> {
-        let this = self.get_mut();
-        this.merge_read_to_end_parts();
-
-        loop {
-            if this.buf.remaining() > 0 {
-                let size = this.buf.remaining().min(buf.len());
-                this.buf.copy_to_slice(&mut buf[..size]);
-                this.pos += size as u64;
-                return Poll::Ready(Ok(size));
-            }
-            this.buf = match ready!(this.poll_next_buffer(cx))? {
-                Some(buf) => buf,
-                None => return Poll::Ready(Ok(0)),
-            };
-        }
+    #[doc(hidden)]
+    pub fn poll_read(&mut self, cx: &mut Context<'_>, buf: &mut [u8]) -> Poll<io::Result<usize>> {
+        ready!(self.poll_fill(cx))?;
+        let size = self.buf.remaining().min(buf.len());
+        self.buf.copy_to_slice(&mut buf[..size]);
+        self.pos += size as u64;
+        Poll::Ready(Ok(size))
     }
-}
 
-impl AsyncSeek for FuturesAsyncReader {
-    fn poll_seek(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        pos: SeekFrom,
-    ) -> Poll<io::Result<u64>> {
+    #[doc(hidden)]
+    pub fn poll_seek(&mut self, cx: &mut Context<'_>, pos: SeekFrom) -> Poll<io::Result<u64>> {
         self.merge_read_to_end_parts();
         let new_pos = match pos {
             SeekFrom::Start(pos) => Some(pos),
@@ -566,7 +543,42 @@ impl AsyncSeek for FuturesAsyncReader {
     }
 }
 
-#[cfg(test)]
+#[cfg(feature = "futures")]
+impl AsyncBufRead for FuturesAsyncReader {
+    fn poll_fill_buf(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<&[u8]>> {
+        let reader = self.get_mut();
+        ready!(reader.poll_fill(cx))?;
+        Poll::Ready(Ok(reader.chunk()))
+    }
+
+    fn consume(self: Pin<&mut Self>, amt: usize) {
+        self.get_mut().consume(amt);
+    }
+}
+
+#[cfg(feature = "futures")]
+impl AsyncRead for FuturesAsyncReader {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
+        self.get_mut().poll_read(cx, buf)
+    }
+}
+
+#[cfg(feature = "futures")]
+impl AsyncSeek for FuturesAsyncReader {
+    fn poll_seek(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        pos: SeekFrom,
+    ) -> Poll<io::Result<u64>> {
+        self.get_mut().poll_seek(cx, pos)
+    }
+}
+
+#[cfg(all(test, feature = "futures"))]
 mod tests {
     use std::collections::VecDeque;
     use std::sync::Arc;
@@ -771,7 +783,7 @@ mod tests {
                 ReadStep::Chunk(bytes) => Ok(Buffer::from(Bytes::from_static(bytes))),
                 ReadStep::PendingThen(bytes) => {
                     let mut polled = false;
-                    futures::future::poll_fn(|cx| {
+                    std::future::poll_fn(|cx| {
                         if polled {
                             Poll::Ready(Ok(Buffer::from(Bytes::from_static(bytes))))
                         } else {

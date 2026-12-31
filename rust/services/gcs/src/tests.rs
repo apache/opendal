@@ -21,7 +21,6 @@ use std::time::Duration;
 
 use crate::Gcs;
 use crate::reqsign_google::StaticCredentialProvider;
-use futures::TryStreamExt;
 use http::{Method, Request, Response, StatusCode};
 use opendal_core::raw::oio;
 use opendal_core::{
@@ -40,7 +39,7 @@ fn response(status: StatusCode, body: &str) -> Result<Response<HttpBody>> {
     Ok(Response::builder()
         .status(status)
         .header("content-length", len)
-        .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(len)))
+        .body(HttpBody::from_buffer(body))
         .unwrap())
 }
 
@@ -549,13 +548,11 @@ fn listing_operator(transport: &ListingTransport) -> Operator {
 }
 
 async fn glob(op: &Operator, path: &str, pattern: &str) -> Result<Vec<String>> {
-    let mut paths: Vec<String> = op
-        .lister_with(path)
-        .glob(pattern)
-        .await?
-        .map_ok(|entry| entry.path().to_string())
-        .try_collect()
-        .await?;
+    let mut list = op.lister_with(path).glob(pattern).await?;
+    let mut paths = Vec::new();
+    while let Some(entry) = list.next().await? {
+        paths.push(entry.path().to_string());
+    }
     paths.sort();
     Ok(paths)
 }
@@ -628,11 +625,11 @@ async fn resume_listing_after_inclusive_offset_and_across_pages() -> Result<()> 
     for expected in ["c", "d", "e"] {
         let saved = list.resume_token()?.unwrap();
         list = op.lister_with("").resume_token(saved).await?;
-        assert_eq!(list.try_next().await?.unwrap().path(), expected);
+        assert_eq!(list.next().await?.unwrap().path(), expected);
     }
     let saved = list.resume_token()?.unwrap();
     let mut end = op.lister_with("").resume_token(saved).await?;
-    assert!(end.try_next().await?.is_none());
+    assert!(end.next().await?.is_none());
     assert!(end.resume_token()?.is_none());
 
     let queries = transport.queries();

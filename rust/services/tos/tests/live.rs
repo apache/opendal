@@ -19,7 +19,7 @@ use std::env;
 use std::panic::AssertUnwindSafe;
 
 use anyhow::{Context, Result, ensure};
-use futures::FutureExt;
+use futures_util::FutureExt;
 use libtest_mimic::{Arguments, Completion, Trial};
 use opendal_core::{ErrorKind, Operator, OperatorRegistry};
 use opendal_service_tos::{TOS_SCHEME, register_tos_service};

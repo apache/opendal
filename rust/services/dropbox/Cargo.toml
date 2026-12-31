@@ -45,5 +45,4 @@ serde_json = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
-futures = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

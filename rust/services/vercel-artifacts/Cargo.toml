@@ -46,7 +46,6 @@ tokio = { workspace = true }
 
 [dev-dependencies]
 anyhow = { version = "1.0.100", features = ["std"] }
-futures = { workspace = true }
 tokio = { workspace = true, features = [
   "fs",
   "macros",

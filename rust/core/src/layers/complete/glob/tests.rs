@@ -18,8 +18,6 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use futures::TryStreamExt;
-
 use super::*;
 use crate::services::Memory;
 
@@ -216,10 +214,10 @@ async fn guided_listing_returns_entries_before_an_error() -> Result<()> {
     let err = op.list_with("/").glob("*/*.jpg").await.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Unexpected);
     let mut lister = op.lister_with("/").glob("*/*.jpg").await?;
-    assert_eq!(lister.try_next().await?.unwrap().path(), "a/1.jpg");
-    assert_eq!(lister.try_next().await?.unwrap().path(), "b/1.jpg");
+    assert_eq!(lister.next().await?.unwrap().path(), "a/1.jpg");
+    assert_eq!(lister.next().await?.unwrap().path(), "b/1.jpg");
     assert_eq!(
-        lister.try_next().await.unwrap_err().kind(),
+        lister.next().await.unwrap_err().kind(),
         ErrorKind::Unexpected
     );
     Ok(())

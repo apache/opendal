@@ -16,9 +16,9 @@
 // under the License.
 
 use std::io;
+use std::sync::Mutex;
 
 use bytes::Bytes;
-use futures::StreamExt;
 
 use opendal_core::*;
 
@@ -27,19 +27,23 @@ use opendal_core::*;
 ///
 /// Users can use this adapter in cases where they need to use [`Iterator`] trait.
 ///
-/// StdIterator also implements [`Send`] and [`Sync`].
+/// `StdBytesIterator` also implements [`Send`] and [`Sync`].
 pub struct StdBytesIterator {
     handle: tokio::runtime::Handle,
-    inner: Option<FuturesBytesStream>,
+    // Pending reads are Send-only. Iterator::next has exclusive access,
+    // so the iterator remains Sync without locking on each read.
+    inner: Option<Mutex<BufferStream>>,
+    buf: Buffer,
 }
 
 impl StdBytesIterator {
     /// NOTE: don't allow users to create StdIterator directly.
     #[inline]
-    pub(crate) fn new(handle: tokio::runtime::Handle, inner: FuturesBytesStream) -> Self {
+    pub(crate) fn new(handle: tokio::runtime::Handle, inner: BufferStream) -> Self {
         StdBytesIterator {
             handle,
-            inner: Some(inner),
+            inner: Some(Mutex::new(inner)),
+            buf: Buffer::new(),
         }
     }
 }
@@ -56,7 +60,17 @@ impl Iterator for StdBytesIterator {
             .into()));
         };
 
-        self.handle.block_on(inner.next())
+        let inner = inner.get_mut().unwrap();
+        loop {
+            if let Some(bytes) = self.buf.next() {
+                return Some(Ok(bytes));
+            }
+            self.buf = match self.handle.block_on(inner.next()) {
+                Ok(Some(buf)) => buf,
+                Ok(None) => return None,
+                Err(err) => return Some(Err(err.into())),
+            };
+        }
     }
 }
 
@@ -64,7 +78,8 @@ impl Iterator for StdBytesIterator {
 impl Drop for StdBytesIterator {
     fn drop(&mut self) {
         if let Some(v) = self.inner.take() {
-            self.handle.block_on(async move { drop(v) });
+            let buf = std::mem::take(&mut self.buf);
+            self.handle.block_on(async move { drop((v, buf)) });
         }
     }
 }

@@ -1000,6 +1000,31 @@ mod tests {
     }
 
     #[test]
+    fn blocking_read_adapters_preserve_ranges_and_buffered_position() -> Result<()> {
+        use std::io::{BufRead, Read, Seek, SeekFrom};
+
+        let rt = new_runtime();
+        let op = new_blocking_operator(&rt);
+        op.write("file", "abcdef")?;
+        let reader = op.reader("file")?;
+        let mut bytes = reader.clone().into_bytes_iterator(1..5)?;
+        assert_eq!(bytes.next().unwrap().unwrap(), "bcde");
+        assert!(bytes.next().is_none());
+
+        let mut input = reader.into_std_read(opendal_core::BytesRange::suffix(4))?;
+        assert_eq!(input.fill_buf().unwrap(), b"cdef");
+        input.consume(1);
+        assert_eq!(input.read_buffer(1).unwrap().to_bytes(), "d");
+        assert_eq!(input.seek(SeekFrom::End(-3)).unwrap(), 1);
+        let mut byte = [0];
+        input.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, *b"d");
+        assert_eq!(input.read_to_end_buffer().unwrap().to_bytes(), "ef");
+        assert!(input.fill_buf().unwrap().is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn test_delete_try_iter_accepts_blocking_lister() {
         let rt = new_runtime();
         let op = new_blocking_operator(&rt);

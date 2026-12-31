@@ -282,13 +282,9 @@ mod tests {
 
     fn http_response(status: StatusCode, body: String) -> Result<http::Response<HttpBody>> {
         let buf = Buffer::from(body);
-        let len = buf.len() as u64;
         Ok(http::Response::builder()
             .status(status)
-            .body(HttpBody::new(
-                futures::stream::iter(vec![Ok(buf)]),
-                Some(len),
-            ))
+            .body(HttpBody::from_buffer(buf))
             .expect("response must build"))
     }
 

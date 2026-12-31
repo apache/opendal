@@ -623,10 +623,9 @@ mod tests {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
             self.requests.lock().unwrap().push(req.uri().to_string());
             let buf = Buffer::from(self.body.clone());
-            let len = buf.len() as u64;
             Response::builder()
                 .status(self.status)
-                .body(HttpBody::new(futures::stream::iter([Ok(buf)]), Some(len)))
+                .body(HttpBody::from_buffer(buf))
                 .map_err(new_request_build_error)
         }
     }

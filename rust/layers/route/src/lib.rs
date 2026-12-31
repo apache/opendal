@@ -812,7 +812,8 @@ mod tests {
         deleter.default_deleter = Some(mock_deleter(&calls, "default", vec![Ready(Ok(()))]));
         deleter.target_deleters[0] = Some(mock_deleter(&calls, "a", vec![Pending, Ready(Ok(()))]));
 
-        assert!(futures::poll!(Box::pin(deleter.close())).is_pending());
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(std::pin::pin!(deleter.close()).poll(&mut cx).is_pending());
         assert_eq!(*calls.lock().unwrap(), ["default"]);
         deleter.close().await?;
         assert_eq!(*calls.lock().unwrap(), ["default", "a"]);

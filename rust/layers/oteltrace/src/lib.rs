@@ -20,6 +20,8 @@
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
 use std::sync::Arc;
+use std::task::Context;
+use std::task::Poll;
 use std::time::Duration;
 
 use opendal_core::raw::*;
@@ -125,7 +127,22 @@ impl OtelTraceHttpTransport {
         let cx = TraceContext::current_with_span(span);
         let response = send(req).with_context(cx.clone()).await?;
 
-        Ok(response.map(|body| body.map_inner(|stream| Box::new(stream.with_context(cx)))))
+        Ok(
+            response
+                .map(|body| body.map_inner(|inner| Box::new(OtelTraceHttpStream { inner, cx }))),
+        )
+    }
+}
+
+struct OtelTraceHttpStream {
+    inner: Box<dyn HttpBodyStream>,
+    cx: TraceContext,
+}
+
+impl HttpBodyStream for OtelTraceHttpStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        let _guard = self.cx.clone().attach();
+        self.inner.poll_next(cx)
     }
 }
 

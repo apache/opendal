@@ -56,7 +56,7 @@ reqsign-command-execute-tokio = { version = "4.0.0", default-features = false }
 [dev-dependencies]
 anyhow = "1"
 asyncband = { workspace = true, features = ["latch", "mutex"] }
-futures = { workspace = true }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 libtest-mimic = "0.8"
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
 opendal-http-transport-reqwest = { path = "../../http-transports/reqwest", version = "0.60.0" }

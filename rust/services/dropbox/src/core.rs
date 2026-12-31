@@ -682,10 +682,7 @@ mod tests {
             Ok(Response::builder()
                 .status(status)
                 .header(CONTENT_LENGTH, body.len())
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(body.len() as u64),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .unwrap())
         }
     }

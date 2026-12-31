@@ -173,7 +173,6 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    use futures::stream;
     use http::HeaderMap;
     use http::Response;
     use http::header;
@@ -196,7 +195,7 @@ mod tests {
             Response::builder()
                 .status(StatusCode::CREATED)
                 .header(header::ETAG, "\"manifest-etag\"")
-                .body(HttpBody::new(stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .map_err(new_request_build_error)
         }
     }

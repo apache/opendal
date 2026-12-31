@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
-use futures::FutureExt;
+use futures_util::FutureExt;
 use http::{HeaderValue, Request, Response, StatusCode};
 use libtest_mimic::{Arguments, Completion, Trial};
 use opendal_core::raw::ServiceOperation;

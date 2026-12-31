@@ -705,7 +705,6 @@ mod tests {
     use std::sync::Mutex;
 
     use bytes::Bytes;
-    use futures::stream;
     use http::Request;
     use http::Response;
     use http::header::CONTENT_LENGTH;
@@ -829,13 +828,8 @@ mod tests {
             if let Some(range) = range {
                 response = response.header(RANGE, range);
             }
-            let stream = if body.is_empty() {
-                stream::iter(Vec::<Result<Buffer>>::new())
-            } else {
-                stream::iter(vec![Ok(Buffer::from(Bytes::from(body)))])
-            };
             Ok(response
-                .body(HttpBody::new(stream, Some(size)))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .expect("mock response must build"))
         }
 
@@ -999,10 +993,7 @@ mod tests {
                     .status(StatusCode::OK)
                     .header(LOCATION, SESSION_URI)
                     .header(CONTENT_LENGTH, 0)
-                    .body(HttpBody::new(
-                        stream::iter(Vec::<Result<Buffer>>::new()),
-                        Some(0),
-                    ))
+                    .body(HttpBody::empty())
                     .expect("mock response must build"));
             }
 

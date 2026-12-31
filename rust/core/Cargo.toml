@@ -40,6 +40,9 @@ all-features = true
 [features]
 default = []
 
+# Enable Stream, Sink and asynchronous I/O adapters.
+futures = ["dep:futures-core", "dep:futures-io", "dep:futures-sink"]
+
 # Deprecated: memory service is always enabled.
 services-memory = []
 
@@ -57,9 +60,17 @@ name = "metadata"
 [dependencies]
 # Required dependencies
 anyhow = { version = "1.0.100", features = ["std"] }
-asyncband = { workspace = true, features = ["mutex", "once-cell"] }
+asyncband = { workspace = true, features = [
+  "mutex",
+  "once-cell",
+  "mpsc",
+  "oneshot",
+  "event",
+] }
 bytes = { workspace = true }
-futures = { workspace = true, features = ["std", "async-await"] }
+futures-core = { workspace = true, features = ["alloc"], optional = true }
+futures-io = { workspace = true, features = ["std"], optional = true }
+futures-sink = { workspace = true, features = ["std"], optional = true }
 http = { workspace = true }
 jiff = { version = "1.0.1", default-features = false, features = [
   "std",
@@ -81,6 +92,7 @@ uuid = { workspace = true, features = ["v4", "js", "serde"] }
 
 [dev-dependencies]
 divan = "0.1"
+futures = { workspace = true, features = ["std", "async-await"] }
 pretty_assertions = "1"
 rand = { workspace = true }
 sha2 = { workspace = true }

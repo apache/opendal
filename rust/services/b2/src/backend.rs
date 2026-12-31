@@ -647,7 +647,6 @@ impl Service for B2Backend {
 mod tests {
     use std::sync::Mutex;
 
-    use futures::stream;
     use http::Response;
     use opendal_core::raw::oio::Copy as _;
 
@@ -674,10 +673,9 @@ mod tests {
             };
 
             let buf = Buffer::from(resp_body);
-            let len = buf.len() as u64;
             Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(stream::iter([Ok(buf)]), Some(len)))
+                .body(HttpBody::from_buffer(buf))
                 .map_err(new_request_build_error)
         }
     }
@@ -745,10 +743,7 @@ mod tests {
                 let buffer = Buffer::from(body);
                 Response::builder()
                     .status(status)
-                    .body(HttpBody::new(
-                        stream::iter([Ok(buffer)]),
-                        Some(body.len() as u64),
-                    ))
+                    .body(HttpBody::from_buffer(buffer))
                     .map_err(new_request_build_error)
             }
         }

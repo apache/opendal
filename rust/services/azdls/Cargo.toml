@@ -51,7 +51,6 @@ serde_json = { workspace = true }
 reqsign-command-execute-tokio = { version = "4.0.0", default-features = false }
 
 [dev-dependencies]
-futures = { workspace = true }
 opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
   "default-crypto",
 ] }

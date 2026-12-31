@@ -18,24 +18,23 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::cell::RefCell;
-use std::future::Future;
+use std::future::IntoFuture;
 use std::future::pending;
 use std::future::poll_fn;
 use std::num::NonZeroUsize;
-use std::panic::AssertUnwindSafe;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 
+use asyncband::oneshot;
 use compio::dispatcher::Dispatcher;
 use compio::runtime::Runtime;
-use futures::FutureExt;
-use futures::channel::oneshot;
-use futures::executor::block_on;
-use futures::future::Either;
-use futures::future::select;
 use futures_timer::Delay;
 use http::{Request, Response};
 use opendal_core::raw::oio::{MultipartPart, MultipartWrite, MultipartWriter, Write};
@@ -64,11 +63,28 @@ fn executor(concurrent: bool) -> Executor {
     Executor::with(CompioExecutor::new(Arc::new(dispatcher(concurrent))))
 }
 
-async fn within<F: Future>(future: F) -> F::Output {
-    futures::pin_mut!(future);
-    match select(future, Delay::new(WATCHDOG)).await {
-        Either::Left((output, _)) => output,
-        Either::Right(_) => panic!("test operation stalled"),
+// Drive the caller outside both runtimes, with a watchdog for stalled workers.
+fn block_on<F: IntoFuture>(future: F) -> F::Output {
+    struct Caller(thread::Thread);
+    impl Wake for Caller {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    let waker = Waker::from(Arc::new(Caller(thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let mut future = pin!(future.into_future());
+    let start = Instant::now();
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+            return output;
+        }
+        thread::park_timeout(
+            WATCHDOG
+                .checked_sub(start.elapsed())
+                .expect("test operation stalled"),
+        );
     }
 }
 
@@ -92,7 +108,7 @@ fn timer_runs_while_the_only_worker_has_queued_tasks() {
             finished_tx.send(()).unwrap();
         }))
         .unwrap();
-    block_on(within(started_rx)).unwrap();
+    block_on(started_rx).unwrap();
 
     let (queued_tx, queued_rx) = oneshot::channel();
     executor
@@ -101,8 +117,8 @@ fn timer_runs_while_the_only_worker_has_queued_tasks() {
         }))
         .unwrap();
     submitted_tx.send(()).unwrap();
-    block_on(within(finished_rx)).unwrap();
-    block_on(within(queued_rx)).unwrap();
+    block_on(finished_rx).unwrap();
+    block_on(queued_rx).unwrap();
 }
 
 #[test]
@@ -116,7 +132,7 @@ fn retry_layer_uses_compio_timer_without_tokio() {
                 0 => Err(Error::new(ErrorKind::RateLimited, "temporary failure").set_temporary()),
                 1 => Ok(Response::builder()
                     .header(http::header::CONTENT_LENGTH, "8")
-                    .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                    .body(HttpBody::empty())
                     .unwrap()),
                 _ => panic!("unexpected stat attempt"),
             }
@@ -133,7 +149,7 @@ fn retry_layer_uses_compio_timer_without_tokio() {
             .with_max_times(1)
             .with_min_delay(Duration::from_millis(1)),
     );
-    let result = block_on(within(op.stat("file"))).unwrap();
+    let result = block_on(op.stat("file")).unwrap();
     assert_eq!(result.content_length(), 8);
 }
 
@@ -151,7 +167,7 @@ fn submission_reports_a_closed_dispatcher() {
         .build()
         .unwrap();
     let executor = Executor::with(CompioExecutor::new(Arc::new(dispatcher)));
-    block_on(within(async {
+    block_on(async {
         loop {
             let mut tasks = ConcurrentTasks::new(executor.clone(), 2, 0, |()| {
                 Box::pin(async { ((), Ok(())) })
@@ -163,7 +179,7 @@ fn submission_reports_a_closed_dispatcher() {
             }
             Delay::new(Duration::from_millis(1)).await;
         }
-    }));
+    });
 }
 
 #[test]
@@ -180,7 +196,7 @@ fn concurrent_tasks_cancel_and_propagate_panics() {
         })
     });
 
-    block_on(within(async {
+    block_on(async {
         tasks
             .execute(Box::pin(async move {
                 Runtime::with_current(|_| ());
@@ -202,7 +218,7 @@ fn concurrent_tasks_cancel_and_propagate_panics() {
         second_task_ran_rx.await.unwrap();
         tasks.clear();
         assert!(drop_rx.await.is_err());
-    }));
+    });
 
     let mut tasks = ConcurrentTasks::new(
         executor,
@@ -212,14 +228,9 @@ fn concurrent_tasks_cancel_and_propagate_panics() {
             Box::pin(async move { panic!("background task panic") })
         },
     );
-    block_on(within(async {
-        tasks.execute(()).await.unwrap();
-        let panic = AssertUnwindSafe(tasks.next())
-            .catch_unwind()
-            .await
-            .unwrap_err();
-        assert_eq!(panic.downcast_ref::<&str>(), Some(&"background task panic"));
-    }));
+    block_on(tasks.execute(())).unwrap();
+    let panic = catch_unwind(AssertUnwindSafe(|| block_on(tasks.next()))).unwrap_err();
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&"background task panic"));
 }
 
 #[test]
@@ -237,9 +248,9 @@ fn dropping_the_last_executor_releases_the_worker() {
             ready_tx.send(()).unwrap();
         }))
         .unwrap();
-    block_on(within(ready_rx)).unwrap();
+    block_on(ready_rx).unwrap();
     drop(executor);
-    assert!(block_on(within(exit_rx)).is_err());
+    assert!(block_on(exit_rx).is_err());
 }
 
 #[test]
@@ -252,7 +263,7 @@ fn memory_and_fs_operations_use_a_compio_executor() {
         .layer(TimeoutLayer::default())
         .layer(TracingLayer::new());
     let payload = "abcdefgh";
-    block_on(within(async {
+    block_on(async {
         memory.write("file", payload).await.unwrap();
         assert_eq!(
             memory
@@ -265,7 +276,7 @@ fn memory_and_fs_operations_use_a_compio_executor() {
                 .to_bytes(),
             payload
         );
-    }));
+    });
 
     // The fs service uses Tokio for file I/O, so enter a Tokio handle on each
     // poll when driving its operation on a Compio worker.
@@ -287,7 +298,7 @@ fn memory_and_fs_operations_use_a_compio_executor() {
                 fs.write("file", payload).await?;
                 fs.read("file").await
             };
-            futures::pin_mut!(io);
+            let mut io = pin!(io);
             let result = poll_fn(|cx| {
                 let _guard = handle.enter();
                 io.as_mut().poll(cx)
@@ -296,7 +307,7 @@ fn memory_and_fs_operations_use_a_compio_executor() {
             tx.send(result).unwrap();
         }))
         .unwrap();
-    assert_eq!(block_on(within(rx)).unwrap().unwrap().to_bytes(), payload);
+    assert_eq!(block_on(rx).unwrap().unwrap().to_bytes(), payload);
     assert_eq!(
         std::fs::read(root.path().join("file")).unwrap(),
         payload.as_bytes()
@@ -375,7 +386,7 @@ fn tracing_preserves_per_part_timeouts_and_retries() {
         } else {
             op.layer(tracing).layer(timeout)
         };
-        block_on(within(async {
+        block_on(async {
             let mut writer = MultipartWriter::new(op.context().executor().clone(), service, 2);
             writer.write(Buffer::from("abcd")).await.unwrap();
             writer.write(Buffer::from("efgh")).await.unwrap();
@@ -385,6 +396,6 @@ fn tracing_preserves_per_part_timeouts_and_retries() {
             assert!(err.is_temporary());
             assert!(err.to_string().contains("write part timeout"), "{err}");
             assert_eq!(writer.close().await.unwrap().content_length(), 8);
-        }));
+        });
     }
 }

@@ -16,11 +16,12 @@
 // under the License.
 
 use std::fmt::Debug;
+use std::future::poll_fn;
+use std::pin::Pin;
 
 use asyncband::once::OnceCell;
-use futures::AsyncReadExt;
-use futures::AsyncWriteExt;
-use futures::TryStreamExt;
+use futures_core::Stream;
+use futures_io::{AsyncRead, AsyncWrite};
 use mongodb::bson::Bson;
 use mongodb::bson::doc;
 use mongodb::gridfs::{FilesCollectionDocument, GridFsBucket};
@@ -99,8 +100,15 @@ impl GridfsCore {
 
         // Keep the newest revision under `(uploadDate, _id)` so concurrent writers
         // cannot delete each other's latest revision.
-        cursor.try_next().await.map_err(parse_mongodb_error)?;
-        while let Some(doc) = cursor.try_next().await.map_err(parse_mongodb_error)? {
+        poll_fn(|cx| Pin::new(&mut cursor).poll_next(cx))
+            .await
+            .transpose()
+            .map_err(parse_mongodb_error)?;
+        while let Some(doc) = poll_fn(|cx| Pin::new(&mut cursor).poll_next(cx))
+            .await
+            .transpose()
+            .map_err(parse_mongodb_error)?
+        {
             Self::delete_doc_by_id(bucket, doc.id).await?;
         }
 
@@ -120,9 +128,8 @@ impl GridfsCore {
                 Err(err) if is_gridfs_file_not_found(&err) => continue,
                 Err(err) => return Err(parse_mongodb_error(err)),
             };
-            let mut destination = Vec::new();
-            match stream.read_to_end(&mut destination).await {
-                Ok(_) => return Ok(Some(Buffer::from(destination))),
+            match read_to_end(&mut stream).await {
+                Ok(data) => return Ok(Some(Buffer::from(data))),
                 Err(err) => {
                     // GridFS deletes the file document before its chunks. Missing chunks
                     // indicate a race only if the selected file document is gone too.
@@ -164,11 +171,20 @@ impl GridfsCore {
             .map_err(parse_mongodb_error)?;
         // Reuse contiguous bytes and keep fragmented input in one write so the
         // driver can batch full chunks into a single insert_many call.
-        upload_stream
-            .write_all(&value.to_bytes())
+        let bytes = value.to_bytes();
+        let mut remaining = &bytes[..];
+        while !remaining.is_empty() {
+            let n = poll_fn(|cx| Pin::new(&mut upload_stream).poll_write(cx, remaining))
+                .await
+                .map_err(new_std_io_error)?;
+            if n == 0 {
+                return Err(new_std_io_error(std::io::ErrorKind::WriteZero.into()));
+            }
+            remaining = &remaining[n..];
+        }
+        poll_fn(|cx| Pin::new(&mut upload_stream).poll_close(cx))
             .await
             .map_err(new_std_io_error)?;
-        upload_stream.close().await.map_err(new_std_io_error)?;
 
         Self::delete_superseded_docs(bucket, path).await?;
 
@@ -182,11 +198,35 @@ impl GridfsCore {
             .await
             .map_err(parse_mongodb_error)?;
 
-        while let Some(doc) = cursor.try_next().await.map_err(parse_mongodb_error)? {
+        while let Some(doc) = poll_fn(|cx| Pin::new(&mut cursor).poll_next(cx))
+            .await
+            .transpose()
+            .map_err(parse_mongodb_error)?
+        {
             Self::delete_doc_by_id(bucket, doc.id).await?;
         }
 
         Ok(())
+    }
+}
+
+async fn read_to_end(
+    stream: &mut mongodb::gridfs::GridFsDownloadStream,
+) -> std::io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    let mut filled = 0;
+    loop {
+        // The driver batches chunks based on the space offered to poll_read.
+        if filled == data.len() {
+            data.reserve(32);
+            data.resize(data.capacity(), 0);
+        }
+        let n = poll_fn(|cx| Pin::new(&mut *stream).poll_read(cx, &mut data[filled..])).await?;
+        if n == 0 {
+            data.truncate(filled);
+            return Ok(data);
+        }
+        filled += n;
     }
 }
 

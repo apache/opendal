@@ -15,19 +15,16 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::collections::{HashSet, VecDeque};
-use std::future::Future;
-use std::pin::Pin;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::panic::resume_unwind;
 use std::sync::Arc;
-use std::task::{Context, Poll, ready};
 
-use futures::lock::Mutex;
-use futures::stream::FuturesUnordered;
-use futures::{FutureExt, StreamExt};
+use asyncband::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use asyncband::mutex::Mutex;
 
 use crate::raw::oio::Delete;
 use crate::raw::{OpDelete, Service, Servicer, oio};
-use crate::types::Task;
+use crate::types::TaskHandle;
 use crate::{Error, OperationContext, Result};
 
 pub(super) struct ConcurrentDeleter {
@@ -37,7 +34,10 @@ pub(super) struct ConcurrentDeleter {
     concurrent: usize,
     batch_size: usize,
     pending: HashSet<DeleteEntry>,
-    running: FuturesUnordered<RunningDelete>,
+    running: HashMap<usize, (SharedDeleteTask, TaskHandle)>,
+    next_id: usize,
+    completed: UnboundedReceiver<Completion>,
+    sender: UnboundedSender<Completion>,
     failed: VecDeque<SharedDeleteTask>,
     closing: Option<CloseProgress>,
 }
@@ -56,6 +56,7 @@ impl ConcurrentDeleter {
         concurrent: usize,
         batch_size: usize,
     ) -> Self {
+        let (sender, completed) = mpsc::unbounded();
         Self {
             ctx,
             service,
@@ -63,7 +64,10 @@ impl ConcurrentDeleter {
             concurrent,
             batch_size,
             pending: HashSet::new(),
-            running: FuturesUnordered::new(),
+            running: HashMap::new(),
+            next_id: 0,
+            completed,
+            sender,
             failed: VecDeque::new(),
             closing: None,
         }
@@ -101,20 +105,37 @@ impl ConcurrentDeleter {
         let work = state.clone();
         let ctx = self.ctx.clone();
         let service = self.service.clone();
-        match self
-            .ctx
-            .executor()
-            .execute(async move { work.lock().await.run(&ctx, &service).await })
-        {
-            Ok(task) => {
-                self.running.push(RunningDelete { state, task });
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        let guard = CompletionGuard {
+            sender: self.sender.clone(),
+            id,
+            outcome: None,
+        };
+        match TaskHandle::submit(
+            self.ctx.executor().inner(),
+            async move { work.lock().await.run(&ctx, &service).await },
+            move |outcome| guard.finish(outcome),
+        ) {
+            Ok(handle) => {
+                self.running.insert(id, (state, handle));
                 Ok(())
             }
             Err(error) => Err((state, error)),
         }
     }
 
-    fn complete(&mut self, (state, result): (SharedDeleteTask, Result<()>)) -> Result<()> {
+    fn complete(&mut self, (id, outcome): Completion) -> Result<()> {
+        // A rejected submission also drops its guard, but its state was
+        // already restored synchronously by the caller.
+        let Some((state, _handle)) = self.running.remove(&id) else {
+            return Ok(());
+        };
+        let result = match outcome {
+            Some(Ok(result)) => result,
+            Some(Err(panic)) => resume_unwind(panic),
+            None => Err(TaskHandle::dropped_error()),
+        };
         result.inspect_err(|_| self.failed.push_back(state))
     }
 }
@@ -124,15 +145,11 @@ impl oio::Delete for ConcurrentDeleter {
         if self.closing.is_some() {
             self.close().await?;
         }
-        if self.running.len() == self.concurrent {
-            let completed = self
-                .running
-                .next()
-                .await
-                .expect("all task slots are occupied");
+        while self.running.len() == self.concurrent {
+            let completed = self.completed.recv().await.expect("deleter holds sender");
             self.complete(completed)?;
         }
-        while let Some(Some(completed)) = self.running.next().now_or_never() {
+        while let Ok(completed) = self.completed.try_recv() {
             self.complete(completed)?;
         }
 
@@ -176,8 +193,12 @@ impl oio::Delete for ConcurrentDeleter {
                     progress.error.get_or_insert(error);
                 }
             }
-            let Some(completed) = self.running.next().await else {
-                break;
+            // Drain notifications from rejected submissions even when no
+            // task started, so repeated failed closes cannot grow the queue.
+            let completed = match self.completed.try_recv() {
+                Ok(completed) => completed,
+                Err(_) if self.running.is_empty() => break,
+                Err(_) => self.completed.recv().await.expect("deleter holds sender"),
             };
             if let Err(error) = self.complete(completed) {
                 let progress = self.closing.as_mut().expect("close has started");
@@ -214,17 +235,105 @@ impl DeleteTask {
     }
 }
 
-struct RunningDelete {
-    // The task may be discarded by the executor. Its state stays available for retry.
-    state: SharedDeleteTask,
-    task: Task<Result<()>>,
+type Completion = (usize, Option<std::thread::Result<Result<()>>>);
+
+// Capture the guard before submission so even an unpolled task reports its loss.
+struct CompletionGuard {
+    sender: UnboundedSender<Completion>,
+    id: usize,
+    outcome: Option<std::thread::Result<Result<()>>>,
 }
 
-impl Future for RunningDelete {
-    type Output = (SharedDeleteTask, Result<()>);
+impl CompletionGuard {
+    fn finish(mut self, outcome: std::thread::Result<Result<()>>) {
+        self.outcome = Some(outcome);
+    }
+}
 
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let result = ready!(Pin::new(&mut self.task).poll(cx)).and_then(|result| result);
-        Poll::Ready((self.state.clone(), result))
+impl Drop for CompletionGuard {
+    fn drop(&mut self) {
+        let _ = self.sender.send((self.id, self.outcome.take()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::pin;
+    use std::task::{Context, Waker};
+    use tokio::sync::mpsc;
+
+    use super::*;
+    use crate::raw::BoxedStaticFuture;
+    use crate::{ErrorKind, Execute, Executor, Operator, services};
+
+    struct Queued(mpsc::UnboundedSender<BoxedStaticFuture<()>>);
+
+    impl Execute for Queued {
+        fn execute(&self, task: BoxedStaticFuture<()>) {
+            self.0.send(task).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "delete panicked")]
+    async fn close_resumes_delete_panic() {
+        struct Panicking;
+        impl oio::Delete for Panicking {
+            async fn delete(&mut self, _: &str, _: OpDelete) -> Result<()> {
+                panic!("delete panicked")
+            }
+
+            async fn close(&mut self) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        let op = Operator::new(services::Memory::default()).unwrap();
+        let mut deleter = ConcurrentDeleter::new(
+            op.context().with_executor(crate::test_executor()),
+            op.service().clone(),
+            Box::new(Panicking),
+            2,
+            1,
+        );
+        deleter.delete("file", OpDelete::new()).await.unwrap();
+        deleter.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn interrupted_waits_preserve_only_accepted_deletions() -> Result<()> {
+        let (tx, mut tasks) = mpsc::unbounded_channel();
+        let op = Operator::new(services::Memory::default())?
+            .with_context(OperationContext::default().with_executor(Executor::with(Queued(tx))));
+        for path in ["a", "b", "c"] {
+            op.write(path, "keep").await?;
+        }
+        let mut deleter = op.deleter_with().concurrent(2).await?;
+        deleter.delete("a").await?;
+        deleter.delete("b").await?;
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(pin!(deleter.delete("c")).poll(&mut cx).is_pending());
+        assert!(pin!(deleter.close()).poll(&mut cx).is_pending());
+
+        // Discard the first task without polling and finish the second.
+        drop(tasks.try_recv().unwrap());
+        tasks.try_recv().unwrap().await;
+        let err = deleter.close().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(op.exists("a").await?);
+        assert!(!op.exists("b").await?);
+
+        // Retry the discarded work once, even across another canceled close.
+        assert!(pin!(deleter.close()).poll(&mut cx).is_pending());
+        tasks.try_recv().unwrap().await;
+        deleter.close().await?;
+        assert!(!op.exists("a").await?);
+        assert!(op.exists("c").await?);
+
+        deleter.delete("c").await?;
+        drop(deleter);
+        tasks.try_recv().unwrap().await;
+        assert!(op.exists("c").await?);
+        Ok(())
     }
 }

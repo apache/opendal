@@ -33,7 +33,6 @@ all-features = true
 
 [dependencies]
 bytes = { workspace = true }
-futures = { workspace = true, features = ["alloc"] }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 sha2 = { workspace = true }
 
@@ -46,7 +45,6 @@ tokio = { workspace = true, features = ["rt"] }
 web-time = "1.1.0"
 
 [dev-dependencies]
-futures = { workspace = true, features = ["executor"] }
 http = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }

@@ -2074,12 +2074,23 @@ mod tests {
 
     struct AbortResponse(Option<(StatusCode, &'static str)>);
 
+    struct ResponseBody(Option<Buffer>);
+
+    impl opendal_core::HttpBodyStream for ResponseBody {
+        fn poll_next(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<Buffer>>> {
+            std::task::Poll::Ready(self.0.take().map(Ok))
+        }
+    }
+
     impl HttpTransport for AbortResponse {
         async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
             let Some((status, body)) = self.0 else {
                 return Err(Error::new(ErrorKind::Unexpected, "connection reset").set_temporary());
             };
-            let body = HttpBody::new(futures::stream::iter([Ok(Buffer::from(body))]), None);
+            let body = HttpBody::new(ResponseBody(Some(Buffer::from(body))), None);
             Ok(Response::builder().status(status).body(body).unwrap())
         }
     }

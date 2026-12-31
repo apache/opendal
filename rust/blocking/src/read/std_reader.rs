@@ -21,9 +21,7 @@ use std::io::Read;
 use std::io::Seek;
 use std::io::SeekFrom;
 
-use futures::AsyncBufReadExt;
-use futures::AsyncReadExt;
-use futures::AsyncSeekExt;
+use std::future::poll_fn;
 
 use opendal_core::*;
 
@@ -77,7 +75,8 @@ impl BufRead for StdReader {
             return Err(Error::new(ErrorKind::Unexpected, "reader has been dropped").into());
         };
 
-        self.handle.block_on(r.fill_buf())
+        self.handle.block_on(poll_fn(|cx| r.poll_fill(cx)))?;
+        Ok(r.chunk())
     }
 
     fn consume(&mut self, amt: usize) {
@@ -85,7 +84,7 @@ impl BufRead for StdReader {
             return;
         };
 
-        r.consume_unpin(amt);
+        r.consume(amt);
     }
 }
 
@@ -96,7 +95,7 @@ impl Read for StdReader {
             return Err(Error::new(ErrorKind::Unexpected, "reader has been dropped").into());
         };
 
-        self.handle.block_on(r.read(buf))
+        self.handle.block_on(poll_fn(|cx| r.poll_read(cx, buf)))
     }
 }
 
@@ -107,7 +106,7 @@ impl Seek for StdReader {
             return Err(Error::new(ErrorKind::Unexpected, "reader has been dropped").into());
         };
 
-        self.handle.block_on(r.seek(pos))
+        self.handle.block_on(poll_fn(|cx| r.poll_seek(cx, pos)))
     }
 }
 

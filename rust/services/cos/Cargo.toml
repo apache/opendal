@@ -46,7 +46,7 @@ serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
 anyhow = "1"
-futures = { workspace = true }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 libtest-mimic = "0.8"
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
 opendal-http-transport-reqwest = { path = "../../http-transports/reqwest", version = "0.60.0" }

@@ -767,7 +767,6 @@ mod tests {
     use std::sync::Arc;
 
     use bytes::Bytes;
-    use futures::stream;
     use http::StatusCode;
     use opendal_core::raw::oio::List;
 
@@ -801,10 +800,7 @@ mod tests {
             Ok(Response::builder()
                 .status(status)
                 .header(header::CONTENT_LENGTH, size)
-                .body(HttpBody::new(
-                    stream::iter(vec![Ok(Buffer::from(data))]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(data)))
                 .unwrap())
         }
     }
@@ -1054,10 +1050,7 @@ mod tests {
                 Ok(Response::builder()
                     .status(self.status)
                     .header(header::CONTENT_LENGTH, size)
-                    .body(HttpBody::new(
-                        stream::iter(vec![Ok(Buffer::from(data))]),
-                        Some(size),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from(data)))
                     .unwrap())
             }
         }
@@ -1185,10 +1178,7 @@ mod tests {
                 Ok(Response::builder()
                     .status(status)
                     .header(header::CONTENT_LENGTH, size)
-                    .body(HttpBody::new(
-                        stream::iter(vec![Ok(Buffer::from(data))]),
-                        Some(size),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from(data)))
                     .unwrap())
             }
         }

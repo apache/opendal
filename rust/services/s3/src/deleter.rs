@@ -196,8 +196,6 @@ mod tests {
     use std::task::{Context, Poll};
 
     use bytes::Bytes;
-    use futures::channel::oneshot;
-    use futures::task::noop_waker_ref;
     use http::HeaderValue;
     use http::Method;
     use http::Request;
@@ -206,6 +204,7 @@ mod tests {
     use http::header::IF_MATCH;
     use opendal_core::raw::BoxedStaticFuture;
     use opendal_core::*;
+    use tokio::sync::oneshot;
 
     use crate::backend::S3Builder;
 
@@ -246,13 +245,9 @@ mod tests {
             self.requests.fetch_add(1, Ordering::Relaxed);
 
             let body = Buffer::from(Bytes::from_static(self.body.as_bytes()));
-            let size = body.len() as u64;
             Ok(Response::builder()
                 .status(self.status)
-                .body(HttpBody::new(
-                    futures::stream::iter(vec![Ok(body)]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(body))
                 .expect("mock response must build"))
         }
     }
@@ -354,13 +349,9 @@ mod tests {
                 }
                 _ => panic!("unexpected delete request: {req:?}"),
             };
-            let size = body.len() as u64;
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .unwrap())
         }
     }
@@ -437,10 +428,7 @@ mod tests {
             let body = "<DeleteResult/>";
             Ok(Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(body.len() as u64),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .unwrap())
         }
     }
@@ -453,7 +441,7 @@ mod tests {
         let context = op.context().with_executor(Executor::with(executor.clone()));
         let op = op.with_context(context);
         let mut deleter = op.deleter_with().concurrent(4).await?;
-        let mut cx = Context::from_waker(noop_waker_ref());
+        let mut cx = Context::from_waker(std::task::Waker::noop());
 
         deleter
             .delete_iter((0..1_200).map(|index| format!("key-{index:04}")))
@@ -492,7 +480,7 @@ mod tests {
         let context = op.context().with_executor(Executor::with(executor.clone()));
         let op = op.with_context(context);
         let mut deleter = op.deleter_with().concurrent(2).await?;
-        let mut cx = Context::from_waker(noop_waker_ref());
+        let mut cx = Context::from_waker(std::task::Waker::noop());
         deleter
             .delete_iter((0..999).map(|index| format!("key-{index:04}")))
             .await?;
@@ -558,10 +546,7 @@ mod tests {
             };
             Ok(Response::builder()
                 .status(status)
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    Some(body.len() as u64),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(body)))
                 .unwrap())
         }
     }

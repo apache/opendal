@@ -15,10 +15,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::future::poll_fn;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use bytes::Buf;
-use futures::AsyncWriteExt;
+use futures_io::AsyncWrite;
 
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -75,15 +77,15 @@ impl oio::Write for HdfsWriter {
         let len = bs.len() as u64;
 
         while bs.has_remaining() {
-            let n = self
-                .file
-                .write(bs.chunk())
+            let n = poll_fn(|cx| Pin::new(&mut self.file).poll_write(cx, bs.chunk()))
                 .await
                 .map_err(new_std_io_error)?;
             bs.advance(n);
 
             if n == 0 {
-                self.file.flush().await.map_err(new_std_io_error)?;
+                poll_fn(|cx| Pin::new(&mut self.file).poll_flush(cx))
+                    .await
+                    .map_err(new_std_io_error)?;
             }
         }
 
@@ -92,7 +94,9 @@ impl oio::Write for HdfsWriter {
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        self.file.close().await.map_err(new_std_io_error)?;
+        poll_fn(|cx| Pin::new(&mut self.file).poll_close(cx))
+            .await
+            .map_err(new_std_io_error)?;
 
         // TODO: we need to make rename async.
         if let Some(stage) = &mut self.staging {
@@ -121,7 +125,9 @@ impl oio::Write for HdfsWriter {
         if let Some(stage) = &mut self.staging {
             match stage.phase {
                 Phase::Create | Phase::Overwrite => {
-                    self.file.close().await.map_err(new_std_io_error)?;
+                    poll_fn(|cx| Pin::new(&mut self.file).poll_close(cx))
+                        .await
+                        .map_err(new_std_io_error)?;
                     self.client
                         .remove_file(&stage.path)
                         .map_err(new_std_io_error)?;

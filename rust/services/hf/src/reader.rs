@@ -437,7 +437,7 @@ mod tests {
             let core = Arc::new(core);
             let reader = hf_reader_from_arc(core.clone(), ctx.clone(), "xet-file.bin");
 
-            let (r1, r2, r3) = futures::join!(
+            let (r1, r2, r3) = tokio::join!(
                 reader.open(BytesRange::new(0, Some(1))),
                 reader.open(BytesRange::new(1, Some(1))),
                 reader.open(BytesRange::new(2, Some(1))),
@@ -558,7 +558,7 @@ mod tests {
             core.enable_resolve_cache = enabled;
             let reader = hf_reader(core, ctx, "plain.txt");
 
-            let (r1, r2, r3) = futures::join!(
+            let (r1, r2, r3) = tokio::join!(
                 reader.open(BytesRange::new(0, Some(1))),
                 reader.open(BytesRange::new(1, Some(1))),
                 reader.open(BytesRange::new(2, Some(1))),
@@ -946,7 +946,7 @@ mod tests {
                         .status(status)
                         .extension(uri)
                         .header("x-error-message", "expired download link")
-                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .body(HttpBody::empty())
                         .unwrap());
                 }
                 drop(state);
@@ -956,7 +956,7 @@ mod tests {
                         return Ok(Response::builder()
                             .status(status)
                             .extension(uri)
-                            .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                            .body(HttpBody::empty())
                             .unwrap());
                     }
                 };
@@ -966,10 +966,7 @@ mod tests {
                     .extension(uri)
                     .extension(redirect)
                     .header(http::header::CONTENT_LENGTH, size)
-                    .body(HttpBody::new(
-                        futures::stream::iter(vec![Ok(Buffer::from(slice))]),
-                        Some(size),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from(slice)))
                     .unwrap());
             }
 
@@ -981,7 +978,7 @@ mod tests {
                     .status(status)
                     .extension(uri)
                     .header("x-error-message", "refresh failed")
-                    .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                    .body(HttpBody::empty())
                     .unwrap());
             }
 
@@ -997,7 +994,7 @@ mod tests {
                     return Ok(Response::builder()
                         .status(status)
                         .extension(uri)
-                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .body(HttpBody::empty())
                         .unwrap());
                 }
             };
@@ -1021,10 +1018,7 @@ mod tests {
                 .extension(uri)
                 .extension(redirect)
                 .header(http::header::CONTENT_LENGTH, size)
-                .body(HttpBody::new(
-                    futures::stream::iter(vec![Ok(Buffer::from(slice))]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(slice)))
                 .unwrap())
         }
     }
@@ -1247,7 +1241,7 @@ mod tests {
         core.download_mode = HfDownloadMode::Http;
         let reader = hf_reader(core, ctx, "data.parquet");
 
-        let (r1, r2, r3) = futures::join!(
+        let (r1, r2, r3) = tokio::join!(
             read_range_bytes(&reader, BytesRange::new(0, Some(4))),
             read_range_bytes(&reader, BytesRange::new(10, Some(4))),
             read_range_bytes(&reader, BytesRange::new(20, Some(4))),
@@ -1260,7 +1254,7 @@ mod tests {
 
         // Concurrent 403s on generation 1 must trigger only one refresh to generation 2.
         transport.reject_generation(1, StatusCode::FORBIDDEN);
-        let (r1, r2, r3) = futures::join!(
+        let (r1, r2, r3) = tokio::join!(
             read_range_bytes(&reader, BytesRange::new(1, Some(4))),
             read_range_bytes(&reader, BytesRange::new(11, Some(4))),
             read_range_bytes(&reader, BytesRange::new(21, Some(4))),
@@ -1274,7 +1268,7 @@ mod tests {
         // already refreshed once surfaces PermissionDenied without looping again.
         transport.reject_generation(2, StatusCode::FORBIDDEN);
         transport.reject_generation(3, StatusCode::FORBIDDEN);
-        let (r1, r2) = futures::join!(
+        let (r1, r2) = tokio::join!(
             read_range_bytes(&reader, BytesRange::new(2, Some(4))),
             read_range_bytes(&reader, BytesRange::new(12, Some(4))),
         );

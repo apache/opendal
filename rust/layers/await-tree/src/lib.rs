@@ -20,13 +20,16 @@
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
 
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::Context;
+use std::task::Poll;
+use std::task::ready;
 use std::time::Duration;
 
 use await_tree::InstrumentAwait;
+use await_tree::Instrumented;
 use await_tree::Registry;
-use futures::StreamExt;
-use futures::stream;
 use http::Request;
 use http::Response;
 
@@ -107,18 +110,46 @@ impl AwaitTreeHttpTransport {
     ) -> Result<Response<HttpBody>> {
         let response = send(req).instrument_await("opendal::http::fetch").await?;
 
-        Ok(response.map(|body| {
-            body.map_inner(|stream| {
-                // Keep one span across polls of each pending stream item.
-                Box::new(Box::pin(
-                    stream::unfold(stream, |mut stream| async move {
-                        let item = stream.next().instrument_await("opendal::http::body").await;
-                        item.map(|item| (item, stream))
-                    })
-                    .fuse(),
-                ))
-            })
-        }))
+        Ok(response.map(|body| body.map_inner(|inner| Box::new(AwaitTreeHttpStream::new(inner)))))
+    }
+}
+
+struct NextChunk(Option<Box<dyn HttpBodyStream>>);
+
+impl Future for NextChunk {
+    type Output = Option<(Box<dyn HttpBodyStream>, Result<Buffer>)>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let Some(inner) = self.0.as_mut() else {
+            return Poll::Ready(None);
+        };
+        let item = ready!(inner.poll_next(cx));
+        Poll::Ready(self.0.take().zip(item))
+    }
+}
+
+struct AwaitTreeHttpStream(Option<Instrumented<NextChunk>>);
+
+impl AwaitTreeHttpStream {
+    fn new(inner: Box<dyn HttpBodyStream>) -> Self {
+        Self(Some(
+            NextChunk(Some(inner)).instrument_await("opendal::http::body"),
+        ))
+    }
+}
+
+impl HttpBodyStream for AwaitTreeHttpStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        let Some(read) = &mut self.0 else {
+            return Poll::Ready(None);
+        };
+        // Keep the same await span across pending polls, including cancelled waits.
+        let Some((inner, item)) = ready!(Pin::new(read).poll(cx)) else {
+            self.0 = None;
+            return Poll::Ready(None);
+        };
+        *self = Self::new(inner);
+        Poll::Ready(Some(item))
     }
 }
 

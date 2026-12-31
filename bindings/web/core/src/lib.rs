@@ -17,7 +17,6 @@
 
 #![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 
-use futures::StreamExt;
 use futures::channel::oneshot;
 use futures::future::{Either, select};
 use js_sys::{Object, Reflect, Uint8Array};
@@ -246,7 +245,6 @@ impl WebStream {
             self.0
                 .next()
                 .await
-                .transpose()
                 .map(|buf| buf.map(|buf| Uint8Array::from(buf.to_bytes().as_ref())))
         })
         .await

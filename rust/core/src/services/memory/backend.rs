@@ -773,8 +773,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_non_recursive_list_preserves_snapshot_and_live_metadata() -> Result<()> {
-        use futures::TryStreamExt;
-
         let op = Operator::new(services::Memory::default())?;
         op.write("dir/a.txt", "123").await?;
         op.write("dir/b.txt", "1234").await?;
@@ -790,27 +788,27 @@ mod tests {
         op.delete("dir/b.txt").await?;
         op.write("dir/c.txt", "late").await?;
 
-        let first = lister.try_next().await?.expect("dir/a.txt");
+        let first = lister.next().await?.expect("dir/a.txt");
         assert_eq!(first.path(), "dir/a.txt");
         assert_eq!(first.metadata().mode(), EntryMode::FILE);
         assert_eq!(first.metadata().content_length(), 10);
 
-        let second = lister.try_next().await?.expect("dir/b.txt");
+        let second = lister.next().await?.expect("dir/b.txt");
         assert_eq!(second.path(), "dir/b.txt");
         assert_eq!(second.metadata().mode(), EntryMode::Unknown);
 
-        let third = lister.try_next().await?.expect("dir/sub/");
+        let third = lister.next().await?.expect("dir/sub/");
         assert_eq!(third.path(), "dir/sub/");
         assert_eq!(third.metadata().mode(), EntryMode::DIR);
         assert_eq!(third.metadata().content_length(), 0);
         assert_eq!(third.metadata().content_type(), None);
         assert!(third.metadata().user_metadata().is_none());
 
-        assert!(lister.try_next().await?.is_none());
+        assert!(lister.next().await?.is_none());
 
         // Exhaustion must stay permanent even after subsequent writes.
         op.write("dir/z.txt", "after-done").await?;
-        assert!(lister.try_next().await?.is_none());
+        assert!(lister.next().await?.is_none());
 
         Ok(())
     }

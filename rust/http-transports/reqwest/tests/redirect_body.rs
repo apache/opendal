@@ -169,7 +169,11 @@ async fn streaming_reopens_the_same_range_on_redirect() {
     tokio::time::timeout(TIMEOUT, async {
         let transport = HttpTransporter::new(ReqwestTransport::default());
         let src = opendal_core::Operator::new(opendal_core::services::Memory::default()).unwrap();
-        src.write("input", "prefix-segment-tail").await.unwrap();
+        let input = Buffer::from(vec![
+            Bytes::from_static(b"prefix-segm"),
+            Bytes::from_static(b"ent-tail"),
+        ]);
+        src.write("input", input).await.unwrap();
         let response = opendal_core::raw::send_write_source(
             &transport,
             src.reader("input").await.unwrap(),

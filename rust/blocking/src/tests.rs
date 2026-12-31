@@ -149,6 +149,14 @@ impl oio::List for MockLister {
 }
 
 #[test]
+fn blocking_adapters_implement_expected_traits() {
+    fn check<T: Unpin + Send + Sync + 'static>() {}
+    check::<crate::StdBytesIterator>();
+    check::<crate::StdReader>();
+    check::<crate::StdWriter>();
+}
+
+#[test]
 fn test_blocking_check_list_limit_and_errors() -> Result<()> {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let check = |list: fn(OpList) -> Result<MockLister>| {

@@ -17,18 +17,22 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::task::Poll;
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use futures::{channel::oneshot, executor::block_on, poll, stream};
 use http::header::{CONTENT_LENGTH, DATE, RETRY_AFTER};
 use http::{Request, Response, StatusCode};
 use opendal_core::raw::{BoxedStaticFuture, oio::ReadStream};
 use opendal_core::*;
 use opendal_layer_retry::RetryLayer;
 use opendal_service_http::Http;
+use tokio::sync::oneshot;
 
 use super::*;
+
+pub(super) fn poll_once<F: Future + Unpin>(future: &mut F) -> Poll<F::Output> {
+    std::pin::Pin::new(future).poll(&mut Context::from_waker(Waker::noop()))
+}
 
 #[test]
 fn invalid_configuration_is_rejected() {
@@ -93,122 +97,124 @@ impl Execute for PendingExecutor {
 #[derive(Clone, Default)]
 struct CountingTransport(Arc<std::sync::atomic::AtomicUsize>);
 
+struct Chunks(std::array::IntoIter<Buffer, 2>);
+
+impl HttpBodyStream for Chunks {
+    fn poll_next(&mut self, _: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        Poll::Ready(self.0.next().map(Ok))
+    }
+}
+
 impl HttpTransport for CountingTransport {
     async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
         self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(Response::new(HttpBody::new(
-            stream::iter([Ok(Buffer::from("a")), Ok(Buffer::from("b"))]),
+            Chunks([Buffer::from("a"), Buffer::from("b")].into_iter()),
             Some(2),
         )))
     }
 }
 
-#[test]
-fn missing_timer_only_rejects_requests_that_need_to_wait() {
-    block_on(async {
-        let wire = ControlledTransport::default();
-        let op = Operator::new(opendal_core::services::Memory::default())
-            .unwrap()
-            .with_context(wire.context(Executor::with(())))
-            .layer(builder().build().unwrap());
-        let transport = op.context().http_transport();
-        for (path, operation) in [
-            ("/read", Operation::Read),
-            ("/write", Operation::Write),
-            ("/delete", Operation::Delete),
-            ("/list", Operation::List),
-        ] {
-            transport.fetch(request(path, operation)).await.unwrap();
-        }
+#[tokio::test]
+async fn missing_timer_only_rejects_requests_that_need_to_wait() {
+    let wire = ControlledTransport::default();
+    let op = Operator::new(opendal_core::services::Memory::default())
+        .unwrap()
+        .with_context(wire.context(Executor::with(())))
+        .layer(builder().build().unwrap());
+    let transport = op.context().http_transport();
+    for (path, operation) in [
+        ("/read", Operation::Read),
+        ("/write", Operation::Write),
+        ("/delete", Operation::Delete),
+        ("/list", Operation::List),
+    ] {
+        transport.fetch(request(path, operation)).await.unwrap();
+    }
 
-        let mut waiting = Box::pin(transport.fetch(request("/stat", Operation::Stat)));
-        let Poll::Ready(Err(err)) = poll!(&mut waiting) else {
-            panic!("admission must fail immediately without a timer");
-        };
-        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-        assert!(!err.is_temporary());
-        assert!(err.message().contains("executor with timer support"));
+    let mut waiting = Box::pin(transport.fetch(request("/stat", Operation::Stat)));
+    let Poll::Ready(Err(err)) = poll_once(&mut waiting) else {
+        panic!("admission must fail immediately without a timer");
+    };
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(!err.is_temporary());
+    assert!(err.message().contains("executor with timer support"));
 
-        transport
-            .fetch(
-                Request::builder()
-                    .uri("/unmarked")
-                    .body(Buffer::new())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        transport
-            .fetch(request("/presign", Operation::Presign))
-            .await
-            .unwrap();
-        assert_eq!(
-            *wire.calls.lock().unwrap(),
-            [
-                "/read",
-                "/write",
-                "/delete",
-                "/list",
-                "/unmarked",
-                "/presign"
-            ]
-        );
-    });
+    transport
+        .fetch(
+            Request::builder()
+                .uri("/unmarked")
+                .body(Buffer::new())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    transport
+        .fetch(request("/presign", Operation::Presign))
+        .await
+        .unwrap();
+    assert_eq!(
+        *wire.calls.lock().unwrap(),
+        [
+            "/read",
+            "/write",
+            "/delete",
+            "/list",
+            "/unmarked",
+            "/presign"
+        ]
+    );
 }
 
-#[test]
-fn every_operation_uses_its_expected_budget() {
-    block_on(async {
-        let layer = builder().build().unwrap();
-        let transport = AimdTransport {
-            inner: HttpTransporter::new(CountingTransport::default()),
-            buckets: layer.buckets.clone(),
-            executor: Executor::with(PendingExecutor),
-        };
-        for (bucket, operations) in [
-            (&layer.buckets.read, vec![Operation::Read, Operation::Stat]),
-            (
-                &layer.buckets.write,
-                vec![
-                    Operation::Write,
-                    Operation::Copy,
-                    Operation::Compose,
-                    Operation::Rename,
-                    Operation::Restore,
-                    Operation::CreateDir,
-                ],
-            ),
-            (&layer.buckets.delete, vec![Operation::Delete]),
-            (&layer.buckets.list, vec![Operation::List]),
-        ] {
-            bucket.acquire(&()).await.unwrap();
-            for operation in operations {
-                let req = Request::builder()
-                    .extension(operation)
-                    .body(Buffer::new())
-                    .unwrap();
-                let mut pending = Box::pin(transport.fetch(req));
-                assert!(
-                    poll!(&mut pending).is_pending(),
-                    "{operation} must use this budget"
-                );
-            }
+#[tokio::test]
+async fn every_operation_uses_its_expected_budget() {
+    let layer = builder().build().unwrap();
+    let transport = AimdTransport {
+        inner: HttpTransporter::new(CountingTransport::default()),
+        buckets: layer.buckets.clone(),
+        executor: Executor::with(PendingExecutor),
+    };
+    for (bucket, operations) in [
+        (&layer.buckets.read, vec![Operation::Read, Operation::Stat]),
+        (
+            &layer.buckets.write,
+            vec![
+                Operation::Write,
+                Operation::Copy,
+                Operation::Compose,
+                Operation::Rename,
+                Operation::Restore,
+                Operation::CreateDir,
+            ],
+        ),
+        (&layer.buckets.delete, vec![Operation::Delete]),
+        (&layer.buckets.list, vec![Operation::List]),
+    ] {
+        bucket.acquire(&()).await.unwrap();
+        for operation in operations {
+            let req = Request::builder()
+                .extension(operation)
+                .body(Buffer::new())
+                .unwrap();
+            let mut pending = Box::pin(transport.fetch(req));
+            assert!(
+                poll_once(&mut pending).is_pending(),
+                "{operation} must use this budget"
+            );
         }
-    });
+    }
 }
 
-#[test]
-fn memory_operations_are_not_paced() {
-    block_on(async {
-        let layer = builder().build().unwrap();
-        layer.buckets.read.acquire(&()).await.unwrap();
-        layer.buckets.write.acquire(&()).await.unwrap();
-        let op = Operator::new(opendal_core::services::Memory::default())
-            .unwrap()
-            .layer(layer);
-        op.write("file", "value").await.unwrap();
-        assert_eq!(op.read("file").await.unwrap().to_bytes().as_ref(), b"value");
-    });
+#[tokio::test]
+async fn memory_operations_are_not_paced() {
+    let layer = builder().build().unwrap();
+    layer.buckets.read.acquire(&()).await.unwrap();
+    layer.buckets.write.acquire(&()).await.unwrap();
+    let op = Operator::new(opendal_core::services::Memory::default())
+        .unwrap()
+        .layer(layer);
+    op.write("file", "value").await.unwrap();
+    assert_eq!(op.read("file").await.unwrap().to_bytes().as_ref(), b"value");
 }
 
 #[derive(Clone, Default)]
@@ -225,71 +231,69 @@ impl Execute for RecordingExecutor {
     }
 }
 
-#[test]
-fn cloned_layers_and_context_replay_share_request_admission() {
-    block_on(async {
-        let layer = builder().build().unwrap();
-        let counting = CountingTransport::default();
-        let context = OperationContext::from_parts(
-            HttpTransporter::new(counting.clone()),
-            Executor::with(PendingExecutor),
-        );
-        let first = Operator::new(opendal_core::services::Memory::default())
-            .unwrap()
-            .with_context(context.clone())
-            .layer(layer.clone());
-        let second = Operator::new(opendal_core::services::Memory::default())
-            .unwrap()
-            .layer(layer.clone())
-            .with_context(context.clone());
-        let mut response = first
-            .context()
-            .http_transport()
-            .fetch(
-                Request::builder()
-                    .extension(Operation::Read)
-                    .body(Buffer::new())
-                    .unwrap(),
-            )
+#[tokio::test]
+async fn cloned_layers_and_context_replay_share_request_admission() {
+    let layer = builder().build().unwrap();
+    let counting = CountingTransport::default();
+    let context = OperationContext::from_parts(
+        HttpTransporter::new(counting.clone()),
+        Executor::with(PendingExecutor),
+    );
+    let first = Operator::new(opendal_core::services::Memory::default())
+        .unwrap()
+        .with_context(context.clone())
+        .layer(layer.clone());
+    let second = Operator::new(opendal_core::services::Memory::default())
+        .unwrap()
+        .layer(layer.clone())
+        .with_context(context.clone());
+    let mut response = first
+        .context()
+        .http_transport()
+        .fetch(
+            Request::builder()
+                .extension(Operation::Read)
+                .body(Buffer::new())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        response
+            .body_mut()
+            .read_all()
             .await
-            .unwrap();
-        assert_eq!(
-            response
-                .body_mut()
-                .read_all()
-                .await
-                .unwrap()
-                .to_bytes()
-                .as_ref(),
-            b"ab"
-        );
+            .unwrap()
+            .to_bytes()
+            .as_ref(),
+        b"ab"
+    );
 
-        let mut blocked = Box::pin(
-            second.context().http_transport().fetch(
-                Request::builder()
-                    .extension(Operation::Read)
-                    .body(Buffer::new())
-                    .unwrap(),
-            ),
-        );
-        assert!(poll!(&mut blocked).is_pending());
-        drop(blocked);
+    let mut blocked = Box::pin(
+        second.context().http_transport().fetch(
+            Request::builder()
+                .extension(Operation::Read)
+                .body(Buffer::new())
+                .unwrap(),
+        ),
+    );
+    assert!(poll_once(&mut blocked).is_pending());
+    drop(blocked);
 
-        let replayed = first.with_context(context);
-        let mut blocked = Box::pin(
-            replayed.context().http_transport().fetch(
-                Request::builder()
-                    .extension(Operation::Read)
-                    .body(Buffer::new())
-                    .unwrap(),
-            ),
-        );
-        assert!(
-            poll!(&mut blocked).is_pending(),
-            "replay must not reset the bucket"
-        );
-        assert_eq!(counting.0.load(std::sync::atomic::Ordering::Relaxed), 1);
-    });
+    let replayed = first.with_context(context);
+    let mut blocked = Box::pin(
+        replayed.context().http_transport().fetch(
+            Request::builder()
+                .extension(Operation::Read)
+                .body(Buffer::new())
+                .unwrap(),
+        ),
+    );
+    assert!(
+        poll_once(&mut blocked).is_pending(),
+        "replay must not reset the bucket"
+    );
+    assert_eq!(counting.0.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -312,7 +316,7 @@ async fn replacing_the_executor_preserves_cooldown_and_unspent_tokens() {
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
 
     let mut rejected = Box::pin(transport.fetch(request("/rejected", Operation::Write)));
-    let Poll::Ready(Err(err)) = poll!(&mut rejected) else {
+    let Poll::Ready(Err(err)) = poll_once(&mut rejected) else {
         panic!("the ambient Tokio runtime must not supply the missing timer");
     };
     assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
@@ -323,12 +327,12 @@ async fn replacing_the_executor_preserves_cooldown_and_unspent_tokens() {
     let op = op.with_context(context.with_executor(Executor::with(executor.clone())));
     let transport = op.context().http_transport();
     let mut waiting = Box::pin(transport.fetch(request("/write", Operation::Write)));
-    assert!(poll!(&mut waiting).is_pending());
+    assert!(poll_once(&mut waiting).is_pending());
     assert_eq!(*executor.0.lock().unwrap(), [Duration::from_secs(2)]);
     assert_eq!(*wire.calls.lock().unwrap(), ["/read"]);
 
     tokio::time::advance(Duration::from_millis(2001)).await;
-    assert!(matches!(poll!(&mut waiting), Poll::Ready(Ok(_))));
+    assert!(matches!(poll_once(&mut waiting), Poll::Ready(Ok(_))));
     assert_eq!(*wire.calls.lock().unwrap(), ["/read", "/write"]);
 }
 
@@ -378,12 +382,7 @@ impl HttpTransport for ControlledTransport {
                 .body("ok")
                 .unwrap(),
         };
-        Ok(response.map(|body| {
-            HttpBody::new(
-                stream::iter([Ok(Buffer::from(body))]),
-                Some(body.len() as u64),
-            )
-        }))
+        Ok(response.map(|body| HttpBody::from_buffer(Buffer::from(body))))
     }
 }
 
@@ -428,7 +427,7 @@ async fn retry_after_pauses_all_classes_on_clones_of_the_same_layer() {
     );
 
     let mut read = Box::pin(first.fetch(request("/read", Operation::Read)));
-    let Poll::Ready(Ok(mut response)) = poll!(&mut read) else {
+    let Poll::Ready(Ok(mut response)) = poll_once(&mut read) else {
         panic!("the 429 response must be returned without waiting for cooldown");
     };
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
@@ -444,21 +443,24 @@ async fn retry_after_pauses_all_classes_on_clones_of_the_same_layer() {
         Box::pin(second.fetch(request("/list", Operation::List))),
     ];
     for request in &mut requests {
-        assert!(poll!(request).is_pending());
+        assert!(poll_once(request).is_pending());
     }
     let mut independent_list = Box::pin(independent.fetch(request("/list", Operation::List)));
-    assert!(matches!(poll!(&mut independent_list), Poll::Ready(Ok(_))));
+    assert!(matches!(
+        poll_once(&mut independent_list),
+        Poll::Ready(Ok(_))
+    ));
     assert_eq!(*independent_wire.calls.lock().unwrap(), ["/list"]);
 
     tokio::time::advance(Duration::from_millis(32_999)).await;
     for request in &mut requests {
-        assert!(poll!(request).is_pending());
+        assert!(poll_once(request).is_pending());
     }
     assert_eq!(*wire.calls.lock().unwrap(), ["/read"]);
 
     tokio::time::advance(Duration::from_millis(2)).await;
     for request in &mut requests {
-        assert!(matches!(poll!(request), Poll::Ready(Ok(_))));
+        assert!(matches!(poll_once(request), Poll::Ready(Ok(_))));
     }
     assert_eq!(
         *wire.calls.lock().unwrap(),
@@ -467,13 +469,16 @@ async fn retry_after_pauses_all_classes_on_clones_of_the_same_layer() {
 
     let mut stat = Box::pin(first.fetch(request("/stat", Operation::Stat)));
     assert!(
-        poll!(&mut stat).is_pending(),
+        poll_once(&mut stat).is_pending(),
         "the read budget still needs a token"
     );
     tokio::time::advance(Duration::from_millis(99_998)).await;
-    assert!(poll!(&mut stat).is_pending(), "no refill during cooldown");
+    assert!(
+        poll_once(&mut stat).is_pending(),
+        "no refill during cooldown"
+    );
     tokio::time::advance(Duration::from_millis(2)).await;
-    assert!(matches!(poll!(&mut stat), Poll::Ready(Ok(_))));
+    assert!(matches!(poll_once(&mut stat), Poll::Ready(Ok(_))));
 }
 
 #[tokio::test(start_paused = true)]
@@ -503,34 +508,34 @@ async fn retry_after_clamps_default_burst_even_on_a_late_first_poll() {
 
     let mut write = Box::pin(transport.fetch(request("/write", Operation::Write)));
     let mut next_write = Box::pin(transport.fetch(request("/next-write", Operation::Write)));
-    assert!(poll!(&mut write).is_pending());
-    assert!(poll!(&mut next_write).is_pending());
+    assert!(poll_once(&mut write).is_pending());
+    assert!(poll_once(&mut next_write).is_pending());
     assert_eq!(*wire.calls.lock().unwrap(), ["/prime-write", "/read"]);
 
     tokio::time::advance(Duration::from_secs(3)).await;
     assert!(
-        poll!(&mut next_write).is_pending(),
+        poll_once(&mut next_write).is_pending(),
         "the queue head goes first"
     );
-    assert!(matches!(poll!(&mut write), Poll::Ready(Ok(_))));
-    assert!(poll!(&mut next_write).is_pending());
+    assert!(matches!(poll_once(&mut write), Poll::Ready(Ok(_))));
+    assert!(poll_once(&mut next_write).is_pending());
 
     tokio::time::advance(Duration::from_millis(50)).await;
     let mut list = Box::pin(transport.fetch(request("/list", Operation::List)));
     let mut next_list = Box::pin(transport.fetch(request("/next-list", Operation::List)));
-    assert!(matches!(poll!(&mut list), Poll::Ready(Ok(_))));
-    assert!(poll!(&mut next_list).is_pending());
+    assert!(matches!(poll_once(&mut list), Poll::Ready(Ok(_))));
+    assert!(poll_once(&mut next_list).is_pending());
 
     tokio::time::advance(Duration::from_millis(74)).await;
-    assert!(poll!(&mut next_list).is_pending());
+    assert!(poll_once(&mut next_list).is_pending());
     tokio::time::advance(Duration::from_millis(2)).await;
-    assert!(matches!(poll!(&mut next_list), Poll::Ready(Ok(_))));
-    assert!(poll!(&mut next_write).is_pending());
+    assert!(matches!(poll_once(&mut next_list), Poll::Ready(Ok(_))));
+    assert!(poll_once(&mut next_write).is_pending());
 
     tokio::time::advance(Duration::from_millis(123)).await;
-    assert!(poll!(&mut next_write).is_pending());
+    assert!(poll_once(&mut next_write).is_pending());
     tokio::time::advance(Duration::from_millis(2)).await;
-    assert!(matches!(poll!(&mut next_write), Poll::Ready(Ok(_))));
+    assert!(matches!(poll_once(&mut next_write), Poll::Ready(Ok(_))));
     assert_eq!(
         *wire.calls.lock().unwrap(),
         [
@@ -558,8 +563,8 @@ async fn retry_after_extends_the_wait_without_changing_fifo_or_cancellation() {
     let shorter_response = wire.hold_response("/shorter");
     let mut extend = Box::pin(transport.fetch(request("/extend", Operation::Write)));
     let mut shorter = Box::pin(transport.fetch(request("/shorter", Operation::Delete)));
-    assert!(poll!(&mut extend).is_pending());
-    assert!(poll!(&mut shorter).is_pending());
+    assert!(poll_once(&mut extend).is_pending());
+    assert!(poll_once(&mut shorter).is_pending());
     wire.respond(
         "/read",
         retry_response(StatusCode::TOO_MANY_REQUESTS, "33", "read throttled"),
@@ -576,16 +581,16 @@ async fn retry_after_extends_the_wait_without_changing_fifo_or_cancellation() {
     let mut first = Box::pin(transport.fetch(request("/first", Operation::List)));
     let mut cancelled = Box::pin(transport.fetch(request("/cancelled", Operation::List)));
     let mut second = Box::pin(transport.fetch(request("/second", Operation::List)));
-    assert!(poll!(&mut timed_out).is_pending());
-    assert!(poll!(&mut first).is_pending());
-    assert!(poll!(&mut cancelled).is_pending());
-    assert!(poll!(&mut second).is_pending());
+    assert!(poll_once(&mut timed_out).is_pending());
+    assert!(poll_once(&mut first).is_pending());
+    assert!(poll_once(&mut cancelled).is_pending());
+    assert!(poll_once(&mut second).is_pending());
     drop(cancelled);
 
     tokio::time::advance(Duration::from_secs(6)).await;
-    assert!(matches!(poll!(&mut timed_out), Poll::Ready(Err(_))));
+    assert!(matches!(poll_once(&mut timed_out), Poll::Ready(Err(_))));
     drop(timed_out);
-    assert!(poll!(&mut first).is_pending());
+    assert!(poll_once(&mut first).is_pending());
 
     tokio::time::advance(Duration::from_secs(4)).await;
     extend_response
@@ -598,7 +603,7 @@ async fn retry_after_extends_the_wait_without_changing_fifo_or_cancellation() {
                 .unwrap(),
         )
         .unwrap();
-    let Poll::Ready(Ok(mut response)) = poll!(&mut extend) else {
+    let Poll::Ready(Ok(mut response)) = poll_once(&mut extend) else {
         panic!("the 503 response must be returned without waiting for cooldown");
     };
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -618,26 +623,26 @@ async fn retry_after_extends_the_wait_without_changing_fifo_or_cancellation() {
             "still throttled",
         ))
         .unwrap();
-    assert!(matches!(poll!(&mut shorter), Poll::Ready(Ok(_))));
+    assert!(matches!(poll_once(&mut shorter), Poll::Ready(Ok(_))));
 
     tokio::time::advance(Duration::from_secs(24)).await;
-    assert!(poll!(&mut first).is_pending());
-    assert!(poll!(&mut second).is_pending());
+    assert!(poll_once(&mut first).is_pending());
+    assert!(poll_once(&mut second).is_pending());
     assert_eq!(
         *wire.calls.lock().unwrap(),
         ["/extend", "/shorter", "/read"]
     );
 
     tokio::time::advance(Duration::from_millis(15_999)).await;
-    assert!(poll!(&mut first).is_pending());
+    assert!(poll_once(&mut first).is_pending());
     tokio::time::advance(Duration::from_millis(2)).await;
     assert!(
-        poll!(&mut second).is_pending(),
+        poll_once(&mut second).is_pending(),
         "the first live waiter goes first"
     );
-    assert!(matches!(poll!(&mut first), Poll::Ready(Ok(_))));
+    assert!(matches!(poll_once(&mut first), Poll::Ready(Ok(_))));
     assert!(
-        poll!(&mut second).is_pending(),
+        poll_once(&mut second).is_pending(),
         "the list budget only had one token"
     );
     assert_eq!(
@@ -646,9 +651,9 @@ async fn retry_after_extends_the_wait_without_changing_fifo_or_cancellation() {
     );
 
     tokio::time::advance(Duration::from_millis(248)).await;
-    assert!(poll!(&mut second).is_pending());
+    assert!(poll_once(&mut second).is_pending());
     tokio::time::advance(Duration::from_millis(2)).await;
-    assert!(matches!(poll!(&mut second), Poll::Ready(Ok(_))));
+    assert!(matches!(poll_once(&mut second), Poll::Ready(Ok(_))));
     assert_eq!(
         *wire.calls.lock().unwrap(),
         ["/extend", "/shorter", "/read", "/first", "/second"]
@@ -681,13 +686,13 @@ async fn retry_after_requires_a_marked_429_or_503_and_usable_value() {
             req.extensions_mut().insert(op);
         }
         let mut response = Box::pin(transport.fetch(req));
-        let Poll::Ready(Ok(response)) = poll!(&mut response) else {
+        let Poll::Ready(Ok(response)) = poll_once(&mut response) else {
             panic!("unexpected cooldown before {path}");
         };
         assert_eq!(response.status(), status);
     }
     let mut list = Box::pin(transport.fetch(request("/list", Operation::List)));
-    assert!(matches!(poll!(&mut list), Poll::Ready(Ok(_))));
+    assert!(matches!(poll_once(&mut list), Poll::Ready(Ok(_))));
     assert_eq!(
         *wire.calls.lock().unwrap(),
         ["/unmarked", "/ok", "/invalid", "/overflow", "/list"]
@@ -777,19 +782,19 @@ async fn late_first_poll_uses_the_same_post_cooldown_rate_as_a_waiting_request()
     }
 
     let mut early_first = Box::pin(early.fetch(request("/first", Operation::Read)));
-    assert!(poll!(&mut early_first).is_pending());
+    assert!(poll_once(&mut early_first).is_pending());
     tokio::time::advance(Duration::from_secs(3)).await;
-    assert!(matches!(poll!(&mut early_first), Poll::Ready(Ok(_))));
+    assert!(matches!(poll_once(&mut early_first), Poll::Ready(Ok(_))));
 
     tokio::time::advance(Duration::from_millis(126)).await;
     let mut early_next = Box::pin(early.fetch(request("/next", Operation::Read)));
-    assert!(poll!(&mut early_next).is_pending());
+    assert!(poll_once(&mut early_next).is_pending());
     assert_eq!(*early_wire.calls.lock().unwrap(), ["/trigger", "/first"]);
 
     let mut late_first = Box::pin(late.fetch(request("/first", Operation::Read)));
     let mut late_next = Box::pin(late.fetch(request("/next", Operation::Read)));
-    assert!(matches!(poll!(&mut late_first), Poll::Ready(Ok(_))));
-    let late_next_poll = poll!(&mut late_next);
+    assert!(matches!(poll_once(&mut late_first), Poll::Ready(Ok(_))));
+    let late_next_poll = poll_once(&mut late_next);
     assert_eq!(
         *late_wire.calls.lock().unwrap(),
         ["/trigger", "/first"],
@@ -798,12 +803,12 @@ async fn late_first_poll_uses_the_same_post_cooldown_rate_as_a_waiting_request()
     assert!(late_next_poll.is_pending());
 
     tokio::time::advance(Duration::from_millis(123)).await;
-    assert!(poll!(&mut early_next).is_pending());
-    assert!(poll!(&mut late_next).is_pending());
+    assert!(poll_once(&mut early_next).is_pending());
+    assert!(poll_once(&mut late_next).is_pending());
 
     tokio::time::advance(Duration::from_millis(1)).await;
-    assert!(matches!(poll!(&mut early_next), Poll::Ready(Ok(_))));
-    assert!(matches!(poll!(&mut late_next), Poll::Ready(Ok(_))));
+    assert!(matches!(poll_once(&mut early_next), Poll::Ready(Ok(_))));
+    assert!(matches!(poll_once(&mut late_next), Poll::Ready(Ok(_))));
     for wire in [&early_wire, &late_wire] {
         assert_eq!(*wire.calls.lock().unwrap(), ["/trigger", "/first", "/next"]);
     }

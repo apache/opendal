@@ -277,17 +277,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
 
 [[package]]
-name = "futures-macro"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn",
-]
-
-[[package]]
 name = "futures-sink"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -308,7 +297,6 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "futures-io",
- "futures-macro",
  "futures-sink",
  "futures-task",
  "memchr",
@@ -595,7 +583,6 @@ dependencies = [
  "anyhow",
  "asyncband 0.9.0",
  "bytes",
- "futures",
  "http",
  "jiff",
  "percent-encoding",
@@ -618,7 +605,6 @@ dependencies = [
 name = "opendal-http-transport-web"
 version = "0.60.0"
 dependencies = [
- "futures",
  "http",
  "js-sys",
  "opendal-core",
@@ -640,7 +626,6 @@ dependencies = [
 name = "opendal-layer-timeout"
 version = "0.60.0"
 dependencies = [
- "futures",
  "opendal-core",
  "tokio",
 ]

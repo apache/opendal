@@ -94,9 +94,7 @@ mod tests {
             self.accept_encoding.lock().unwrap().push(value);
 
             let body = Buffer::from("{}");
-            let size = body.len() as u64;
-            let stream = futures::stream::iter(vec![Ok(body)]);
-            Ok(Response::new(HttpBody::new(stream, Some(size))))
+            Ok(Response::new(HttpBody::from_buffer(body)))
         }
     }
 

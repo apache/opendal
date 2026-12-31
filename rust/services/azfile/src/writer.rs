@@ -126,9 +126,7 @@ mod tests {
                 }
                 operation => panic!("unexpected operation: {operation}"),
             };
-            Ok(response
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
-                .unwrap())
+            Ok(response.body(HttpBody::empty()).unwrap())
         }
     }
 

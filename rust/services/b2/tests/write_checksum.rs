@@ -20,7 +20,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use futures::stream;
 use http::{Request, Response, StatusCode, header};
 use opendal_core::options::WriteOptions;
 use opendal_core::{
@@ -122,10 +121,9 @@ impl HttpTransport for UploadScript {
             }
         };
         let buffer = Buffer::from(body.to_string());
-        let len = buffer.len() as u64;
         Ok(Response::builder()
             .status(status)
-            .body(HttpBody::new(stream::iter([Ok(buffer)]), Some(len)))
+            .body(HttpBody::from_buffer(buffer))
             .unwrap())
     }
 }
@@ -259,6 +257,17 @@ async fn ordinary_success_with_unconfirmed_sha1_cannot_publish_twice() -> Result
 
 #[tokio::test]
 async fn ordinary_success_with_an_incomplete_receipt_is_not_retried() -> Result<()> {
+    struct EmptyStream;
+
+    impl opendal_core::HttpBodyStream for EmptyStream {
+        fn poll_next(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<Buffer>>> {
+            std::task::Poll::Ready(None)
+        }
+    }
+
     struct TruncatedReceipt(UploadScript);
 
     impl HttpTransport for TruncatedReceipt {
@@ -266,7 +275,7 @@ async fn ordinary_success_with_an_incomplete_receipt_is_not_retried() -> Result<
             let upload = req.uri().path() == "/file";
             let mut response = self.0.fetch(req).await?;
             if upload {
-                *response.body_mut() = HttpBody::new(stream::empty(), Some(1));
+                *response.body_mut() = HttpBody::new(EmptyStream, Some(1));
             }
             Ok(response)
         }

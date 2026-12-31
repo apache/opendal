@@ -51,9 +51,11 @@ use crate::*;
 /// }
 /// ```
 ///
-/// ### Write like `Sink`
+/// ### Write like `Sink` (requires `futures`)
 ///
 /// ```
+/// # #[cfg(feature = "futures")]
+/// # mod example_with_futures {
 /// use anyhow::Result;
 /// use futures::SinkExt;
 /// use opendal_core::Operator;
@@ -65,11 +67,14 @@ use crate::*;
 ///     w.close().await?;
 ///     Ok(())
 /// }
+/// # }
 /// ```
 ///
-/// ### Write like `AsyncWrite`
+/// ### Write like `AsyncWrite` (requires `futures`)
 ///
 /// ```
+/// # #[cfg(feature = "futures")]
+/// # mod example_with_futures {
 /// use anyhow::Result;
 /// use futures::AsyncWriteExt;
 /// use opendal_core::Operator;
@@ -81,6 +86,7 @@ use crate::*;
 ///     w.close().await?;
 ///     Ok(())
 /// }
+/// # }
 /// ```
 ///
 /// ### Write with append enabled
@@ -330,7 +336,7 @@ impl Writer {
     }
 
     /// Convert this writer into a [`BufferSink`] that implements
-    /// [`Sink<Buffer>`][futures::Sink].
+    /// [`Sink<Buffer>`][futures_sink::Sink].
     ///
     /// # Notes
     ///
@@ -385,11 +391,17 @@ impl Writer {
     ///     Ok(())
     /// }
     /// ```
+    #[cfg(feature = "futures")]
     pub fn into_sink(self) -> BufferSink {
         BufferSink::new(self.inner)
     }
 
-    /// Convert this writer into a [`FuturesAsyncWriter`] that implements [`futures::AsyncWrite`].
+    #[doc(hidden)]
+    pub fn into_buffered_writer(self) -> FuturesAsyncWriter {
+        FuturesAsyncWriter::new(self.inner)
+    }
+
+    /// Convert this writer into a [`FuturesAsyncWriter`] that implements [`futures_io::AsyncWrite`].
     ///
     /// The adapter copies input into a 256 KiB buffer. Writing beyond that buffer
     /// or calling `flush()` can produce multiple chunks. Sending multiple chunks
@@ -445,11 +457,12 @@ impl Writer {
     ///     Ok(())
     /// }
     /// ```
+    #[cfg(feature = "futures")]
     pub fn into_futures_async_write(self) -> FuturesAsyncWriter {
         FuturesAsyncWriter::new(self.inner)
     }
 
-    /// Convert this writer into a [`FuturesBytesSink`] that implements [`futures::Sink<Bytes>`].
+    /// Convert this writer into a [`FuturesBytesSink`] that implements [`futures_sink::Sink<Bytes>`].
     ///
     /// The sink passes owned [`bytes::Bytes`] to the underlying writer without copying
     /// the payload. Sending multiple chunks to the service requires
@@ -507,6 +520,7 @@ impl Writer {
     ///     Ok(())
     /// }
     /// ```
+    #[cfg(feature = "futures")]
     pub fn into_bytes_sink(self) -> FuturesBytesSink {
         FuturesBytesSink::new(self.inner)
     }
@@ -965,10 +979,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_writer_terminal_state_rejects_writes_across_chunking_and_adapters() -> Result<()>
-    {
-        use futures::{AsyncWriteExt, SinkExt};
-
+    async fn test_writer_terminal_state_rejects_writes_across_chunking() -> Result<()> {
         let op = Operator::new(services::Memory::default())?;
 
         // 1. Default writer: close() is terminal for non-empty writes and keeps empty direct writes no-ops.
@@ -1027,7 +1038,15 @@ mod tests {
             .expect_err("chunked write after abort must fail immediately");
         assert_eq!(err.kind(), ErrorKind::Unexpected);
 
-        // 4. Adapter conversions after close() and abort() must reject at submission (feed, not flush).
+        Ok(())
+    }
+
+    #[cfg(feature = "futures")]
+    #[tokio::test]
+    async fn test_writer_terminal_state_rejects_adapter_writes() -> Result<()> {
+        use futures::{AsyncWriteExt, SinkExt};
+        let op = Operator::new(services::Memory::default())?;
+        // Adapter conversions after close() and abort() must reject at submission (feed, not flush).
         let mut w = op.writer("closed-async").await?;
         w.write("old").await?;
         w.close().await?;
@@ -1061,7 +1080,7 @@ mod tests {
         assert_eq!(err.kind(), std::io::ErrorKind::Other);
         assert_eq!(op.read("closed-bytes-sink").await?.to_bytes(), "old");
 
-        // 5. Adapter conversion after abort() must reject at submission too.
+        // Adapter conversion after abort() must reject at submission too.
         let mut w = op.writer("aborted-async").await?;
         w.write("old").await?;
         w.abort().await?;

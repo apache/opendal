@@ -23,7 +23,6 @@ use std::sync::mpsc;
 use fastrace::collector::Config;
 use fastrace::collector::SpanRecord;
 use fastrace::collector::TestReporter;
-use futures::StreamExt;
 use http::Method;
 use http::Request;
 use http::Response;
@@ -57,6 +56,18 @@ fn child_span<'a>(spans: &'a [SpanRecord], parent: &SpanRecord, name: &str) -> &
         .unwrap_or_else(|| panic!("missing child {name} of {} in {spans:?}", parent.name))
 }
 
+struct RecordingBody(Option<Arc<AtomicBool>>);
+
+impl HttpBodyStream for RecordingBody {
+    fn poll_next(&mut self, _: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+        Poll::Ready(self.0.take().map(|polled| {
+            let _span = LocalSpan::enter_with_local_parent("test.transport.body");
+            polled.store(true, Ordering::Relaxed);
+            Ok(Buffer::from("data"))
+        }))
+    }
+}
+
 struct TestTransport {
     body_polled: Arc<AtomicBool>,
 }
@@ -68,11 +79,7 @@ impl HttpTransport for TestTransport {
         assert_eq!(req.method(), Method::GET);
         assert_eq!(req.uri().path(), "/file");
 
-        let body_polled = self.body_polled.clone();
-        let body = futures::stream::iter([Ok(Buffer::from("data"))]).inspect(move |_| {
-            let _span = LocalSpan::enter_with_local_parent("test.transport.body");
-            body_polled.store(true, Ordering::Relaxed);
-        });
+        let body = RecordingBody(Some(self.body_polled.clone()));
         Ok(Response::builder()
             .header(CONTENT_LENGTH, "4")
             .body(HttpBody::new(body, Some(4)))
@@ -93,12 +100,12 @@ fn http_request_and_lazy_body_share_the_operation_trace() {
                 .with_context(OperationContext::new().with_http_transport(transport))
                 .layer(FastraceLayer::new());
             let reader = op.reader("file").await.unwrap();
-            let mut stream = reader.into_bytes_stream(..).await.unwrap();
+            let mut stream = reader.into_stream(..).await.unwrap();
 
             assert_eq!(stream.metadata().await.unwrap().content_length(), 4);
             assert!(!body_polled.load(Ordering::Relaxed));
-            assert_eq!(stream.next().await.unwrap().unwrap(), "data");
-            assert!(stream.next().await.is_none());
+            assert_eq!(stream.next().await.unwrap().unwrap().to_bytes(), "data");
+            assert!(stream.next().await.unwrap().is_none());
         }
         .in_span(Span::root("test.read", SpanContext::random()))
         .await;
@@ -114,25 +121,31 @@ fn http_request_and_lazy_body_share_the_operation_trace() {
 
 #[test]
 fn http_body_span_ends_at_eof_on_error_or_on_drop() {
+    struct TestBody(Poll<Option<Result<Buffer>>>);
+
+    impl HttpBodyStream for TestBody {
+        fn poll_next(&mut self, _: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
+            std::mem::replace(&mut self.0, Poll::Ready(None))
+        }
+    }
+
     let (bodies, spans) = collect_spans(async {
         async {
             let mut finished = FastraceHttpStream {
-                inner: futures::stream::empty(),
+                inner: HttpBody::empty().into_stream(),
                 span: Some(Span::enter_with_local_parent("test.body.eof")),
             };
+            let error = Error::new(ErrorKind::Unexpected, "test body error");
             let mut failed = FastraceHttpStream {
-                inner: futures::stream::iter([Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "test body error",
-                ))]),
+                inner: Box::new(TestBody(Poll::Ready(Some(Err(error))))),
                 span: Some(Span::enter_with_local_parent("test.body.error")),
             };
             let dropped = FastraceHttpStream {
-                inner: futures::stream::pending::<Result<Buffer>>(),
+                inner: Box::new(TestBody(Poll::Pending)),
                 span: Some(Span::enter_with_local_parent("test.body.drop")),
             };
-            assert!(finished.next().await.is_none());
-            assert!(failed.next().await.unwrap().is_err());
+            assert!(poll_fn(|cx| finished.poll_next(cx)).await.is_none());
+            assert!(poll_fn(|cx| failed.poll_next(cx)).await.unwrap().is_err());
             drop(dropped);
 
             // Keep both terminal streams alive while collecting finished spans.

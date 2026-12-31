@@ -21,7 +21,7 @@ use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use futures::FutureExt;
+use futures_util::FutureExt;
 use libtest_mimic::{Arguments, Completion, Trial};
 use opendal_core::{Entry, EntryMode, Operator, OperatorRegistry};
 use opendal_service_cos::{COS_SCHEME, register_cos_service};

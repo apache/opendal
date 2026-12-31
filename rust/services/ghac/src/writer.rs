@@ -392,10 +392,9 @@ mod tests {
             });
 
             let buf = Buffer::from(resp_body);
-            let len = buf.len() as u64;
             Response::builder()
                 .status(status)
-                .body(HttpBody::new(futures::stream::iter([Ok(buf)]), Some(len)))
+                .body(HttpBody::from_buffer(buf))
                 .map_err(new_request_build_error)
         }
     }

@@ -15,8 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use futures::StreamExt;
-
 use opendal_core::Lister as AsyncLister;
 use opendal_core::*;
 
@@ -60,7 +58,7 @@ impl Iterator for Lister {
             )));
         };
 
-        self.handle.block_on(lister.next())
+        self.handle.block_on(lister.next()).transpose()
     }
 }
 

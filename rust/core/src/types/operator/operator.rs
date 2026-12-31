@@ -18,9 +18,8 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use futures::Stream;
-use futures::StreamExt;
-use futures::TryStreamExt;
+#[cfg(feature = "futures")]
+use futures_core::Stream;
 
 use crate::layers::{CompleteLayer, ErrorContextLayer};
 use crate::operator_futures::*;
@@ -44,7 +43,6 @@ use crate::*;
 /// ### Example
 ///
 /// ```
-/// use futures::TryStreamExt;
 /// use opendal_core::services::Memory;
 /// use opendal_core::{OperationContext, Operator, Result};
 ///
@@ -57,7 +55,7 @@ use crate::*;
 ///     let _ = new_op.list("/").await?;
 ///
 ///     // The existing lister still uses the context it captured from `op`.
-///     while let Some(entry) = lister.try_next().await? {
+///     while let Some(entry) = lister.next().await? {
 ///         println!("{}", entry.path());
 ///     }
 ///
@@ -151,8 +149,7 @@ use crate::*;
 /// - [`Operator::reader_with`]: Creates a reader with advanced options using the builder pattern.
 /// - [`Operator::reader_options`]: Creates a reader with extra options provided via a [`options::ReadOptions`] struct.
 ///
-/// The [`Reader`] created by [`Operator`] supports custom read control methods and can be converted
-/// into [`futures::AsyncRead`] or [`futures::Stream`] for broader ecosystem compatibility.
+/// With the `futures` feature, [`Reader`] also provides `AsyncRead` and `Stream` adapters.
 ///
 /// ```no_run
 /// use opendal_core::options;
@@ -426,7 +423,7 @@ impl Operator {
         let mut ds = self.lister_with("/").limit(1).await?;
 
         match ds.next().await {
-            Some(Err(e)) if e.kind() != ErrorKind::NotFound => Err(e),
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         }
     }
@@ -454,7 +451,6 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// # use futures::io;
     /// # use opendal_core::Operator;
     /// use opendal_core::ErrorKind;
     /// #
@@ -494,7 +490,6 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// # use futures::io;
     /// # use opendal_core::Operator;
     /// use opendal_core::ErrorKind;
     /// #
@@ -540,7 +535,6 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// # use futures::io;
     /// # use opendal_core::Operator;
     /// use opendal_core::options;
     /// use opendal_core::ErrorKind;
@@ -584,7 +578,6 @@ impl Operator {
     ///
     /// ```
     /// use anyhow::Result;
-    /// use futures::io;
     /// use opendal_core::Operator;
     ///
     /// async fn test(op: Operator) -> Result<()> {
@@ -665,7 +658,6 @@ impl Operator {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::TryStreamExt;
     /// # async fn test(op: Operator) -> Result<()> {
     /// let bs = op.read("path/to/file").await?;
     /// # Ok(())
@@ -801,7 +793,6 @@ impl Operator {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::TryStreamExt;
     /// # async fn test(op: Operator) -> Result<()> {
     /// let r = op.reader("path/to/file").await?;
     /// // Read the first 10 bytes of the file
@@ -927,8 +918,6 @@ impl Operator {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1145,7 +1134,7 @@ impl Operator {
     /// Create a writer for the specified path.
     ///
     /// Streaming data in multiple writes to the service requires
-    /// [`Capability::write_can_multi`]. This includes [`FuturesAsyncWriter`]
+    /// [`Capability::write_can_multi`]. This includes `FuturesAsyncWriter` (with `futures`)
     /// when its 256 KiB buffer or calls to `flush()` produce multiple chunks.
     ///
     /// When this capability is false, pass the complete [`Buffer`] to
@@ -1942,7 +1931,6 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// # use futures::io;
     /// # use opendal_core::Operator;
     /// # async fn test(op: Operator) -> Result<()> {
     /// op.delete("test").await?;
@@ -2060,8 +2048,8 @@ impl Operator {
     /// Also see:
     ///
     /// - [`Operator::delete_try_iter`]: delete a fallible iterator of paths.
-    /// - [`Operator::delete_stream`]: delete an infallible stream of paths.
-    /// - [`Operator::delete_try_stream`]: delete a fallible stream of paths.
+    /// - `Operator::delete_stream` (with `futures`): delete an infallible stream of paths.
+    /// - `Operator::delete_try_stream` (with `futures`): delete a fallible stream of paths.
     pub async fn delete_iter<I, D>(&self, iter: I) -> Result<()>
     where
         I: IntoIterator<Item = D>,
@@ -2078,8 +2066,8 @@ impl Operator {
     /// Also see:
     ///
     /// - [`Operator::delete_iter`]: delete an infallible iterator of paths.
-    /// - [`Operator::delete_stream`]: delete an infallible stream of paths.
-    /// - [`Operator::delete_try_stream`]: delete a fallible stream of paths.
+    /// - `Operator::delete_stream` (with `futures`): delete an infallible stream of paths.
+    /// - `Operator::delete_try_stream` (with `futures`): delete a fallible stream of paths.
     pub async fn delete_try_iter<I, D>(&self, try_iter: I) -> Result<()>
     where
         I: IntoIterator<Item = Result<D>>,
@@ -2097,7 +2085,8 @@ impl Operator {
     ///
     /// - [`Operator::delete_iter`]: delete an infallible iterator of paths.
     /// - [`Operator::delete_try_iter`]: delete a fallible iterator of paths.
-    /// - [`Operator::delete_try_stream`]: delete a fallible stream of paths.
+    /// - `Operator::delete_try_stream` (with `futures`): delete a fallible stream of paths.
+    #[cfg(feature = "futures")]
     pub async fn delete_stream<S, D>(&self, stream: S) -> Result<()>
     where
         S: Stream<Item = D>,
@@ -2115,7 +2104,8 @@ impl Operator {
     ///
     /// - [`Operator::delete_iter`]: delete an infallible iterator of paths.
     /// - [`Operator::delete_try_iter`]: delete a fallible iterator of paths.
-    /// - [`Operator::delete_stream`]: delete an infallible stream of paths.
+    /// - `Operator::delete_stream` (with `futures`): delete an infallible stream of paths.
+    #[cfg(feature = "futures")]
     pub async fn delete_try_stream<S, D>(&self, try_stream: S) -> Result<()>
     where
         S: Stream<Item = Result<D>>,
@@ -2353,10 +2343,12 @@ impl Operator {
         path: String,
         opts: options::ListOptions,
     ) -> Result<Vec<Entry>> {
-        Self::lister_inner(ctx, srv, path, opts)
-            .await?
-            .try_collect()
-            .await
+        let mut lister = Self::lister_inner(ctx, srv, path, opts).await?;
+        let mut entries = Vec::new();
+        while let Some(entry) = lister.next().await? {
+            entries.push(entry);
+        }
+        Ok(entries)
     }
 
     /// Create a streaming lister for entries whose paths start with the given prefix `path`.
@@ -2377,13 +2369,11 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// # use futures::io;
-    /// use futures::TryStreamExt;
     /// use opendal_core::EntryMode;
     /// use opendal_core::Operator;
     /// # async fn test(op: Operator) -> Result<()> {
     /// let mut ds = op.lister("path/to/dir/").await?;
-    /// while let Some(mut de) = ds.try_next().await? {
+    /// while let Some(mut de) = ds.next().await? {
     ///     match de.metadata().mode() {
     ///         EntryMode::FILE => {
     ///             println!("Handling file")
@@ -2417,12 +2407,11 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// use futures::TryStreamExt;
     /// use opendal_core::EntryMode;
     /// use opendal_core::Operator;
     /// # async fn test(op: Operator) -> Result<()> {
     /// let mut lister = op.lister_with("path/to/dir/").recursive(true).await?;
-    /// while let Some(mut entry) = lister.try_next().await? {
+    /// while let Some(mut entry) = lister.next().await? {
     ///     match entry.metadata().mode() {
     ///         EntryMode::FILE => {
     ///             println!("Handling file {}", entry.path())
@@ -2464,7 +2453,6 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// use futures::TryStreamExt;
     /// use opendal_core::options;
     /// use opendal_core::EntryMode;
     /// use opendal_core::Operator;
@@ -2472,7 +2460,7 @@ impl Operator {
     /// let mut options = options::ListOptions::default();
     /// options.recursive = true;
     /// let mut lister = op.lister_options("path/to/dir/", options).await?;
-    /// while let Some(mut entry) = lister.try_next().await? {
+    /// while let Some(mut entry) = lister.next().await? {
     ///     match entry.metadata().mode() {
     ///         EntryMode::FILE => {
     ///             println!("Handling file {}", entry.path())
@@ -2516,7 +2504,6 @@ impl Operator {
     ///
     /// ```
     /// use anyhow::Result;
-    /// use futures::io;
     /// use opendal_core::Operator;
     /// use std::time::Duration;
     ///
@@ -2635,7 +2622,6 @@ impl Operator {
     ///
     /// ```
     /// use anyhow::Result;
-    /// use futures::io;
     /// use opendal_core::Operator;
     /// use std::time::Duration;
     ///
@@ -2670,7 +2656,6 @@ impl Operator {
     /// use std::time::Duration;
     ///
     /// use anyhow::Result;
-    /// use futures::io;
     /// use opendal_core::Operator;
     ///
     /// async fn test(op: Operator) -> Result<()> {

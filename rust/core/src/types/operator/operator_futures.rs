@@ -24,7 +24,6 @@ use std::future::IntoFuture;
 
 use crate::raw::*;
 use crate::*;
-use futures::Future;
 
 /// [`Operator`] produces this future.
 ///
@@ -465,7 +464,6 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::TryStreamExt;
     /// # async fn test(op: Operator) -> Result<()> {
     /// let bs = op.read_with("path/to/file").range(0..1024).await?;
     /// # Ok(())
@@ -862,8 +860,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -889,8 +885,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -916,8 +910,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -944,8 +936,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -996,8 +986,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1022,8 +1010,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1056,8 +1042,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1082,8 +1066,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1132,8 +1114,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1186,8 +1166,6 @@ impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1240,8 +1218,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1267,8 +1243,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1297,8 +1271,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1330,8 +1302,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1388,8 +1358,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1417,8 +1385,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1456,8 +1422,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1485,8 +1449,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1538,8 +1500,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
@@ -1574,8 +1534,6 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {

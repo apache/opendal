@@ -534,10 +534,7 @@ mod tests {
                 }
                 path => panic!("unexpected request to {path}"),
             };
-            Ok(Response::new(HttpBody::new(
-                futures::stream::iter([Ok(Buffer::from(body))]),
-                Some(body.len() as u64),
-            )))
+            Ok(Response::new(HttpBody::from_buffer(Buffer::from(body))))
         }
     }
 

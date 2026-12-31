@@ -322,7 +322,6 @@ mod tests {
 
     use asyncband::latch::Latch;
     use asyncband::mutex::Mutex;
-    use futures::stream;
     use http::Method;
     use http::Response;
 
@@ -353,10 +352,9 @@ mod tests {
         }
 
         fn response(status: http::StatusCode, body: Buffer) -> Result<Response<HttpBody>> {
-            let size = body.len() as u64;
             Response::builder()
                 .status(status)
-                .body(HttpBody::new(stream::iter([Ok(body)]), Some(size)))
+                .body(HttpBody::from_buffer(body))
                 .map_err(new_request_build_error)
         }
     }

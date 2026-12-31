@@ -20,7 +20,7 @@ use std::env;
 use std::panic::AssertUnwindSafe;
 
 use anyhow::{Result, ensure};
-use futures::FutureExt;
+use futures_util::FutureExt;
 use libtest_mimic::{Arguments, Completion, Trial};
 use opendal_core::{Entry, EntryMode, Operator};
 use opendal_service_etcd::{ETCD_SCHEME, Etcd};

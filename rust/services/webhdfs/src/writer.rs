@@ -316,11 +316,7 @@ mod tests {
                 .pop_front()
                 .expect("unexpected request in SequenceTransport");
             let (parts, body) = resp.into_parts();
-            let size = body.len() as u64;
-            Ok(Response::from_parts(
-                parts,
-                HttpBody::new(futures::stream::iter([Ok(body)]), Some(size)),
-            ))
+            Ok(Response::from_parts(parts, HttpBody::from_buffer(body)))
         }
     }
 

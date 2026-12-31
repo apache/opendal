@@ -239,10 +239,7 @@ mod tests {
                 let size = data.len() as u64;
                 Ok(builder
                     .header(http::header::CONTENT_LENGTH, size)
-                    .body(HttpBody::new(
-                        futures::stream::iter(vec![Ok(Buffer::from(data))]),
-                        Some(size),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from(data)))
                     .unwrap())
             }
         }
@@ -359,10 +356,7 @@ mod tests {
                 let size = entries.len() as u64;
                 Ok(response
                     .header(http::header::CONTENT_LENGTH, size)
-                    .body(HttpBody::new(
-                        futures::stream::iter([Ok(Buffer::from(entries))]),
-                        Some(size),
-                    ))
+                    .body(HttpBody::from_buffer(Buffer::from(entries)))
                     .unwrap())
             }
         }

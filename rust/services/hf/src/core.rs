@@ -1227,7 +1227,7 @@ pub(crate) mod test_utils {
 
     impl HttpTransport for MockHttpTransport {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
-            // Yield once so concurrent callers (`futures::join!` in the
+            // Yield once so concurrent callers (`tokio::join!` in the
             // single-flight tests) actually interleave instead of running to
             // completion one at a time -- without this, a fully synchronous
             // mock never gives the executor a chance to poll a second caller
@@ -1244,7 +1244,7 @@ pub(crate) mod test_utils {
                     return Ok(Response::builder()
                         .status(StatusCode::INTERNAL_SERVER_ERROR)
                         .header("x-error-message", "mock injected failure")
-                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .body(HttpBody::empty())
                         .unwrap());
                 }
             }
@@ -1274,56 +1274,28 @@ pub(crate) mod test_utils {
                     .status(StatusCode::OK)
                     .header(header::CONTENT_LENGTH, size)
                     .header("x-xet-hash", info.hash)
-                    .body(HttpBody::new(
-                        futures::stream::iter(vec![Ok(buffer)]),
-                        Some(size),
-                    ))
+                    .body(HttpBody::from_buffer(buffer))
                     .unwrap());
             }
 
             // Return a minimal valid JSON response for API requests
-            let (body, content_length) = if url.contains("/paths-info/") || url.contains("/tree/") {
-                let data =
-                    Bytes::from(r#"[{"type":"file","oid":"abc123","size":100,"path":"test.txt"}]"#);
-                let size = data.len() as u64;
-                let buffer = Buffer::from(data);
-                (
-                    HttpBody::new(futures::stream::iter(vec![Ok(buffer)]), Some(size)),
-                    size,
-                )
+            let data = if url.contains("/paths-info/") || url.contains("/tree/") {
+                Bytes::from(r#"[{"type":"file","oid":"abc123","size":100,"path":"test.txt"}]"#)
             } else if url.contains("/commit/") {
-                let data = Bytes::from(r#"{}"#);
-                let size = data.len() as u64;
-                let buffer = Buffer::from(data);
-                (
-                    HttpBody::new(futures::stream::iter(vec![Ok(buffer)]), Some(size)),
-                    size,
-                )
+                Bytes::from("{}")
             } else if url.contains("xet-read-token") || url.contains("xet-write-token") {
                 let exp = *self.xet_token_expires_at.lock().unwrap();
-                let data = Bytes::from(format!(
+                Bytes::from(format!(
                     r#"{{"casUrl":"https://cas.example.com","exp":{exp},"accessToken":"mock-token"}}"#
-                ));
-                let size = data.len() as u64;
-                let buffer = Buffer::from(data);
-                (
-                    HttpBody::new(futures::stream::iter(vec![Ok(buffer)]), Some(size)),
-                    size,
-                )
+                ))
             } else {
-                let data = Bytes::from_static(b"hello");
-                let size = data.len() as u64;
-                let buffer = Buffer::from(data);
-                (
-                    HttpBody::new(futures::stream::iter(vec![Ok(buffer)]), Some(size)),
-                    size,
-                )
+                Bytes::from_static(b"hello")
             };
 
             Ok(Response::builder()
                 .status(StatusCode::OK)
-                .header(header::CONTENT_LENGTH, content_length)
-                .body(body)
+                .header(header::CONTENT_LENGTH, data.len())
+                .body(HttpBody::from_buffer(Buffer::from(data)))
                 .unwrap())
         }
     }
@@ -1508,18 +1480,13 @@ mod tests {
                         .status(self.status)
                         .header(header::LOCATION, self.location)
                         .header(header::CONTENT_LENGTH, 0)
-                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .body(HttpBody::empty())
                 }
                 "https://huggingface.co/api/models/test-user/Uppercase-Repo/commit/main" => {
                     Response::builder()
                         .status(StatusCode::OK)
                         .header(header::CONTENT_LENGTH, 2)
-                        .body(HttpBody::new(
-                            futures::stream::iter(vec![Ok(Buffer::from(Bytes::from_static(
-                                b"{}",
-                            )))]),
-                            Some(2),
-                        ))
+                        .body(HttpBody::from_buffer(Buffer::from("{}")))
                 }
                 other => panic!("unexpected request to {other}"),
             };
@@ -1922,7 +1889,7 @@ mod tests {
         );
         mock_client.set_xet_token_expires_at(u64::MAX);
 
-        let (r1, r2, r3) = futures::join!(
+        let (r1, r2, r3) = tokio::join!(
             core.cached_xet_token(&ctx, XetTokenScope::Read),
             core.cached_xet_token(&ctx, XetTokenScope::Read),
             core.cached_xet_token(&ctx, XetTokenScope::Read),

@@ -429,7 +429,7 @@ async fn simulated_traversals_cannot_resume() -> Result<()> {
             stream.resume_token().unwrap_err().kind(),
             ErrorKind::Unsupported
         );
-        assert!(futures::StreamExt::next(&mut stream).await.is_none());
+        assert!(stream.next().await?.is_none());
         assert_eq!(
             stream.resume_token().unwrap_err().kind(),
             ErrorKind::Unsupported
@@ -2216,6 +2216,7 @@ async fn assert_suffix_read(
         )
         .await?;
     let stream = reader.read(range).await;
+    #[cfg(feature = "futures")]
     let future = match reader.into_futures_async_read(range).await {
         Ok(mut reader) => reader.read_to_end_buffer().await.map_err(|err| {
             Error::new(
@@ -2229,6 +2230,7 @@ async fn assert_suffix_read(
     for (entry, result) in [
         ("Operator", read),
         ("BufferStream", stream),
+        #[cfg(feature = "futures")]
         ("FuturesAsyncReader", future),
     ] {
         match expected {
@@ -2275,6 +2277,7 @@ async fn native_suffix_and_known_length_do_not_need_stat() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "futures")]
 #[tokio::test]
 async fn native_suffix_reader_without_metadata_supports_relative_seeks() -> Result<()> {
     use futures::{AsyncReadExt, AsyncSeekExt};
@@ -2386,6 +2389,7 @@ async fn simulated_suffix_requires_a_length_for_the_requested_version() -> Resul
                 [
                     Some("v1".into()),
                     Some("v1".into()),
+                    #[cfg(feature = "futures")]
                     Some("v1".into()),
                     Some("v1".into())
                 ]

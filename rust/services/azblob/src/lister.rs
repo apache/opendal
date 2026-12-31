@@ -135,7 +135,6 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use bytes::Bytes;
-    use futures::TryStreamExt;
     use http::Request;
     use http::Response;
     use http::StatusCode;
@@ -146,6 +145,17 @@ mod tests {
     struct MarkerTransport {
         id: String,
         requests: AtomicUsize,
+    }
+
+    struct ResponseBody(Option<Buffer>);
+
+    impl opendal_core::HttpBodyStream for ResponseBody {
+        fn poll_next(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<Buffer>>> {
+            std::task::Poll::Ready(self.0.take().map(Ok))
+        }
     }
 
     impl HttpTransport for MarkerTransport {
@@ -179,10 +189,7 @@ mod tests {
             Ok(Response::builder()
                 .status(status)
                 .extension(req.uri().clone())
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(body))]),
-                    None,
-                ))
+                .body(HttpBody::new(ResponseBody(Some(Buffer::from(body))), None))
                 .unwrap())
         }
     }
@@ -203,7 +210,7 @@ mod tests {
         )?
         .with_context(OperationContext::new().with_http_transport(HttpTransporter::new(transport)));
         let mut list = op.lister_with("a+b/").limit(5).deleted(true).await?;
-        assert_eq!(list.try_next().await?.unwrap().path(), "a+b/dir/");
+        assert_eq!(list.next().await?.unwrap().path(), "a+b/dir/");
         let saved = list.resume_token()?.unwrap();
         drop(list);
         let err = op
@@ -232,13 +239,9 @@ mod tests {
                 "list must not loop infinitely when NextMarker is absent"
             );
             let bytes = Bytes::from_static(self.body.as_bytes());
-            let size = bytes.len() as u64;
             Ok(Response::builder()
                 .status(StatusCode::OK)
-                .body(HttpBody::new(
-                    futures::stream::iter(vec![Ok(Buffer::from(bytes))]),
-                    Some(size),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(bytes)))
                 .expect("mock response must build"))
         }
     }

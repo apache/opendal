@@ -29,6 +29,8 @@ use super::{Check, Lint, Violation};
 // redis+unix:, ftp://) rather than HTTP(S) base endpoints.
 const NON_HTTP_ENDPOINT_SERVICES: &[&str] = &["ftp", "git", "memcached", "redis", "sftp"];
 
+const CONFIG_ENDPOINT_FIELDS: &[&str] = &["endpoint", "endpoints", "cluster_endpoints"];
+
 pub(super) const HTTP_ENDPOINT: Lint = Lint {
     name: "service_http_endpoint_via_core",
     summary: "Parse HTTP service endpoints through opendal_core::raw::parse_http_endpoint and redact them in Debug.",
@@ -196,10 +198,7 @@ impl FileScan {
                 if call.method == "field"
                     && call.args.len() == 2
                     && let Some(name) = string_literal(&call.args[0])
-                    && matches!(
-                        name.as_str(),
-                        "endpoint" | "endpoints" | "cluster_endpoints"
-                    )
+                    && CONFIG_ENDPOINT_FIELDS.contains(&name.as_str())
                     && !expr_mentions_ident(&call.args[1], "RedactedEndpoint")
                 {
                     self.findings.push((
@@ -270,7 +269,7 @@ impl<'ast> Visit<'ast> for FileScan {
                 field
                     .ident
                     .as_ref()
-                    .is_some_and(|ident| ident == "endpoint")
+                    .is_some_and(|ident| CONFIG_ENDPOINT_FIELDS.iter().any(|name| ident == *name))
             })
         {
             self.has_config_endpoint_field = true;
@@ -425,7 +424,7 @@ fn check_service(
         violations.push(Violation::new(
             location,
             format!(
-                "HTTP service `{service_name}` declares Config::endpoint without calling opendal_core::raw::parse_http_endpoint"
+                "HTTP service `{service_name}` declares an endpoint field in its config without calling opendal_core::raw::parse_http_endpoint"
             ),
         ));
     }
@@ -511,6 +510,23 @@ mod tests {
 
         let non_http_scan = scan_source(source, false);
         assert!(non_http_scan.findings.is_empty());
+    }
+
+    #[test]
+    fn requires_shared_parser_for_http_endpoint_lists() -> Result<()> {
+        let tmp = crate::lint::TempDir::new()?;
+        let root = &tmp.0;
+        fs::create_dir(root.join("src"))?;
+        let config = root.join("src/config.rs");
+        fs::write(&config, "struct EtcdConfig { endpoints: String }")?;
+        let violations = check_service(root, "etcd", root)?;
+        assert_eq!(violations.len(), 1);
+        assert!(violations[0].headline.contains("parse_http_endpoint"));
+
+        fs::write(&config, "struct RedisConfig { cluster_endpoints: String }")?;
+        assert_eq!(check_service(root, "demo", root)?.len(), 1);
+        assert!(check_service(root, "redis", root)?.is_empty());
+        Ok(())
     }
 
     #[test]

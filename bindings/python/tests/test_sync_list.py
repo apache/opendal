@@ -71,3 +71,19 @@ def test_sync_list_with_glob(service_name, operator, async_operator):
         operator.list(test_dir, glob="")
 
     operator.delete(test_dir, recursive=True)
+
+
+def test_sync_list_entry_attributes_and_missing_prefix():
+    op = opendal.Operator("memory")
+    test_dir = f"test_sync_list_entry_{uuid4()}/"
+    file_path = f"{test_dir}item.txt"
+    op.write(file_path, b"payload")
+
+    entries = {entry.path: entry for entry in op.list(test_dir)}
+    assert file_path in entries
+    entry = entries[file_path]
+    assert entry.name == "item.txt"
+    assert entry.metadata.mode == opendal.types.EntryMode.File
+    assert str(entry) == file_path
+    assert file_path in repr(entry)
+    assert list(op.list(f"missing_prefix_{uuid4()}/")) == []

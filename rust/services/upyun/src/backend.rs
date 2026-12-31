@@ -380,6 +380,9 @@ mod tests {
 
     #[tokio::test]
     async fn rename_preserves_source_bytes() {
+        let _ = opendal_reqsign::reqsign_core::crypto::install_default(
+            reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+        );
         struct MoveTransport;
 
         impl HttpTransport for MoveTransport {
@@ -407,6 +410,9 @@ mod tests {
 
     #[tokio::test]
     async fn copy_retries_after_transient_error() {
+        let _ = opendal_reqsign::reqsign_core::crypto::install_default(
+            reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+        );
         tokio::time::timeout(Duration::from_secs(10), async {
             let transport = RetryCopyTransport::default();
             let backend = UpyunBuilder::default()

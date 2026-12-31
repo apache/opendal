@@ -9,17 +9,11 @@ Depending on its configuration and the backing system, this service can expose:
 - [x] delete
 - [x] list
 - [ ] copy
-- [x] rename
+- [ ] rename
 - [ ] ~~presign~~
 
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
-
-Rename requires an InnoDB table with a primary key or unique constraint on the
-key field. It replaces an existing destination in a single transaction by
-default. With `rename_with(...).if_not_exists(true)`, an existing destination
-returns `ConditionNotMatch` and both files remain unchanged. The key field's
-collation determines whether two paths identify the same row.
 
 ## Configuration
 

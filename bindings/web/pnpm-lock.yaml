@@ -6,11 +6,27 @@ settings:
 
 importers:
 
+  bundle:
+    dependencies:
+      '@opendal/web':
+        specifier: workspace:*
+        version: link:../opendal
+    devDependencies:
+      typescript:
+        specifier: 5.9.2
+        version: 5.9.2
+
   opendal:
     devDependencies:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
+
+  services/opfs:
+    dependencies:
+      '@opendal/web':
+        specifier: workspace:*
+        version: link:../../opendal
 
 packages:
 

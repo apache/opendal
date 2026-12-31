@@ -82,6 +82,8 @@ def test_external_allowed_code(tmp_path):
         tmp_path,
         """
 // log::warn!("ignored");
+use tokio::time::{self as clock, Duration};
+use std::thread as time;
 const DOC: &str = r#"tracing::info!() endpoint.split_once("://")"#;
 #[cfg(test)] mod tests { use metrics; }
 #[tracing::instrument]
@@ -91,7 +93,9 @@ fn test() { warn!("ignored"); }
 fn driver() {
     log::debug!("ok");
     tokio::time::timeout(delay, task);
+    tokio::select! { _ = tokio::time::timeout(delay, task) => log::debug!("tokio::time::sleep(d)") }
     std::thread::sleep(delay);
+    time::sleep(delay);
     Semaphore::new(4);
     url.starts_with("http://");
 }""",
@@ -135,6 +139,8 @@ quick_cache = "1"
     ("source", "rule"),
     [
         ("use tokio::{sync::Semaphore, time::sleep};", "retry"),
+        ("async fn f() { tokio::select! { _ = tokio::time::sleep(d) => {} } }", "retry"),
+        ("use tokio::time::{self, Duration}; async fn f() { time::sleep(Duration::ZERO).await; }", "retry"),
         ("#[cfg(not(test))] fn run() { tokio::time::timeout_at(deadline, task); }", "retry"),
         ("const MAX_UPLOAD_RETRIES: u32 = 4;", "retry"),
         ("use backon::Retryable;", "retry"),
@@ -150,6 +156,35 @@ quick_cache = "1"
 def test_service_policy(tmp_path, source, rule):
     crate(tmp_path, source)
     assert [lint.name for lint, _ in service.check([tmp_path])] == [f"service_no_{rule}"]
+
+
+@pytest.mark.parametrize(
+    ("declaration", "expected"),
+    [
+        ("#[cfg(test)] mod tests;", []),
+        ("mod tests;", [service.RETRY]),
+        ("#[cfg(test)] mod tests; #[cfg(not(test))] mod tests;", [service.RETRY]),
+    ],
+)
+def test_external_module_policy(tmp_path, declaration, expected):
+    crate(tmp_path, declaration)
+    (tmp_path / "src/tests.rs").write_text("async fn wait() { tokio::time::sleep(d).await; }")
+    assert [rule for rule, _ in service.check([tmp_path])] == expected
+
+
+def test_http_response_helper(tmp_path):
+    crate(
+        tmp_path,
+        """
+use http::response::Parts;
+use http::Uri;
+struct StorageConfig { endpoint: String }
+fn account(endpoint: &str) -> Option<Uri> { endpoint.parse::<Uri>().ok() }
+""",
+    )
+    [(rule, violation)] = service.check([tmp_path])
+    assert rule == service.HTTP_ENDPOINT
+    assert "without calling parse_http_endpoint" in violation.headline
 
 
 def test_http_endpoint(tmp_path):

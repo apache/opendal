@@ -134,6 +134,24 @@ def test_portability_in_each_suite(language, file, source):
 
 
 @pytest.mark.usefixtures("suites")
+def test_rust_select_return():
+    case = Path(portability.SUITES["rust"][0]) / "read.rs"
+    write(
+        case,
+        """async fn read() {
+    tokio::select! {
+        _ = done => { return Ok(()); }
+        _ = failed => return Err(error),
+        _ = other => println!("return Ok(())"),
+    }
+}""",
+    )
+    [(rule, hit)] = portability.check([portability.SKIP])
+    assert rule == portability.SKIP
+    assert hit.location == f"{case}:3"
+
+
+@pytest.mark.usefixtures("suites")
 def test_allowlist_consumes_one_entry_per_site():
     case = Path("bindings/python/tests/test_read.py")
     allowlist = Path("dev/lint/allowlists/behavior_no_silent_skip.txt")

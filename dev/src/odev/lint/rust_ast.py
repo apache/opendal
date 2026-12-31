@@ -36,7 +36,7 @@ def text(node: Node) -> str:
     return node.text.decode("utf-8")
 
 
-def children(node: Node):
+def attributed_items(node: Node):
     """Keep attributes with their item so stacked test attributes skip it as a unit."""
     attributes = []
     for child in node.named_children:
@@ -49,10 +49,20 @@ def children(node: Node):
             else:
                 attributes.append(child)
             continue
+        yield attributes, child
+        attributes = []
+
+
+def children(node: Node):
+    for attributes, child in attributed_items(node):
         if not any(TEST.fullmatch("".join(text(a).split())) for a in attributes):
             yield from attributes
             yield child
-        attributes.clear()
+
+
+def macro_tokens(node: Node):
+    """Macro arguments expose punctuation and keywords as unnamed children."""
+    return [child for child in node.children if child.type not in COMMENTS]
 
 
 def walk(node: Node):

@@ -47,7 +47,9 @@ class Endpoints:
             node.type in {"identifier", "field_identifier", "type_identifier"}
             and text(node) in HTTP_MARKERS
             or node.type in {"scoped_identifier", "scoped_type_identifier"}
-            and text(node).startswith(("http::Request", "tonic::transport"))
+            and text(node).startswith(
+                ("http::Request", "http::Response", "http::response::", "tonic::transport")
+            )
         ):
             self.is_http = True
         if node.type == "struct_item" and text(node.child_by_field_name("name")).endswith("Config"):

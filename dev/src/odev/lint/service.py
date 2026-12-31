@@ -19,7 +19,7 @@ import re
 import tomllib
 
 from . import Lint, Violation
-from .rust_ast import children, parse, text, walk
+from .rust_ast import attributed_items, children, macro_tokens, parse, text, walk
 from .service_endpoint import HTTP_ENDPOINT, Endpoints
 
 RETRY = Lint(
@@ -137,7 +137,8 @@ def imports(node, prefix=""):
         for part in children(node):
             yield from imports(part, prefix)
     elif node.type == "use_as_clause":
-        yield prefix + text(node.child_by_field_name("path"))
+        path = text(node.child_by_field_name("path"))
+        yield prefix.removesuffix("::") if path == "self" else prefix + path
     else:
         yield prefix + text(node)
 
@@ -159,38 +160,70 @@ def policy(path, aliases, *, imported=False, macro=False):
         return LOG
 
 
+def paths_in(node):
+    if node.type == "use_declaration":
+        for name in imports(node.child_by_field_name("argument")):
+            yield node, name
+    elif node.type == "macro_invocation":
+        yield node, text(node.child_by_field_name("macro"))
+    elif node.type == "token_tree":
+        tokens = macro_tokens(node)
+        for i, token in enumerate(tokens):
+            if token.type != "identifier" or i < 2 or tokens[i - 1].type != "::":
+                continue
+            if text(tokens[i - 2]) != "time":
+                continue
+            if i >= 4 and tokens[i - 3].type == "::":
+                yield token, f"{text(tokens[i - 4])}::time::{text(token)}"
+            else:
+                yield token, f"time::{text(token)}"
+    elif node.type in {"scoped_identifier", "scoped_type_identifier", "identifier", "type_identifier"}:
+        yield node, text(node)
+
+
 def source(path, aliases, endpoints):
+    root = parse(path)
     reported = set()
-    for node in walk(parse(path)):
+    for node in walk(root):
         for violation in endpoints.inspect(path, node):
             yield HTTP_ENDPOINT, violation
-        if node.type == "use_declaration":
-            names = imports(node.child_by_field_name("argument"))
-        elif node.type == "macro_invocation":
-            names = [text(node.child_by_field_name("macro"))]
-        elif node.type in {
-            "scoped_identifier",
-            "scoped_type_identifier",
-            "identifier",
-            "type_identifier",
-        }:
-            names = [text(node)]
-        else:
-            continue
-        for value in names:
+        for site, value in paths_in(node):
+            if value in {"time::sleep", "time::timeout_at"} and any(
+                item.type == "use_declaration"
+                and "tokio::time::self" in imports(item.child_by_field_name("argument"))
+                for item in children(root)
+            ):
+                value = f"tokio::{value}"
             rule = policy(
                 value,
                 aliases,
                 imported=node.type == "use_declaration",
                 macro=node.type == "macro_invocation",
             )
-            line = node.start_point.row + 1
+            line = site.start_point.row + 1
             if rule and (rule, line) not in reported:
                 reported.add((rule, line))
                 yield (
                     rule,
                     Violation.source(path, line, f"service uses `{value}`"),
                 )
+
+
+def production_files(src):
+    # Only exclude direct, test-only module declarations. A file named tests.rs can ship.
+    tests = set()
+    production = set()
+    for entry in (src / "lib.rs", src / "main.rs"):
+        if not entry.is_file():
+            continue
+        for attributes, item in attributed_items(parse(entry)):
+            if item.type != "mod_item" or item.child_by_field_name("body"):
+                continue
+            name = text(item.child_by_field_name("name"))
+            attrs = ["".join(text(attr).split()) for attr in attributes]
+            files = tests if attrs == ["#[cfg(test)]"] else production
+            files.add(src / f"{name}.rs")
+    return sorted(set(src.rglob("*.rs")) - (tests - production))
 
 
 def check(paths):
@@ -210,7 +243,7 @@ def check(paths):
                 raise ValueError(f"{manifest}: missing package.name")
             name = doc["package"]["name"].removeprefix("opendal-service-")
             endpoints = Endpoints(name)
-            for path in sorted((manifest.parent / "src").rglob("*.rs")):
+            for path in production_files(manifest.parent / "src"):
                 yield from source(path, aliases, endpoints)
             for violation in endpoints.finish():
                 yield HTTP_ENDPOINT, violation

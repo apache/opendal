@@ -23,7 +23,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 
 from . import Lint, Violation
-from .rust_ast import children, parse, text, walk
+from .rust_ast import children, macro_tokens, parse, text, walk
 
 SERVICE = Lint(
     "behavior_no_service_branch",
@@ -113,6 +113,20 @@ def rust_sites(node, function="<module>", time_based=False):
         name = text(node.child_by_field_name("function")).split("::")[-1]
         if name in {"sleep", "sleep_until", "poll_fn"}:
             yield POLL, function, name, line
+    elif node.type == "token_tree":
+        tokens = macro_tokens(node)
+        for i, token in enumerate(tokens[:-1]):
+            if token.type != "return":
+                continue
+            if tokens[i + 1].type == ";":
+                yield SKIP, function, "return;", token.start_point.row + 1
+            elif (
+                i + 3 < len(tokens)
+                and text(tokens[i + 1]) == "Ok"
+                and "".join(text(tokens[i + 2]).split()) == "(())"
+                and tokens[i + 3].type in {";", ",", "}"}
+            ):
+                yield SKIP, function, "return Ok(())", token.start_point.row + 1
     elif node.type == "return_expression":
         expression = "".join(text(node).split())
         if expression in {"return", "returnOk(())"}:

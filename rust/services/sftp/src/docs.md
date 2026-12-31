@@ -15,6 +15,11 @@ Depending on its configuration and the backing system, this service can expose:
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
+`Writer::abort` closes an open file handle and reports any close error.
+Otherwise it returns `ErrorKind::Unsupported` because SFTP writes directly to
+the destination and cannot roll back changes. Aborting an unused writer
+leaves the destination untouched.
+
 `copy` needs the `copy-data` SFTP extension, which OpenSSH supports from 9.0.
 Without it, `copy` returns `ErrorKind::Unsupported`.
 

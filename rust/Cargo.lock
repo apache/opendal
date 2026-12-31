@@ -7833,7 +7833,6 @@ version = "0.60.0"
 dependencies = [
  "bytes",
  "crc-fast",
- "futures",
  "futures-core",
  "http 1.6.0",
  "log",

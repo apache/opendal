@@ -58,7 +58,6 @@ tonic-prost = { version = "0.14.5", default-features = false }
 reqsign-command-execute-tokio = { version = "4.0.0", default-features = false }
 
 [dev-dependencies]
-futures = { workspace = true, features = ["executor"] }
 opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
   "default-crypto",
 ] }

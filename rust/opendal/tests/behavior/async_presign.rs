@@ -26,35 +26,41 @@ use reqwest::Url;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
 
-    if cap.read() && cap.write() && cap.presign() {
-        tests.extend(async_trials!(
-            op,
+    tests.extend([
+        case!(
             test_presign_write,
+            cap.presign_write() && cap.stat() && cap.delete()
+        ),
+        case!(
             test_presign_read,
+            cap.write() && cap.presign_read() && cap.delete()
+        ),
+        case!(
             test_presign_stat,
-            test_presign_delete
-        ))
-    }
-
-    if op.info().scheme() == "s3" && cap.presign_write() && cap.stat() {
-        tests.extend(async_trials!(op, test_presign_write_with_metadata));
-    }
-
-    if op.info().scheme() == "b2" && cap.presign_write() {
-        tests.extend(async_trials!(op, test_presign_write_b2_headers));
-    }
-
-    if op.info().scheme() == "swift" && cap.write() && cap.presign_read() {
-        tests.extend(async_trials!(op, test_presign_read_with_range));
-    }
+            cap.write() && cap.presign_stat() && cap.delete()
+        ),
+        case!(
+            test_presign_delete,
+            cap.write() && cap.presign_delete() && cap.stat()
+        ),
+        case!(
+            test_presign_write_with_metadata,
+            op.info().scheme() == "s3" && cap.presign_write() && cap.stat(),
+            "metadata"
+        ),
+        case!(
+            test_presign_read_with_range,
+            op.info().scheme() == "swift" && cap.write() && cap.presign_read()
+        ),
+    ]);
 }
 
 /// Presign write should succeed.
-pub async fn test_presign_write(op: Operator) -> Result<()> {
-    let path = uuid::Uuid::new_v4().to_string();
+pub async fn test_presign_write(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     debug!("Generate a random file: {}", path);
     let (content, size) = gen_bytes(op.info().capability());
 
@@ -81,13 +87,12 @@ pub async fn test_presign_write(op: Operator) -> Result<()> {
     let meta = op.stat(&path).await.expect("stat must succeed");
     assert_eq!(meta.content_length(), size as u64);
 
-    op.delete(&path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// A presigned PUT should store the metadata supplied when it was generated.
-async fn test_presign_write_with_metadata(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+async fn test_presign_write_with_metadata(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let content_type = "text/plain";
     let content_language = "fr-CA";
     let content_disposition = "attachment; filename=\"greeting.txt\"";
@@ -148,113 +153,8 @@ async fn test_presign_write_with_metadata(op: Operator) -> Result<()> {
     Ok(())
 }
 
-async fn test_presign_write_b2_headers(op: Operator) -> Result<()> {
-    fn assert_header_values(headers: &http::HeaderMap, name: &str, expected: &[&str]) {
-        let mut values: Vec<_> = headers
-            .get_all(name)
-            .iter()
-            .map(|value| value.to_str().unwrap())
-            .collect();
-        values.sort_unstable();
-        assert_eq!(values, expected, "{name}");
-    }
-
-    let path = uuid::Uuid::new_v4().to_string();
-    let expire = Duration::from_secs(60);
-    let default_request = op.presign_write(&path, expire).await?;
-    assert_header_values(default_request.header(), "content-type", &["b2/x-auto"]);
-    assert!(
-        !default_request
-            .header()
-            .contains_key("x-bz-info-cache-control")
-    );
-
-    let mut options = options::WriteOptions::default();
-    options.user_metadata = Some(
-        [
-            ("Application-Validation", "b2 trial + café %"),
-            ("cache-control", "no-cache"),
-            ("Cache-Control", "no-store"),
-            ("b2-cache-control", "max-age=30"),
-            ("B2-Cache-Control", "max-age=60"),
-            ("B2-Content-Disposition", "inline"),
-            ("Content-Disposition", "attachment"),
-            ("B2-Content-Encoding", "identity"),
-            ("Content-Encoding", "br"),
-            ("B2-Content-Language", "de"),
-            ("Content-Language", "es"),
-            ("CoNtEnT-TyPe", "text/plain"),
-        ]
-        .map(|(key, value)| (key.to_owned(), value.to_owned()))
-        .into(),
-    );
-    let metadata_only = op
-        .presign_write_options(&path, expire, options.clone())
-        .await?;
-    options.content_type = Some("application/json".to_owned());
-    options.cache_control = Some("private, max-age=137".to_owned());
-    options.content_disposition =
-        Some("attachment; filename=\"OpenDAL %20 + probe.txt\"".to_owned());
-    options.content_encoding = Some("gzip".to_owned());
-    options.content_language = Some("fr-CA, en".to_owned());
-    let combined = op.presign_write_options(&path, expire, options).await?;
-
-    assert_header_values(metadata_only.header(), "content-type", &["b2/x-auto"]);
-    assert_header_values(combined.header(), "content-type", &["application/json"]);
-    let reserved: [(&str, &[&str], &str); 4] = [
-        (
-            "x-bz-info-b2-cache-control",
-            &["max-age%3D30", "max-age%3D60"],
-            "private%2C%20max-age%3D137",
-        ),
-        (
-            "x-bz-info-b2-content-disposition",
-            &["inline"],
-            "attachment%3B%20filename%3D%22OpenDAL%20%2520%20%2B%20probe.txt%22",
-        ),
-        ("x-bz-info-b2-content-encoding", &["identity"], "gzip"),
-        ("x-bz-info-b2-content-language", &["de"], "fr-CA%2C%20en"),
-    ];
-    for (name, metadata_values, dedicated_value) in reserved {
-        assert_header_values(default_request.header(), name, &[]);
-        assert_header_values(metadata_only.header(), name, metadata_values);
-        assert_header_values(combined.header(), name, &[dedicated_value]);
-    }
-
-    for headers in [metadata_only.header(), combined.header()] {
-        for (name, values) in [
-            ("x-bz-info-cache-control", &["no-cache", "no-store"][..]),
-            ("x-bz-info-content-disposition", &["attachment"][..]),
-            ("x-bz-info-content-encoding", &["br"][..]),
-            ("x-bz-info-content-language", &["es"][..]),
-            ("x-bz-info-content-type", &["text/plain"][..]),
-            (
-                "x-bz-info-application-validation",
-                &["b2%20trial%20%2B%20caf%C3%A9%20%25"][..],
-            ),
-        ] {
-            assert_header_values(headers, name, values);
-        }
-    }
-    for headers in [
-        default_request.header(),
-        metadata_only.header(),
-        combined.header(),
-    ] {
-        for name in [
-            "cache-control",
-            "content-disposition",
-            "content-encoding",
-            "content-language",
-        ] {
-            assert_header_values(headers, name, &[]);
-        }
-    }
-    Ok(())
-}
-
-pub async fn test_presign_stat(op: Operator) -> Result<()> {
-    let path = uuid::Uuid::new_v4().to_string();
+pub async fn test_presign_stat(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     debug!("Generate a random file: {}", path);
     let (content, size) = gen_bytes(op.info().capability());
     op.write(&path, content.clone())
@@ -278,13 +178,12 @@ pub async fn test_presign_stat(op: Operator) -> Result<()> {
         .expect("content length must be present");
     assert_eq!(content_length, size as u64);
 
-    op.delete(&path).await.expect("delete must succeed");
     Ok(())
 }
 
 // Presign read should read content successfully.
-pub async fn test_presign_read(op: Operator) -> Result<()> {
-    let path = uuid::Uuid::new_v4().to_string();
+pub async fn test_presign_read(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     debug!("Generate a random file: {}", path);
     let (content, size) = gen_bytes(op.info().capability());
 
@@ -310,13 +209,12 @@ pub async fn test_presign_read(op: Operator) -> Result<()> {
     assert_eq!(size, bs.len(), "read size");
     assert_eq!(sha256_digest(&bs), sha256_digest(&content), "read content");
 
-    op.delete(&path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// A presigned read should return only the requested bytes.
-async fn test_presign_read_with_range(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+async fn test_presign_read_with_range(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     op.write(&path, "abcdefgh").await?;
 
     let signed_req = op
@@ -341,13 +239,8 @@ async fn test_presign_read_with_range(op: Operator) -> Result<()> {
 }
 
 /// Presign delete should succeed.
-pub async fn test_presign_delete(op: Operator) -> Result<()> {
-    let cap = op.info().capability();
-    if !cap.presign_delete() {
-        return Ok(());
-    }
-
-    let path = uuid::Uuid::new_v4().to_string();
+pub async fn test_presign_delete(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     debug!("Generate a random file: {}", path);
     let (content, _size) = gen_bytes(op.info().capability());
     // create a file

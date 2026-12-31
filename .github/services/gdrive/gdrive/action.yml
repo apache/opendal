@@ -30,3 +30,10 @@ runs:
         OPENDAL_GDRIVE_REFRESH_TOKEN: op://services/gdrive/refresh_token
         OPENDAL_GDRIVE_CLIENT_ID: op://services/gdrive/client_id
         OPENDAL_GDRIVE_CLIENT_SECRET: op://services/gdrive/client_secret
+    - name: Configure Rust behavior tests
+      shell: bash
+      run: |
+        if [ "${TEST_HARNESS:-rust}" = rust ]; then
+          # Drive can redirect listing-heavy runs in a loop https://github.com/apache/opendal/issues/7384
+          echo "OPENDAL_TEST_SKIP=test_list_rich_dir" >> "$GITHUB_ENV"
+        fi

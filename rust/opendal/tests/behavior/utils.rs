@@ -15,8 +15,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::mem;
-use std::sync::Mutex;
+use std::collections::BTreeSet;
+use std::panic::AssertUnwindSafe;
+
+use futures::FutureExt;
 
 use opendal::*;
 use rand::distr::uniform::SampleRange;
@@ -121,72 +123,85 @@ pub fn gen_offset_length(size: usize) -> (u64, u64) {
     (offset as u64, length as u64)
 }
 
-#[macro_export]
-macro_rules! async_trials {
-    ($op:ident, $($test:ident),*) => {
-        vec![$(
-            $crate::build_async_trial(stringify!($test), $op, $test),
-        )*]
+pub(crate) type AsyncRun = Box<
+    dyn FnOnce(Operator, &mut Fixture) -> futures::future::LocalBoxFuture<'_, anyhow::Result<()>>
+        + Send,
+>;
+
+pub(crate) struct Case<F = AsyncRun> {
+    pub name: String,
+    // Some legacy cases predate the portable specifications.
+    pub spec: Option<&'static str>,
+    pub requires: bool,
+    pub run: F,
+}
+
+macro_rules! case {
+    ($test:ident, $requires:expr $(,)?) => {
+        case!($test, $requires, None)
+    };
+    ($test:ident, $requires:expr, $spec:literal $(,)?) => {
+        case!($test, $requires, Some($spec))
+    };
+    ($test:ident, $requires:expr, $spec:expr $(,)?) => {
+        Case::<AsyncRun> {
+            name: stringify!($test).into(),
+            spec: $spec,
+            requires: $requires,
+            run: Box::new(|op, fixture| Box::pin($test(op, fixture))),
+        }
     };
 }
 
-#[macro_export]
-macro_rules! blocking_trials {
-    ($op:ident, $($test:ident),*) => {
-        vec![$(
-            $crate::build_blocking_trial(stringify!($test), $op, $test),
-        )*]
-    };
+pub(crate) async fn run_case(op: Operator, run: AsyncRun) -> anyhow::Result<()> {
+    let mut fixture = Fixture::default();
+    let result = AssertUnwindSafe(async { run(op.clone(), &mut fixture).await })
+        .catch_unwind()
+        .await;
+    fixture.finish(&op, result).await
 }
 
+#[derive(Default)]
 pub struct Fixture {
-    pub paths: Mutex<Vec<String>>,
-}
-
-impl Default for Fixture {
-    fn default() -> Self {
-        Self::new()
-    }
+    paths: BTreeSet<String>,
+    deferred: Vec<futures::future::LocalBoxFuture<'static, anyhow::Result<()>>>,
 }
 
 impl Fixture {
-    /// Create a new fixture
-    pub const fn new() -> Self {
-        Self {
-            paths: Mutex::new(vec![]),
+    /// Register a path under a unique top-level name before attempting the mutation.
+    pub fn track(&mut self, path: String) -> String {
+        // Writes can create implicit directories even if the operation later fails.
+        for (index, _) in path.match_indices('/') {
+            self.paths.insert(path[..=index].to_owned());
         }
+        self.paths.insert(path.clone());
+        path
     }
 
-    /// Add a path.
-    pub fn add_path(&self, path: String) {
-        self.paths.lock().unwrap().push(path);
+    /// Version inventories need explicit cleanup. A plain delete can leave a new marker.
+    pub fn defer(&mut self, cleanup: impl Future<Output = anyhow::Result<()>> + 'static) {
+        self.deferred.push(cleanup.boxed_local());
     }
 
     /// Create a new dir path
-    pub fn new_dir_path(&self) -> String {
-        let path = format!("{}/", uuid::Uuid::new_v4());
-        self.add_path(path.clone());
-
-        path
+    pub fn new_dir_path(&mut self) -> String {
+        self.track(format!("{}/", uuid::Uuid::new_v4()))
     }
 
     /// Create a new file path
-    pub fn new_file_path(&self) -> String {
-        let path = format!("{}", uuid::Uuid::new_v4());
-        self.add_path(path.clone());
-
-        path
+    pub fn new_file_path(&mut self) -> String {
+        self.track(format!("{}", uuid::Uuid::new_v4()))
     }
 
     /// Create a new file with random content
-    pub fn new_file(&self, op: impl Into<Operator>) -> (String, Vec<u8>, usize) {
+    pub fn new_file(&mut self, op: impl Into<Operator>) -> (String, Vec<u8>, usize) {
         let max_size = content_max_size(op.into().info().capability());
 
         self.new_file_with_range(uuid::Uuid::new_v4().to_string(), 1..max_size)
     }
 
     pub fn new_file_with_path(
-        &self,
+        &mut self,
         op: impl Into<Operator>,
         path: &str,
     ) -> (String, Vec<u8>, usize) {
@@ -197,12 +212,11 @@ impl Fixture {
 
     /// Create a new file with random content in range.
     fn new_file_with_range(
-        &self,
+        &mut self,
         path: impl Into<String>,
         range: impl SampleRange<usize>,
     ) -> (String, Vec<u8>, usize) {
-        let path = path.into();
-        self.add_path(path.clone());
+        let path = self.track(path.into());
 
         let mut rng = rng();
 
@@ -213,22 +227,38 @@ impl Fixture {
         (path, content, size)
     }
 
-    /// Perform cleanup
-    pub async fn cleanup(&self, op: impl Into<Operator>) {
-        let op = op.into();
-        // Don't cleanup data if delete is not supported
-        if !op.info().capability().delete() {
-            return;
+    pub async fn finish(
+        self,
+        op: &Operator,
+        result: std::thread::Result<anyhow::Result<()>>,
+    ) -> anyhow::Result<()> {
+        let mut failures = Vec::new();
+        for cleanup in self.deferred {
+            if let Err(err) = cleanup.await {
+                failures.push(format!("{err:#}"));
+            }
         }
-
-        let paths: Vec<_> = mem::take(self.paths.lock().unwrap().as_mut());
-        // Don't call delete if paths is empty
-        if paths.is_empty() {
-            return;
+        if op.info().capability().delete() {
+            // A directory sorts before its children. Reverse the order so each
+            // non-recursive delete touches only an owned, empty directory.
+            for path in self.paths.into_iter().rev() {
+                if let Err(err) = op.delete(&path).await {
+                    failures.push(format!("{path}: {err:#}"));
+                }
+            }
         }
-
-        // We try our best to clean up fixtures, but won't panic if failed.
-        let _ = op.delete_iter(paths).await;
+        if !failures.is_empty() {
+            let message = format!("fixture cleanup failed: {}", failures.join(", "));
+            match result {
+                Ok(Ok(())) => anyhow::bail!(message),
+                Ok(Err(err)) => anyhow::bail!("{err:#}\n{message}"),
+                Err(panic) => {
+                    eprintln!("{message}");
+                    std::panic::resume_unwind(panic);
+                }
+            }
+        }
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
 }
 

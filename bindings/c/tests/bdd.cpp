@@ -405,9 +405,9 @@ TEST_F(OpendalBddTest, OutputParametersAndFailureInitTest)
     EXPECT_EQ(meta, nullptr);
 
     opendal_copier* copier = reinterpret_cast<opendal_copier*>(0x1);
-    error = opendal_operator_copier(this->p, "meta-write", "meta-write-copy", &copier);
+    error = opendal_operator_copier(this->p, "meta-write", "meta-write", &copier);
     ASSERT_NE(error, nullptr);
-    EXPECT_EQ(error->code, OPENDAL_UNSUPPORTED);
+    EXPECT_EQ(error->code, OPENDAL_IS_SAME_FILE);
     EXPECT_EQ(copier, nullptr);
     opendal_error_free(error);
 

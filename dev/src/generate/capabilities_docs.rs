@@ -1151,14 +1151,6 @@ mod tests {
             })
         );
 
-        let d1 = out.services.iter().find(|s| s.scheme == "d1").unwrap();
-        assert_eq!(
-            d1.limits
-                .get("write_total_max_size")
-                .map(|l| l.display.as_str()),
-            Some("1 MB")
-        );
-
         let azblob = out.services.iter().find(|s| s.scheme == "azblob").unwrap();
         let delegation = azblob.native.get("presign_read").unwrap();
         assert!(

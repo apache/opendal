@@ -54,8 +54,6 @@ jobs:
         uses: ./.github/actions/setup
         with:
           need-nextest: true
-          need-protoc: true
-          need-rocksdb: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up JDK 25
@@ -86,8 +84,6 @@ jobs:
         uses: ./.github/actions/setup
         with:
           need-nextest: true
-          need-protoc: true
-          need-rocksdb: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup 1Password Connect

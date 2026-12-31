@@ -108,7 +108,7 @@ exports.categories = [
     label: "Observability",
     slugs: [
       "logging", "metrics", "tracing", "otel-metrics", "otel-trace", "prometheus",
-      "prometheus-client", "fastmetrics", "fastrace", "dtrace", "async-backtrace",
+      "prometheus-client", "fastmetrics", "fastrace", "dtrace",
       "await-tree", "hotpath",
     ],
   },
@@ -130,12 +130,6 @@ exports.layers = [
     description: "Adapt the HTTP request rate to throttling signals.",
     note: "Apply this before retry so each attempt observes the rate limit. HTTP 429 and 503 responses reduce the rate. Successful windows let it recover gradually.",
     rust: "let op = op.layer(AimdLayer::default());",
-  },
-  {
-    slug: "async-backtrace",
-    description: "Inspect the logical stack of async operations.",
-    note: "Use async-backtrace to inspect pending storage calls, HTTP requests and tasks on the OpenDAL executor.",
-    rust: "let op = op.layer(AsyncBacktraceLayer::new());",
   },
   {
     slug: "await-tree",

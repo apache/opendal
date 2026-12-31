@@ -85,7 +85,7 @@ from the OpenDAL v0.60.0 release.
 The [Java layers](./05-production.md#layers) are built in. Exposing a new Rust
 layer requires Java and JNI binding code.
 
-To add a service, add its feature name, such as `"services-d1"`, to the
+To add a service, add its feature name, such as `"services-ftp"`, to the
 `opendal` feature list and run this from `bindings/java`:
 
 ```shell

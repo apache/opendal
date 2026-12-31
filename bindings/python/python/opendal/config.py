@@ -296,15 +296,6 @@ class BaiduNetdiskConfig(TypedDict):
     """Required absolute root inside `/apps/<application name>/`."""
 
 
-class CacacheConfig(TypedDict):
-    """Configuration for the `cacache` service."""
-
-    scheme: Required[Literal["cacache"]]
-    """The service scheme; fixed to `"cacache"`."""
-    datadir: NotRequired[str]
-    """That path to the cacache data directory."""
-
-
 class CosConfig(TypedDict):
     """Configuration for the `cos` service."""
 
@@ -524,23 +515,6 @@ class GithubConfig(TypedDict):
     """GitHub access_token.  optional. If not provided, the backend will only support read operations for public repositories. And rate limit will be limited to 60 requests per hour."""
 
 
-class GridfsConfig(TypedDict):
-    """Configuration for the `gridfs` service."""
-
-    scheme: Required[Literal["gridfs"]]
-    """The service scheme; fixed to `"gridfs"`."""
-    bucket: NotRequired[str]
-    """The bucket name of the MongoDB GridFs service to read/write."""
-    chunk_size: NotRequired[int]
-    """The chunk size of the MongoDB GridFs service used to break the user file into chunks."""
-    connection_string: NotRequired[str]
-    """The connection string of the MongoDB service."""
-    database: NotRequired[str]
-    """The database name of the MongoDB GridFs service to read/write."""
-    root: NotRequired[str | os.PathLike[str]]
-    """The working directory, all operations will be performed under it."""
-
-
 class HdfsNativeConfig(TypedDict):
     """Configuration for the `hdfs-native` service."""
 
@@ -651,21 +625,6 @@ class MemoryConfig(TypedDict):
     """root of the backend."""
 
 
-class MiniMokaConfig(TypedDict):
-    """Configuration for the `mini-moka` service."""
-
-    scheme: Required[Literal["mini-moka"]]
-    """The service scheme; fixed to `"mini-moka"`."""
-    max_capacity: NotRequired[int]
-    """Sets the max capacity of the cache.  Refer to [`mini-moka::sync::CacheBuilder::max_capacity`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.max_capacity)"""
-    root: NotRequired[str | os.PathLike[str]]
-    """root path of this backend"""
-    time_to_idle: NotRequired[str | timedelta]
-    """Sets the time to idle of the cache.  Refer to [`mini-moka::sync::CacheBuilder::time_to_idle`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_idle) A datetime.timedelta or human readable duration string, e.g. "5s" (see https://docs.rs/humantime/latest/humantime/fn.parse_duration.html)."""
-    time_to_live: NotRequired[str | timedelta]
-    """Sets the time to live of the cache.  Refer to [`mini-moka::sync::CacheBuilder::time_to_live`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_live) A datetime.timedelta or human readable duration string, e.g. "5s" (see https://docs.rs/humantime/latest/humantime/fn.parse_duration.html)."""
-
-
 class MokaConfig(TypedDict):
     """Configuration for the `moka` service."""
 
@@ -681,25 +640,6 @@ class MokaConfig(TypedDict):
     """Sets the time to idle of the cache.  Refer to [`moka::future::CacheBuilder::time_to_idle`](https://docs.rs/moka/latest/moka/future/struct.CacheBuilder.html#method.time_to_idle) A datetime.timedelta or human readable duration string, e.g. "5s" (see https://docs.rs/humantime/latest/humantime/fn.parse_duration.html)."""
     time_to_live: NotRequired[str | timedelta]
     """Sets the time to live of the cache.  Refer to [`moka::future::CacheBuilder::time_to_live`](https://docs.rs/moka/latest/moka/future/struct.CacheBuilder.html#method.time_to_live) A datetime.timedelta or human readable duration string, e.g. "5s" (see https://docs.rs/humantime/latest/humantime/fn.parse_duration.html)."""
-
-
-class MongodbConfig(TypedDict):
-    """Configuration for the `mongodb` service."""
-
-    scheme: Required[Literal["mongodb"]]
-    """The service scheme; fixed to `"mongodb"`."""
-    collection: NotRequired[str]
-    """collection of this backend"""
-    connection_string: NotRequired[str]
-    """connection string of this backend"""
-    database: NotRequired[str]
-    """database of this backend"""
-    key_field: NotRequired[str]
-    """key field of this backend"""
-    root: NotRequired[str | os.PathLike[str]]
-    """root of this backend"""
-    value_field: NotRequired[str]
-    """value field of this backend"""
 
 
 class MysqlConfig(TypedDict):
@@ -829,19 +769,6 @@ class OssConfig(TypedDict):
     """Skip signature will skip loading credentials and signing requests."""
     sts_endpoint: NotRequired[str]
     """`sts_endpoint` will be loaded from  - this field if it's `is_some` - env value: `ALIBABA_CLOUD_STS_ENDPOINT`"""
-
-
-class PersyConfig(TypedDict):
-    """Configuration for the `persy` service."""
-
-    scheme: Required[Literal["persy"]]
-    """The service scheme; fixed to `"persy"`."""
-    datafile: NotRequired[str]
-    """That path to the persy data file. The directory in the path must already exist."""
-    index: NotRequired[str]
-    """That name of the persy index."""
-    segment: NotRequired[str]
-    """That name of the persy segment."""
 
 
 class PostgresqlConfig(TypedDict):
@@ -1054,36 +981,6 @@ class SftpConfig(TypedDict):
     """user of this backend"""
 
 
-class SledConfig(TypedDict):
-    """Configuration for the `sled` service."""
-
-    scheme: Required[Literal["sled"]]
-    """The service scheme; fixed to `"sled"`."""
-    datadir: NotRequired[str]
-    """That path to the sled data directory."""
-    root: NotRequired[str | os.PathLike[str]]
-    """The root for sled."""
-    tree: NotRequired[str]
-    """The tree for sled."""
-
-
-class SqliteConfig(TypedDict):
-    """Configuration for the `sqlite` service."""
-
-    scheme: Required[Literal["sqlite"]]
-    """The service scheme; fixed to `"sqlite"`."""
-    connection_string: NotRequired[str]
-    """Set the connection_string of the sqlite service.  This connection string is used to connect to the sqlite service.  The format of connect string resembles the url format of the sqlite client:  - `sqlite::memory:` - `sqlite:data.db` - `sqlite://data.db`  For more information, please visit <https://docs.rs/sqlx/latest/sqlx/sqlite/struct.SqliteConnectOptions.html>."""
-    key_field: NotRequired[str]
-    """Set the key field name of the sqlite service to read/write.  Default to `key` if not specified."""
-    root: NotRequired[str | os.PathLike[str]]
-    """set the working directory, all operations will be performed under it.  default: "/\""""
-    table: NotRequired[str]
-    """Set the table name of the sqlite service to read/write."""
-    value_field: NotRequired[str]
-    """Set the value field name of the sqlite service to read/write.  Default to `value` if not specified."""
-
-
 class SupabaseConfig(TypedDict):
     """Configuration for the `supabase` service."""
 
@@ -1180,21 +1077,6 @@ class UpyunConfig(TypedDict):
     """root of this backend.  All operations will happen under this root."""
 
 
-class VercelArtifactsConfig(TypedDict):
-    """Configuration for the `vercel-artifacts` service."""
-
-    scheme: Required[Literal["vercel-artifacts"]]
-    """The service scheme; fixed to `"vercel-artifacts"`."""
-    access_token: NotRequired[str]
-    """The access token for Vercel."""
-    endpoint: NotRequired[str]
-    """The endpoint for the Vercel artifacts API.  Defaults to `https://api.vercel.com`."""
-    team_id: NotRequired[str]
-    """The Vercel team ID. When set, the `teamId` query parameter is appended to all API requests."""
-    team_slug: NotRequired[str]
-    """The Vercel team slug. When set, the `slug` query parameter is appended to all API requests."""
-
-
 class WebdavConfig(TypedDict):
     """Configuration for the `webdav` service."""
 
@@ -1257,7 +1139,6 @@ ServiceConfig = (
     | AzfileConfig
     | B2Config
     | BaiduNetdiskConfig
-    | CacacheConfig
     | CosConfig
     | DashmapConfig
     | DropboxConfig
@@ -1269,22 +1150,18 @@ ServiceConfig = (
     | GdriveConfig
     | GhacConfig
     | GithubConfig
-    | GridfsConfig
     | HdfsNativeConfig
     | HfConfig
     | HttpConfig
     | KoofrConfig
     | MemcachedConfig
     | MemoryConfig
-    | MiniMokaConfig
     | MokaConfig
-    | MongodbConfig
     | MysqlConfig
     | ObsConfig
     | OciConfig
     | OnedriveConfig
     | OssConfig
-    | PersyConfig
     | PostgresqlConfig
     | R2Config
     | RedbConfig
@@ -1293,13 +1170,10 @@ ServiceConfig = (
     | S3Config
     | SeafileConfig
     | SftpConfig
-    | SledConfig
-    | SqliteConfig
     | SupabaseConfig
     | SwiftConfig
     | TosConfig
     | UpyunConfig
-    | VercelArtifactsConfig
     | WebdavConfig
     | WebhdfsConfig
     | YandexDiskConfig
@@ -1323,7 +1197,6 @@ __all__ = [
     "AzfileConfig",
     "B2Config",
     "BaiduNetdiskConfig",
-    "CacacheConfig",
     "CosConfig",
     "DashmapConfig",
     "DropboxConfig",
@@ -1335,22 +1208,18 @@ __all__ = [
     "GdriveConfig",
     "GhacConfig",
     "GithubConfig",
-    "GridfsConfig",
     "HdfsNativeConfig",
     "HfConfig",
     "HttpConfig",
     "KoofrConfig",
     "MemcachedConfig",
     "MemoryConfig",
-    "MiniMokaConfig",
     "MokaConfig",
-    "MongodbConfig",
     "MysqlConfig",
     "ObsConfig",
     "OciConfig",
     "OnedriveConfig",
     "OssConfig",
-    "PersyConfig",
     "PostgresqlConfig",
     "R2Config",
     "RedbConfig",
@@ -1359,13 +1228,10 @@ __all__ = [
     "S3Config",
     "SeafileConfig",
     "SftpConfig",
-    "SledConfig",
-    "SqliteConfig",
     "SupabaseConfig",
     "SwiftConfig",
     "TosConfig",
     "UpyunConfig",
-    "VercelArtifactsConfig",
     "WebdavConfig",
     "WebhdfsConfig",
     "YandexDiskConfig",

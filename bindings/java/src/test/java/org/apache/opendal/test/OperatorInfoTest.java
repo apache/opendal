@@ -59,11 +59,11 @@ public class OperatorInfoTest {
     }
 
     @Test
-    public void testMiniMokaOperatorInfo() {
-        final ServiceConfig.MiniMoka config = ServiceConfig.MiniMoka.builder().build();
+    public void testMokaOperatorInfo() {
+        final ServiceConfig.Moka config = ServiceConfig.Moka.builder().build();
 
         try (final Operator op = Operator.of(config)) {
-            assertThat(op.info.scheme).isEqualTo("mini-moka");
+            assertThat(op.info.scheme).isEqualTo("moka");
 
             final byte[] content = {1, 2, 3};
             op.write("file", content);

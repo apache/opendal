@@ -174,35 +174,14 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(feature = "services-baidu-netdisk")]
     opendal_service_baidu_netdisk::register_baidu_netdisk_service(registry);
 
-    #[cfg(feature = "services-cacache")]
-    opendal_service_cacache::register_cacache_service(registry);
-
-    #[cfg(feature = "services-cloudflare-kv")]
-    opendal_service_cloudflare_kv::register_cloudflare_kv_service(registry);
-
-    #[cfg(feature = "services-compfs")]
-    opendal_service_compfs::register_compfs_service(registry);
-
     #[cfg(feature = "services-cos")]
     opendal_service_cos::register_cos_service(registry);
-
-    #[cfg(feature = "services-d1")]
-    opendal_service_d1::register_d1_service(registry);
 
     #[cfg(feature = "services-dashmap")]
     opendal_service_dashmap::register_dashmap_service(registry);
 
-    #[cfg(feature = "services-dbfs")]
-    opendal_service_dbfs::register_dbfs_service(registry);
-
     #[cfg(feature = "services-dropbox")]
     opendal_service_dropbox::register_dropbox_service(registry);
-
-    #[cfg(feature = "services-etcd")]
-    opendal_service_etcd::register_etcd_service(registry);
-
-    #[cfg(feature = "services-foundationdb")]
-    opendal_service_foundationdb::register_foundationdb_service(registry);
 
     #[cfg(feature = "services-foyer")]
     opendal_service_foyer::register_foyer_service(registry);
@@ -225,17 +204,11 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(feature = "services-ghac")]
     opendal_service_ghac::register_ghac_service(registry);
 
-    #[cfg(feature = "services-git")]
-    opendal_service_git::register_git_service(registry);
-
     #[cfg(feature = "services-github")]
     opendal_service_github::register_github_service(registry);
 
     #[cfg(feature = "services-goosefs")]
     opendal_service_goosefs::register_goosefs_service(registry);
-
-    #[cfg(feature = "services-gridfs")]
-    opendal_service_gridfs::register_gridfs_service(registry);
 
     #[cfg(feature = "services-hdfs")]
     opendal_service_hdfs::register_hdfs_service(registry);
@@ -249,26 +222,14 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(feature = "services-hf")]
     opendal_service_hf::register_hf_service(registry);
 
-    #[cfg(all(feature = "services-hf3fs", target_os = "linux"))]
-    opendal_service_hf3fs::register_hf3fs_service(registry);
-
     #[cfg(feature = "services-koofr")]
     opendal_service_koofr::register_koofr_service(registry);
-
-    #[cfg(feature = "services-lakefs")]
-    opendal_service_lakefs::register_lakefs_service(registry);
 
     #[cfg(feature = "services-memcached")]
     opendal_service_memcached::register_memcached_service(registry);
 
-    #[cfg(feature = "services-mini-moka")]
-    opendal_service_mini_moka::register_mini_moka_service(registry);
-
     #[cfg(feature = "services-moka")]
     opendal_service_moka::register_moka_service(registry);
-
-    #[cfg(feature = "services-mongodb")]
-    opendal_service_mongodb::register_mongodb_service(registry);
 
     #[cfg(feature = "services-mysql")]
     opendal_service_mysql::register_mysql_service(registry);
@@ -285,9 +246,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(feature = "services-pcloud")]
     opendal_service_pcloud::register_pcloud_service(registry);
 
-    #[cfg(feature = "services-persy")]
-    opendal_service_persy::register_persy_service(registry);
-
     #[cfg(feature = "services-postgresql")]
     opendal_service_postgresql::register_postgresql_service(registry);
 
@@ -296,9 +254,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
 
     #[cfg(feature = "services-remotestorage")]
     opendal_service_remotestorage::register_remotestorage_service(registry);
-
-    #[cfg(feature = "services-rocksdb")]
-    opendal_service_rocksdb::register_rocksdb_service(registry);
 
     #[cfg(feature = "services-s3")]
     {
@@ -314,15 +269,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(feature = "services-sftp")]
     opendal_service_sftp::register_sftp_service(registry);
 
-    #[cfg(feature = "services-sled")]
-    opendal_service_sled::register_sled_service(registry);
-
-    #[cfg(feature = "services-sqlite")]
-    opendal_service_sqlite::register_sqlite_service(registry);
-
-    #[cfg(feature = "services-surrealdb")]
-    opendal_service_surrealdb::register_surrealdb_service(registry);
-
     #[cfg(feature = "services-swift")]
     opendal_service_swift::register_swift_service(registry);
 
@@ -331,12 +277,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
 
     #[cfg(feature = "services-upyun")]
     opendal_service_upyun::register_upyun_service(registry);
-
-    #[cfg(feature = "services-vercel-artifacts")]
-    opendal_service_vercel_artifacts::register_vercel_artifacts_service(registry);
-
-    #[cfg(feature = "services-vercel-blob")]
-    opendal_service_vercel_blob::register_vercel_blob_service(registry);
 
     #[cfg(feature = "services-webdav")]
     opendal_service_webdav::register_webdav_service(registry);
@@ -424,26 +364,12 @@ pub mod services {
     pub use opendal_service_b2::*;
     #[cfg(feature = "services-baidu-netdisk")]
     pub use opendal_service_baidu_netdisk::*;
-    #[cfg(feature = "services-cacache")]
-    pub use opendal_service_cacache::*;
-    #[cfg(feature = "services-cloudflare-kv")]
-    pub use opendal_service_cloudflare_kv::*;
-    #[cfg(feature = "services-compfs")]
-    pub use opendal_service_compfs::*;
     #[cfg(feature = "services-cos")]
     pub use opendal_service_cos::*;
-    #[cfg(feature = "services-d1")]
-    pub use opendal_service_d1::*;
     #[cfg(feature = "services-dashmap")]
     pub use opendal_service_dashmap::*;
-    #[cfg(feature = "services-dbfs")]
-    pub use opendal_service_dbfs::*;
     #[cfg(feature = "services-dropbox")]
     pub use opendal_service_dropbox::*;
-    #[cfg(feature = "services-etcd")]
-    pub use opendal_service_etcd::*;
-    #[cfg(feature = "services-foundationdb")]
-    pub use opendal_service_foundationdb::*;
     #[cfg(feature = "services-foyer")]
     pub use opendal_service_foyer::*;
     #[cfg(feature = "services-fs")]
@@ -458,36 +384,24 @@ pub mod services {
     pub use opendal_service_gdrive::*;
     #[cfg(feature = "services-ghac")]
     pub use opendal_service_ghac::*;
-    #[cfg(feature = "services-git")]
-    pub use opendal_service_git::*;
     #[cfg(feature = "services-github")]
     pub use opendal_service_github::*;
     #[cfg(feature = "services-goosefs")]
     pub use opendal_service_goosefs::*;
-    #[cfg(feature = "services-gridfs")]
-    pub use opendal_service_gridfs::*;
     #[cfg(feature = "services-hdfs")]
     pub use opendal_service_hdfs::*;
     #[cfg(feature = "services-hdfs-native")]
     pub use opendal_service_hdfs_native::*;
     #[cfg(feature = "services-hf")]
     pub use opendal_service_hf::*;
-    #[cfg(all(feature = "services-hf3fs", target_os = "linux"))]
-    pub use opendal_service_hf3fs::*;
     #[cfg(feature = "services-http")]
     pub use opendal_service_http::*;
     #[cfg(feature = "services-koofr")]
     pub use opendal_service_koofr::*;
-    #[cfg(feature = "services-lakefs")]
-    pub use opendal_service_lakefs::*;
     #[cfg(feature = "services-memcached")]
     pub use opendal_service_memcached::*;
-    #[cfg(feature = "services-mini-moka")]
-    pub use opendal_service_mini_moka::*;
     #[cfg(feature = "services-moka")]
     pub use opendal_service_moka::*;
-    #[cfg(feature = "services-mongodb")]
-    pub use opendal_service_mongodb::*;
     #[cfg(feature = "services-mysql")]
     pub use opendal_service_mysql::*;
     #[cfg(feature = "services-obs")]
@@ -500,8 +414,6 @@ pub mod services {
     pub use opendal_service_oss::*;
     #[cfg(feature = "services-pcloud")]
     pub use opendal_service_pcloud::*;
-    #[cfg(feature = "services-persy")]
-    pub use opendal_service_persy::*;
     #[cfg(feature = "services-postgresql")]
     pub use opendal_service_postgresql::*;
     #[cfg(feature = "services-redb")]
@@ -510,8 +422,6 @@ pub mod services {
     pub use opendal_service_redis::*;
     #[cfg(feature = "services-remotestorage")]
     pub use opendal_service_remotestorage::*;
-    #[cfg(feature = "services-rocksdb")]
-    pub use opendal_service_rocksdb::*;
     #[cfg(feature = "services-s3")]
     pub use opendal_service_s3::{
         OCI_SCHEME, Oci, OciConfig, R2, R2_SCHEME, R2Config, S3, S3_SCHEME, S3Config,
@@ -522,22 +432,12 @@ pub mod services {
     pub use opendal_service_seafile::*;
     #[cfg(feature = "services-sftp")]
     pub use opendal_service_sftp::*;
-    #[cfg(feature = "services-sled")]
-    pub use opendal_service_sled::*;
-    #[cfg(feature = "services-sqlite")]
-    pub use opendal_service_sqlite::*;
-    #[cfg(feature = "services-surrealdb")]
-    pub use opendal_service_surrealdb::*;
     #[cfg(feature = "services-swift")]
     pub use opendal_service_swift::*;
     #[cfg(feature = "services-tos")]
     pub use opendal_service_tos::*;
     #[cfg(feature = "services-upyun")]
     pub use opendal_service_upyun::*;
-    #[cfg(feature = "services-vercel-artifacts")]
-    pub use opendal_service_vercel_artifacts::*;
-    #[cfg(feature = "services-vercel-blob")]
-    pub use opendal_service_vercel_blob::*;
     #[cfg(feature = "services-webdav")]
     pub use opendal_service_webdav::*;
     #[cfg(feature = "services-webhdfs")]
@@ -620,7 +520,6 @@ mod service_feature_tests {
             ("cosn", cfg!(feature = "services-cos")),
             ("gcs", cfg!(feature = "services-gcs")),
             ("gcs-grpc", cfg!(feature = "services-gcs-grpc")),
-            ("lakefs", cfg!(feature = "services-lakefs")),
             ("obs", cfg!(feature = "services-obs")),
             ("oss", cfg!(feature = "services-oss")),
             ("swift", cfg!(feature = "services-swift")),
@@ -676,7 +575,6 @@ mod service_feature_tests {
         feature = "services-b2",
         feature = "services-cos",
         feature = "services-gcs",
-        feature = "services-lakefs",
         feature = "services-oss",
         feature = "services-swift",
         feature = "services-tos",
@@ -707,11 +605,6 @@ mod service_feature_tests {
                 "cos",
             ),
             ("gcs://example-bucket/root", &[], "gcs"),
-            (
-                "lakefs://lakefs.example.com/repo/dev/root",
-                &[("username", "test-user"), ("password", "test-secret")],
-                "lakefs",
-            ),
             (
                 "oss://example-bucket/root",
                 &[("endpoint", "https://oss-cn-hangzhou.aliyuncs.com")],
@@ -789,8 +682,6 @@ pub mod layers {
     pub use opendal_core::layers::*;
     #[cfg(feature = "layers-aimd")]
     pub use opendal_layer_aimd::*;
-    #[cfg(feature = "layers-async-backtrace")]
-    pub use opendal_layer_async_backtrace::*;
     #[cfg(feature = "layers-await-tree")]
     pub use opendal_layer_await_tree::*;
     #[cfg(feature = "layers-cache")]

@@ -32,8 +32,6 @@ pub(crate) fn duration_config_fields(scheme: &str) -> &'static [&'static str] {
     match scheme {
         #[cfg(feature = "services-memcached")]
         "memcached" => &["default_ttl"],
-        #[cfg(feature = "services-mini-moka")]
-        "mini-moka" => &["time_to_idle", "time_to_live"],
         #[cfg(feature = "services-moka")]
         "moka" => &["time_to_idle", "time_to_live"],
         #[cfg(feature = "services-redis")]

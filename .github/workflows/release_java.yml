@@ -82,7 +82,6 @@ jobs:
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
         with:
-          need-protoc: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup linux for zigbuild

@@ -1,5 +1,30 @@
 # Unreleased
 
+## Move heavy and standalone crates to `opendal-contrib` in Rust 0.61
+
+The following crates have been moved out of `apache/opendal` into community-supported repositories under [`opendal-contrib`](https://github.com/opendal-contrib) (keeping their existing crates.io names) and removed from the `opendal` facade crate's features and automatic scheme registration:
+
+- `opendal-service-hf3fs` (`services-hf3fs`) → [opendal-contrib/opendal-service-hf3fs](https://github.com/opendal-contrib/opendal-service-hf3fs). For filesystem-only access on a mounted 3FS directory without USRBIO, use the built-in `fs` service instead. Note that published `opendal-service-hf3fs 0.60.0` delegated root deletion to `fs` (clearing children under the configured root); the community `main` branch rejects deleting the configured root.
+- `opendal-service-rocksdb` (`services-rocksdb`) → [opendal-contrib/opendal-service-rocksdb](https://github.com/opendal-contrib/opendal-service-rocksdb)
+- `opendal-service-foundationdb` (`services-foundationdb`) → [opendal-contrib/opendal-service-foundationdb](https://github.com/opendal-contrib/opendal-service-foundationdb)
+- `opendal-service-surrealdb` (`services-surrealdb`) → [opendal-contrib/opendal-service-surrealdb](https://github.com/opendal-contrib/opendal-service-surrealdb)
+- `opendal-service-git` (`services-git`) → [opendal-contrib/opendal-service-git](https://github.com/opendal-contrib/opendal-service-git)
+- `opendal-service-etcd` (`services-etcd`) → [opendal-contrib/opendal-service-etcd](https://github.com/opendal-contrib/opendal-service-etcd)
+- `opendal-service-compfs` (`services-compfs`), `opendal-executor-compio`, and `opendal-http-transport-cyper` → [opendal-contrib/opendal-compio](https://github.com/opendal-contrib/opendal-compio)
+- `opendal-service-mongodb` (`services-mongodb`) and `opendal-service-gridfs` (`services-gridfs`) → [opendal-contrib/opendal-service-mongodb](https://github.com/opendal-contrib/opendal-service-mongodb)
+- `opendal-service-sqlite` (`services-sqlite`) → [opendal-contrib/opendal-service-sqlite](https://github.com/opendal-contrib/opendal-service-sqlite)
+- `opendal-service-mini-moka` (`services-mini-moka`) → [opendal-contrib/opendal-service-mini-moka](https://github.com/opendal-contrib/opendal-service-mini-moka)
+- `opendal-service-sled` (`services-sled`) → [opendal-contrib/opendal-service-sled](https://github.com/opendal-contrib/opendal-service-sled)
+- `opendal-service-cacache` (`services-cacache`) → [opendal-contrib/opendal-service-cacache](https://github.com/opendal-contrib/opendal-service-cacache)
+- `opendal-service-persy` (`services-persy`) → [opendal-contrib/opendal-service-persy](https://github.com/opendal-contrib/opendal-service-persy)
+- `opendal-service-vercel-artifacts` (`services-vercel-artifacts`) and `opendal-service-vercel-blob` (`services-vercel-blob`) → [opendal-contrib/opendal-vercel](https://github.com/opendal-contrib/opendal-vercel)
+- `opendal-service-cloudflare-kv` (`services-cloudflare-kv`) and `opendal-service-d1` (`services-d1`) → [opendal-contrib/opendal-cloudflare](https://github.com/opendal-contrib/opendal-cloudflare)
+- `opendal-service-dbfs` (`services-dbfs`) → [opendal-contrib/opendal-service-dbfs](https://github.com/opendal-contrib/opendal-service-dbfs)
+- `opendal-service-lakefs` (`services-lakefs`) → [opendal-contrib/opendal-service-lakefs](https://github.com/opendal-contrib/opendal-service-lakefs)
+- `opendal-layer-async-backtrace` (`layers-async-backtrace`) → [opendal-contrib/opendal-layer-async-backtrace](https://github.com/opendal-contrib/opendal-layer-async-backtrace)
+
+To continue using any of these crates, depend on the standalone crate directly alongside `opendal-core` (or `opendal`) and construct operators via `Operator::new(...)`, or register the scheme on `OperatorRegistry` for `Operator::from_uri` / `Operator::via_iter`. Language bindings (Python, Java, Node.js, .NET, C, and Go) also drop built-in support for these services in their next breaking releases; cross-language extension loading is planned via `opendal-bridge`.
+
 ## Use ASCII hosts and the unified HTTP endpoint parser
 
 `opendal-core` and `opendal-service-s3` no longer use `url` or perform IDNA
@@ -12,7 +37,7 @@ Other schemes preserve case in opaque names such as `Orders.db` in
 An explicit port must be a decimal number from 0 to 65535. For Windows drives,
 use `file:///C:/data` so the drive belongs to the path.
 
-COS, etcd, OBS and OSS now return `ConfigInvalid` at build time for endpoints with
+COS, OBS and OSS now return `ConfigInvalid` at build time for endpoints with
 a non-root path, including OSS presign endpoints. OBS also rejects non-default
 ports. Remove these previously ignored components from your endpoints. Use
 `root` for an object key prefix.

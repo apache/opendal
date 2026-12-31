@@ -145,6 +145,36 @@ and monitor the URL in the `Location` response header until the job finishes.
 Alternatively, read the source and write the destination through OpenDAL.
 This transfers the data through your client.
 
+## Generate block IDs in storage services in Rust 0.61
+
+Applications using `Operator` need no changes. `opendal-core` no longer depends
+on `uuid`. If your service generates UUIDs, depend on `uuid` directly with
+the `v4` feature. Enable `js` for browser Wasm targets.
+
+Implement `fn new_block_id(&self) -> String` on both `raw::oio::BlockWrite`
+and `raw::oio::BlockCopy`. Generate a fresh, nonempty ID for each block that
+is unique across concurrent uploads and process restarts. The adapters keep
+that ID for retries. Replace the `Uuid` and `Vec<Uuid>` arguments as follows
+(using async implementation signatures).
+
+```text
+// BlockWrite
+async fn write_block(&self, block_id: &str, size: u64, body: Buffer) -> Result<()>
+// BlockCopy
+async fn copy_block(&self, block_id: &str, range: BytesRange) -> Result<()>
+// Both traits
+async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata>
+async fn abort_block(&self, blocks: &[(String, u64)]) -> Result<()>
+```
+
+Each pair contains the service ID and byte length in source order. Commit
+all pairs on completion. Abort can receive unconfirmed blocks as well.
+Resumable writers with format constraints should override
+`fn validate_block_id(&self, block_id: &str) -> Result<()>` on `BlockWrite`
+and return `ErrorKind::ConfigInvalid` locally for incompatible checkpoint IDs.
+Azure Blob keeps UUID text in checkpoints and sends the Base64 encoding of
+the 16 UUID bytes in requests.
+
 ## Resume multipart writes in Rust 0.61
 
 Save the `WriteResumeToken` from `Writer::resume_token()` as writes

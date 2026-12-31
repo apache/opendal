@@ -25,6 +25,7 @@ use super::core::ErrorContext;
 use super::core::constants::AZBLOB_COPY_MAX_BLOCK_SIZE;
 use super::core::constants::AZBLOB_COPY_MIN_BLOCK_SIZE;
 use super::core::constants::X_MS_VERSION_ID;
+use super::core::parse_block_id;
 use super::core::parse_error;
 use super::writer::AzblobWriter;
 use opendal_core::raw::oio::BlockCopy;
@@ -84,6 +85,10 @@ pub struct AzblobCopier {
 }
 
 impl oio::BlockCopy for AzblobCopier {
+    fn new_block_id(&self) -> String {
+        Uuid::new_v4().to_string()
+    }
+
     async fn source_metadata(&self) -> Result<Metadata> {
         let mut options = options::StatOptions::default();
         options.version = self.args.source_version().map(str::to_owned);
@@ -127,7 +132,7 @@ impl oio::BlockCopy for AzblobCopier {
         }
     }
 
-    async fn copy_block(&self, block_id: Uuid, range: BytesRange) -> Result<()> {
+    async fn copy_block(&self, block_id: &str, range: BytesRange) -> Result<()> {
         let resp = self
             .core
             .azblob_put_block_from_url(
@@ -135,7 +140,7 @@ impl oio::BlockCopy for AzblobCopier {
                 &self.from,
                 &self.to,
                 self.args.source_version(),
-                block_id,
+                parse_block_id(block_id)?,
                 range,
             )
             .await?;
@@ -149,10 +154,10 @@ impl oio::BlockCopy for AzblobCopier {
         }
     }
 
-    async fn complete_block(&self, block_ids: Vec<Uuid>) -> Result<Metadata> {
+    async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata> {
         let resp = self
             .core
-            .azblob_complete_copy_block_list(&self.ctx, &self.to, block_ids, &self.args)
+            .azblob_complete_copy_block_list(&self.ctx, &self.to, blocks, &self.args)
             .await?;
 
         let meta = AzblobWriter::parse_metadata(resp.headers())?;
@@ -167,7 +172,7 @@ impl oio::BlockCopy for AzblobCopier {
         }
     }
 
-    async fn abort_block(&self, _block_ids: Vec<Uuid>) -> Result<()> {
+    async fn abort_block(&self, _blocks: &[(String, u64)]) -> Result<()> {
         Ok(())
     }
 }

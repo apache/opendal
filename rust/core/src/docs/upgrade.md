@@ -5,7 +5,10 @@
 `opendal-core` and `opendal-service-s3` no longer use `url` or perform IDNA
 conversion. Supply ASCII hosts in `OperatorUri` and HTTP endpoints. For example,
 use `xn--bcher-kva.example` for `bücher.example`. Raw Unicode and percent-encoded
-hosts now return `ConfigInvalid`. Operator URI host names are lowercased.
+hosts now return `ConfigInvalid`. `OperatorUri` lowercases hosts for HTTP,
+HTTPS, WS, WSS, FTP and file URLs.
+Other schemes preserve case in opaque names such as `Orders.db` in
+`sqlite://Orders.db/kv`.
 An explicit port must be a decimal number from 0 to 65535. For Windows drives,
 use `file:///C:/data` so the drive belongs to the path.
 

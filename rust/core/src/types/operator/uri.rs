@@ -109,7 +109,11 @@ impl OperatorUri {
                 password = decode(pass);
             }
             let (host, port) = parse_host_port(host_port).ok_or_else(invalid)?;
-            let host = host.to_ascii_lowercase();
+            // Non-special schemes can use an opaque, case-sensitive name.
+            let host = match scheme.as_str() {
+                "http" | "https" | "ws" | "wss" | "ftp" | "file" => host.to_ascii_lowercase(),
+                _ => host.to_owned(),
+            };
             let authority = match (scheme.as_str(), port) {
                 (_, None) | ("http", Some(80)) | ("https", Some(443)) => host.clone(),
                 (_, Some(port)) => format!("{host}:{port}"),
@@ -118,13 +122,17 @@ impl OperatorUri {
         };
 
         // Split before decoding so an escaped slash stays in its segment.
+        let has_drive = scheme == "file"
+            && matches!(path.as_bytes(), [drive, b':'] | [drive, b':', b'/', ..] if drive.is_ascii_alphabetic());
         let mut segments = Vec::new();
         for segment in path.split('/') {
             let segment = percent_decode_str(segment).decode_utf8_lossy();
             match segment.as_ref() {
                 "." => {}
                 ".." => {
-                    segments.pop();
+                    if !has_drive || segments.len() > 1 {
+                        segments.pop();
+                    }
                 }
                 _ => segments.push(segment),
             }
@@ -380,6 +388,30 @@ mod tests {
         let s3 = "s3://xn--bcher-kva.example:443/".into_operator_uri()?;
         assert_eq!(s3.name(), Some("xn--bcher-kva.example"));
         assert_eq!(s3.authority(), Some("xn--bcher-kva.example:443"));
+        Ok(())
+    }
+
+    #[test]
+    fn opaque_authority_preserves_case() -> Result<()> {
+        let uri = "sqlite://Orders.db/kv".into_operator_uri()?;
+        assert_eq!(uri.name(), Some("Orders.db"));
+        assert_eq!(uri.authority(), Some("Orders.db"));
+        Ok(())
+    }
+
+    #[test]
+    fn file_parent_segments_stop_at_drive_root() -> Result<()> {
+        for input in [
+            "file:///D:/../data",
+            "file:///D:/dir/../data",
+            "file:///D:/a%2Fb/%2E./data",
+        ] {
+            assert_eq!(
+                input.into_operator_uri()?.root(),
+                Some("D:/data"),
+                "{input}"
+            );
+        }
         Ok(())
     }
 

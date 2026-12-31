@@ -23,6 +23,7 @@ use crate::{
 };
 use http::uri::Scheme;
 use http::{Request, Response, StatusCode, Uri};
+use std::net::Ipv6Addr;
 use std::ops::Range;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -306,11 +307,16 @@ fn same_origin(base: &Uri, next: &Uri) -> bool {
                 80
             })
     };
+    let ipv6 = |host: &str| {
+        host.strip_prefix('[')?
+            .strip_suffix(']')?
+            .parse::<Ipv6Addr>()
+            .ok()
+    };
     base.scheme() == next.scheme()
-        && base
-            .host()
-            .zip(next.host())
-            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+        && base.host().zip(next.host()).is_some_and(|(a, b)| {
+            a.eq_ignore_ascii_case(b) || ipv6(a).zip(ipv6(b)).is_some_and(|(a, b)| a == b)
+        })
         && port(base) == port(next)
 }
 
@@ -406,6 +412,22 @@ mod tests {
         assert!(!same_origin(&base, &Uri::from_static("http://other/a")));
         assert!(!same_origin(&base, &Uri::from_static("https://host:80/a")));
         Ok(())
+    }
+
+    #[test]
+    fn ipv6_redirect_origin_compares_addresses() {
+        let base = Uri::from_static("https://[2001:db8::1]/file");
+        assert!(same_origin(
+            &base,
+            &Uri::from_static("https://[2001:0db8:0:0:0:0:0:1]:443/next")
+        ));
+        for other in [
+            "https://[2001:db8::2]/",
+            "https://[2001:db8::1]:8443/",
+            "http://[2001:db8::1]:443/",
+        ] {
+            assert!(!same_origin(&base, &Uri::from_static(other)), "{other}");
+        }
     }
 
     struct Source(ErrorKind);

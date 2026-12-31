@@ -136,7 +136,7 @@ pub(crate) fn parse_host_port(authority: &str) -> Option<(&str, Option<u16>)> {
 /// base paths and keep `/` for the root.
 pub fn parse_http_endpoint(input: &str, default_scheme: Option<Scheme>) -> Result<Uri> {
     let invalid = || Error::new(ErrorKind::ConfigInvalid, "invalid HTTP endpoint");
-    if input.contains(['?', '#', '\\', ','])
+    if input.contains(['?', '#', '\\'])
         || input.contains(|c: char| c.is_control() || c.is_whitespace())
     {
         return Err(invalid());
@@ -198,7 +198,6 @@ mod tests {
             "https://host:+80",
             "https://host:abc",
             "https://host,other",
-            "https://host/path,other",
             "https://{bad}.example",
             "https://bad%00.example",
             "https://bad%20.example",
@@ -326,6 +325,8 @@ mod tests {
             format_http_endpoint(&parse_http_endpoint(endpoint, None).unwrap()),
             endpoint.trim_end_matches('/')
         );
+        let uri = parse_http_endpoint("https://example.org/dav/Smith,Jane/", None).unwrap();
+        assert_eq!(uri.path(), "/dav/Smith,Jane");
         assert!(parse_http_endpoint("host", None).is_err());
         assert!(parse_http_endpoint("host", Some("ftp".parse().unwrap())).is_err());
         for input in ["host", "https://host", "https://host/"] {
@@ -340,6 +341,7 @@ mod tests {
             "[::1]:9000",
             "http://host:80",
             "https://host:443/base/%2F/",
+            "https://host/path,other",
             "https://host/remote.php/dav/files/alice@example.org/",
         ] {
             parse_http_endpoint(input, Some(Scheme::HTTP)).unwrap();

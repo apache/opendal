@@ -36,7 +36,6 @@ on:
       - "rust/services/*/src/backend.rs"
       - "rust/services/*/src/config.rs"
       - "rust/services/s3/src/compatible_services.md"
-      - "rust/services/gcs-grpc/proto/**"
       - "dev/**"
       - "LICENSE"
       - "NOTICE"

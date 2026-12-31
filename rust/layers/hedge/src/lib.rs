@@ -187,6 +187,7 @@ impl HedgeLayer {
     ///
     /// <!-- @option hedge_stat -->
     /// <!-- @default true -->
+    /// <!-- @example false -->
     pub fn without_stat_hedge(mut self) -> Self {
         self.hedge_stat = false;
         self
@@ -196,6 +197,7 @@ impl HedgeLayer {
     ///
     /// <!-- @option hedge_read -->
     /// <!-- @default true -->
+    /// <!-- @example false -->
     pub fn without_read_hedge(mut self) -> Self {
         self.hedge_read = false;
         self

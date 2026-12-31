@@ -21,7 +21,7 @@ use opendal_core::raw::*;
 use opendal_core::*;
 
 use crate::core::{ErrorContext, GcsGrpcCore, parse_generation, parse_status};
-use crate::generated::google::storage::v2::DeleteObjectRequest;
+use crate::proto::DeleteObjectRequest;
 
 pub(super) struct GcsGrpcDeleter {
     core: Arc<GcsGrpcCore>,

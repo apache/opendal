@@ -212,6 +212,10 @@ def test_binding_snippets(catalog):
                     ast.parse(code)
                 if binding == "go":
                     assert "import " in code
+                    active = [
+                        line.strip() for line in code.splitlines() if not line.lstrip().startswith("//")
+                    ]
+                    assert ('"time"' in active) == any("time." in line for line in active)
                     if "time." in code:
                         assert '"time"' in code
                 if binding == "c":

@@ -20,7 +20,7 @@
 import json
 import re
 import tomllib
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from .layer_parser import FACADE, TERMINALS, Config, Layer
@@ -620,13 +620,22 @@ def option_metadata(binding, layer):
         field = fields.get(key)
         if binding == "java" and not field:
             continue
-        default = field.default_value if field else None
+        required = layer.slug == "timeout" and binding in ("ruby", "go", "cpp")
+        comments = None
+        if layer.slug == "retry" and key == "max_times" and binding in ("go", "cpp"):
+            comments = (
+                "Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. "
+                "The value must be positive."
+            )
+        default = field.default_value if field and not required else None
         if default is not None:
             if binding != "c" and field.value_type == "duration":
                 default = format_duration(binding, default)
             elif binding == "python" and ty == "bool":
                 default = str(default == "true")
-        configs[key] = present(name=name, type=ty, unit=unit, default=default)
+        configs[key] = present(
+            name=name, type=ty, unit=unit, required=required or None, comments=comments, default=default
+        )
     return configs
 
 
@@ -641,7 +650,14 @@ def render_example(binding, language, layer, registry):
         registry = None
     else:
         fields = {c.name: c for c in layer.configs}
-        options = [(fields[k], meta["name"]) for k, meta in configs.items() if k in fields]
+        options = []
+        for key, meta in configs.items():
+            if key not in fields:
+                continue
+            field = fields[key]
+            if "comments" in meta:
+                field = replace(field, comments=meta["comments"])
+            options.append((field, meta["name"]))
         if binding == "nodejs" and layer.slug == "logging":
             note = (
                 "The Node.js example requires a binding built from OpenDAL's main branch. "
@@ -850,7 +866,8 @@ op, err := opendal.NewOperator(
     if layer.slug == "timeout":
         return timed + "\topendal.WithTimeout(10*time.Second, 30*time.Second),\n" + end, None
     minimal = start + operator + "\topendal.WithRetry(opendal.RetryMaxTimes(3)),\n" + end
-    lines = [timed + "\topendal.WithRetry("]
+    optional_time = '\t// "time" // Uncomment for RetryMinDelay or RetryMaxDelay.\n'
+    lines = [start + optional_time + operator + "\topendal.WithRetry("]
     for c, name in options:
         if c.summary:
             lines.append("\t\t// " + c.summary)

@@ -22,7 +22,7 @@ use opendal_core::raw::*;
 use opendal_core::*;
 
 use crate::core::{ErrorContext, GcsGrpcCore, parse_object, parse_status};
-use crate::generated::google::storage::v2::ListObjectsRequest;
+use crate::proto::ListObjectsRequest;
 
 pub(super) struct GcsGrpcLister {
     core: Arc<GcsGrpcCore>,

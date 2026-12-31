@@ -98,4 +98,32 @@ test("layers.json provides per-language configuration projections for multi-bind
   const dotnet = retry.examples.find((e) => e.binding === "dotnet");
   assert.equal(dotnet.configs.min_delay.name, "MinDelay");
   assert.equal(dotnet.configs.min_delay.type, "TimeSpan");
+
+  const timeout = layers.find((layer) => layer.slug === "timeout");
+  for (const binding of ["go", "cpp", "ruby"]) {
+    const { configs } = timeout.examples.find((e) => e.binding === binding);
+    for (const key of ["timeout", "io_timeout"]) {
+      assert.equal(configs[key].required, true);
+      assert.equal(configs[key].default, undefined);
+    }
+  }
+  for (const binding of ["go", "cpp"]) {
+    const { configs, full } = retry.examples.find((e) => e.binding === binding);
+    assert.match(configs.max_times.comments, /positive/);
+    assert.doesNotMatch(full, /Zero disables retries/);
+  }
+});
+
+test("hedge examples disable operations that are enabled by default", () => {
+  const { layers } = layersDocsPlugin({ baseUrl: "/" }).loadContent();
+  const hedge = layers.find((layer) => layer.slug === "hedge");
+  const java = hedge.examples.find((e) => e.binding === "java");
+  assert.ok(java.full.includes(".hedgeStat(false)"));
+  assert.ok(java.full.includes(".hedgeRead(false)"));
+  for (const option of ["hedge_stat", "hedge_read"]) {
+    assert.equal(hedge.configs.find((c) => c.name === option).default, "true");
+    for (const { registry } of hedge.examples) {
+      assert.ok(registry.split("\n").some((line) => line.includes(option) && line.includes('"false"')));
+    }
+  }
 });

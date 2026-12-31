@@ -67,7 +67,7 @@ export function PackageLabel({ pkg }) {
   return (
     <span className={styles.package}>
       <code className={styles.packageCoordinate}>{pkg.coordinate}</code>
-      <span className={styles.packageVersion}>{pkg.version}</span>
+      <span className={styles.packageVersion}>{pkg.version ?? "All releases yanked"}</span>
     </span>
   );
 }

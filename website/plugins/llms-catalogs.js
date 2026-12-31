@@ -157,7 +157,17 @@ function communityBlocks(blocks) {
 }
 
 function packageLabel(pkg) {
-  return `${REGISTRIES[pkg.ecosystem]} \`${pkg.coordinate}\` ${pkg.version}`;
+  return `${REGISTRIES[pkg.ecosystem]} \`${pkg.coordinate}\` ${pkg.version ?? "(all releases yanked)"}`;
+}
+
+function communityRelease({ package: pkg, compatibleOpendal, verifiedVersion }) {
+  const release = packageLabel(pkg);
+  if (pkg.allYanked) return `${release}. Examples unavailable`;
+  const requirement = compatibleOpendal ? `requires ${compatibleOpendal}` : "has an unknown OpenDAL requirement";
+  const examples = pkg.examplesUnavailable
+    ? `Examples unavailable (verified release ${verifiedVersion} yanked)`
+    : `Examples verified with ${verifiedVersion}`;
+  return `${release} ${requirement}. ${examples}`;
 }
 
 function communityMarkdown(entry, url, category) {
@@ -175,20 +185,22 @@ function communityMarkdown(entry, url, category) {
   return [
     `# ${scheme ?? name} — ${title}`,
     `> Maintained by ${maintainer} outside the Apache Software Foundation. Community releases are not ASF releases, and the Apache OpenDAL PMC does not maintain, endorse, support, or handle security issues for this project.`,
-    scheme &&
+    scheme && !pkg.examplesUnavailable &&
       "Install this service separately. The `opendal` crate does not include it as a `services-*` feature.",
     entry.summary,
     [
       scheme ? `- Category: ${category}` : `- Kind: ${KINDS[kind].label}`,
       `- Language: ${languages[language].label}`,
       `- Package: ${packageLabel(pkg)}`,
-      `- Verified: ${entry.verifiedVersion}`,
-      `- Compatible OpenDAL: ${entry.compatibleOpendal}`,
+      pkg.examplesUnavailable
+        ? "- Installation and quickstart unavailable"
+        : `- Installation and quickstart verified with: ${entry.verifiedVersion}`,
+      pkg.version && `- OpenDAL requirement for ${pkg.version}: ${entry.compatibleOpendal ?? "Unknown"}`,
       `- Maintainer: ${maintainer}`,
       `- Repository: ${links.repo}`,
       `- Links: [HTML](${url}), ${related.join(", ")}`,
       `- Upstream files: ${links.files.map((f) => `[${f.label}](${f.url})`).join(", ")}`,
-    ].join("\n"),
+    ].filter(Boolean).join("\n"),
     pkg.note,
     "## Installation",
     communityBlocks(entry.installation),
@@ -218,6 +230,11 @@ function writeCatalogs({ outDir, base, full, services, ecosystem }) {
   writeLayers(layersDocs({}).loadContent(), base, page, write);
   writeEcosystem(ecosystem, base, page, write);
 }
+
+const communityNotice =
+  "Community projects are maintained independently outside the Apache Software Foundation. " +
+  "The Apache OpenDAL PMC does not endorse, maintain, support, or handle security issues for them. " +
+  "Community releases are not ASF releases.";
 
 function writeServices(services, base, page, write) {
   const { servicesData, capabilitiesData, categories, builtins, community } = services;
@@ -257,6 +274,8 @@ function writeServices(services, base, page, write) {
       url,
       bindings: [language],
       package: entry.package,
+      verifiedVersion: entry.verifiedVersion,
+      compatibleOpendal: entry.compatibleOpendal,
       maintainer,
       repo: links.repo,
       markdownUrl: page(route, communityMarkdown(entry, url, categories[category])),
@@ -266,6 +285,7 @@ function writeServices(services, base, page, write) {
   write("llms/capabilities.json", JSON.stringify(capabilitiesData));
   const serviceIndex = [
     "# OpenDAL services",
+    `\n${communityNotice}`,
     `\n[Capability matrix](${base}services/capabilities/) · [JSON](${base}llms/capabilities.json)`,
   ];
   for (const [id, label] of Object.entries(categories)) {
@@ -273,7 +293,7 @@ function writeServices(services, base, page, write) {
     for (const s of backends.filter((s) => s.category === id)) {
       const source =
         s.source === "community"
-          ? `Community-maintained by ${s.maintainer}. ${packageLabel(s.package)}`
+          ? `Community-maintained by ${s.maintainer}. ${communityRelease(s)}`
           : `Built-in${s.feature ? ` (Cargo feature \`${s.feature}\`)` : ""}. Options: ${s.configs.length}`;
       serviceIndex.push(`- [${s.scheme}](${s.markdownUrl}): ${s.title}. ${source}. HTML: ${s.url}`);
     }
@@ -341,14 +361,14 @@ function writeLayers(data, base, page, write) {
 function writeEcosystem(ecosystem, base, page, write) {
   const projectIndex = [
     "# Community integrations and tools",
-    "\nThe Apache Software Foundation and the Apache OpenDAL PMC do not endorse, maintain, support, or handle security issues for these projects. Community releases are not ASF releases.\n",
+    `\n${communityNotice}\n`,
   ];
   const projects = ecosystem.map((entry) => {
     const route = `ecosystem/${entry.slug}`;
     const url = `${base}${route}/`;
     const markdownUrl = page(route, communityMarkdown(entry, url));
     projectIndex.push(
-      `- [${entry.name}](${markdownUrl}): ${languages[entry.language].label} ${entry.kind}. ${packageLabel(entry.package)}. ${entry.summary} [Repository](${entry.links.repo})`,
+      `- [${entry.name}](${markdownUrl}): ${languages[entry.language].label} ${entry.kind}. ${communityRelease(entry)}. ${entry.summary} [Repository](${entry.links.repo})`,
     );
     return { ...toCard(entry), links: entry.links, url, markdownUrl };
   });
@@ -356,4 +376,4 @@ function writeEcosystem(ecosystem, base, page, write) {
   write("llms-ecosystem.txt", projectIndex.join("\n"));
 }
 
-module.exports = { writeCatalogs };
+module.exports = { communityRelease, writeCatalogs };

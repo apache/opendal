@@ -23,9 +23,8 @@ const llmsBuilder = require("docusaurus-plugin-llms-builder");
 const { addRustdocLlmSessions } = require("../config/site-helpers");
 const { publicationUrl } = require("../config/publication");
 const { KINDS, loadEcosystem } = require("./ecosystem-docs-plugin");
-const { REGISTRIES } = require("./community-entry");
 const servicesDocs = require("./services-docs-plugin");
-const { writeCatalogs } = require("./llms-catalogs");
+const { communityRelease, writeCatalogs } = require("./llms-catalogs");
 
 const languages = {
   rust: ["Rust", "rust/opendal", "10-core"],
@@ -49,13 +48,11 @@ function communitySections(groups, language, base) {
     .map(([heading, projects]) => {
       const matches = projects.filter((entry) => entry.language === language);
       if (matches.length === 0) return null;
-      const lines = matches.map(
-        ({ slug, name, scheme, summary, compatibleOpendal, package: pkg, links }) => {
-          const route = scheme ? `services/${scheme}` : `ecosystem/${slug}`;
-          const release = `${REGISTRIES[pkg.ecosystem]} \`${pkg.coordinate}\` ${pkg.version}`;
-          return `- [${name ?? scheme}](${base}${route}/): Community-maintained. ${summary} Package: ${release}. Compatible: ${compatibleOpendal}. Repository: ${links.repo}`;
-        }
-      );
+      const lines = matches.map((entry) => {
+        const { slug, name, scheme, summary, links } = entry;
+        const route = scheme ? `services/${scheme}` : `ecosystem/${slug}`;
+        return `- [${name ?? scheme}](${base}${route}/): Community-maintained. ${summary} Package: ${communityRelease(entry)}. Repository: ${links.repo}`;
+      });
       return [
         `## Community ${heading}`,
         "",

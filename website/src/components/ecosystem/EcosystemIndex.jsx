@@ -21,6 +21,7 @@ import React from "react";
 import Layout from "@theme/Layout";
 import CatalogArticle from "../ui/CatalogArticle";
 import Link from "@docusaurus/Link";
+import useBrokenLinks from "@docusaurus/useBrokenLinks";
 import { usePluginData } from "@docusaurus/useGlobalData";
 import languages from "@site/data/bindings";
 import { CommunityBadge, LanguageIcon, PackageLabel, RichText } from "../ui/Community";
@@ -31,6 +32,7 @@ const LISTING_GUIDE_URL =
   "https://github.com/apache/opendal/blob/main/website/data/ecosystem/README.md";
 
 export default function EcosystemIndex() {
+  useBrokenLinks().collectAnchor("add-your-project");
   const { entries, kinds } = usePluginData("opendal-ecosystem-docs");
   const { query, kind, language, update, reset } = useCatalogFilters({
     kind: entries.map((entry) => entry.kind),

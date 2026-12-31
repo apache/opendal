@@ -28,6 +28,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import semver from "semver";
+import { isRegistryRelease } from "../plugins/community-entry.js";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -41,49 +43,39 @@ const OUTPUT_FILE = path.join(
 
 const USER_AGENT =
   "apache-opendal-website (+https://github.com/apache/opendal)";
-const REQUEST_DELAY_MS = 120;
 const REQUEST_TIMEOUT_MS = 15_000;
 
-export function pickLatestVersion(crateData) {
-  const crate = crateData?.crate;
-  if (!crate) return null;
-  if (crate.max_stable_version) return crate.max_stable_version;
-  const versions = Array.isArray(crateData.versions) ? crateData.versions : [];
-  const active = versions.find((v) => !v.yanked);
-  if (active?.num) return active.num;
-  return crate.max_version || null;
-}
+// Cargo's sparse index returns one JSON line per release, including its
+// dependencies and yank status. Prefer stable releases, then prereleases.
+export function selectRelease(coordinate, index) {
+  const versions = index.trim().split("\n").map((line) => JSON.parse(line));
+  for (const v of versions) {
+    if (v.name !== coordinate || !semver.valid(v.vers) || typeof v.yanked !== "boolean") {
+      return null;
+    }
+  }
+  const active = versions.filter((v) => !v.yanked)
+    .sort((a, b) => semver.rcompare(a.vers, b.vers));
+  const latest = active.find((v) => !semver.prerelease(v.vers)) ?? active[0];
+  if (!latest) return { allYanked: true };
 
-export function extractOpendalDep(depsData) {
-  const deps = Array.isArray(depsData?.dependencies)
-    ? depsData.dependencies
+  // Keep yank evidence even when the active release lacks a usable requirement.
+  const yankedVersions = versions.filter((v) => v.yanked).map((v) => v.vers);
+  const info = { published: true, version: latest.vers, yankedVersions };
+  const normal = Array.isArray(latest.deps)
+    ? latest.deps.filter((d) => d?.kind === "normal")
     : [];
-  const normal = deps.filter((d) => !d.kind || d.kind === "normal");
-  const core = normal.find((d) => d.crate_id === "opendal-core");
-  if (core?.req) return { crate: "opendal-core", req: core.req };
-  const facade = normal.find((d) => d.crate_id === "opendal");
-  if (facade?.req) return { crate: "opendal", req: facade.req };
-  return null;
-}
-
-export function formatCompatibleOpendal(dep) {
-  if (!dep?.crate || !dep?.req) return null;
-  const trimmed = dep.req.trim();
-  // Simplify standard 0.x caret bounds like "^0.60.0" or "^0.60" to "0.60".
-  const zeroMinor = /^\^?(0\.\d+)(?:\.0)?$/.exec(trimmed);
-  if (zeroMinor) return `${dep.crate} ${zeroMinor[1]}`;
-  // Simplify standard >=1.x caret bounds like "^1.2.0" to "1.2".
-  const majorMinor = /^\^?([1-9]\d*\.\d+)(?:\.0)?$/.exec(trimmed);
-  if (majorMinor) return `${dep.crate} ${majorMinor[1]}`;
-  return `${dep.crate} ${trimmed}`;
-}
-
-export function toCargoReq(version) {
-  const zeroMinor = /^(0\.\d+)\.\d+$/.exec(version);
-  if (zeroMinor) return zeroMinor[1];
-  const majorMinor = /^([1-9]\d*\.\d+)\.\d+$/.exec(version);
-  if (majorMinor) return majorMinor[1];
-  return version;
+  for (const crate of ["opendal-core", "opendal"]) {
+    const deps = normal.filter((d) => (d.package ?? d.name) === crate);
+    if (!deps.length) continue;
+    // Different target-specific bounds cannot be represented by one requirement.
+    const req = deps[0].req;
+    if (deps.some((d) => d.req !== req)) break;
+    const release = { ...info, opendalDep: { crate, req } };
+    if (isRegistryRelease(release)) return release;
+    break;
+  }
+  return yankedVersions.length ? info : null;
 }
 
 function collectCratesIoCoordinates(websiteDir = WEBSITE_DIR) {
@@ -104,38 +96,18 @@ function collectCratesIoCoordinates(websiteDir = WEBSITE_DIR) {
   return [...coords].sort();
 }
 
-async function fetchJson(url) {
-  const response = await fetch(url, {
-    headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+async function queryCrate(coordinate) {
+  const name = coordinate.toLowerCase();
+  const prefix = name.length <= 2 ? name.length
+    : name.length === 3 ? `3/${name[0]}`
+    : `${name.slice(0, 2)}/${name.slice(2, 4)}`;
+  const response = await fetch(`https://index.crates.io/${prefix}/${name}`, {
+    headers: { "User-Agent": USER_AGENT },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  if (response.status === 404) return null;
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status} for ${url}`);
-  }
-  return response.json();
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return selectRelease(coordinate, await response.text());
 }
-
-async function queryCrate(coordinate) {
-  const base = `https://crates.io/api/v1/crates/${encodeURIComponent(coordinate)}`;
-  const crateData = await fetchJson(base);
-  if (!crateData) return null;
-  const version = pickLatestVersion(crateData);
-  if (!version) return null;
-  const depsData = await fetchJson(
-    `${base}/${encodeURIComponent(version)}/dependencies`
-  );
-  const opendalDep = extractOpendalDep(depsData);
-  const compatibleOpendal = formatCompatibleOpendal(opendalDep);
-  return {
-    published: true,
-    version,
-    ...(compatibleOpendal ? { compatibleOpendal } : {}),
-    ...(opendalDep ? { opendalDep } : {}),
-  };
-}
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function run(websiteDir = WEBSITE_DIR, outputFile = OUTPUT_FILE) {
   const coordinates = collectCratesIoCoordinates(websiteDir);
@@ -150,14 +122,13 @@ export async function run(websiteDir = WEBSITE_DIR, outputFile = OUTPUT_FILE) {
       } else {
         failed += 1;
         console.warn(
-          `[community-registry] skipping ${coordinate}: no published release found on crates.io`
+          `[community-registry] skipping ${coordinate}: no usable release and OpenDAL dependency`
         );
       }
     } catch (error) {
       failed += 1;
       console.warn(`[community-registry] skipping ${coordinate}: ${error.message}`);
     }
-    await sleep(REQUEST_DELAY_MS);
   }
 
   fs.mkdirSync(path.dirname(outputFile), { recursive: true });

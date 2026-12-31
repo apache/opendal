@@ -370,11 +370,11 @@ export const USERS_LIST_URL =
 // Curated, icon-backed slice of the 50+ supported services, grouped by family.
 const highlights = [
   "s3", "gcs", "azblob", "oss", "cos", "obs", "b2", "tos",
-  "fs", "hdfs", "goosefs", "lakefs", "dbfs",
+  "fs", "hdfs", "goosefs", "azfile", "webhdfs", "opfs",
   "http", "ftp", "webdav", "sftp",
   "gdrive", "dropbox", "onedrive", "hf", "github", "koofr",
-  "sqlite", "mysql", "postgresql", "mongodb", "d1",
-  "redis", "etcd", "memcached",
+  "mysql", "postgresql",
+  "redis", "memcached",
 ];
 
 export const serviceGroups = Object.entries(categories).map(([id, category]) => ({

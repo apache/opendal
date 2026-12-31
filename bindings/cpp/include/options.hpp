@@ -873,6 +873,13 @@ struct WriteOptions {
   ///
   /// See the checksum specification.
   std::optional<WriteChecksum> checksum{};
+  /// Sets Content-Language system metadata on the object being written.
+  ///
+  /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+  /// Call `opendal::Operator::Stat` and read
+  /// `opendal::Metadata::ContentLanguage()` to retrieve the stored value.
+  /// Services can ignore this best-effort option.
+  std::optional<std::string> content_language{};
 };
 
 /**

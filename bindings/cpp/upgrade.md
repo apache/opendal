@@ -134,10 +134,23 @@ For full-file verification before commit, use
 algorithm or verification mode with `Unsupported`.
 
 `checksum` is the twelfth member, immediately after `chunk`. It defaults to
-`std::nullopt`, so eleven-member C++17 positional initializers remain
-warning-free under `-Wmissing-field-initializers`. Add a twelfth name to
-structured bindings or use named member access. The layout changed, so rebuild
-all C++ objects with matching headers and libraries.
+`std::nullopt`.
+
+## Write Content-Language
+
+Set `opendal::WriteOptions::content_language` for blocking `Operator::Write`
+or `Operator::GetWriter`. Pass a language tag or a comma-separated list such
+as `"fr-CA, en"`. Services can ignore this best-effort header or supply a
+default. Use `op.Stat(path).ContentLanguage()` to read the stored value.
+
+`content_language` is the thirteenth member, immediately after `checksum`.
+It defaults to `std::nullopt`. Eleven- and twelve-member C++17 positional
+initializers keep their meaning and remain warning-free under
+`-Wmissing-field-initializers`. For structured bindings, add `content_language`
+after `checksum`. If the binding ends at `chunk`, append `checksum` and then
+`content_language`. You can also access members by name. The
+`opendal::WriteOptions` layout changed, so rebuild all C++ objects with
+matching headers and libraries.
 
 ## Full-file checksums on `opendal::Metadata`
 

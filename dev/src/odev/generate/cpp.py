@@ -350,6 +350,7 @@ OPTIONS = [
             ("if_not_exists", OptionKind.BOOL),
             ("concurrent", OptionKind.USIZE),
             ("chunk", OptionKind.OPTION_USIZE),
+            ("content_language", OptionKind.OPTION_STRING),
         ],
         cpp_rewrites=[
             (
@@ -405,6 +406,13 @@ OPTIONS = [
                     "Append always rejects `opendal::WriteChecksum::Algorithm()` and "
                     "`opendal::WriteChecksum::Expected()`. An unknown algorithm name or "
                     "an expected digest of the wrong length returns"
+                ),
+            ),
+            (
+                "A subsequent stat can retrieve the stored value with [`Metadata::content_language`].",
+                (
+                    "Call `opendal::Operator::Stat` and read `opendal::Metadata::ContentLanguage()` "
+                    "to retrieve the stored value."
                 ),
             ),
         ],
@@ -517,6 +525,7 @@ APPENDED_OPTIONALS = {
     ("ReadOptions", "limit"),
     ("ReadOptions", "if_version_match"),
     ("ReadOptions", "if_version_not_match"),
+    ("WriteOptions", "content_language"),
 }
 
 
@@ -830,9 +839,14 @@ def options_model(core, spec, names):
         if not digest:
             raise ValueError("missing core WriteOptions::checksum for the C++ binding")
         doc = rewrite_doc(digest.doc, spec.cpp_rewrites, matched)
-        member_docs.append(doc)
+        # Preserve the released aggregate order when appending new fields.
+        if "chunk" not in seen:
+            raise ValueError("WriteOptions::checksum must follow WriteOptions::chunk")
+        position = [m["name"] for m in members].index("chunk") + 1
+        member_docs.insert(position, doc)
         seen.add("checksum")
-        members.append(
+        members.insert(
+            position,
             {
                 "name": "checksum",
                 "hpp_doc_lines": names.option_doc_lines(doc),
@@ -841,7 +855,7 @@ def options_model(core, spec, names):
                 "cpp_value": "ToFfiOptionalWriteChecksum(options.checksum)",
                 "rust_value": "optional_write_checksum(opts.checksum)?",
                 "fallible": True,
-            }
+            },
         )
 
     core_doc = rewrite_doc(core.doc, spec.cpp_rewrites, matched)

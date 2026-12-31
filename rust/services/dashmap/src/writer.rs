@@ -77,6 +77,7 @@ impl oio::Write for DashmapWriter {
                 metadata: meta.clone(),
                 content,
             },
+            self.op.if_not_exists(),
         )?;
 
         Ok(meta)

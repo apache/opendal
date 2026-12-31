@@ -521,6 +521,60 @@ def test_cpp_read_options_reject_stale_rewrites(options, cpp_names, phrase):
     assert phrase in str(exc.value)
 
 
+def test_cpp_write_options_layout_and_docs(options, cpp_names):
+    spec = next(s for s in cpp.OPTIONS if s.name == "WriteOptions")
+    model = cpp.options_model(options[spec.name], spec, cpp_names)
+    members = model["members"]
+    assert [m["name"] for m in members] == [
+        "append",
+        "cache_control",
+        "content_type",
+        "content_disposition",
+        "content_encoding",
+        "user_metadata",
+        "if_match",
+        "if_none_match",
+        "if_not_exists",
+        "concurrent",
+        "chunk",
+        "checksum",
+        "content_language",
+    ]
+    assert model["fallible"]
+    assert model["unexposed"] == ["expires", "if_version_match", "if_version_not_match", "if_not_changed"]
+    assert [m["hpp_member"] for m in members[-2:]] == [
+        "std::optional<WriteChecksum> checksum{};",
+        "std::optional<std::string> content_language{};",
+    ]
+    assert (
+        "Call `opendal::Operator::Stat` and read `opendal::Metadata::ContentLanguage()` "
+        "to retrieve the stored value. Services can ignore this best-effort option."
+        in " ".join(members[-1]["hpp_doc_lines"])
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ("remove", "WriteOptions::content_language is missing from core"),
+        ("type", "WriteOptions::content_language has kind bool, but OPTIONS lists Option<String>"),
+        ("docs", "docs no longer contain 'A subsequent stat"),
+    ],
+)
+def test_cpp_write_options_reject_content_language_drift(options, cpp_names, change, error):
+    spec = next(s for s in cpp.OPTIONS if s.name == "WriteOptions")
+    core = options[spec.name]
+    field = next(f for f in core.fields if f.name == "content_language")
+    if change == "remove":
+        core.fields.remove(field)
+    elif change == "type":
+        field.kind = OptionKind.BOOL
+    else:
+        field.doc = [line.replace("A subsequent stat", "A later stat") for line in field.doc]
+    with pytest.raises(ValueError, match=error):
+        cpp.options_model(core, spec, cpp_names)
+
+
 def test_missing_write_checksum(options, cpp_names):
     core = options["WriteOptions"]
     core.unmirrored.clear()

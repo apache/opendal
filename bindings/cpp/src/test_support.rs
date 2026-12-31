@@ -190,8 +190,7 @@ pub fn new_hanging_operator(layers: &LayerBuilder) -> AnyhowResult<*mut Operator
     build_operator(layers, HangingService)
 }
 
-/// Build a memory operator holding an empty `path` with `content_language`,
-/// which the C++ `WriteOptions` cannot set.
+/// Create a memory operator with an empty file at `path` carrying `content_language`.
 pub fn new_content_language_operator(
     path: &str,
     content_language: &str,

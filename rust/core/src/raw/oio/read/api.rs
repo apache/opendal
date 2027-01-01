@@ -20,8 +20,6 @@ use std::ops::Deref;
 use std::ops::DerefMut;
 use std::sync::Arc;
 
-use bytes::Bytes;
-
 use crate::raw::*;
 use crate::*;
 
@@ -157,12 +155,6 @@ impl ReadStream for () {
             ErrorKind::Unsupported,
             "output reader doesn't support read",
         ))
-    }
-}
-
-impl ReadStream for Bytes {
-    async fn read(&mut self) -> Result<Buffer> {
-        Ok(Buffer::from(self.split_off(0)))
     }
 }
 

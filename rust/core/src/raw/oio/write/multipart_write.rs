@@ -130,7 +130,10 @@ pub trait MultipartWrite: Send + Sync + Unpin + 'static {
 
     /// Check whether this writer can copy a part before initiating an upload.
     fn check_copy_part(&self) -> Result<()> {
-        Ok(())
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "multipart writer does not support copy_part",
+        ))
     }
 
     /// Copy one absolute bounded source range into a multipart part.
@@ -181,7 +184,19 @@ pub struct MultipartPart {
     pub size: Option<u64>,
 }
 
-#[derive(Clone)]
+struct Upload {
+    id: Arc<String>,
+    parts: Vec<MultipartPart>,
+    next_part_number: usize,
+}
+
+enum State {
+    Open(Option<CachedInput>),
+    Closing,
+    Aborting,
+    Done,
+}
+
 enum CachedInput {
     Buffer(Buffer),
     Source(Arc<dyn oio::ReadDyn>, std::ops::Range<u64>),
@@ -211,12 +226,9 @@ struct MultipartTask<W: MultipartWrite> {
 /// uploads.
 pub struct MultipartWriter<W: MultipartWrite> {
     w: Arc<W>,
-
-    upload_id: Option<Arc<String>>,
-    parts: Vec<MultipartPart>,
-    cache: Option<CachedInput>,
-    next_part_number: usize,
-
+    state: State,
+    // A session can start on any submission and survives failed close or abort attempts.
+    upload: Option<Upload>,
     tasks: ConcurrentTasks<MultipartTask<W>, MultipartPart>,
 }
 
@@ -227,11 +239,8 @@ impl<W: MultipartWrite> MultipartWriter<W> {
         let w = Arc::new(inner);
         Self {
             w,
-            upload_id: None,
-            parts: Vec::new(),
-            cache: None,
-            next_part_number: 0,
-
+            state: State::Open(None),
+            upload: None,
             tasks: ConcurrentTasks::new(executor, concurrent, 0, |input| {
                 Box::pin(async move {
                     let size = match &input.input {
@@ -297,52 +306,61 @@ impl<W: MultipartWrite> MultipartWriter<W> {
             ));
         }
         let (upload_id, parts) = token.multipart_parts()?;
-        self.upload_id = Some(Arc::new(upload_id));
-        self.next_part_number = parts.len();
-        self.parts = parts;
+        self.upload = Some(Upload {
+            id: Arc::new(upload_id),
+            next_part_number: parts.len(),
+            parts,
+        });
         Ok(self)
     }
 
-    fn drain_completed(&mut self) {
-        while let Some(part) = self.tasks.pop_result() {
-            self.parts.push(part);
-        }
-    }
-
-    fn fill_cache(&mut self, bs: Buffer) {
-        assert!(self.cache.is_none());
-        self.cache = Some(CachedInput::Buffer(bs));
-    }
-
-    async fn upload_id(&mut self) -> Result<Arc<String>> {
-        if let Some(upload_id) = &self.upload_id {
-            return Ok(upload_id.clone());
-        }
-
-        let upload_id = Arc::new(self.w.initiate_part().await?);
-        self.upload_id = Some(upload_id.clone());
-        Ok(upload_id)
-    }
-
-    async fn schedule(&mut self, upload_id: Arc<String>, input: MultipartInput) -> Result<()> {
-        let part_number = self.next_part_number;
+    async fn schedule(&mut self, input: MultipartInput) -> Result<()> {
+        let upload = match &mut self.upload {
+            Some(upload) => upload,
+            None => self.upload.insert(Upload {
+                id: Arc::new(self.w.initiate_part().await?),
+                parts: Vec::new(),
+                next_part_number: 0,
+            }),
+        };
         self.tasks
             .execute(MultipartTask {
                 w: self.w.clone(),
-                upload_id,
-                part_number,
+                upload_id: upload.id.clone(),
+                part_number: upload.next_part_number,
                 input,
             })
             .await?;
-        self.next_part_number += 1;
+        upload.next_part_number += 1;
+        while let Some(part) = self.tasks.pop_result() {
+            upload.parts.push(part);
+        }
+        Ok(())
+    }
+
+    // Keep the pending input until submission succeeds, including across cancellation.
+    async fn flush_cache(&mut self) -> Result<()> {
+        let State::Open(cache) = &self.state else {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "multipart writer is not open",
+            ));
+        };
+        let input = match cache {
+            Some(CachedInput::Buffer(bytes)) => MultipartInput::Write(bytes.clone()),
+            Some(CachedInput::Source(reader, range)) => MultipartInput::Source {
+                reader: reader.clone(),
+                range: range.clone(),
+            },
+            None => return Ok(()),
+        };
+        self.schedule(input).await?;
+        self.state = State::Open(None);
         Ok(())
     }
 }
 
-impl<W> oio::Write for MultipartWriter<W>
-where
-    W: MultipartWrite,
-{
+impl<W: MultipartWrite> oio::Write for MultipartWriter<W> {
     fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         if !self.w.can_resume() {
             return Err(Error::new(
@@ -351,29 +369,20 @@ where
             ));
         }
         Ok(self
-            .upload_id
-            .as_deref()
-            .map(|upload_id| WriteResumeToken::multipart(upload_id, &self.parts)))
+            .upload
+            .as_ref()
+            .map(|upload| WriteResumeToken::multipart(&upload.id, &upload.parts)))
     }
 
     async fn write(&mut self, bs: Buffer) -> Result<()> {
-        if self.cache.is_none() {
-            self.fill_cache(bs);
-            return Ok(());
-        }
-
-        let Some(CachedInput::Buffer(bytes)) = self.cache.clone() else {
+        if matches!(self.state, State::Open(Some(CachedInput::Source(..)))) {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "cannot mix reader and buffer writes",
             ));
-        };
-        let upload_id = self.upload_id().await?;
-        self.schedule(upload_id, MultipartInput::Write(bytes))
-            .await?;
-        self.cache = None;
-        self.drain_completed();
-        self.fill_cache(bs);
+        }
+        self.flush_cache().await?;
+        self.state = State::Open(Some(CachedInput::Buffer(bs)));
         Ok(())
     }
 
@@ -382,24 +391,35 @@ where
         reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
+        let State::Open(cache) = &mut self.state else {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "multipart writer is not open",
+            ));
+        };
+        if range.start > range.end {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "inverted write source range",
+            ));
+        }
         let size = self.w.source_size().ok_or_else(|| {
             Error::new(
                 ErrorKind::Unsupported,
                 "multipart writer does not support reader input",
             )
         })?;
-        if self.cache.is_some() {
+        if cache.is_some() {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "cannot mix reader input with pending data",
             ));
         }
-        if range.end - range.start == size {
-            self.cache = Some(CachedInput::Source(reader, range));
+        if self.upload.is_none() && range.end - range.start == size {
+            *cache = Some(CachedInput::Source(reader, range));
             return Ok(());
         }
-        let upload_id = self.upload_id().await?;
-        self.schedule(upload_id, MultipartInput::Source { reader, range })
+        self.schedule(MultipartInput::Source { reader, range })
             .await
     }
 
@@ -412,82 +432,82 @@ where
             ));
         }
 
-        let upload_id = self.upload_id().await?;
-        if let Some(CachedInput::Buffer(bytes)) = self.cache.clone() {
-            self.schedule(upload_id.clone(), MultipartInput::Write(bytes))
-                .await?;
-            self.cache = None;
-            self.drain_completed();
-        }
-        self.schedule(
-            upload_id,
-            MultipartInput::Copy {
-                path: path.to_string(),
-                args: Box::new(args),
-                range,
-            },
-        )
-        .await?;
-        self.drain_completed();
-        Ok(())
+        self.flush_cache().await?;
+        self.schedule(MultipartInput::Copy {
+            path: path.to_string(),
+            args: Box::new(args),
+            range,
+        })
+        .await
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        let upload_id = match self.upload_id.clone() {
-            Some(v) => v,
-            None => {
-                let meta = match self.cache.clone() {
+        match &self.state {
+            State::Aborting | State::Done => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "multipart writer is aborting or finished",
+                ));
+            }
+            State::Open(cache) if self.upload.is_none() => {
+                let meta = match cache {
                     Some(CachedInput::Source(reader, range)) => {
-                        self.w.write_once_source(reader, range).await?
+                        self.w
+                            .write_once_source(reader.clone(), range.clone())
+                            .await?
                     }
                     Some(CachedInput::Buffer(body)) => {
-                        self.w.write_once(body.len() as u64, body).await?
+                        self.w.write_once(body.len() as u64, body.clone()).await?
                     }
                     None => self.w.write_once(0, Buffer::new()).await?,
                 };
-                // make sure to clear the cache only after write_once succeeds; otherwise, retries may fail.
-                self.cache = None;
+                self.state = State::Done;
                 return Ok(meta);
             }
-        };
-
-        if let Some(CachedInput::Buffer(cache)) = self.cache.clone() {
-            self.schedule(upload_id.clone(), MultipartInput::Write(cache))
-                .await?;
-            self.cache = None;
+            State::Open(_) => {
+                self.flush_cache().await?;
+                // A checkpoint can identify an initiated upload with no accepted parts.
+                if self
+                    .upload
+                    .as_ref()
+                    .is_some_and(|upload| upload.next_part_number == 0)
+                {
+                    self.schedule(MultipartInput::Write(Buffer::new())).await?;
+                }
+                self.state = State::Closing;
+            }
+            State::Closing => {}
         }
 
-        // A checkpoint can identify an initiated upload with no accepted parts.
-        if self.parts.is_empty() && self.next_part_number == 0 {
-            self.schedule(upload_id.clone(), MultipartInput::Write(Buffer::new()))
-                .await?;
-        }
+        let upload = self.upload.as_mut().expect("closing a multipart upload");
         while let Some(result) = self.tasks.next().await {
-            self.parts.push(result?);
+            upload.parts.push(result?);
         }
-
-        if self.parts.len() != self.next_part_number {
+        if upload.parts.len() != upload.next_part_number {
             return Err(Error::new(
                 ErrorKind::Unexpected,
                 "multipart part numbers mismatch, please report bug to opendal",
             )
-            .with_context("expected", self.next_part_number)
-            .with_context("actual", self.parts.len()));
+            .with_context("expected", upload.next_part_number)
+            .with_context("actual", upload.parts.len()));
         }
-        let metadata = self.w.complete_part(&upload_id, &self.parts).await?;
-        self.upload_id = None;
+        let metadata = self.w.complete_part(&upload.id, &upload.parts).await?;
+        self.upload = None;
+        self.state = State::Done;
         Ok(metadata)
     }
 
     async fn abort(&mut self) -> Result<()> {
-        let Some(upload_id) = self.upload_id.as_deref() else {
+        if matches!(self.state, State::Done) {
             return Ok(());
-        };
-
+        }
         self.tasks.clear();
-        self.cache = None;
-        self.w.abort_part(upload_id).await?;
-        self.upload_id = None;
+        self.state = State::Aborting;
+        if let Some(upload) = &self.upload {
+            self.w.abort_part(&upload.id).await?;
+            self.upload = None;
+        }
+        self.state = State::Done;
         Ok(())
     }
 }
@@ -610,6 +630,30 @@ mod tests {
             })
         }
 
+        fn source_size(&self) -> Option<u64> {
+            Some(4)
+        }
+
+        async fn write_part_source(
+            &self,
+            upload_id: &str,
+            part_number: usize,
+            _: Arc<dyn oio::ReadDyn>,
+            range: std::ops::Range<u64>,
+        ) -> Result<MultipartPart> {
+            self.write_part(
+                upload_id,
+                part_number,
+                range.end - range.start,
+                Buffer::new(),
+            )
+            .await
+        }
+
+        fn check_copy_part(&self) -> Result<()> {
+            Ok(())
+        }
+
         async fn copy_part(
             &self,
             upload_id: &str,
@@ -639,6 +683,12 @@ mod tests {
             let test = self.lock().await;
             assert_eq!(upload_id, test.upload_id);
             assert_eq!(parts.len(), test.part_numbers.len());
+            assert!(
+                parts
+                    .iter()
+                    .enumerate()
+                    .all(|(i, part)| part.part_number == i)
+            );
 
             Ok({
                 let mut metadata = MetadataBuilder::unknown();
@@ -698,9 +748,7 @@ mod tests {
             }
         }
 
-        let actual_parts: Vec<_> = w.parts.into_iter().map(|v| v.part_number).collect();
-        let expected_parts: Vec<_> = (0..1000).collect();
-        assert_eq!(actual_parts, expected_parts);
+        assert_eq!(w.w.lock().await.part_numbers.len(), 1000);
 
         let actual_size = w.w.lock().await.length;
         assert_eq!(actual_size, total_size);
@@ -744,19 +792,25 @@ mod tests {
 
         writer.write(Buffer::from("first")).await?;
         writer.write(Buffer::from("second")).await?;
-        assert!(writer.upload_id.is_some());
+        let token = writer.resume_token()?.unwrap();
 
         let err = writer
             .abort()
             .await
             .expect_err("first abort must fail transiently");
         assert!(err.is_temporary());
-        assert!(
-            writer.upload_id.is_some(),
-            "failed abort must keep the upload id for retry"
+        assert_eq!(writer.resume_token()?, Some(token));
+        assert_eq!(
+            writer.close().await.unwrap_err().kind(),
+            ErrorKind::Unexpected
         );
 
         writer.abort().await?;
+        assert!(writer.resume_token()?.is_none());
+        assert_eq!(
+            writer.close().await.unwrap_err().kind(),
+            ErrorKind::Unexpected
+        );
 
         let inner = inner.lock().await;
         assert_eq!(inner.abort_calls, 2);
@@ -792,6 +846,75 @@ mod tests {
             assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
         }
         writer.abort().await
+    }
+
+    #[tokio::test]
+    async fn multipart_source_checkpoints_completed_parts() -> Result<()> {
+        let mut writer = MultipartWriter::new(Executor::default(), TestWrite::new_stable(), 1);
+        writer.write_source(Arc::new(()), 5..7).await?;
+        assert_eq!(writer.resume_token()?.unwrap().offset(), 2);
+        writer.write_source(Arc::new(()), 7..9).await?;
+        assert_eq!(writer.resume_token()?.unwrap().offset(), 4);
+        assert_eq!(writer.close().await?.content_length(), 4);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn multipart_source_and_copy_preserve_both_parts() -> Result<()> {
+        for copy_first in [true, false] {
+            let mut writer = MultipartWriter::new(Executor::default(), TestWrite::new_stable(), 1);
+            if !copy_first {
+                writer.write_source(Arc::new(()), 3..7).await?;
+            }
+            writer
+                .copy_from("src", OpRead::new(), BytesRange::from(0..3))
+                .await?;
+            if copy_first {
+                writer.write_source(Arc::new(()), 3..7).await?;
+            }
+            assert_eq!(writer.close().await?.content_length(), 7);
+            assert!(writer.resume_token()?.is_none());
+            assert_eq!(
+                writer.close().await.unwrap_err().kind(),
+                ErrorKind::Unexpected
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn multipart_rejects_inverted_source_range() {
+        let mut writer = MultipartWriter::new(Executor::default(), TestWrite::new_stable(), 1);
+        let range = std::ops::Range { start: 3, end: 2 };
+        let err = writer.write_source(Arc::new(()), range).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    }
+
+    #[tokio::test]
+    async fn multipart_finish_prevents_another_upload() -> Result<()> {
+        for abort in [true, false] {
+            let inner = TestWrite::new_stable();
+            let mut writer = MultipartWriter::new(Executor::default(), inner.clone(), 1);
+            writer.write(Buffer::from("abc")).await?;
+            if abort {
+                writer.abort().await?;
+            } else {
+                writer.close().await?;
+            }
+            assert_eq!(
+                writer.close().await.unwrap_err().kind(),
+                ErrorKind::Unexpected
+            );
+            assert_eq!(
+                writer.write(Buffer::new()).await.unwrap_err().kind(),
+                ErrorKind::Unexpected
+            );
+            assert_eq!(
+                inner.lock().await.content.as_ref().map(Buffer::to_vec),
+                (!abort).then(|| b"abc".to_vec())
+            );
+        }
+        Ok(())
     }
 
     #[tokio::test]

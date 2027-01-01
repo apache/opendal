@@ -724,7 +724,7 @@ mod tests {
 
             Ok((
                 RpRead::new(metadata),
-                Box::new(self.content.slice(start..start + size)),
+                Box::new(Buffer::from(self.content.slice(start..start + size))),
             ))
         }
 

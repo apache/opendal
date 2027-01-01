@@ -110,13 +110,6 @@ impl OneShotCopier {
             },
         }
     }
-
-    /// Create a one-shot copier that has already completed.
-    pub fn completed() -> Self {
-        Self {
-            state: State::Completed(MetadataBuilder::unknown().build()),
-        }
-    }
 }
 
 impl Copy for OneShotCopier {

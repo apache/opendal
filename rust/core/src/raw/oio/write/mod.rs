@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-pub use crate::types::resume::{gcs_write_resume_state, gcs_write_resume_token};
+pub use crate::types::resume::{session_write_resume_state, session_write_resume_token};
 
 mod api;
 pub use api::Write;

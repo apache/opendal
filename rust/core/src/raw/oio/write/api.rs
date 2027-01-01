@@ -115,16 +115,9 @@ pub trait WriteDyn: Unpin + Send + Sync {
     /// Object-safe counterpart to [`Write::write_source`].
     fn write_source_dyn(
         &mut self,
-        _reader: Arc<dyn oio::ReadDyn>,
-        _range: std::ops::Range<u64>,
-    ) -> BoxedFuture<'_, Result<()>> {
-        Box::pin(async {
-            Err(Error::new(
-                ErrorKind::Unsupported,
-                "writer does not support reader input",
-            ))
-        })
-    }
+        reader: Arc<dyn oio::ReadDyn>,
+        range: std::ops::Range<u64>,
+    ) -> BoxedFuture<'_, Result<()>>;
 
     /// The dyn version of [`Write::copy_from`].
     fn copy_from_dyn<'a>(

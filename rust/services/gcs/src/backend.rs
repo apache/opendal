@@ -48,9 +48,9 @@ use super::lister::GcsDeletedLister;
 use super::lister::GcsListPage;
 use super::lister::GcsListers;
 use super::reader::*;
-use super::writer::GcsResumableWriter;
 use super::writer::GcsWriter;
 use super::writer::GcsWriters;
+use super::writer::ResumableWriter;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -549,7 +549,7 @@ impl Service for GcsBackend {
             || args.if_version_match().is_some()
             || args.if_version_not_match().is_some();
         let output: GcsWriters = if conditional || args.checksum().is_some() {
-            TwoWays::Two(GcsResumableWriter::new(
+            TwoWays::Two(ResumableWriter::new(
                 self.core.clone(),
                 ctx.clone(),
                 path,

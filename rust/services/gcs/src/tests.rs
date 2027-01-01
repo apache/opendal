@@ -189,7 +189,7 @@ async fn json_writes_reject_multipart_checkpoints() -> Result<()> {
 async fn json_checkpoint_validation_is_local() -> Result<()> {
     let (op, transport) = operator(None);
     let uri = "https://storage.googleapis.com/session?upload_id=private";
-    let token = oio::gcs_write_resume_token(uri, 0);
+    let token = oio::session_write_resume_token(uri, 0);
     let writer = op
         .writer_with("key")
         .if_not_exists(true)
@@ -229,7 +229,7 @@ async fn json_checkpoint_validation_is_local() -> Result<()> {
         let err = op
             .writer_with("key")
             .if_not_exists(true)
-            .resume_token(oio::gcs_write_resume_token(session, offset))
+            .resume_token(oio::session_write_resume_token(session, offset))
             .await
             .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid);

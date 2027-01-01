@@ -18,8 +18,8 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use crate::raw::*;
-use crate::*;
+use opendal_core::raw::*;
+use opendal_core::*;
 
 /// BlockCopy is used to implement [`oio::Copy`] based on block copy.
 ///
@@ -280,12 +280,13 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
+    use opendal_executor_tokio::TokioExecutor;
     use tokio::time::Duration;
     use tokio::time::sleep;
     use tokio::time::timeout;
 
     use super::*;
-    use crate::raw::oio::Copy;
+    use opendal_core::raw::oio::Copy;
 
     #[derive(Default)]
     struct TestState {
@@ -305,7 +306,7 @@ mod tests {
 
     impl BlockCopy for TestCopy {
         fn new_block_id(&self) -> String {
-            format!("opaque-{}", rand::random::<u64>())
+            uuid::Uuid::new_v4().to_string()
         }
 
         async fn source_metadata(&self) -> Result<Metadata> {
@@ -377,7 +378,14 @@ mod tests {
         let inner = TestCopy {
             state: state.clone(),
         };
-        let mut copier = BlockCopier::new(crate::test_executor(), inner, None, 0, 2, 2);
+        let mut copier = BlockCopier::new(
+            Executor::with(TokioExecutor::default()),
+            inner,
+            None,
+            0,
+            2,
+            2,
+        );
 
         while copier.next().await?.is_some() {}
 
@@ -426,7 +434,7 @@ mod tests {
 
     impl BlockCopy for FlakyCopy {
         fn new_block_id(&self) -> String {
-            format!("opaque-{}", rand::random::<u64>())
+            uuid::Uuid::new_v4().to_string()
         }
 
         async fn source_metadata(&self) -> Result<Metadata> {
@@ -466,7 +474,7 @@ mod tests {
         let inner = FlakyCopy::new(usize::MAX);
         let state = inner.state.clone();
         let mut copier = BlockCopier::new(
-            crate::test_executor(),
+            Executor::with(TokioExecutor::default()),
             inner,
             Some(4),
             /*copy_once_threshold=*/ 0,
@@ -493,7 +501,7 @@ mod tests {
             let inner = FlakyCopy::new(1);
             let state = inner.state.clone();
             let mut copier = BlockCopier::new(
-                crate::test_executor(),
+                Executor::with(TokioExecutor::default()),
                 inner,
                 Some(4),
                 /*copy_once_threshold=*/ 0,
@@ -536,7 +544,7 @@ mod tests {
             state: state.clone(),
         };
         let mut copier = BlockCopier::new(
-            crate::test_executor(),
+            Executor::with(TokioExecutor::default()),
             inner,
             Some(4),
             /*copy_once_threshold=*/ 0,
@@ -573,7 +581,7 @@ mod tests {
             state: state.clone(),
         };
         let mut copier = BlockCopier::new(
-            crate::test_executor(),
+            Executor::with(TokioExecutor::default()),
             inner,
             Some(4),
             /*copy_once_threshold=*/ 0,
@@ -614,7 +622,7 @@ mod tests {
             state: state.clone(),
         };
         let mut copier = BlockCopier::new(
-            crate::test_executor(),
+            Executor::with(TokioExecutor::default()),
             inner,
             Some(4),
             /*copy_once_threshold=*/ 0,
@@ -668,7 +676,7 @@ mod tests {
             state: state.clone(),
         };
         let mut copier = BlockCopier::new(
-            crate::test_executor(),
+            Executor::with(TokioExecutor::default()),
             inner,
             Some(4),
             /*copy_once_threshold=*/ 0,

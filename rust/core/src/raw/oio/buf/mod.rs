@@ -15,11 +15,5 @@
 // specific language governing permissions and limitations
 // under the License.
 
-mod flex_buf;
-pub use flex_buf::FlexBuf;
-
 mod queue_buf;
 pub use queue_buf::QueueBuf;
-
-mod pooled_buf;
-pub use pooled_buf::PooledBuf;

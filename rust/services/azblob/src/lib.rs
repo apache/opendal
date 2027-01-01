@@ -34,6 +34,7 @@ pub fn register_azblob_service(registry: &opendal_core::OperatorRegistry) {
 }
 
 mod backend;
+mod block_copy;
 mod config;
 mod copier;
 #[doc(hidden)]

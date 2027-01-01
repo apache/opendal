@@ -73,15 +73,6 @@ impl<R: PositionRead> PositionReader<R> {
         self
     }
 
-    /// Consume the reader and return the inner [`PositionRead`].
-    ///
-    /// # Panics
-    ///
-    /// Panics if there are active streams that still share the inner reader.
-    pub fn into_inner(self) -> R {
-        Arc::into_inner(self.reader).expect("position reader must not be shared")
-    }
-
     async fn handle(&self) -> Result<&R::Handle> {
         self.handle.get_or_try_init(|| self.reader.open()).await
     }
@@ -203,7 +194,6 @@ impl<R: PositionRead> oio::ReadStream for PositionReadStream<R> {
         let buf = R::read_at(handle, self.offset, read_size).await?;
         check_position_read_size(read_size, buf.len())?;
         if buf.is_empty() {
-            self.done = true;
             if !self.read_any
                 && let Some(remaining) = self.remaining
             {
@@ -214,6 +204,7 @@ impl<R: PositionRead> oio::ReadStream for PositionReadStream<R> {
                 .with_context("offset", self.offset)
                 .with_context("remaining", remaining));
             }
+            self.done = true;
             return Ok(Buffer::new());
         }
 
@@ -337,11 +328,15 @@ mod tests {
     #[tokio::test]
     async fn test_position_reader_open_rejects_bounded_start_at_eof() -> Result<()> {
         let reader = PositionReader::new(TestPositionRead::new(b"0123456789", 2));
-        let (_, mut stream) = reader.open(BytesRange::from(10..12)).await?;
-        assert_eq!(
-            stream.read().await.unwrap_err().kind(),
-            ErrorKind::RangeNotSatisfied
-        );
+        for start in [10, 11] {
+            let (_, mut stream) = reader.open(BytesRange::from(start..12)).await?;
+            for _ in 0..2 {
+                assert_eq!(
+                    stream.read().await.unwrap_err().kind(),
+                    ErrorKind::RangeNotSatisfied
+                );
+            }
+        }
         Ok(())
     }
 

@@ -1,5 +1,29 @@
 # Unreleased
 
+## Update raw I/O adapters in Rust 0.61
+
+- Replace the GCS-specific `raw::oio` checkpoint helpers with
+  `session_write_resume_token` and `session_write_resume_state`.
+  Use a nonempty session identifier.
+  The serialized session variant and field names changed. Finish outstanding
+  GCS uploads before upgrading or restart them if an old checkpoint fails to deserialize.
+- Use a local buffer or pool in place of `FlexBuf` and `PooledBuf`. Implement
+  `oio::Copy` directly in place of `BlockCopy` and `BlockCopier`.
+  Use `()` for a completed copy with unknown metadata in place of
+  `OneShotCopier::completed()`.
+- Keep the underlying reader if you need it after constructing a
+  `PositionReader` or `StreamReader`. Neither exposes `into_inner()` anymore.
+  Wrap `Bytes` in `Buffer` to use it as a `ReadStream`.
+  Build an `oio::Entry` with its final path instead of calling `set_path()`.
+- Implement `WriteDyn::write_source_dyn` directly or implement `Write`
+  to use its default. Multipart writers that support native copy must
+  override `MultipartWrite::check_copy_part` alongside `copy_part`.
+  The default check returns `Unsupported` before starting an upload.
+- Handle positional write errors at `write` as well as `close`. Discard
+  writers after successful close or abort. A partial batch delete now
+  returns temporary errors to the caller. Retry the failed operation on
+  the same deleter or configure `RetryLayer`.
+
 ## Migrate raw operation setters in Rust 0.61
 
 Set these options before calling the corresponding `Op*::from_options(&capability, options)` constructor.
@@ -271,18 +295,15 @@ Applications using `Operator` need no changes. `opendal-core` no longer depends
 on `uuid`. If your service generates UUIDs, depend on `uuid` directly with
 the `v4` feature. Enable `js` for browser Wasm targets.
 
-Implement `fn new_block_id(&self) -> String` on both `raw::oio::BlockWrite`
-and `raw::oio::BlockCopy`. Generate a fresh, nonempty ID for each block that
-is unique across concurrent uploads and process restarts. The adapters keep
+Implement `fn new_block_id(&self) -> String` on `raw::oio::BlockWrite`.
+Generate a fresh, nonempty ID for each block that
+is unique across concurrent uploads and process restarts. `BlockWriter` keeps
 that ID for retries. Replace the `Uuid` and `Vec<Uuid>` arguments as follows
 (using async implementation signatures).
 
 ```text
 // BlockWrite
 async fn write_block(&self, block_id: &str, size: u64, body: Buffer) -> Result<()>
-// BlockCopy
-async fn copy_block(&self, block_id: &str, range: BytesRange) -> Result<()>
-// Both traits
 async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata>
 async fn abort_block(&self, blocks: &[(String, u64)]) -> Result<()>
 ```
@@ -362,7 +383,7 @@ HDFS Native accepts `(reader, start..end)` and streams the range in order to the
 
 Dropping a write future can leave an unfinished multipart upload.
 
-Custom HTTP transports must implement single-hop `fetch_stream` for pull writes. Custom raw writers and wrapping layers must implement or forward `write_source` (`write_source_dyn` for direct dynamic implementations). The defaults return `Unsupported`. Raw source methods take `Arc<dyn oio::ReadDyn>` and an absolute range. Wrap the reader to intercept replays and call `oio::Read::open` on every attempt, checking the exact length through EOF. Browser streaming and prebuilt reqwest clients with opaque redirect policies are unsupported.
+Custom HTTP transports must implement single-hop `fetch_stream` for pull writes. Custom raw writers and wrapping layers must implement or forward `write_source` (`write_source_dyn` for direct dynamic implementations). The typed `Write::write_source` default returns `Unsupported`. Raw source methods take `Arc<dyn oio::ReadDyn>` and an absolute range. Wrap the reader to intercept replays and call `oio::Read::open` on every attempt, checking the exact length through EOF. Browser streaming and prebuilt reqwest clients with opaque redirect policies are unsupported.
 
 ## Forward list checkpoints in custom services and layers
 

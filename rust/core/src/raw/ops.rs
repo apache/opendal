@@ -724,9 +724,7 @@ impl From<OpDelete> for PresignOperation {
     }
 }
 
-const READ_CHECKSUM_ZERO_OFFSET: u16 = 1;
-const READ_CHECKSUM_REQUIRE_ZERO_OFFSET: u16 = 2;
-const READ_CHECKSUM_EXPLICIT: u16 = 3;
+const READ_CHECKSUM: u16 = 1;
 
 /// Arguments for `read` operation.
 #[derive(Debug, Clone, Default)]
@@ -1024,54 +1022,17 @@ impl OpRead {
         string_value(&self.values, ReadField::Version as usize)
     }
 
-    /// Return whether the caller requested full-file checksum metadata.
+    /// Return whether to request full-file checksum metadata.
     pub fn checksum(&self) -> bool {
-        self.values.flags() == READ_CHECKSUM_EXPLICIT
-    }
-
-    /// Return whether to request full-file checksum metadata for this range.
-    ///
-    /// Services that can supply stored checksums use this method
-    /// when opening each range, including when resuming a read.
-    pub fn checksum_for_range(&self, range: BytesRange) -> bool {
-        match self.values.flags() {
-            READ_CHECKSUM_EXPLICIT => true,
-            READ_CHECKSUM_ZERO_OFFSET | READ_CHECKSUM_REQUIRE_ZERO_OFFSET => {
-                matches!(range, BytesRange::Range { offset: 0, size } if size != Some(0))
-            }
-            _ => false,
-        }
+        self.values.flags() & READ_CHECKSUM != 0
     }
 
     /// Set or clear the hint to request full-file checksum metadata.
     pub fn with_checksum(mut self, checksum: bool) -> Self {
         self.values = self
             .values
-            .with_flags(if checksum { READ_CHECKSUM_EXPLICIT } else { 0 });
+            .with_flags(if checksum { READ_CHECKSUM } else { 0 });
         self
-    }
-
-    /// Request full-file checksum metadata on nonempty forward reads at offset zero.
-    /// An existing caller hint keeps its original scope.
-    pub fn with_checksum_for_zero_offset(mut self) -> Self {
-        if self.values.flags() == 0 {
-            self.values = self.values.with_flags(READ_CHECKSUM_ZERO_OFFSET);
-        }
-        self
-    }
-
-    /// Request a checksum at offset zero for a layer that requires verification.
-    /// An existing caller hint keeps its range scope.
-    pub fn with_required_checksum_for_zero_offset(mut self) -> Self {
-        if !self.checksum() {
-            self.values = self.values.with_flags(READ_CHECKSUM_REQUIRE_ZERO_OFFSET);
-        }
-        self
-    }
-
-    /// Return whether a verifying layer requires a digest on whole-object reads.
-    pub fn requires_checksum_for_zero_offset(&self) -> bool {
-        self.values.flags() == READ_CHECKSUM_REQUIRE_ZERO_OFFSET
     }
 
     pub(crate) fn content_length_hint(&self) -> Option<u64> {
@@ -1300,13 +1261,12 @@ impl OpStat {
 
     /// Return whether to request full-file checksum metadata.
     pub fn checksum(&self) -> bool {
-        self.values.flags() == READ_CHECKSUM_EXPLICIT
+        self.values.flags() & READ_CHECKSUM != 0
             || self.values.get(ReadField::StatChecksum as usize).is_some()
     }
 
     pub(crate) fn from_read(value: &OpRead) -> Self {
-        // `OpStat` shares the `ReadField` layout and ignores content-length
-        // hints and range-scoped checksum requests.
+        // `OpStat` shares the `ReadField` layout and checksum flag with `OpRead`.
         Self {
             values: value.values.clone(),
         }
@@ -2787,24 +2747,15 @@ mod tests {
     }
 
     #[test]
-    fn checksum_hints_fit_a_full_read_block() {
+    fn checksum_hint_fits_a_full_read_block() {
         let cap = Capability::default();
         let mut options = options::ReadOptions {
             override_content_type: Some("x".repeat(65_531)),
             ..Default::default()
         };
         let (_, read, _) = OpRead::from_options(&cap, options.clone()).unwrap();
-        let required = read
-            .clone()
-            .with_required_checksum_for_zero_offset()
-            .with_checksum_for_zero_offset();
-        assert!(required.requires_checksum_for_zero_offset());
-        assert!(required.checksum_for_range(BytesRange::default()));
-        assert!(!required.checksum_for_range(BytesRange::new(1, None)));
-        let explicit = required
-            .with_checksum(true)
-            .with_required_checksum_for_zero_offset();
-        assert!(explicit.checksum_for_range(BytesRange::new(1, None)));
+        let explicit = read.clone().with_checksum(true);
+        assert!(explicit.checksum());
         assert!(OpStat::from_read(&explicit).checksum());
         assert_eq!(
             explicit.override_content_type(),
@@ -2833,10 +2784,8 @@ mod tests {
         assert!(!read.is_conditional());
         assert!(read.with_checksum(false).values.as_encoded().is_none());
 
-        let automatic = reader.with_checksum_for_zero_offset();
-        assert!(!OpStat::from_read(&automatic).checksum());
-        assert!(!automatic.checksum_for_range(BytesRange::new(0, Some(0))));
-        assert!(automatic.with_checksum(false).values.as_encoded().is_none());
+        assert!(!OpStat::from_read(&reader).checksum());
+        assert!(OpStat::from_read(&reader.with_checksum(true)).checksum());
     }
 
     #[test]

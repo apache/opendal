@@ -1126,6 +1126,7 @@ impl Operator {
                 }
                 .max(1);
                 args.set_source(size, chunk)?;
+                let reader = reader.into_write_source();
                 let mut writer = srv.write(&ctx, &path, args)?;
                 let result = async {
                     let mut start = range.start;

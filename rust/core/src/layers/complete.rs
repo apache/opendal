@@ -1010,7 +1010,7 @@ impl oio::Write for CompleteWriter {
 
     async fn write_source(
         &mut self,
-        reader: crate::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         let len = range.end - range.start;

@@ -176,7 +176,10 @@ async fn streaming_reopens_the_same_range_on_redirect() {
         src.write("input", input).await.unwrap();
         let response = opendal_core::raw::send_write_source(
             &transport,
-            src.reader("input").await.unwrap(),
+            src.service()
+                .read_dyn(src.context(), "input", opendal_core::raw::OpRead::new())
+                .unwrap()
+                .into(),
             7..14,
             format!("{endpoint}/hop0").parse().unwrap(),
             |uri, credentials| async move {

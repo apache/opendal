@@ -116,7 +116,7 @@ impl oio::MultipartWrite for SwiftWriter {
 
     async fn write_once_source(
         &self,
-        reader: Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<Metadata> {
         let size = range
@@ -169,7 +169,7 @@ impl oio::MultipartWrite for SwiftWriter {
         &self,
         upload_id: &str,
         part_number: usize,
-        reader: Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<oio::MultipartPart> {
         let size = range
@@ -313,6 +313,12 @@ mod tests {
         async fn fetch(&self, req: http::Request<Buffer>) -> Result<Response<HttpBody>> {
             self.0.fetch(req).await
         }
+
+        async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+            let (parts, mut body) = req.into_parts();
+            self.fetch(Request::from_parts(parts, body.to_buffer().await?))
+                .await
+        }
     }
 
     fn build_writer(op: OpWrite) -> (SwiftWriter, Arc<RecordingTransport>) {
@@ -337,6 +343,23 @@ mod tests {
             .with_http_transport(HttpTransporter::new(ArcTransport(transport.clone())));
         let writer = SwiftWriter::new(core, ctx, op, "report.csv".to_string());
         (writer, transport)
+    }
+
+    #[tokio::test]
+    async fn overlong_source_fails_before_completing_put() {
+        struct Overlong;
+        impl oio::StreamRead for Overlong {
+            async fn open(&self, _: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+                Ok((RpRead::default(), Box::new(Buffer::from("abcd"))))
+            }
+        }
+
+        let (writer, transport) = build_writer(OpWrite::default());
+        let reader = Arc::new(oio::StreamReader::new(Overlong));
+        let err = writer.write_once_source(reader, 2..5).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_permanent());
+        assert!(transport.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -923,16 +946,12 @@ mod source_tests {
             assert!(err.is_permanent());
         }
         let err = op
-            .write_with("my file", (reader.clone(), 2..5))
+            .write_with("my file", (reader, 2..5))
             .checksum(WriteChecksum::Any)
             .await
             .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unsupported);
 
-        let overlong = map_upload_stream(reader, |_| HttpBody::from_buffer(Buffer::from("abcd")));
-        let err = op.write("my file", (overlong, 2..5)).await.unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Unexpected);
-        assert!(err.is_permanent());
         assert!(requests.lock().unwrap().is_empty());
         Ok(())
     }

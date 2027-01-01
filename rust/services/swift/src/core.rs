@@ -175,7 +175,7 @@ impl SwiftRequest<'_> {
         &self,
         transport: &HttpTransporter,
         req: Request<Buffer>,
-        reader: Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<Response<Buffer>> {
         send_write_source(

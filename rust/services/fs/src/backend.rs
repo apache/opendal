@@ -419,7 +419,7 @@ mod tests {
         let ctx = OperationContext::new();
 
         let mut writer = Service::write(&fs, &ctx, "parent/file", OpWrite::new())?;
-        let err = writer.write_source(reader.clone(), 0..3).await.unwrap_err();
+        let err = writer.write_source(Arc::new(()), 0..3).await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unsupported);
         assert!(!root.path().join("parent").exists());
 

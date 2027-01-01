@@ -101,6 +101,21 @@ describe('basic io with memory', function () {
     });
 });
 
+describe('write with if_not_exists', function () {
+    it('keeps an existing file', function () {
+        $op = new \OpenDAL\Operator('memory', []);
+
+        $op->write('lock.txt', 'first', if_not_exists: true);
+
+        expect(fn () => $op->write('lock.txt', 'second', if_not_exists: true))
+            ->toThrow(\OpenDAL\Exception::class, 'ConditionNotMatch')
+            ->and($op->read('lock.txt'))->toBe('first');
+
+        $op->write('lock.txt', 'third', if_not_exists: false);
+        expect($op->read('lock.txt'))->toBe('third');
+    });
+});
+
 describe('binary safe IO with fs', function () {
     $op = new \OpenDAL\Operator('fs', ['root' => '/tmp']);
 

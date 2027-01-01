@@ -58,9 +58,14 @@ impl Operator {
     }
 
     /// Write a PHP string to the given path, preserving every byte.
-    pub fn write(&self, path: &str, content: Binary<u8>) -> PhpResult<()> {
+    ///
+    /// Set `if_not_exists` to throw instead of overwriting an existing file.
+    #[php(defaults(if_not_exists = false))]
+    pub fn write(&self, path: &str, content: Binary<u8>, if_not_exists: bool) -> PhpResult<()> {
+        let mut options = od::options::WriteOptions::default();
+        options.if_not_exists = if_not_exists;
         self.0
-            .write(path, Vec::from(content))
+            .write_options(path, Vec::from(content), options)
             .map(|_| ())
             .map_err(format_php_err)
     }

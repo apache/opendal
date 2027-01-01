@@ -1485,6 +1485,15 @@ mod tests {
         GcsCore {
             info: ServiceInfo::new("gcs", "/", "test-bucket"),
             capability: Capability::new()
+                .with_stat_with_version(true)
+                .with_stat_with_if_version_match(true)
+                .with_stat_with_if_version_not_match(true)
+                .with_read_with_version(true)
+                .with_read_with_if_version_match(true)
+                .with_read_with_if_version_not_match(true)
+                .with_list_with_start_after(true)
+                .with_list_with_recursive(true)
+                .with_list_with_versions(true)
                 .with_write(true)
                 .with_write_with_if_match(true)
                 .with_write_with_if_none_match(true)
@@ -1528,7 +1537,7 @@ mod tests {
     }
 
     fn read_args(options: options::ReadOptions) -> OpRead {
-        let (_, args, _) = options.into();
+        let (_, args, _) = OpRead::from_options(&test_core().capability, options).unwrap();
         args
     }
 
@@ -1704,7 +1713,7 @@ mod tests {
         options.recursive = true;
         options.limit = Some(2);
         options.start_after = Some("after one/".to_owned());
-        let args = OpList::from(options);
+        let args = OpList::from_options(&core.capability, options).unwrap();
         let first = core
             .gcs_build_list_objects_request("dir/", "", args.start_after(), &args, false)
             .unwrap();
@@ -1886,12 +1895,12 @@ mod tests {
         let stat = core
             .gcs_head_object_request(
                 "object",
-                &{
+                &OpStat::from_options(&core.capability, {
                     let mut options = options::StatOptions::default();
                     options.if_version_not_match = Some("456".to_owned());
                     options
-                }
-                .into(),
+                })
+                .unwrap(),
             )
             .expect("stat request must build");
         assert!(
@@ -2000,12 +2009,12 @@ mod tests {
         let stat = core
             .gcs_head_object_xml_request(
                 "object",
-                &{
+                &OpStat::from_options(&core.capability, {
                     let mut options = options::StatOptions::default();
                     options.version = Some("123".to_owned());
                     options
-                }
-                .into(),
+                })
+                .unwrap(),
             )
             .expect("stat request must build");
         assert_eq!(stat.method(), http::Method::HEAD);
@@ -2082,13 +2091,13 @@ mod tests {
         let req = core
             .gcs_head_object_request(
                 "object",
-                &{
+                &OpStat::from_options(&core.capability, {
                     let mut options = options::StatOptions::default();
                     options.version = Some("123".to_owned());
                     options.if_version_match = Some("456".to_owned());
                     options
-                }
-                .into(),
+                })
+                .unwrap(),
             )
             .expect("stat request must build");
         assert_eq!(req.method(), http::Method::GET);
@@ -2369,12 +2378,12 @@ mod tests {
         let stat = core
             .gcs_head_object_xml_request(
                 "object",
-                &{
+                &OpStat::from_options(&core.capability, {
                     let mut options = options::StatOptions::default();
                     options.if_version_match = Some("123".to_owned());
                     options
-                }
-                .into(),
+                })
+                .unwrap(),
             )
             .expect("stat request must build");
         assert_eq!(stat.headers()["x-goog-if-generation-match"], "123");
@@ -2430,12 +2439,12 @@ mod tests {
 
         let stat = core.gcs_head_object_xml_request(
             "object",
-            &{
+            &OpStat::from_options(&core.capability, {
                 let mut options = options::StatOptions::default();
                 options.if_version_not_match = Some("456".to_owned());
                 options
-            }
-            .into(),
+            })
+            .unwrap(),
         );
         assert_eq!(stat.unwrap_err().kind(), ErrorKind::Unsupported);
     }
@@ -2569,15 +2578,15 @@ mod tests {
         let stat = core
             .gcs_head_object_xml_request(
                 "object",
-                &{
+                &OpStat::from_options(&core.capability, {
                     let mut options = options::StatOptions::default();
                     options.override_content_disposition =
                         Some("attachment; filename=\"other.txt\"".to_string());
                     options.override_content_type = Some("application/pdf".to_string());
                     options.override_cache_control = Some("max-age=3600".to_string());
                     options
-                }
-                .into(),
+                })
+                .unwrap(),
             )
             .expect("stat request must build");
 

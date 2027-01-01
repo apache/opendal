@@ -70,14 +70,6 @@ impl FullReader {
         })
     }
 
-    /// Derive the `OpStat` used for cache fill from the reader's `OpRead`, so a
-    /// versioned read stats the same version it caches.
-    fn stat_args(&self) -> OpStat {
-        let mut options = options::StatOptions::default();
-        options.version = self.args.version().map(str::to_owned);
-        options.into()
-    }
-
     async fn fallback_open(
         &self,
         range: BytesRange,
@@ -138,11 +130,14 @@ impl FullReader {
             .get_or_fetch(self.key.as_ref(), || {
                 let inner = self.inner.clone();
                 let size_limit = self.size_limit.clone();
-                let stat_args = self.stat_args();
                 let read_args = self.args.clone();
                 let fetch_guard = read_guard.clone();
                 async move {
                     let path = &fetch_guard.key().path;
+                    let mut options = options::StatOptions::default();
+                    options.version = read_args.version().map(str::to_owned);
+                    let stat_args = OpStat::from_options(&inner.srv.capability(), options)
+                        .map_err(FetchError::from_error)?;
                     let metadata = inner
                         .srv
                         .stat(&inner.ctx, path, stat_args)

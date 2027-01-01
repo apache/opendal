@@ -974,7 +974,7 @@ async fn versions_are_immutable_and_overrides_and_conditions_pass_through() -> R
     );
     let mut options = ReadOptions::default();
     options.override_content_type = Some("application/octet-stream".into());
-    let (_, args, _) = options.into();
+    let (_, args, _) = OpRead::from_options(&op.service().capability(), options)?;
     let reader = op.service().read(op.context(), "object", args)?;
     let (response, _) = reader.open(BytesRange::default()).await?;
     assert_eq!(

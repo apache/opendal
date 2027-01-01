@@ -119,7 +119,7 @@ impl BlockCopy for AzblobCopier {
     async fn source_metadata(&self) -> Result<Metadata> {
         let mut options = options::StatOptions::default();
         options.version = self.args.source_version().map(str::to_owned);
-        let args = options.into();
+        let args = OpStat::from_options(&self.core.capability, options)?;
 
         let resp = self
             .core

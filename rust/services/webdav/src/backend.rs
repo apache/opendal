@@ -597,9 +597,10 @@ mod tests {
 
         assert!(service.capability().list_with_recursive());
         assert!(service.capability().delete_with_recursive());
+        let args = OpList::from_options(&service.capability(), args)?;
         assert!(
             service
-                .list(&OperationContext::default(), "/", args.into())
+                .list(&OperationContext::default(), "/", args)
                 .is_ok()
         );
         Ok(())
@@ -619,7 +620,8 @@ mod tests {
         // `disable_depth_infinity` only controls recursive `PROPFIND`;
         // collection `DELETE` stays recursive per RFC 4918 §9.6.1.
         assert!(service.capability().delete_with_recursive());
-        let err = service.list(&ctx, "/", args.into()).err().unwrap();
+        let args = OpList::from_options(&Capability::new().with_list_with_recursive(true), args)?;
+        let err = service.list(&ctx, "/", args).err().unwrap();
         assert_eq!(err.kind(), ErrorKind::Unsupported);
         assert!(service.list(&ctx, "/", OpList::default()).is_ok());
         Ok(())

@@ -488,7 +488,7 @@ impl Service for SwiftBackend {
                 None => {
                     let mut options = options::StatOptions::default();
                     options.version = args.source_version().map(str::to_owned);
-                    let stat_args: OpStat = options.into();
+                    let stat_args = OpStat::from_options(&core.capability, options)?;
                     let resp = core.swift_get_metadata(&ctx, &from, &stat_args).await?;
                     match resp.status() {
                         StatusCode::OK | StatusCode::NO_CONTENT => {

@@ -39,9 +39,8 @@ use crate::*;
 ///
 /// `Reader` implements `Clone` so you can clone it and store in place where ever you want.
 ///
-/// Chunked open-ended reads can plan from the metadata observed by an earlier
-/// read. A nonempty plan can extend when a completed chunk reports a longer
-/// object. A range starting at the planned end can return EOF without a request.
+/// Chunked open-ended reads use the cached object length when available.
+/// Create a new reader to pick up changes to the object length.
 ///
 /// ## Direct
 ///
@@ -627,9 +626,9 @@ impl Reader {
     /// ranges continue to reject seeks beyond their logical end.
     ///
     /// Without a content length hint, this adapter streams the suffix directly.
-    /// A seek that needs the suffix length can drain the response to determine
-    /// it. If that seek fails or is cancelled, the next read can reopen the
-    /// suffix and resume at the same logical position.
+    /// Seeking outside the buffered bytes or relative to the end requires the
+    /// object length. The adapter uses observed read metadata or calls `stat`.
+    /// If neither is available, the seek returns [`std::io::ErrorKind::Unsupported`].
     ///
     /// # Notes
     ///
@@ -991,7 +990,7 @@ mod tests {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
         let path = "test_file";
 
-        let content = gen_random_bytes();
+        let content = (0..=u8::MAX).cycle().take(4099).collect::<Vec<_>>();
         op.write(path, content.clone())
             .await
             .expect("write must succeed");
@@ -1028,7 +1027,7 @@ mod tests {
         let op = op.with_context(ctx);
         let path = "test_file";
 
-        let content = gen_random_bytes();
+        let content = (0..=u8::MAX).cycle().take(4099).collect::<Vec<_>>();
         op.write(path, content.clone())
             .await
             .expect("write must succeed");

@@ -19,7 +19,7 @@
 
 use crate::*;
 
-pub use jiff::SignedDuration;
+use jiff::SignedDuration;
 pub use std::time::{Duration, UNIX_EPOCH};
 
 /// Parse an ISO 8601 timestamp from a service response.
@@ -64,13 +64,7 @@ pub fn signed_to_duration(value: &str) -> Result<Duration> {
         Error::new(ErrorKind::ConfigInvalid, "failed to parse duration").set_source(err)
     })?;
 
-    signed_duration_to_duration(signed)
-}
-
-/// Convert a jiff [`SignedDuration`] into an unsigned [`Duration`].
-#[inline]
-pub fn signed_duration_to_duration(value: SignedDuration) -> Result<Duration> {
-    Duration::try_from(value).map_err(|err| {
+    Duration::try_from(signed).map_err(|err| {
         Error::new(
             ErrorKind::ConfigInvalid,
             "duration must not be negative or overflow",
@@ -150,7 +144,10 @@ mod tests {
     }
 
     #[test]
-    fn test_signed_duration_to_duration_rejects_negative_values() {
-        assert!(signed_duration_to_duration(SignedDuration::from_secs(-1)).is_err());
+    fn test_signed_to_duration_rejects_negative_values() {
+        assert_eq!(
+            signed_to_duration("-1s").unwrap_err().kind(),
+            ErrorKind::ConfigInvalid
+        );
     }
 }

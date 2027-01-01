@@ -458,7 +458,8 @@ async fn list_tree_with_one_fault(state: Arc<TreeState>) -> (Vec<String>, u32, V
         tree: Some(state.clone()),
     }) as Servicer;
 
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister =
+        ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new()).unwrap();
 
     // Drain it the way RetryLayer does: a temporary error is retried by
     // calling `next()` again on the same lister.
@@ -509,7 +510,8 @@ async fn servicer_flat_lister_preserves_a_directory_when_cancelled() {
         capability: Capability::new().with_list(true),
         tree: Some(state),
     }) as Servicer;
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister =
+        ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new()).unwrap();
 
     let mut next = Box::pin(oio::List::next(&mut lister));
     poll_fn(|cx| {
@@ -553,7 +555,8 @@ async fn servicer_flat_lister_preserves_an_active_directory_when_cancelled() {
         capability: Capability::new().with_list(true),
         tree: Some(state),
     }) as Servicer;
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister =
+        ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new()).unwrap();
 
     let mut paths = Vec::new();
     while paths.last().map(String::as_str) != Some("a/sub/file2") {
@@ -696,7 +699,8 @@ async fn servicer_flat_lister_reports_a_directory_that_keeps_failing() {
         tree: Some(state.clone()),
     }) as Servicer;
 
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister =
+        ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new()).unwrap();
 
     // Walk until the fault, then stop: a caller that does not retry must
     // see the error instead of a short, successful listing.
@@ -731,7 +735,7 @@ async fn servicer_flat_lister_yields_an_empty_subdirectory() -> Result<()> {
             ..Default::default()
         })),
     }) as Servicer;
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new())?;
 
     let mut paths = Vec::new();
     while let Some(entry) = oio::List::next(&mut lister).await? {
@@ -763,7 +767,7 @@ async fn servicer_flat_lister_does_not_duplicate_empty_subdirectory_self_entry()
             ..Default::default()
         })),
     }) as Servicer;
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new())?;
 
     let mut paths = Vec::new();
     while let Some(entry) = oio::List::next(&mut lister).await? {
@@ -787,7 +791,7 @@ async fn servicer_flat_lister_keeps_an_empty_top_level_prefix_empty() -> Result<
             })),
         }) as Servicer;
         let mut lister =
-            ServicerFlatLister::new(OperationContext::new(), srv, prefix, OpList::new());
+            ServicerFlatLister::new(OperationContext::new(), srv, prefix, OpList::new())?;
 
         assert!(
             oio::List::next(&mut lister).await?.is_none(),
@@ -2143,44 +2147,41 @@ async fn native_suffix_and_known_length_do_not_need_stat() -> Result<()> {
 
 #[cfg(feature = "futures")]
 #[tokio::test]
-async fn native_suffix_reader_without_metadata_supports_relative_seeks() -> Result<()> {
-    use futures::{AsyncReadExt, AsyncSeekExt};
+async fn native_suffix_seek_without_read_metadata_needs_stat_only_outside_the_buffer() -> Result<()>
+{
+    use futures::AsyncSeekExt;
     use std::io::SeekFrom;
 
-    let (op, srv) = suffix_operator(
-        Capability::new()
-            .with_read(true)
-            .with_read_with_suffix(true),
-        Fallbacks::default(),
-    );
-    let mut reader = op
-        .reader_with("f")
-        .chunk(2)
-        .await?
-        .into_futures_async_read(BytesRange::suffix(12))
-        .await?;
-    let mut byte = [0; 1];
-    reader.read_exact(&mut byte).await.unwrap();
-    assert_eq!(&byte, b"A");
-    assert_eq!(reader.seek(SeekFrom::Current(1)).await.unwrap(), 2);
-    reader.read_exact(&mut byte).await.unwrap();
-    assert_eq!(&byte, b"C");
-    assert_eq!(reader.seek(SeekFrom::End(-2)).await.unwrap(), 2);
-    assert_eq!(reader.read_to_end_buffer().await.unwrap().to_bytes(), "CD");
-    assert_eq!(reader.seek(SeekFrom::Start(0)).await.unwrap(), 0);
-    assert_eq!(
-        reader.read_to_end_buffer().await.unwrap().to_bytes(),
-        "ABCD"
-    );
-    assert!(srv.stat_versions.lock().unwrap().is_empty());
-    assert_eq!(
-        *srv.opened_ranges.lock().unwrap(),
-        [
-            BytesRange::suffix(12),
-            BytesRange::suffix(2),
-            BytesRange::suffix(4)
-        ]
-    );
+    for stat in [false, true] {
+        let (op, srv) = suffix_operator(
+            Capability::new()
+                .with_read(true)
+                .with_read_with_suffix(true)
+                .with_stat(stat),
+            Fallbacks::default(),
+        );
+        let mut reader = op
+            .reader("f")
+            .await?
+            .into_futures_async_read(BytesRange::suffix(12))
+            .await?;
+        assert_eq!(reader.read_buffer(1).await.unwrap().to_bytes(), "A");
+        assert_eq!(reader.stream_position().await.unwrap(), 1);
+        assert_eq!(reader.seek(SeekFrom::Current(1)).await.unwrap(), 2);
+        assert!(srv.stat_versions.lock().unwrap().is_empty());
+
+        let seek = reader.seek(SeekFrom::Start(0)).await;
+        if stat {
+            assert_eq!(seek.unwrap(), 0);
+            assert_eq!(reader.seek(SeekFrom::End(-2)).await.unwrap(), 2);
+            assert_eq!(*srv.stat_versions.lock().unwrap(), [None]);
+        } else {
+            assert_eq!(seek.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+            assert_eq!(reader.stream_position().await.unwrap(), 2);
+            assert!(srv.stat_versions.lock().unwrap().is_empty());
+        }
+        assert_eq!(reader.read_to_end_buffer().await.unwrap().to_bytes(), "CD");
+    }
     Ok(())
 }
 

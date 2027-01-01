@@ -97,27 +97,17 @@ impl ReadContext {
         self.metadata.get()
     }
 
-    /// Set cached object metadata observed from successful read opens once.
-    pub(crate) fn set_metadata(&self, metadata: Metadata) {
-        let _ = self.metadata.set(metadata);
-    }
-
-    /// Observe read response and cache metadata if available.
+    /// Keep the first complete metadata observed by this reader.
     pub(crate) fn observe_read_response(&self, rp: RpRead) {
-        if let Some(metadata) = rp.into_metadata()
-            && self.metadata().is_none()
-        {
-            self.set_metadata(metadata);
+        if let Some(metadata) = rp.into_metadata() {
+            let _ = self.metadata.set(metadata);
         }
     }
 
     pub(crate) fn check_range(&self, range: BytesRange) -> Result<()> {
-        if matches!(range, BytesRange::Suffix { size } if size > 0) {
-            self.args
-                .check_range(&self.srv.capability(), range)
-                .map_err(|err| err.with_context("service", self.srv.info().scheme()))?;
-        }
-        Ok(())
+        self.args
+            .check_range(&self.srv.capability(), range)
+            .map_err(|err| err.with_context("service", self.srv.info().scheme()))
     }
 
     pub(crate) async fn content_length(&self) -> Result<u64> {
@@ -129,8 +119,17 @@ impl ReadContext {
             return Ok(v);
         }
 
+        let capability = self.srv.capability();
+        if !capability.stat() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "read length requires metadata or stat",
+            )
+            .with_operation(Operation::Read)
+            .with_context("service", self.srv.info().scheme()));
+        }
         let args = OpStat::from_read(self.args());
-        args.check(&self.srv.capability())
+        args.check(&capability)
             .map_err(|err| err.with_context("service", self.srv.info().scheme()))?;
         stat_read_length(&self.ctx, &self.srv, self.path(), args).await
     }
@@ -200,33 +199,7 @@ mod tests {
     use bytes::Bytes;
 
     use super::*;
-
-    fn new_read_context(
-        ctx: OperationContext,
-        srv: Servicer,
-        path: &str,
-        options: crate::raw::OpReader,
-    ) -> crate::Result<ReadContext> {
-        new_read_context_with_args(ctx, srv, path, crate::raw::OpRead::new(), options)
-    }
-
-    fn new_read_context_with_args(
-        ctx: OperationContext,
-        srv: Servicer,
-        path: &str,
-        args: crate::raw::OpRead,
-        options: crate::raw::OpReader,
-    ) -> crate::Result<ReadContext> {
-        let reader = srv.read(&ctx, path, args.clone())?;
-        Ok(ReadContext::new(
-            ctx,
-            srv,
-            path.to_string(),
-            args,
-            options,
-            reader,
-        ))
-    }
+    use crate::types::read::test_utils::{new_read_context, new_read_context_with_args};
 
     #[tokio::test]
     async fn test_parse_into_range_bounded_end_overflow() -> Result<()> {
@@ -251,11 +224,13 @@ mod tests {
     #[tokio::test]
     async fn test_parse_into_range_uses_content_length_hint() -> Result<()> {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
-        let (_, args, options) = options::ReadOptions {
-            content_length_hint: Some(42),
-            ..Default::default()
-        }
-        .into();
+        let (_, args, options) = OpRead::from_options(
+            &op.service().capability(),
+            options::ReadOptions {
+                content_length_hint: Some(42),
+                ..Default::default()
+            },
+        )?;
 
         let ctx = op.context().clone();
         let srv = op.service().clone();
@@ -270,11 +245,13 @@ mod tests {
     #[tokio::test]
     async fn test_parse_into_range_suffix_uses_content_length_hint() -> Result<()> {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
-        let (_, args, options) = options::ReadOptions {
-            content_length_hint: Some(42),
-            ..Default::default()
-        }
-        .into();
+        let (_, args, options) = OpRead::from_options(
+            &op.service().capability(),
+            options::ReadOptions {
+                content_length_hint: Some(42),
+                ..Default::default()
+            },
+        )?;
 
         let ctx = op.context().clone();
         let srv = op.service().clone();

@@ -265,9 +265,22 @@ fn make_write_options() -> WriteOptions {
     options
 }
 
+fn bench_read_capability() -> Capability {
+    Capability::new()
+        .with_read(true)
+        .with_read_with_version(true)
+        .with_read_with_if_match(true)
+        .with_read_with_if_none_match(true)
+        .with_read_with_if_version_match(true)
+        .with_read_with_if_version_not_match(true)
+        .with_read_with_if_modified_since(true)
+        .with_read_with_if_unmodified_since(true)
+}
+
 fn make_op_read() -> OpRead {
-    let (_, args, _) = make_read_options().into();
-    args
+    OpRead::from_options(&bench_read_capability(), make_read_options())
+        .expect("benchmark capability supports the read options")
+        .1
 }
 
 fn bench_write_capability() -> Capability {
@@ -464,10 +477,12 @@ mod raw_freeze {
 
     #[divan::bench]
     fn compact_read(bencher: Bencher) {
+        let capability = bench_read_capability();
         bencher
             .with_inputs(make_read_options)
             .bench_values(|options| {
-                let (_, args, _): (_, OpRead, _) = options.into();
+                let (_, args, _) = OpRead::from_options(&capability, options)
+                    .expect("benchmark capability supports the read options");
                 black_box(args)
             });
     }

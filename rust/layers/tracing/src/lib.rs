@@ -214,10 +214,6 @@ impl Execute for TracingExecutor {
             .try_execute(Box::pin(f.instrument(Span::current())))
     }
 
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        self.inner.timeout()
-    }
-
     fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
         self.inner.sleep(duration)
     }

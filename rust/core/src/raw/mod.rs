@@ -77,7 +77,6 @@ pub use futures_util::BoxedFuture;
 pub use futures_util::BoxedStaticFuture;
 pub use futures_util::ConcurrentTasks;
 pub use futures_util::MaybeSend;
-pub(crate) use futures_util::race_timeout;
 
 mod enum_utils;
 pub use enum_utils::*;

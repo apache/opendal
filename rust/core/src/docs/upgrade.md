@@ -10,6 +10,17 @@ Set these options before calling the corresponding `Op*::from_options(&capabilit
 
 Replace the hidden `OpWrite::into_content_type` and `OpCompose::into_content_type` with `OpWrite::with_content_type` and `OpCompose::with_content_type`. Both return `Result<Self>` and report `ErrorKind::ConfigInvalid` if the compact block exceeds `u16::MAX` bytes. `MimeGuessLayer` propagates this error on writes and compositions.
 
+## Move per-request deadlines to the HTTP transport in Rust 0.61
+
+Remove `Execute::timeout()` from custom executors and wrappers. Executors
+schedule tasks and can still provide timers through `Execute::sleep`.
+
+`TimeoutLayer` now uses only `apply_service`. It bounds each asynchronous service
+or I/O body method, including the time `close` spends waiting for outstanding
+parts. It no longer sets a separate deadline for each background write or copy
+task. For per-request deadlines, including individual part uploads and copies,
+configure your `HttpTransport` (for example, the reqwest `timeout` option).
+
 ## Simplify the raw read checksum hint in Rust 0.61
 
 Rust 0.61 removes four `raw::OpRead` methods from 0.60. Use `checksum()` in

@@ -32,8 +32,8 @@ use crate::*;
 /// replace them for a derived operator.
 ///
 /// Layers that replace the HTTP transport or executor must keep forwarding
-/// requests or tasks to the previous value. Otherwise, composed features such as
-/// retry, timeout, tracing, and metrics can be bypassed.
+/// requests, tasks, and timers to the previous value. Otherwise, they can bypass
+/// transport settings, tracing, or metrics and change the timers available to layers.
 #[derive(Clone, Debug)]
 pub struct OperationContext {
     http_transport: HttpTransporter,

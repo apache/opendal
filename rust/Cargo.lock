@@ -1856,7 +1856,6 @@ dependencies = [
  "crc-fast",
  "futures-util",
  "getrandom 0.4.4",
- "gloo-timers",
  "http 1.6.0",
  "opendal",
  "rand 0.10.5",

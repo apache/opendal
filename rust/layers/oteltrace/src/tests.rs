@@ -237,10 +237,6 @@ impl Execute for QueuedExecutor {
         Ok(())
     }
 
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        Some(Box::pin(future::ready(())))
-    }
-
     fn sleep(&self, _duration: Duration) -> Option<BoxedStaticFuture<()>> {
         Some(Box::pin(future::ready(())))
     }
@@ -340,7 +336,6 @@ async fn executor_propagates_submission_context_to_task() {
         "execute must not be delegated through try_execute"
     );
     task.await;
-    executor.timeout().unwrap().await;
 }
 
 #[derive(Debug)]

@@ -28,7 +28,7 @@
     "@fontsource-variable/noto-sans-sc": "6.0.1",
     "@fontsource-variable/noto-sans-telugu": "6.0.0",
     "@fontsource/noto-sans-math": "6.0.0",
-    "@mdx-js/react": "^3.1.1",
+    "@mdx-js/react": "^3.2.0",
     "@napi-rs/canvas": "1.2.1",
     "badge-maker": "6.0.0",
     "cheerio": "1.2.0",

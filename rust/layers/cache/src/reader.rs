@@ -954,10 +954,6 @@ impl ReadStream for CachedStream {
 }
 
 impl Read for CachedReader {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.origin()?.check_range(range)
-    }
-
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn ReadStreamDyn>)> {
         let mut prepared = self.prepare(range).await;
         if matches!(prepared, Err(FillError::Changed)) {

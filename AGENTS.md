@@ -102,6 +102,21 @@ attention and uphold project quality.
   re-insert it. Do not request local hardening (such as cancellation guards,
   trigger tests, or collation edge cases) on top of an emulated capability;
   question the premise first and close or escalate instead of polishing it.
+- **Core and layer boundaries:** Judge every core or layer design by real-world
+  usage breadth and depth. Do not add fields, hidden flags, mutable
+  back-channels, `thread_local!` state, high-level handle dependencies in
+  `raw`, or stack-wide trait forwarding to `Op*`, `raw::oio::*`, `Service`,
+  `OperationContext`, `Execute`, or public handles to defend rare or synthetic
+  layer-on-layer or mock-service combinations. When an implementation or review
+  finding starts pushing toward a core-primitive patch, stop and reassess the
+  premise first—prefer removing over-defensive code, keeping simple explicit
+  rules, or reusing existing primitives over adding a new mechanism to mask an
+  old one. Reviewers must not request core-level guards for rare or synthetic
+  combinations unless they demonstrate silent data corruption or a security
+  risk in real use, and must flag leaks into core primitives or
+  disproportionate complexity as premise blockers; authors and maintainers
+  should push back on over-defensive review findings rather than patching core
+  to clear them.
 - **High-signal comments:** Post review comments only for concrete defects,
   contract or capability mismatches, missing evidence, security risks, or
   maintainability regressions backed by specific code references. Omit filler,
@@ -346,7 +361,7 @@ When adding or changing a public optional layer:
 3. Add or update the corresponding `layers-*` feature and optional dependency in `rust/opendal/Cargo.toml`.
 4. Re-export it from the facade when users should access it through `opendal::layers`.
 
-Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward unchanged operations with their context, and report the wrapped stack's capabilities. Construct the internal `*Service` wrapper directly inside `Layer::apply_service` and keep it private unless external callers need to name it; avoid leftover `layer()` trampolines and `#[doc(hidden)] pub` service structs. Context hooks receive the final service stack. Resource wrappers should forward through the previous transport or executor when earlier layers must remain effective.
+Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward unchanged operations with their context, and report the wrapped stack's capabilities. Construct the internal `*Service` wrapper directly inside `Layer::apply_service` and keep it private unless external callers need to name it; avoid leftover `layer()` trampolines and `#[doc(hidden)] pub` service structs. Context hooks receive the final service stack. Resource wrappers should forward through the previous transport or executor when earlier layers must remain effective. Keep layers self-contained over the existing `Service` and `OperationContext` contracts: do not introduce layer-to-layer hints in `Op*`, layer-specific hooks on `Execute`, `thread_local!` coordination, or private callbacks on public handles such as `Reader` or `Writer`.
 
 ## Testing Expectations
 

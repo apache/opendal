@@ -382,8 +382,7 @@ impl Read for ObservedReader {
                     etag.as_deref(),
                     version.as_deref(),
                     self.probe.expose_version,
-                    self.probe
-                        .checksum(Some(range), self.args.checksum_for_range(range)),
+                    self.probe.checksum(Some(range), self.args.checksum()),
                 );
                 if let Some(content_type) = self.args.override_content_type() {
                     self.probe
@@ -835,31 +834,31 @@ async fn automatic_checksum_hint_preserves_a_fresh_cache_hit() -> Result<()> {
     origin.delete("object").await?;
     assert_eq!(reader.read("object").await?.to_bytes(), "cached bytes");
     assert_eq!(
-        reader
-            .read_with("object")
-            .checksum(true)
-            .await
-            .unwrap_err()
-            .kind(),
-        ErrorKind::NotFound,
+        reader.read_with("object").checksum(true).await?.to_bytes(),
+        "cached bytes"
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn checksum_hint_reaches_stat_for_stale_and_fresh_pointers() -> Result<()> {
-    for ttl in [Duration::ZERO, Duration::MAX] {
-        let (probe, checksums) = opt_in_checksum_probe();
-        let origin = memory()?.layer(probe);
-        origin.write("object", "123456789").await?;
-        let cached = origin.layer(CacheLayer::new(memory()?)?.with_ttl(ttl));
-        assert_eq!(cached.read("object").await?.to_bytes(), "123456789");
+async fn strict_reads_use_cached_metadata_until_revalidation() -> Result<()> {
+    let (probe, checksums) = opt_in_checksum_probe();
+    let origin = memory()?.layer(probe);
+    origin.write("object", "123456789").await?;
+    let layer = CacheLayer::new(memory()?)?;
+    let cached = origin.clone().layer(layer.clone().with_ttl(Duration::MAX));
+    assert_eq!(cached.read("object").await?.to_bytes(), "123456789");
 
-        let verified = cached.layer(ChecksumLayer::new().with_require_read(true));
-        assert_eq!(verified.read("object").await?.to_bytes(), "123456789");
-        assert_eq!(*checksums.stat_hints.lock().unwrap(), [true]);
-        assert_eq!(checksums.read_hints.lock().unwrap().len(), 1);
-    }
+    let strict = ChecksumLayer::new().with_require_read(true);
+    let verified = cached.layer(strict.clone());
+    let error = verified.read("object").await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
+    assert!(checksums.stat_hints.lock().unwrap().is_empty());
+
+    let revalidated = origin.layer(layer.with_ttl(Duration::ZERO)).layer(strict);
+    assert_eq!(revalidated.read("object").await?.to_bytes(), "123456789");
+    assert_eq!(*checksums.stat_hints.lock().unwrap(), [true]);
+    assert_eq!(checksums.read_hints.lock().unwrap().len(), 1);
     Ok(())
 }
 
@@ -908,101 +907,33 @@ async fn revalidation_keeps_checksum_only_for_the_same_object() -> Result<()> {
 }
 
 #[tokio::test]
-async fn fresh_pointer_without_checksum_cannot_reuse_chunks_for_a_new_identity() -> Result<()> {
-    for stat_returns_checksum in [true, false] {
-        let (probe, checksums) = opt_in_checksum_probe();
-        let origin = memory()?.layer(probe);
-        origin.write("object", "abcdefghi").await?;
-        let cached = origin
-            .clone()
-            .layer(CacheLayer::new(memory()?)?.with_ttl(Duration::MAX));
-        assert_eq!(cached.read("object").await?.to_bytes(), "abcdefghi");
-
-        // The source checksum now describes a different, equal-length object.
-        origin.write("object", "123456789").await?;
-        if !stat_returns_checksum {
-            *checksums.stat.lock().unwrap() = None;
-        }
-        let verified = cached.layer(ChecksumLayer::new().with_require_read(true));
-        assert_eq!(verified.read("object").await?.to_bytes(), "123456789");
-        assert_eq!(*checksums.stat_hints.lock().unwrap(), [true]);
-        let expected_range = if stat_returns_checksum {
-            (0..9).into()
-        } else {
-            BytesRange::default()
-        };
-        assert_eq!(
-            checksums.read_hints.lock().unwrap().last(),
-            Some(&(expected_range, true))
-        );
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn checksum_hints_keep_their_scope_when_cache_ranges_are_aligned() -> Result<()> {
-    for (range, explicit, aligned, expected_hint) in [
-        (0..2, false, 0..4, true),
-        (1..3, false, 0..4, false),
-        (4..6, false, 4..8, false),
-        (4..6, true, 4..8, true),
-    ] {
-        let (probe, checksums) = opt_in_checksum_probe();
-        let observations = probe.observed.clone();
-        let origin = memory()?.layer(probe);
-        origin.write("object", "123456789").await?;
-        let verified = origin
-            .layer(
-                CacheLayer::new(memory()?)?
-                    .with_chunk_size(4)
-                    .with_ttl(Duration::ZERO),
-            )
-            .layer(ChecksumLayer::new().with_require_read(true));
-
-        // Discover a pointer with a digest and cache only the last chunk.
-        assert_eq!(
-            verified
-                .read_with("object")
-                .range(8..9)
-                .checksum(true)
-                .await?
-                .to_bytes(),
-            "9"
-        );
-        checksums.read_hints.lock().unwrap().clear();
-        let expected = &b"123456789"[range.start as usize..range.end as usize];
-        assert_eq!(
-            verified
-                .read_with("object")
-                .range(range)
-                .checksum(explicit)
-                .await?
-                .to_vec(),
-            expected
-        );
-        assert_eq!(observations.pinned.load(Ordering::Relaxed), 1);
-        assert_eq!(
-            *checksums.read_hints.lock().unwrap(),
-            [(aligned.into(), expected_hint)]
-        );
-        assert_eq!(*checksums.stat_hints.lock().unwrap(), [expected_hint]);
-    }
-
-    // A cold nonzero request can also align down to zero during discovery.
+async fn aligned_discovery_and_backfill_preserve_the_checksum_hint() -> Result<()> {
     let (probe, checksums) = opt_in_checksum_probe();
+    let observations = probe.observed.clone();
     let origin = memory()?.layer(probe);
     origin.write("object", "123456789").await?;
     let verified = origin
-        .layer(CacheLayer::new(memory()?)?.with_chunk_size(4))
-        .layer(ChecksumLayer::new().with_require_read(true));
+        .layer(
+            CacheLayer::new(memory()?)?
+                .with_chunk_size(4)
+                .with_ttl(Duration::ZERO),
+        )
+        .layer(ChecksumLayer::new());
+
     assert_eq!(
         verified.read_with("object").range(1..3).await?.to_bytes(),
         "23"
     );
     assert_eq!(
-        *checksums.read_hints.lock().unwrap(),
-        [((0..4).into(), false)]
+        verified.read_with("object").range(4..6).await?.to_bytes(),
+        "56"
     );
+    assert_eq!(observations.pinned.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        *checksums.read_hints.lock().unwrap(),
+        [((0..4).into(), true), ((4..8).into(), true)]
+    );
+    assert_eq!(*checksums.stat_hints.lock().unwrap(), [true]);
     Ok(())
 }
 

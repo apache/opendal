@@ -10,6 +10,17 @@ Set these options before calling the corresponding `Op*::from_options(&capabilit
 
 Replace the hidden `OpWrite::into_content_type` and `OpCompose::into_content_type` with `OpWrite::with_content_type` and `OpCompose::with_content_type`. Both return `Result<Self>` and report `ErrorKind::ConfigInvalid` if the compact block exceeds `u16::MAX` bytes. `MimeGuessLayer` propagates this error on writes and compositions.
 
+## Simplify the raw read checksum hint in Rust 0.61
+
+Rust 0.61 removes four `raw::OpRead` methods from 0.60. Use `checksum()` in
+place of `checksum_for_range()` and `with_checksum(true)` in place of
+`with_checksum_for_zero_offset()` or `with_required_checksum_for_zero_offset()`.
+The hint applies to every range. Configure strict verification on `ChecksumLayer`
+instead of checking `requires_checksum_for_zero_offset()` in a service or layer.
+
+`CacheLayer` reuses fresh metadata within its TTL even when it lacks a checksum.
+A strict whole-object read then returns `Unsupported`.
+
 ## Provide a Reqsign crypto provider for GHAC v2 in Rust 0.61
 
 `opendal-service-ghac` now computes the cache service v2 version SHA-256 digest

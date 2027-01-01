@@ -207,7 +207,7 @@ impl oio::Read for FixtureReader {
             .lock()
             .unwrap()
             .read_hints
-            .push(self.args.checksum_for_range(range));
+            .push(self.args.checksum());
         let mut metadata = MetadataBuilder::file(SOURCE.len() as u64);
         // An unsolicited bad checksum makes disabled verification observable even without a hint.
         metadata.checksum(Checksum::new(ChecksumAlgo::Crc32c, [0; 4]));

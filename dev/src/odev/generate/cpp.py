@@ -428,24 +428,14 @@ OPTIONS = [
             ("concurrent", OptionKind.USIZE),
             ("chunk", OptionKind.OPTION_USIZE),
             ("replace_metadata", OptionKind.BOOL),
+            ("user_metadata", OptionKind.OPTION_STRING_MAP),
+            ("content_type", OptionKind.OPTION_STRING),
+            ("content_language", OptionKind.OPTION_STRING),
+            ("content_disposition", OptionKind.OPTION_STRING),
+            ("content_encoding", OptionKind.OPTION_STRING),
+            ("cache_control", OptionKind.OPTION_STRING),
         ],
         cpp_rewrites=[
-            (
-                (
-                    "When enabled, the copy uses the supplied metadata and resets omitted "
-                    "fields to service defaults or leaves them unset. Leave all metadata "
-                    "options unset to clear the copied metadata."
-                ),
-                "When enabled, the copy clears the copied metadata and uses service defaults.",
-            ),
-            (
-                (
-                    " It returns "
-                    "[`crate::ErrorKind::ConfigInvalid`] if any metadata option is supplied "
-                    "while this flag is `false`."
-                ),
-                "",
-            ),
             (
                 (
                     "It can use the value to plan copied ranges and to construct the returned "
@@ -526,6 +516,12 @@ APPENDED_OPTIONALS = {
     ("ReadOptions", "if_version_match"),
     ("ReadOptions", "if_version_not_match"),
     ("WriteOptions", "content_language"),
+    ("CopyOptions", "user_metadata"),
+    ("CopyOptions", "content_type"),
+    ("CopyOptions", "content_language"),
+    ("CopyOptions", "content_disposition"),
+    ("CopyOptions", "content_encoding"),
+    ("CopyOptions", "cache_control"),
 }
 
 

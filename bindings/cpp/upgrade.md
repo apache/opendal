@@ -115,10 +115,24 @@ OpenDAL headers and libraries.
 
 ## Replacing metadata during copy
 
-Set `CopyOptions::replace_metadata` to clear copied metadata, including on
-a same-path copy. Check `Capability::copy_with_replace_metadata` first.
-The new boolean is the last member of `CopyOptions`. Add a seventh name to
-structured bindings that decompose this type, or use named member access.
+`opendal::CopyOptions` now includes `user_metadata`, `content_type`,
+`content_language`, `content_disposition`, `content_encoding`, and
+`cache_control` after the seventh member, `replace_metadata`, in that order.
+All six default to `std::nullopt`, so existing six- and seven-member C++17
+positional initializers remain warning-free under `-Wmissing-field-initializers`.
+Update structured bindings to name all 13 members or use named member access.
+The layout changed, so rebuild all C++ objects with matching OpenDAL headers
+and libraries.
+
+Check `op.Info().copy_with_replace_metadata` and set `replace_metadata = true`
+before passing any of these fields to `op.Copy(from, to, options)`. Supplying
+one with replacement disabled fails with `ConfigInvalid`. A `user_metadata` map,
+including an empty map, also requires `op.Info().copy_with_user_metadata`.
+
+Replacement resets omitted fields to service defaults or leaves them unset.
+Leave all six unset to clear copied metadata, including on a same-path copy.
+The five presentation headers are best effort. Use `op.Stat(to)` to verify
+the stored values.
 
 ## Write checksum verification
 

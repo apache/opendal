@@ -693,6 +693,12 @@ fn absent_copy_options() -> ffi::FfiCopyOptions {
         concurrent: 0,
         chunk: bridge_usize(None),
         replace_metadata: false,
+        user_metadata: bridge_string_map(None),
+        content_type: bridge_string(None),
+        content_language: bridge_string(None),
+        content_disposition: bridge_string(None),
+        content_encoding: bridge_string(None),
+        cache_control: bridge_string(None),
     }
 }
 
@@ -706,6 +712,12 @@ fn test_copy_options_carry_every_field() {
         concurrent: 4,
         chunk: bridge_usize(Some(16)),
         replace_metadata: true,
+        user_metadata: bridge_string_map(Some(&[("owner", "cpp"), ("Key", "Value")])),
+        content_type: bridge_string(Some("text/plain")),
+        content_language: bridge_string(Some("fr-CA, en")),
+        content_disposition: bridge_string(Some("inline")),
+        content_encoding: bridge_string(Some("identity")),
+        cache_control: bridge_string(Some("max-age=60")),
     };
 
     // The options that C++ does not expose keep their core defaults.
@@ -717,7 +729,28 @@ fn test_copy_options_carry_every_field() {
     expected.concurrent = 4;
     expected.chunk = Some(16);
     expected.replace_metadata = true;
+    expected.user_metadata = Some(HashMap::from([
+        ("owner".to_string(), "cpp".to_string()),
+        ("Key".to_string(), "Value".to_string()),
+    ]));
+    expected.content_type = Some("text/plain".to_string());
+    expected.content_language = Some("fr-CA, en".to_string());
+    expected.content_disposition = Some("inline".to_string());
+    expected.content_encoding = Some("identity".to_string());
+    expected.cache_control = Some("max-age=60".to_string());
     assert_eq!(CopyOptions::from(opts), expected);
+}
+
+#[test]
+fn test_copy_options_keep_explicit_empty_user_metadata() {
+    let opts = ffi::FfiCopyOptions {
+        replace_metadata: true,
+        user_metadata: bridge_string_map(Some(&[])),
+        ..absent_copy_options()
+    };
+
+    let options = CopyOptions::from(opts);
+    assert_eq!(options.user_metadata, Some(HashMap::new()));
 }
 
 #[test]

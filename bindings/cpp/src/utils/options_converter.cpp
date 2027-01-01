@@ -231,6 +231,12 @@ ffi::options::FfiCopyOptions ToFfiOptions(const CopyOptions &options) {
       options.concurrent,
       ToFfiOptionalUsize(options.chunk),
       options.replace_metadata,
+      ToFfiOptionalStringMap(options.user_metadata),
+      ToFfiOptionalString(options.content_type),
+      ToFfiOptionalString(options.content_language),
+      ToFfiOptionalString(options.content_disposition),
+      ToFfiOptionalString(options.content_encoding),
+      ToFfiOptionalString(options.cache_control),
   };
 }
 

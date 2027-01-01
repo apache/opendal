@@ -162,6 +162,12 @@ pub mod ffi {
         concurrent: usize,
         chunk: OptionalUsize,
         replace_metadata: bool,
+        user_metadata: OptionalStringMap,
+        content_type: OptionalString,
+        content_language: OptionalString,
+        content_disposition: OptionalString,
+        content_encoding: OptionalString,
+        cache_control: OptionalString,
     }
 
     struct FfiRenameOptions {
@@ -448,17 +454,17 @@ impl From<ffi::FfiCopyOptions> for opendal::options::CopyOptions {
         options.concurrent = opts.concurrent;
         options.chunk = optional_usize(opts.chunk);
         options.replace_metadata = opts.replace_metadata;
+        options.user_metadata = optional_string_map(opts.user_metadata);
+        options.content_type = optional_string(opts.content_type);
+        options.content_language = optional_string(opts.content_language);
+        options.content_disposition = optional_string(opts.content_disposition);
+        options.content_encoding = optional_string(opts.content_encoding);
+        options.cache_control = optional_string(opts.cache_control);
         // Not exposed in C++ yet:
         // - `if_none_match`
         // - `if_version_match`
         // - `if_version_not_match`
         // - `if_not_changed`
-        // - `user_metadata`
-        // - `content_type`
-        // - `content_language`
-        // - `content_disposition`
-        // - `content_encoding`
-        // - `cache_control`
         options
     }
 }

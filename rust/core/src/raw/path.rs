@@ -77,27 +77,6 @@ pub fn build_relative_path(root: &str, path: &str) -> String {
     }
 }
 
-/// Deprecated alias for [`build_absolute_path`].
-#[deprecated(note = "use build_absolute_path instead")]
-#[inline]
-pub fn build_abs_path(root: &str, path: &str) -> String {
-    build_absolute_path(root, path)
-}
-
-/// Deprecated alias for [`build_rooted_absolute_path`].
-#[deprecated(note = "use build_rooted_absolute_path instead")]
-#[inline]
-pub fn build_rooted_abs_path(root: &str, path: &str) -> String {
-    build_rooted_absolute_path(root, path)
-}
-
-/// Deprecated alias for [`build_relative_path`].
-#[deprecated(note = "use build_relative_path instead")]
-#[inline]
-pub fn build_rel_path(root: &str, path: &str) -> String {
-    build_relative_path(root, path)
-}
-
 /// Normalize an operation path relative to the operator's root.
 ///
 /// Strip leading `/`, collapse repeated `/`, and remove `.` components.

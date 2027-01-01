@@ -458,7 +458,8 @@ async fn list_tree_with_one_fault(state: Arc<TreeState>) -> (Vec<String>, u32, V
         tree: Some(state.clone()),
     }) as Servicer;
 
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister =
+        ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new()).unwrap();
 
     // Drain it the way RetryLayer does: a temporary error is retried by
     // calling `next()` again on the same lister.
@@ -509,7 +510,8 @@ async fn servicer_flat_lister_preserves_a_directory_when_cancelled() {
         capability: Capability::new().with_list(true),
         tree: Some(state),
     }) as Servicer;
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister =
+        ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new()).unwrap();
 
     let mut next = Box::pin(oio::List::next(&mut lister));
     poll_fn(|cx| {
@@ -553,7 +555,8 @@ async fn servicer_flat_lister_preserves_an_active_directory_when_cancelled() {
         capability: Capability::new().with_list(true),
         tree: Some(state),
     }) as Servicer;
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister =
+        ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new()).unwrap();
 
     let mut paths = Vec::new();
     while paths.last().map(String::as_str) != Some("a/sub/file2") {
@@ -696,7 +699,8 @@ async fn servicer_flat_lister_reports_a_directory_that_keeps_failing() {
         tree: Some(state.clone()),
     }) as Servicer;
 
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister =
+        ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new()).unwrap();
 
     // Walk until the fault, then stop: a caller that does not retry must
     // see the error instead of a short, successful listing.
@@ -731,7 +735,7 @@ async fn servicer_flat_lister_yields_an_empty_subdirectory() -> Result<()> {
             ..Default::default()
         })),
     }) as Servicer;
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new())?;
 
     let mut paths = Vec::new();
     while let Some(entry) = oio::List::next(&mut lister).await? {
@@ -763,7 +767,7 @@ async fn servicer_flat_lister_does_not_duplicate_empty_subdirectory_self_entry()
             ..Default::default()
         })),
     }) as Servicer;
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new())?;
 
     let mut paths = Vec::new();
     while let Some(entry) = oio::List::next(&mut lister).await? {
@@ -787,7 +791,7 @@ async fn servicer_flat_lister_keeps_an_empty_top_level_prefix_empty() -> Result<
             })),
         }) as Servicer;
         let mut lister =
-            ServicerFlatLister::new(OperationContext::new(), srv, prefix, OpList::new());
+            ServicerFlatLister::new(OperationContext::new(), srv, prefix, OpList::new())?;
 
         assert!(
             oio::List::next(&mut lister).await?.is_none(),

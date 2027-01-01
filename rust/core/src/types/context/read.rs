@@ -224,11 +224,13 @@ mod tests {
     #[tokio::test]
     async fn test_parse_into_range_uses_content_length_hint() -> Result<()> {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
-        let (_, args, options) = options::ReadOptions {
-            content_length_hint: Some(42),
-            ..Default::default()
-        }
-        .into();
+        let (_, args, options) = OpRead::from_options(
+            &op.service().capability(),
+            options::ReadOptions {
+                content_length_hint: Some(42),
+                ..Default::default()
+            },
+        )?;
 
         let ctx = op.context().clone();
         let srv = op.service().clone();
@@ -243,11 +245,13 @@ mod tests {
     #[tokio::test]
     async fn test_parse_into_range_suffix_uses_content_length_hint() -> Result<()> {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
-        let (_, args, options) = options::ReadOptions {
-            content_length_hint: Some(42),
-            ..Default::default()
-        }
-        .into();
+        let (_, args, options) = OpRead::from_options(
+            &op.service().capability(),
+            options::ReadOptions {
+                content_length_hint: Some(42),
+                ..Default::default()
+            },
+        )?;
 
         let ctx = op.context().clone();
         let srv = op.service().clone();

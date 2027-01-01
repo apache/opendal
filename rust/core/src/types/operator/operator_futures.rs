@@ -1831,8 +1831,8 @@ impl<F: Future<Output = Result<Metadata>>> FutureCompose<F> {
     }
 
     /// Set destination user metadata.
-    pub fn user_metadata(mut self, value: HashMap<String, String>) -> Self {
-        self.args.0.user_metadata = Some(value);
+    pub fn user_metadata(mut self, data: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.args.0.user_metadata = Some(HashMap::from_iter(data));
         self
     }
 
@@ -1910,8 +1910,8 @@ impl<F: Future<Output = Result<Composer>>> FutureComposer<F> {
     }
 
     /// Set destination user metadata.
-    pub fn user_metadata(mut self, value: HashMap<String, String>) -> Self {
-        self.args.user_metadata = Some(value);
+    pub fn user_metadata(mut self, data: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.args.user_metadata = Some(HashMap::from_iter(data));
         self
     }
 

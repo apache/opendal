@@ -18,7 +18,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use http::{Request, Response, StatusCode};
-use opendal_core::raw::{Service, oio::List};
+use opendal_core::raw::{OpList, Service, oio::List};
 use opendal_core::*;
 use opendal_service_github::Github;
 
@@ -104,7 +104,8 @@ async fn retry_after_tree_error_returns_the_complete_page() -> Result<()> {
     let (ctx, service) = operator(true)?.into_parts();
     let mut options = options::ListOptions::default();
     options.recursive = true;
-    let mut lister = service.list(&ctx, "src/li", options.into())?;
+    let args = OpList::from_options(&service.capability(), options)?;
+    let mut lister = service.list(&ctx, "src/li", args)?;
     assert!(lister.next().await.unwrap_err().is_temporary());
 
     let mut paths = Vec::new();

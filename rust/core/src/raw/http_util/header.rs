@@ -55,16 +55,6 @@ pub fn parse_location(headers: &HeaderMap) -> Result<Option<&str>> {
     parse_header_to_str(headers, LOCATION)
 }
 
-/// Parse cache control from header map.
-///
-/// # Note
-///
-/// The returned value is the raw string of `cache-control` header,
-/// maybe `no-cache`, `max-age=3600`, etc.
-pub fn parse_cache_control(headers: &HeaderMap) -> Result<Option<&str>> {
-    parse_header_to_str(headers, CACHE_CONTROL)
-}
-
 /// Parse content length from header map.
 pub fn parse_content_length(headers: &HeaderMap) -> Result<Option<u64>> {
     parse_header_to_str(headers, CONTENT_LENGTH)?
@@ -288,7 +278,7 @@ pub fn parse_into_metadata(path: &str, headers: &HeaderMap) -> Result<Metadata> 
         MetadataBuilder::dir()
     };
 
-    if let Some(v) = parse_cache_control(headers)? {
+    if let Some(v) = parse_header_to_str(headers, CACHE_CONTROL)? {
         m.cache_control(v);
     }
 

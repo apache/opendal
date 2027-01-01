@@ -161,12 +161,10 @@ impl oio::AppendWrite for AzblobWriter {
         // changes nothing, so read the blob properties instead of appending.
         if size == 0 {
             let stat_args = if include_conditions {
-                OpStat::from({
-                    let mut options = options::StatOptions::default();
-                    options.if_match = self.op.if_match().map(str::to_owned);
-                    options.if_none_match = self.op.if_none_match().map(str::to_owned);
-                    options
-                })
+                let mut options = options::StatOptions::default();
+                options.if_match = self.op.if_match().map(str::to_owned);
+                options.if_none_match = self.op.if_none_match().map(str::to_owned);
+                OpStat::from_options(&self.core.capability, options)?
             } else {
                 OpStat::default()
             };

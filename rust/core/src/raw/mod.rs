@@ -79,7 +79,7 @@ pub use futures_util::ConcurrentTasks;
 pub use futures_util::MaybeSend;
 
 mod enum_utils;
-pub use enum_utils::*;
+pub use enum_utils::TwoWays;
 
 // Expose as a pub mod to avoid confusing.
 pub mod oio;

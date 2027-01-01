@@ -43,7 +43,7 @@ use crate::*;
 /// - When BytesContentRange's range is known, it must be non-empty.
 /// - When BytesContentRange's range is no known, we don't know whether it's empty.
 #[allow(clippy::len_without_is_empty)]
-#[derive(Debug, Default, Clone, Copy, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Default, Clone, Copy, Eq, PartialEq)]
 pub struct BytesContentRange(
     /// Start position of the range. `None` means unknown.
     Option<u64>,
@@ -239,13 +239,13 @@ mod tests {
     }
 
     #[test]
-    fn test_invalid_outbound_content_range() -> Result<(), Box<dyn std::error::Error>> {
+    fn test_invalid_outbound_content_range() -> Result<()> {
         for range in [
             BytesContentRange::default(),
-            serde_json::from_str("[0,null,null]")?,
-            serde_json::from_str("[null,0,null]")?,
-            serde_json::from_str("[0,null,1]")?,
-            serde_json::from_str("[null,0,1]")?,
+            BytesContentRange(Some(0), None, None),
+            BytesContentRange(None, Some(0), None),
+            BytesContentRange(Some(0), None, Some(1)),
+            BytesContentRange(None, Some(0), Some(1)),
             BytesContentRange::default().with_range(1, 0),
             BytesContentRange::default().with_range(1, 0).with_size(2),
             "bytes 0-1/1".parse()?,

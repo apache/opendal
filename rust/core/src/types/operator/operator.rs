@@ -231,12 +231,6 @@ impl std::fmt::Debug for Operator {
 
 /// # Operator basic API.
 impl Operator {
-    /// Convert a `Servicer` into an operator.
-    #[deprecated(since = "0.58.0", note = "use `Operator::from_parts` instead")]
-    pub fn from_inner(srv: Servicer) -> Self {
-        Self::from_parts(OperationContext::default(), srv)
-    }
-
     /// Build an operator from a pre-composed `ctx` and `service`.
     ///
     /// This is the low-level constructor for callers that already have a
@@ -1096,15 +1090,18 @@ impl Operator {
             WriteInputInner::Source(reader, range) => {
                 let size = range.end.checked_sub(range.start).ok_or_else(|| {
                     Error::new(ErrorKind::ConfigInvalid, "inverted write source range")
+                        .with_context("service", srv.info().scheme())
                 })?;
                 if opts.append || opts.checksum.is_some() || cfg!(target_arch = "wasm32") {
                     return Err(Error::new(
                         ErrorKind::Unsupported,
                         "streaming writes require a native target without append or write checksum",
-                    ));
+                    )
+                    .with_context("service", srv.info().scheme()));
                 }
                 let capability = srv.capability();
-                let (mut args, options) = OpWrite::from_options(&capability, opts)?;
+                let (mut args, options) = OpWrite::from_options(&capability, opts)
+                    .map_err(|err| err.with_context("service", srv.info().scheme()))?;
                 if capability
                     .write_total_max_size()
                     .is_some_and(|max| size > max)
@@ -1112,7 +1109,8 @@ impl Operator {
                     return Err(Error::new(
                         ErrorKind::ConfigInvalid,
                         "reader input exceeds destination write size limit",
-                    ));
+                    )
+                    .with_context("service", srv.info().scheme()));
                 }
                 let chunk = if capability.write_can_multi() {
                     options
@@ -1124,7 +1122,8 @@ impl Operator {
                     size
                 }
                 .max(1);
-                args.set_source(size, chunk)?;
+                args.set_source(size, chunk)
+                    .map_err(|err| err.with_context("service", srv.info().scheme()))?;
                 let reader = reader.into_write_source();
                 let mut writer = srv.write(&ctx, &path, args)?;
                 let result = async {
@@ -1609,11 +1608,10 @@ impl Operator {
         &self,
         from: &str,
         to: &str,
-        opts: impl Into<options::CopyOptions>,
+        opts: options::CopyOptions,
     ) -> Result<Metadata> {
         let from = normalize_path(from);
         let to = normalize_path(to);
-        let opts = opts.into();
 
         Self::copy_inner(
             self.context().clone(),
@@ -1629,11 +1627,10 @@ impl Operator {
         &self,
         from: &str,
         to: &str,
-        opts: impl Into<options::CopyOptions>,
+        opts: options::CopyOptions,
     ) -> Result<Copier> {
         let from = normalize_path(from);
         let to = normalize_path(to);
-        let opts = opts.into();
 
         Self::copier_inner(
             self.context().clone(),
@@ -1809,11 +1806,10 @@ impl Operator {
         &self,
         from: &str,
         to: &str,
-        opts: impl Into<options::RenameOptions>,
+        opts: options::RenameOptions,
     ) -> Result<()> {
         let from = normalize_path(from);
         let to = normalize_path(to);
-        let opts = opts.into();
 
         Self::rename_inner(
             self.context().clone(),
@@ -1915,13 +1911,8 @@ impl Operator {
     }
 
     /// Restore the given path with additional options.
-    pub async fn restore_options(
-        &self,
-        path: &str,
-        opts: impl Into<options::RestoreOptions>,
-    ) -> Result<()> {
+    pub async fn restore_options(&self, path: &str, opts: options::RestoreOptions) -> Result<()> {
         let path = normalize_path(path);
-        let opts = opts.into();
 
         Self::restore_inner(self.context().clone(), self.service().clone(), path, opts).await
     }

@@ -441,7 +441,7 @@ mod tests {
     {
         let mut options = options::ListOptions::default();
         options.recursive = recursive;
-        let args: OpList = options.into();
+        let args = OpList::from_options(&service.capability(), options)?;
         let mut lister = service.list(ctx, path, args)?;
 
         let mut paths = Vec::new();

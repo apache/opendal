@@ -116,7 +116,7 @@ impl CompleteService {
             } else {
                 get_parent(path)
             };
-            let lister = ServicerFlatLister::new(ctx.clone(), srv.clone(), directory, args);
+            let lister = ServicerFlatLister::new(ctx.clone(), srv.clone(), directory, args)?;
             return Ok(if directory == path {
                 Box::new(lister)
             } else {
@@ -253,12 +253,14 @@ impl Service for CompleteService {
             let mut lister = self.inner.list(
                 ctx,
                 path,
-                options::ListOptions {
-                    recursive: capability.list_with_recursive(),
-                    limit: Some(1),
-                    ..Default::default()
-                }
-                .into(),
+                OpList::from_options(
+                    &capability,
+                    options::ListOptions {
+                        recursive: capability.list_with_recursive(),
+                        limit: Some(1),
+                        ..Default::default()
+                    },
+                )?,
             )?;
 
             return if lister.next().await?.is_some() {
@@ -379,11 +381,13 @@ impl CompleteDeleter {
             let mut lister = self.srv.list(
                 &self.ctx,
                 path,
-                options::ListOptions {
-                    recursive: true,
-                    ..Default::default()
-                }
-                .into(),
+                OpList::from_options(
+                    &cap,
+                    options::ListOptions {
+                        recursive: true,
+                        ..Default::default()
+                    },
+                )?,
             )?;
             while let Some(entry) = lister.next().await? {
                 if is_delete_target(path, entry.path()) {
@@ -402,7 +406,7 @@ impl CompleteDeleter {
                 self.srv.clone(),
                 directory,
                 OpList::new(),
-            );
+            )?;
             while let Some(entry) = lister.next_entry(traversal).await? {
                 if is_delete_target(path, entry.path()) {
                     targets.push(entry.into_parts().0);
@@ -574,11 +578,14 @@ impl oio::List for CompleteLister {
         };
 
         let path = entry.path().to_string();
-        let op = options::StatOptions {
-            version: entry.metadata().version().map(str::to_owned),
-            ..Default::default()
-        }
-        .into();
+        let op = OpStat::from_options(
+            &self.srv.capability(),
+            options::StatOptions {
+                version: entry.metadata().version().map(str::to_owned),
+                ..Default::default()
+            },
+        )
+        .inspect_err(|_| self.pending = None)?;
 
         let stat_metadata = match self.srv.stat(&self.ctx, &path, op).await {
             Ok(rp) => Some(rp.into_metadata()),
@@ -616,7 +623,8 @@ struct SuffixReader {
 
 impl SuffixReader {
     async fn stat_content_length(&self) -> Result<u64> {
-        if self.version.is_some() && !self.srv.capability().stat_with_version() {
+        let capability = self.srv.capability();
+        if self.version.is_some() && !capability.stat_with_version() {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "suffix read simulation needs stat for the requested version",
@@ -625,11 +633,13 @@ impl SuffixReader {
             .with_context("service", self.srv.info().scheme())
             .with_context("path", &self.path));
         }
-        let args = options::StatOptions {
-            version: self.version.clone(),
-            ..Default::default()
-        }
-        .into();
+        let args = OpStat::from_options(
+            &capability,
+            options::StatOptions {
+                version: self.version.clone(),
+                ..Default::default()
+            },
+        )?;
         stat_read_length(&self.ctx, &self.srv, &self.path, args).await
     }
 

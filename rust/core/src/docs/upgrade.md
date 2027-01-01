@@ -1,5 +1,18 @@
 # Unreleased
 
+## Migrate signing errors and metadata checksums in Rust 0.61
+
+- Rust 0.61 removes `opendal_core::raw::with_request_signing_failure`.
+  Use `opendal_reqsign::new_request_sign_error` for signing failures.
+  `opendal-reqsign` now maps `ReqsignErrorKind::PermissionDenied` to
+  `ErrorKind::Unexpected` and preserves retryability. Recursive and glob
+  listings still propagate these failures.
+- Rust 0.61 removes `opendal_core::raw::metadata_with_checksum`. To add a
+  missing checksum, call `Metadata::into_builder()`, set the checksum with
+  `MetadataBuilder::checksum`, then call `build()`. The builder panics if
+  the compact metadata block exceeds `u16::MAX` bytes, including when
+  `CacheLayer` inherits a checksum.
+
 ## Migrate raw operation setters in Rust 0.61
 
 Set these options before calling the corresponding `Op*::from_options(&capability, options)` constructor.

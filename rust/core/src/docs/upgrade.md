@@ -338,6 +338,15 @@ Without a `content_length_hint`, OpenDAL streams a suffix even when you set
 ranges. Handle errors from opening the suffix when consuming the stream
 or async reader.
 
+For suffix seeks outside the current buffer or relative to the end, supply
+`content_length_hint` if the service provides neither read metadata nor
+`stat`. These seeks now return `std::io::ErrorKind::Unsupported` when the
+length is unavailable.
+
+When a file grows, create a new `Reader` to read through the new end with
+`chunk` enabled. Open-ended chunked reads use the cached length for the
+entire read.
+
 Custom readers should remove `raw::oio::Read::check_range` and
 `raw::oio::ReadDyn::check_range_dyn` implementations. Routing layers should
 call `OpRead::check_range` with the target capability in `open` and `read`.

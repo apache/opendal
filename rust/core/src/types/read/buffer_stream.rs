@@ -15,8 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::num::NonZeroU64;
-use std::ops::Range;
 use std::sync::Arc;
 use std::task::Context;
 use std::task::Poll;
@@ -38,19 +36,32 @@ use crate::*;
 pub struct StreamingReader {
     ctx: Arc<ReadContext>,
     pending: Option<BytesRange>,
-    /// Object length reported by this stream's open of an unresolved suffix.
-    suffix_object_length: Option<u64>,
+    bound: ReadBound,
+    read: u64,
     reader: Option<Box<dyn oio::ReadStreamDyn>>,
 }
 
+enum ReadBound {
+    Unbounded,
+    Exact(u64),
+    Limit(u64),
+    Suffix(u64),
+}
+
 impl StreamingReader {
-    /// Create a new streaming reader.
-    #[inline]
-    fn new(ctx: Arc<ReadContext>, range: BytesRange) -> Self {
+    fn new(ctx: Arc<ReadContext>, range: BytesRange, limit: Option<u64>) -> Self {
+        let bound = if let Some(limit) = limit {
+            ReadBound::Limit(limit)
+        } else if let BytesRange::Suffix { size } = range {
+            ReadBound::Suffix(size)
+        } else {
+            range.size().map_or(ReadBound::Unbounded, ReadBound::Exact)
+        };
         Self {
             ctx,
             pending: Some(range),
-            suffix_object_length: None,
+            bound,
+            read: 0,
             reader: None,
         }
     }
@@ -70,11 +81,11 @@ impl StreamingReader {
 
         let (rp, reader) = self.ctx.reader().open(range).await?;
         self.pending = None;
-        if range.is_suffix() {
-            self.suffix_object_length = rp
-                .metadata()
-                .filter(|meta| meta.is_file())
-                .map(Metadata::content_length);
+        // Only this response can establish the exact size of a streamed suffix.
+        if let ReadBound::Suffix(size) = self.bound
+            && let Some(meta) = rp.metadata().filter(|meta| meta.is_file())
+        {
+            self.bound = ReadBound::Exact(size.min(meta.content_length()));
         }
         self.ctx.observe_read_response(rp);
         Ok(Some(reader))
@@ -104,24 +115,36 @@ impl StreamingReader {
 
 impl oio::ReadStream for StreamingReader {
     async fn read(&mut self) -> Result<Buffer> {
-        loop {
-            if self.reader.is_none() {
-                self.reader = self.open().await?;
-            }
-
-            let Some(r) = self.reader.as_mut() else {
-                return Ok(Buffer::new());
-            };
-
-            let buf = r.read_dyn().await?;
-            // Reset reader to None if this reader returns empty buffer.
-            if buf.is_empty() {
-                self.reader = None;
-                continue;
-            } else {
-                return Ok(buf);
-            }
+        if matches!(self.bound, ReadBound::Limit(limit) if self.read == limit) {
+            return Ok(Buffer::new());
         }
+        if self.reader.is_none() {
+            self.reader = self.open().await?;
+        }
+        let Some(reader) = self.reader.as_mut() else {
+            return Ok(Buffer::new());
+        };
+
+        let mut buf = reader.read_dyn().await?;
+        match self.bound {
+            ReadBound::Exact(size) if buf.is_empty() => check_complete(Some(size), self.read)?,
+            ReadBound::Exact(size) | ReadBound::Suffix(size) => {
+                let len = buf.len() as u64;
+                if len > size - self.read {
+                    return Err(
+                        Error::new(ErrorKind::Unexpected, "reader got too much data")
+                            .with_context("expect", size)
+                            .with_context("actual", self.read.saturating_add(len)),
+                    );
+                }
+            }
+            ReadBound::Limit(limit) => {
+                buf.truncate((buf.len() as u64).min(limit - self.read) as usize);
+            }
+            ReadBound::Unbounded => {}
+        }
+        self.read += buf.len() as u64;
+        Ok(buf)
     }
 }
 
@@ -129,20 +152,6 @@ struct ChunkedReadInput {
     ctx: Arc<ReadContext>,
     range: BytesRange,
     reader: Option<Box<dyn oio::ReadStreamDyn>>,
-    observe_length: bool,
-}
-
-struct ChunkedReadOutput {
-    buffer: Buffer,
-    object_length: Option<NonZeroU64>,
-}
-
-#[derive(Clone, Copy)]
-enum RangeRevalidation {
-    /// Extend a warmed open-ended plan from its original start offset.
-    OpenEnded(u64),
-    /// Schedule these additional bytes after the original plan.
-    Extension(NonZeroU64),
 }
 
 /// A planned chunk and the chunked reader state after it is scheduled.
@@ -169,19 +178,13 @@ pub struct ChunkedReader {
     ctx: Arc<ReadContext>,
     offset: u64,
     remaining: Option<u64>,
-    revalidation: Option<RangeRevalidation>,
-    revalidated_range: Option<Range<u64>>,
     opened: Option<OpenedChunk>,
-    tasks: ConcurrentTasks<ChunkedReadInput, ChunkedReadOutput>,
+    tasks: ConcurrentTasks<ChunkedReadInput, Buffer>,
 }
 
 impl ChunkedReader {
     /// Create a new chunked reader.
-    fn new(
-        ctx: Arc<ReadContext>,
-        range: BytesRange,
-        revalidation: Option<RangeRevalidation>,
-    ) -> Self {
+    fn new(ctx: Arc<ReadContext>, range: BytesRange) -> Self {
         let tasks = ConcurrentTasks::new(
             ctx.context().executor().clone(),
             ctx.options().concurrent(),
@@ -189,7 +192,7 @@ impl ChunkedReader {
             |mut input: ChunkedReadInput| {
                 Box::pin(async move {
                     let result = if let Some(mut reader) = input.reader.take() {
-                        reader.read_all().await.map(|buffer| (buffer, None))
+                        reader.read_all().await
                     } else {
                         input
                             .ctx
@@ -197,23 +200,13 @@ impl ChunkedReader {
                             .read(input.range)
                             .await
                             .map(|(rp, buffer)| {
-                                let length = if input.observe_length {
-                                    rp.metadata()
-                                        .filter(|m| m.is_file())
-                                        .and_then(|m| NonZeroU64::new(m.content_length()))
-                                } else {
-                                    None
-                                };
                                 input.ctx.observe_read_response(rp);
-                                (buffer, length)
+                                buffer
                             })
                     };
-                    let result = result.and_then(|(buffer, object_length)| {
+                    let result = result.and_then(|buffer| {
                         check_complete(input.range.size(), buffer.len() as u64)?;
-                        Ok(ChunkedReadOutput {
-                            buffer,
-                            object_length,
-                        })
+                        Ok(buffer)
                     });
                     (input, result)
                 })
@@ -223,15 +216,9 @@ impl ChunkedReader {
             ctx,
             offset: range.offset(),
             remaining: range.size(),
-            revalidation,
-            revalidated_range: None,
             opened: None,
             tasks,
         }
-    }
-
-    fn take_revalidated_range(&mut self) -> Option<Range<u64>> {
-        self.revalidated_range.take()
     }
 
     fn is_errored(&self) -> bool {
@@ -251,7 +238,6 @@ impl ChunkedReader {
                     ctx: self.ctx.clone(),
                     range,
                     reader: Some(reader),
-                    observe_length: false,
                 },
                 planned,
             });
@@ -307,15 +293,7 @@ impl ChunkedReader {
 
 impl oio::ReadStream for ChunkedReader {
     async fn read(&mut self) -> Result<Buffer> {
-        let observe_length = matches!(self.revalidation, Some(RangeRevalidation::OpenEnded(_)));
         while self.tasks.has_remaining() {
-            if self.remaining == Some(0)
-                && let Some(RangeRevalidation::Extension(additional)) = self.revalidation
-            {
-                self.remaining = Some(additional.get());
-                self.revalidation = None;
-            }
-
             if let Some(opened) = self.opened.take() {
                 let OpenedChunk { input, planned } = opened;
                 self.tasks.execute(input).await?;
@@ -326,7 +304,6 @@ impl oio::ReadStream for ChunkedReader {
                         ctx: self.ctx.clone(),
                         range: planned.range,
                         reader: None,
-                        observe_length,
                     })
                     .await?;
                 self.commit_range(planned);
@@ -338,27 +315,7 @@ impl oio::ReadStream for ChunkedReader {
             }
         }
 
-        let Some(ChunkedReadOutput {
-            buffer,
-            object_length,
-        }) = self.tasks.next().await.transpose()?
-        else {
-            return Ok(Buffer::new());
-        };
-
-        if let (Some(length), Some(RangeRevalidation::OpenEnded(start))) =
-            (object_length, self.revalidation)
-        {
-            // Use the first length in submission order. Keep the original
-            // ranges intact, including any short final chunk.
-            let planned_end = self.offset + self.remaining.expect("warm plan must be bounded");
-            let end = planned_end.max(length.get());
-            self.revalidated_range = Some(start..end);
-            self.revalidation =
-                NonZeroU64::new(end - planned_end).map(RangeRevalidation::Extension);
-        }
-
-        Ok(buffer)
+        self.tasks.next().await.unwrap_or_else(|| Ok(Buffer::new()))
     }
 }
 
@@ -367,25 +324,12 @@ impl oio::ReadStream for ChunkedReader {
 /// Use [`BufferStream::next`] to read each buffer. The `futures` feature also enables `Stream`.
 pub struct BufferStream {
     ctx: Arc<ReadContext>,
-    /// # Notes to maintainers
-    ///
-    /// The underlying reader is either a StreamingReader or a ChunkedReader.
-    ///
-    /// - If chunk is None, BufferStream will use StreamingReader to iterate
-    ///   data in streaming way.
-    /// - Otherwise, BufferStream will use ChunkedReader to read data in chunks.
     state: State,
-    size: Option<u64>,
-    exact: bool,
-    suffix_size: Option<u64>,
-    suffix_object_length: Option<u64>,
-    read: u64,
-    revalidated_range: Option<Range<u64>>,
 }
 
 #[allow(clippy::large_enum_variant)]
 enum State {
-    Idle(Option<TwoWays<StreamingReader, ChunkedReader>>),
+    Idle(TwoWays<StreamingReader, ChunkedReader>),
     Reading(BoxedStaticFuture<(TwoWays<StreamingReader, ChunkedReader>, Result<Buffer>)>),
     /// A metadata preparation future that owns the reader.
     ///
@@ -400,19 +344,13 @@ enum State {
 
 impl BufferStream {
     /// Create a new buffer stream with an already calculated offset and size.
-    pub(crate) fn new(
-        ctx: Arc<ReadContext>,
-        offset: u64,
-        size: Option<u64>,
-        observe_open_end: bool,
-    ) -> Self {
+    pub(crate) fn new(ctx: Arc<ReadContext>, offset: u64, size: Option<u64>) -> Self {
         debug_assert!(
             size.is_some() || ctx.options().chunk().is_none(),
             "size must be known if chunk is set"
         );
 
-        let revalidation = observe_open_end.then_some(RangeRevalidation::OpenEnded(offset));
-        Self::from_range(ctx, BytesRange::new(offset, size), None, revalidation)
+        Self::from_range(ctx, BytesRange::new(offset, size), None)
     }
 
     /// Stream a suffix without resolving it into forward ranges.
@@ -422,7 +360,7 @@ impl BufferStream {
         } else {
             BytesRange::suffix(size)
         };
-        Self::from_range(ctx, range, limit, None)
+        Self::from_range(ctx, range, limit)
     }
 
     /// Create a stream, resolving the range first if chunk planning needs its size.
@@ -434,9 +372,6 @@ impl BufferStream {
         let range = range.into();
         ctx.check_range(range)?;
         let mut range = ctx.args().resolve_range_with_hint(range);
-        if range == BytesRange::suffix(0) {
-            range = BytesRange::new(0, Some(0));
-        }
         if let BytesRange::Range {
             offset,
             size: Some(size),
@@ -452,72 +387,24 @@ impl BufferStream {
             return Ok(Self::stream_suffix(ctx, size, limit));
         }
 
-        let mut revalidation = None;
         if ctx.options().chunk().is_some() {
-            if let BytesRange::Range { offset, size: None } = range
-                && limit.is_none()
-                && ctx.args().content_length_hint().is_none()
-                && ctx.metadata().is_some()
-            {
-                revalidation = Some(RangeRevalidation::OpenEnded(offset));
-            }
             range = ctx.parse_into_range(range).await?.into();
         }
-        Ok(Self::from_range(ctx, range, limit, revalidation))
+        Ok(Self::from_range(ctx, range, limit))
     }
 
-    fn from_range(
-        ctx: Arc<ReadContext>,
-        range: BytesRange,
-        limit: Option<u64>,
-        revalidation: Option<RangeRevalidation>,
-    ) -> Self {
-        let exact = limit.is_none() && !range.is_suffix() && range.size().is_some();
-        let size = if exact { range.size() } else { limit };
-        let suffix_size = match range {
-            BytesRange::Suffix { size } if limit.is_none() => Some(size),
-            _ => None,
-        };
+    fn from_range(ctx: Arc<ReadContext>, range: BytesRange, limit: Option<u64>) -> Self {
         let reader = if ctx.options().chunk().is_some() && !range.is_suffix() {
-            TwoWays::Two(ChunkedReader::new(ctx.clone(), range, revalidation))
+            // Chunked reads validate each planned range and cannot use a limit.
+            debug_assert!(limit.is_none());
+            TwoWays::Two(ChunkedReader::new(ctx.clone(), range))
         } else {
-            TwoWays::One(StreamingReader::new(ctx.clone(), range))
+            TwoWays::One(StreamingReader::new(ctx.clone(), range, limit))
         };
-
         Self {
             ctx,
-            state: State::Idle(Some(reader)),
-            size,
-            exact,
-            suffix_size,
-            suffix_object_length: None,
-            read: 0,
-            revalidated_range: None,
+            state: State::Idle(reader),
         }
-    }
-
-    fn sync_revalidated_range(&mut self, reader: &mut TwoWays<StreamingReader, ChunkedReader>) {
-        match reader {
-            TwoWays::One(reader) => self.suffix_object_length = reader.suffix_object_length,
-            TwoWays::Two(reader) => {
-                if let Some(range) = reader.take_revalidated_range() {
-                    if self.exact {
-                        self.size = Some(range.end - range.start);
-                    }
-                    self.revalidated_range = Some(range);
-                }
-            }
-        }
-    }
-
-    pub(crate) fn take_revalidated_range(&mut self) -> Option<Range<u64>> {
-        self.revalidated_range.take()
-    }
-
-    pub(crate) fn suffix_length(&self) -> Option<u64> {
-        self.suffix_size
-            .zip(self.suffix_object_length)
-            .map(|(size, length)| size.min(length))
     }
 
     /// Get metadata for this stream.
@@ -533,39 +420,32 @@ impl BufferStream {
             return Ok(metadata.clone());
         }
 
-        match &mut self.state {
-            State::Idle(reader) => {
-                let mut reader = reader.take().expect("reader must exist while idle");
-                let fut = async move {
-                    let ret = match &mut reader {
-                        TwoWays::One(v) => v.metadata().await,
-                        TwoWays::Two(v) => v.metadata().await,
-                    };
-                    (reader, ret)
+        self.state = match std::mem::replace(&mut self.state, State::Done) {
+            State::Idle(mut reader) => State::PreparingMetadata(Box::pin(async move {
+                let result = match &mut reader {
+                    TwoWays::One(v) => v.metadata().await,
+                    TwoWays::Two(v) => v.metadata().await,
                 };
-                self.state = State::PreparingMetadata(Box::pin(fut));
-            }
-            State::PreparingMetadata(_) => {}
-            State::Reading(_) | State::Done => {
-                return Err(Error::new(
-                    ErrorKind::Unsupported,
-                    "read metadata is not available",
-                ));
-            }
-        }
+                (reader, result)
+            })),
+            state => state,
+        };
 
         let State::PreparingMetadata(fut) = &mut self.state else {
-            unreachable!("metadata state must be preparing")
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "read metadata is not available",
+            ));
         };
-        let (mut reader, result) = fut.as_mut().await;
-        self.sync_revalidated_range(&mut reader);
-        self.state = State::Idle(Some(reader));
+        let (reader, result) = fut.as_mut().await;
+        self.state = State::Idle(reader);
         result
     }
 
     /// Return the next buffer, or `None` at the end of the stream.
     ///
     /// Canceling the wait preserves the pending operation for the next call.
+    /// After a permanent read error, subsequent calls return `Ok(None)`.
     pub async fn next(&mut self) -> Result<Option<Buffer>> {
         std::future::poll_fn(|cx| self.poll_next_inner(cx))
             .await
@@ -573,88 +453,45 @@ impl BufferStream {
     }
 
     pub(crate) fn poll_next_inner(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
-        if matches!(self.state, State::Done) {
-            return Poll::Ready(None);
-        }
-
-        let remaining = if self.exact {
-            None
-        } else {
-            self.size.map(|size| size - self.read)
-        };
-        if remaining == Some(0) {
-            self.state = State::Done;
-            return Poll::Ready(None);
-        }
-
         loop {
             match &mut self.state {
-                State::Idle(reader) => {
-                    let mut reader = reader.take().expect("reader must exist while idle");
-                    let fut = async move {
-                        let ret = reader.read().await;
-                        (reader, ret)
+                State::Idle(_) => {
+                    let State::Idle(mut reader) = std::mem::replace(&mut self.state, State::Done)
+                    else {
+                        unreachable!()
                     };
-                    self.state = State::Reading(Box::pin(fut));
+                    self.state = State::Reading(Box::pin(async move {
+                        let result = reader.read().await;
+                        (reader, result)
+                    }));
                 }
                 State::Reading(fut) => {
-                    let fut = fut.as_mut();
-                    let (mut reader, buf) = ready!(fut.poll(cx));
-                    self.sync_revalidated_range(&mut reader);
-                    return match buf {
-                        Ok(mut buf) => {
-                            let expected = if self.exact {
-                                self.size
-                            } else if let Some(suffix_size) = self.suffix_size {
-                                // Shared reader metadata may describe an earlier response.
-                                self.suffix_object_length
-                                    .map(|length| suffix_size.min(length))
-                            } else {
-                                None
-                            };
-                            if buf.is_empty() {
-                                self.state = State::Done;
-                                let error = check_complete(expected, self.read).err();
-                                return Poll::Ready(error.map(Err));
-                            }
-                            if let Some(max_size) = expected.or(self.suffix_size) {
-                                let chunk_len = buf.len() as u64;
-                                if chunk_len > max_size.saturating_sub(self.read) {
-                                    self.state = State::Done;
-                                    let actual = self.read.saturating_add(chunk_len);
-                                    return Poll::Ready(Some(Err(Error::new(
-                                        ErrorKind::Unexpected,
-                                        "reader got too much data",
-                                    )
-                                    .with_context("expect", max_size)
-                                    .with_context("actual", actual))));
-                                }
-                            } else if let Some(remaining) = remaining {
-                                buf.truncate((buf.len() as u64).min(remaining) as usize);
-                            }
-                            self.state = State::Idle(Some(reader));
-                            self.read += buf.len() as u64;
-                            Poll::Ready(Some(Ok(buf)))
+                    let (reader, result) = ready!(fut.as_mut().poll(cx));
+                    match &result {
+                        Ok(buf) if buf.is_empty() => {
+                            self.state = State::Done;
+                            return Poll::Ready(None);
                         }
-                        Err(err) => {
-                            let errored = matches!(&reader, TwoWays::Two(v) if v.is_errored());
-                            self.state = if errored {
-                                State::Done
-                            } else {
-                                State::Idle(Some(reader))
-                            };
-                            Poll::Ready(Some(Err(err)))
+                        Err(err)
+                            if !err.is_temporary()
+                                || matches!(&reader, TwoWays::Two(v) if v.is_errored()) =>
+                        {
+                            self.state = State::Done;
                         }
-                    };
+                        _ => self.state = State::Idle(reader),
+                    }
+                    return Poll::Ready(Some(result));
                 }
                 State::PreparingMetadata(fut) => {
-                    let (mut reader, result) = ready!(fut.as_mut().poll(cx));
-                    self.sync_revalidated_range(&mut reader);
-                    self.state = State::Idle(Some(reader));
-                    match result {
-                        Ok(_) => {}
-                        Err(err) if err.kind() == ErrorKind::Unsupported => {}
-                        Err(err) => return Poll::Ready(Some(Err(err))),
+                    let (reader, result) = ready!(fut.as_mut().poll(cx));
+                    self.state = State::Idle(reader);
+                    if let Err(err) = result
+                        && err.kind() != ErrorKind::Unsupported
+                    {
+                        if !err.is_temporary() {
+                            self.state = State::Done;
+                        }
+                        return Poll::Ready(Some(Err(err)));
                     }
                 }
                 State::Done => return Poll::Ready(None),
@@ -675,7 +512,6 @@ impl Stream for BufferStream {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
     use std::sync::atomic::Ordering;
 
     use bytes::Buf;
@@ -687,87 +523,12 @@ mod tests {
     use super::*;
     use crate::types::read::test_utils::ReadFault;
     use crate::types::read::test_utils::new_mock_read_context;
-
-    struct PendingOnceReader {
-        content: Bytes,
-        pending: AtomicBool,
-    }
-
-    impl PendingOnceReader {
-        fn new(content: Bytes) -> Self {
-            Self {
-                content,
-                pending: AtomicBool::new(true),
-            }
-        }
-    }
-
-    impl oio::Read for PendingOnceReader {
-        async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-            if self.pending.swap(false, Ordering::SeqCst) {
-                let mut polled = false;
-                std::future::poll_fn(|cx| {
-                    if polled {
-                        Poll::Ready(())
-                    } else {
-                        polled = true;
-                        cx.waker().wake_by_ref();
-                        Poll::Pending
-                    }
-                })
-                .await;
-            }
-
-            let start = range.offset() as usize;
-            let size = range.size().expect("range must be bounded") as usize;
-            let metadata = MetadataBuilder::file(self.content.len() as u64).build();
-
-            Ok((
-                RpRead::new(metadata),
-                Box::new(self.content.slice(start..start + size)),
-            ))
-        }
-
-        async fn read(&self, _: BytesRange) -> Result<(RpRead, Buffer)> {
-            Err(Error::new(ErrorKind::Unsupported, "read is not supported"))
-        }
-    }
-
-    fn new_pending_once_read_context(content: Bytes) -> Arc<ReadContext> {
-        let op = Operator::via_iter(services::MEMORY_SCHEME, []).unwrap();
-        let ctx = op.context().clone();
-        let srv = op.service().clone();
-        Arc::new(ReadContext::new(
-            ctx,
-            srv,
-            "test".to_string(),
-            OpRead::new(),
-            OpReader::new(),
-            Box::new(PendingOnceReader::new(content)),
-        ))
-    }
-
-    fn new_read_context(
-        ctx: OperationContext,
-        srv: Servicer,
-        path: &str,
-        options: crate::raw::OpReader,
-    ) -> crate::Result<ReadContext> {
-        let args = crate::raw::OpRead::new();
-        let reader = srv.read(&ctx, path, args.clone())?;
-        Ok(ReadContext::new(
-            ctx,
-            srv,
-            path.to_string(),
-            args,
-            options,
-            reader,
-        ))
-    }
+    use crate::types::read::test_utils::new_read_context;
 
     #[tokio::test]
     async fn test_metadata_cancel_then_metadata() -> Result<()> {
-        let ctx = new_pending_once_read_context(Bytes::from_static(b"HelloWorld"));
+        let fault = Arc::new(ReadFault::new().with_pending_open());
+        let ctx = Arc::new(new_mock_read_context(b"HelloWorld", fault, OpReader::new()));
         let mut stream = BufferStream::create(ctx, 4..8, None).await?;
 
         {
@@ -792,7 +553,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_metadata_cancel_then_read() -> Result<()> {
-        let ctx = new_pending_once_read_context(Bytes::from_static(b"HelloWorld"));
+        let fault = Arc::new(ReadFault::new().with_pending_open());
+        let ctx = Arc::new(new_mock_read_context(b"HelloWorld", fault, OpReader::new()));
         let mut stream = BufferStream::create(ctx, 4..8, None).await?;
 
         {
@@ -817,7 +579,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_metadata_while_reading() -> Result<()> {
-        let ctx = new_pending_once_read_context(Bytes::from_static(b"HelloWorld"));
+        let fault = Arc::new(ReadFault::new().with_pending_open());
+        let ctx = Arc::new(new_mock_read_context(b"HelloWorld", fault, OpReader::new()));
         let mut stream = BufferStream::create(ctx, 4..8, None).await?;
 
         {
@@ -942,7 +705,7 @@ mod tests {
             fault.clone(),
             OpReader::new().with_chunk(4),
         ));
-        let mut reader = ChunkedReader::new(ctx, BytesRange::new(0, Some(10)), None);
+        let mut reader = ChunkedReader::new(ctx, BytesRange::new(0, Some(10)));
 
         {
             let mut metadata = std::pin::pin!(reader.metadata());
@@ -1010,7 +773,7 @@ mod tests {
                 fault.clone(),
                 OpReader::new().with_chunk(4).with_concurrent(concurrent),
             ));
-            let mut reader = ChunkedReader::new(ctx, BytesRange::new(0, Some(10)), None);
+            let mut reader = ChunkedReader::new(ctx, BytesRange::new(0, Some(10)));
 
             let metadata = reader.metadata().await?;
             assert_eq!(metadata.content_length(), 10);
@@ -1044,7 +807,7 @@ mod tests {
                 fault.clone(),
                 OpReader::new().with_chunk(4).with_concurrent(concurrent),
             ));
-            let mut reader = ChunkedReader::new(ctx, BytesRange::new(0, Some(10)), None);
+            let mut reader = ChunkedReader::new(ctx, BytesRange::new(0, Some(10)));
 
             let metadata = reader.metadata().await?;
             assert_eq!(metadata.content_length(), 10);
@@ -1075,6 +838,20 @@ mod tests {
                 vec![BytesRange::new(0, Some(4))],
                 "concurrent={concurrent}"
             );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_buffer_stream_terminates_after_permanent_error() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        for chunk in [0, 4] {
+            let reader = op.reader_with("missing").chunk(chunk).concurrent(1).await?;
+            let mut stream = reader.into_stream(0..8).await?;
+            let err = stream.next().await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotFound);
+            assert!(!err.is_temporary());
+            assert!(stream.next().await?.is_none());
         }
         Ok(())
     }

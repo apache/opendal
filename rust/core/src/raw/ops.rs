@@ -30,7 +30,7 @@ use crate::types::metadata::write_user_metadata;
 use crate::{Capability, Error, ErrorKind, Metadata, Result, WriteChecksum, WriteResumeToken};
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[inline]
 fn string_value(values: &CompactValues, field: usize) -> Option<&str> {
@@ -1430,19 +1430,9 @@ impl From<options::StatOptions> for OpStat {
 #[derive(Debug, Clone, Default)]
 pub struct OpWrite {
     concurrent: usize,
-    source: Option<Arc<WriteSource>>,
+    source: Option<(u64, u64)>,
     resume_token: Option<Arc<WriteResumeToken>>,
     values: CompactValues,
-}
-
-// Writer creation is synchronous. Routing layers select the destination before
-// the operator submits the first range through the entire writer stack.
-#[derive(Debug)]
-struct WriteSource {
-    size: u64,
-    options: OpWriter,
-    // Effective request size and total limit for the last selected destination.
-    target: Mutex<(u64, Option<u64>)>,
 }
 
 const OP_WRITE_APPEND: u16 = 1;
@@ -1470,53 +1460,13 @@ impl OpWrite {
         self.resume_token.as_deref()
     }
 
-    pub(crate) fn set_source(&mut self, size: u64, options: OpWriter, target: Capability) {
-        self.source = Some(Arc::new(WriteSource {
-            size,
-            options,
-            target: Mutex::new((size.max(1), None)),
-        }));
-        self.route_source(&target);
-    }
-
-    /// Select the destination for reader input before forwarding a write to a
-    /// different service stack. Nested routes replace the previous selection.
-    /// All clones of this operation share the selection during writer creation.
-    pub fn route_source(&self, target: &Capability) {
-        let Some(source) = self.source.as_deref() else {
-            return;
-        };
-        let chunk = if target.write_can_multi() {
-            source
-                .options
-                .calculate_chunk_size(target)
-                .0
-                .map(|n| n as u64)
-                .unwrap_or(source.size)
-        } else {
-            source.size
-        };
-        *source.target.lock().unwrap() = (chunk.max(1), target.write_total_max_size());
+    pub(crate) fn set_source(&mut self, size: u64, chunk: u64) {
+        self.source = Some((size, chunk));
     }
 
     /// Returns the total source length and effective request size for a pull write.
     pub fn source(&self) -> Option<(u64, u64)> {
-        let source = self.source.as_deref()?;
-        Some((source.size, source.target.lock().unwrap().0))
-    }
-
-    pub(crate) fn source_chunk(&self) -> Result<u64> {
-        let Some(source) = self.source.as_deref() else {
-            unreachable!("reader input")
-        };
-        let (chunk, limit) = *source.target.lock().unwrap();
-        if limit.is_some_and(|max| source.size > max) {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "reader input exceeds destination write size limit",
-            ));
-        }
-        Ok(chunk)
+        self.source
     }
 
     /// Create a new `OpWrite`.
@@ -2743,7 +2693,7 @@ mod tests {
     fn compact_operation_layouts() {
         assert_eq!(size_of::<OpRead>(), 16);
         assert_eq!(size_of::<OpStat>(), 16);
-        assert_eq!(size_of::<OpWrite>(), 40);
+        assert_eq!(size_of::<OpWrite>(), 56);
         assert_eq!(size_of::<OpCompose>(), 32);
         assert_eq!(size_of::<OpDelete>(), 24);
         assert_eq!(size_of::<OpCopy>(), 64);

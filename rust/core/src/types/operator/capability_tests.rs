@@ -594,6 +594,27 @@ async fn test_write_with() {
     assert!(res.is_ok());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn test_reader_write_rejects_oversized_range_before_dispatch() -> Result<()> {
+    let source = Operator::new(services::Memory::default())?;
+    source.write("input", "abc").await?;
+    let reader = source.reader("input").await?;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let op = Operator::new(MockService {
+        capability: Capability::new()
+            .with_write(true)
+            .with_write_total_max_size(Some(2)),
+        calls: calls.clone(),
+        ..Default::default()
+    })?;
+
+    let err = op.write("out", (reader, 0..3)).await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    Ok(())
+}
+
 #[tokio::test]
 async fn test_write_requires_user_metadata_support_before_dispatch() -> Result<()> {
     let calls = Arc::new(AtomicUsize::new(0));

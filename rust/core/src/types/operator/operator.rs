@@ -1106,9 +1106,27 @@ impl Operator {
                 }
                 let capability = srv.capability();
                 let (mut args, options) = OpWrite::from_options(&capability, opts)?;
-                args.set_source(size, options, capability);
-                let mut writer = srv.write(&ctx, &path, args.clone())?;
-                let chunk = args.source_chunk()?;
+                if capability
+                    .write_total_max_size()
+                    .is_some_and(|max| size > max)
+                {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "reader input exceeds destination write size limit",
+                    ));
+                }
+                let chunk = if capability.write_can_multi() {
+                    options
+                        .calculate_chunk_size(&capability)
+                        .0
+                        .map(|n| n as u64)
+                        .unwrap_or(size)
+                } else {
+                    size
+                }
+                .max(1);
+                args.set_source(size, chunk);
+                let mut writer = srv.write(&ctx, &path, args)?;
                 let result = async {
                     let mut start = range.start;
                     loop {

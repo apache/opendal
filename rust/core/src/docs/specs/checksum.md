@@ -88,7 +88,9 @@ A digest mismatch during verification returns a non-temporary
 `ChecksumMismatch`. A verifying stream checks the digest before yielding the
 buffer that completes the known object length, or at end of stream if the
 length is unknown. Earlier buffers can already have reached the caller.
-The verifier returns the same failure on subsequent polls of that stream.
+The verifying `oio::ReadStream` returns the same failure on every subsequent
+read. `BufferStream` yields the permanent `ChecksumMismatch` once and then
+terminates.
 
 ## Copying through a writer
 

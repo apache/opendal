@@ -1430,7 +1430,6 @@ impl From<options::StatOptions> for OpStat {
 #[derive(Debug, Clone, Default)]
 pub struct OpWrite {
     concurrent: usize,
-    source: Option<(u64, u64)>,
     resume_token: Option<Arc<WriteResumeToken>>,
     values: CompactValues,
 }
@@ -1452,6 +1451,7 @@ enum WriteField {
     UserMetadata,
     Expires,
     Checksum,
+    Source,
 }
 
 impl OpWrite {
@@ -1460,13 +1460,26 @@ impl OpWrite {
         self.resume_token.as_deref()
     }
 
-    pub(crate) fn set_source(&mut self, size: u64, chunk: u64) {
-        self.source = Some((size, chunk));
+    pub(crate) fn set_source(&mut self, size: u64, chunk: u64) -> Result<()> {
+        let mut bytes = [0; 16];
+        bytes[..8].copy_from_slice(&size.to_le_bytes());
+        bytes[8..].copy_from_slice(&chunk.to_le_bytes());
+        self.values = self
+            .values
+            .try_replace(WriteField::Source as usize, &bytes)
+            .map_err(|err| err.with_operation(Operation::Write))?;
+        Ok(())
     }
 
     /// Returns the total source length and effective request size for a pull write.
     pub fn source(&self) -> Option<(u64, u64)> {
-        self.source
+        self.values.get(WriteField::Source as usize).map(|bytes| {
+            let (size, chunk) = bytes.split_at(8);
+            (
+                u64::from_le_bytes(size.try_into().expect("encoded source size")),
+                u64::from_le_bytes(chunk.try_into().expect("encoded chunk size")),
+            )
+        })
     }
 
     /// Create a new `OpWrite`.
@@ -1574,7 +1587,6 @@ impl OpWrite {
             .map_err(|err| err.with_operation(Operation::Write))?;
         let args = Self {
             concurrent: options.concurrent.max(1),
-            source: None,
             resume_token: options.resume_token.map(Arc::new),
             values: CompactValues::try_encode_with(&lengths, |field, output| match field {
                 field if field == WriteField::UserMetadata as usize => {
@@ -2693,7 +2705,7 @@ mod tests {
     fn compact_operation_layouts() {
         assert_eq!(size_of::<OpRead>(), 16);
         assert_eq!(size_of::<OpStat>(), 16);
-        assert_eq!(size_of::<OpWrite>(), 56);
+        assert_eq!(size_of::<OpWrite>(), 32);
         assert_eq!(size_of::<OpCompose>(), 32);
         assert_eq!(size_of::<OpDelete>(), 24);
         assert_eq!(size_of::<OpCopy>(), 64);
@@ -3502,7 +3514,7 @@ mod tests {
         // One field has a 4-byte outer index and one pair has a 6-byte inner index.
         let max_value_len = u16::MAX as usize - key.len() - 10;
         let value = "v".repeat(max_value_len);
-        let (write, _) = OpWrite::from_options(
+        let (mut write, _) = OpWrite::from_options(
             &capability,
             options::WriteOptions {
                 user_metadata: Some(HashMap::from([(key.to_owned(), value.clone())])),
@@ -3514,6 +3526,9 @@ mod tests {
             write.user_metadata().unwrap().get(key),
             Some(value.as_str())
         );
+
+        let err = write.set_source(3, 2).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
 
         // The first value exceeds the outer block limit, the second exceeds the inner limit.
         for value_len in [max_value_len + 1, max_value_len + 5] {

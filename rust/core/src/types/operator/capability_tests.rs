@@ -611,6 +611,7 @@ async fn test_reader_write_rejects_oversized_range_before_dispatch() -> Result<(
 
     let err = op.write("out", (reader, 0..3)).await.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(err.to_string().contains("service: memory"), "{err:?}");
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     Ok(())
 }

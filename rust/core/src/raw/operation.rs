@@ -25,12 +25,9 @@ use std::fmt::Formatter;
 ///
 /// An operation might have different meanings and costs depending on a
 /// storage service.
-#[derive(Debug, Copy, Clone, Hash, Eq, PartialEq, Default)]
+#[derive(Debug, Copy, Clone, Hash, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Operation {
-    /// Operation to retrieve information about the specified storage services.
-    #[default]
-    Info,
     /// Operation to create a directory.
     CreateDir,
     /// Operation to read a file.
@@ -71,7 +68,6 @@ impl Display for Operation {
 impl From<Operation> for &'static str {
     fn from(v: Operation) -> &'static str {
         match v {
-            Operation::Info => "info",
             Operation::CreateDir => "create_dir",
             Operation::Read => "read",
             Operation::Write => "write",

@@ -107,25 +107,32 @@ pub(super) struct ServicerFlatLister {
 }
 
 impl ServicerFlatLister {
-    pub(super) fn new(ctx: OperationContext, srv: Servicer, path: &str, args: OpList) -> Self {
+    pub(super) fn new(
+        ctx: OperationContext,
+        srv: Servicer,
+        path: &str,
+        args: OpList,
+    ) -> Result<Self> {
         let initial_path = if path.is_empty() {
             "/".to_string()
         } else {
             path.to_string()
         };
-        Self {
+        Ok(Self {
             ctx,
+            directory_args: OpList::from_options(
+                &srv.capability(),
+                options::ListOptions {
+                    versions: args.versions(),
+                    deleted: args.deleted(),
+                    ..Default::default()
+                },
+            )?,
             srv,
-            directory_args: options::ListOptions {
-                versions: args.versions(),
-                deleted: args.deleted(),
-                ..Default::default()
-            }
-            .into(),
             start_after: args.start_after().map(str::to_owned),
             next_dir: Some(NextDir::Directory(PendingDir::Initial(initial_path))),
             active_lister: vec![],
-        }
+        })
     }
 
     pub(super) async fn next_entry(

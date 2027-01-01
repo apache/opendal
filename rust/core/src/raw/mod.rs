@@ -79,7 +79,7 @@ pub use futures_util::ConcurrentTasks;
 pub use futures_util::MaybeSend;
 
 mod enum_utils;
-pub use enum_utils::*;
+pub use enum_utils::TwoWays;
 
 pub use crate::types::error::with_request_signing_failure;
 pub use crate::types::metadata::metadata_with_checksum;

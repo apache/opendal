@@ -26,11 +26,21 @@ use opendal_core::Result;
 use opendal_core::raw::oio::PageContext;
 use opendal_core::raw::*;
 
-pub type S3Listers = ThreeWays<
-    oio::PageLister<S3ListerV1>,
-    oio::PageLister<S3ListerV2>,
-    oio::PageLister<S3ObjectVersionsLister>,
->;
+pub enum S3Lister {
+    V1(S3ListerV1),
+    V2(S3ListerV2),
+    Versions(S3ObjectVersionsLister),
+}
+
+impl oio::PageList for S3Lister {
+    async fn next_page(&self, ctx: &mut PageContext) -> Result<()> {
+        match self {
+            Self::V1(lister) => lister.next_page(ctx).await,
+            Self::V2(lister) => lister.next_page(ctx).await,
+            Self::Versions(lister) => lister.next_page(ctx).await,
+        }
+    }
+}
 
 /// S3ListerV1 implements ListObjectV1 for s3 backend.
 pub struct S3ListerV1 {

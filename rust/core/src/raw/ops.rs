@@ -427,13 +427,6 @@ impl OpList {
         (self.flags() & OP_LIST_HAS_LIMIT != 0).then_some(self.limit)
     }
 
-    /// Remove the per-request result limit.
-    pub fn without_limit(mut self) -> Self {
-        *self.flags_mut() &= !OP_LIST_HAS_LIMIT;
-        self.limit = 0;
-        self
-    }
-
     /// Return the key after which listing should start.
     #[inline]
     pub fn start_after(&self) -> Option<&str> {
@@ -503,12 +496,6 @@ impl OpList {
                 value.resume_token.as_deref().map(str::as_bytes),
             ])?,
         })
-    }
-}
-
-impl From<options::ListOptions> for OpList {
-    fn from(value: options::ListOptions) -> Self {
-        Self::encode_options(value).expect("list options fit in compact storage")
     }
 }
 
@@ -714,7 +701,6 @@ enum ReadField {
     OverrideContentDisposition,
     Version,
     ContentLengthHint,
-    StatChecksum,
 }
 
 impl OpRead {
@@ -850,7 +836,12 @@ impl OpRead {
         if self.if_match().is_some() && !capability.compose_with_source_if_match() {
             return Err(new_unsupported_error(Operation::Compose, "source_if_match"));
         }
-        if self.if_none_match().is_some() || self.if_version_not_match().is_some() {
+        if self.if_none_match().is_some()
+            || self.if_version_match().is_some()
+            || self.if_version_not_match().is_some()
+            || self.if_modified_since().is_some()
+            || self.if_unmodified_since().is_some()
+        {
             return Err(new_unsupported_error(Operation::Compose, "source_identity"));
         }
 
@@ -1127,18 +1118,6 @@ impl OpReader {
     }
 }
 
-impl From<options::ReadOptions> for (BytesRange, OpRead, OpReader) {
-    fn from(value: options::ReadOptions) -> Self {
-        OpRead::encode_read_options(value).expect("read options fit in compact storage")
-    }
-}
-
-impl From<options::ReaderOptions> for (OpRead, OpReader) {
-    fn from(value: options::ReaderOptions) -> Self {
-        OpRead::encode_reader_options(value).expect("reader options fit in compact storage")
-    }
-}
-
 /// Arguments for `stat` operation.
 #[derive(Debug, Clone, Default)]
 pub struct OpStat {
@@ -1230,7 +1209,6 @@ impl OpStat {
     /// Return whether to request full-file checksum metadata.
     pub fn checksum(&self) -> bool {
         self.values.flags() & READ_CHECKSUM != 0
-            || self.values.get(ReadField::StatChecksum as usize).is_some()
     }
 
     pub(crate) fn from_read(value: &OpRead) -> Self {
@@ -1317,16 +1295,9 @@ impl OpStat {
                     .as_deref()
                     .map(str::as_bytes),
                 value.version.as_deref().map(str::as_bytes),
-                None, // ContentLengthHint is read-only.
-                value.checksum.then_some(b""),
-            ])?,
+            ])?
+            .with_flags(if value.checksum { READ_CHECKSUM } else { 0 }),
         })
-    }
-}
-
-impl From<options::StatOptions> for OpStat {
-    fn from(value: options::StatOptions) -> Self {
-        Self::encode_options(value).expect("stat options fit in compact storage")
     }
 }
 
@@ -1693,7 +1664,7 @@ impl OpWrite {
     /// Get the concurrent.
     #[inline]
     pub fn concurrent(&self) -> usize {
-        self.concurrent
+        self.concurrent.max(1)
     }
 
     /// Get If-Match from option
@@ -2176,15 +2147,18 @@ impl OpCopy {
             .map(user_metadata_encoded_len)
             .transpose()
             .map_err(|err| err.with_operation(Operation::Copy))?;
+        let mut flags = 0;
+        if options.if_not_exists {
+            flags |= OP_COPY_IF_NOT_EXISTS;
+        }
+        if options.replace_metadata {
+            flags |= OP_COPY_REPLACE_METADATA;
+        }
         let args = Self {
             concurrent: options.concurrent.max(1),
             chunk: options.chunk.filter(|&chunk| chunk != 0),
             source_content_length_hint: options.source_content_length_hint,
-            flags: if options.if_not_exists {
-                OP_COPY_IF_NOT_EXISTS
-            } else {
-                0
-            },
+            flags,
             values: CompactValues::try_encode_with(&lengths, |field, output| match field {
                 field if field == CopyField::UserMetadata as usize => {
                     write_user_metadata(
@@ -2197,8 +2171,7 @@ impl OpCopy {
                 }
             })
             .map_err(|err| err.with_operation(Operation::Copy))?,
-        }
-        .with_replace_metadata(options.replace_metadata);
+        };
         args.check(capability)?;
         Ok(args)
     }
@@ -2336,18 +2309,6 @@ impl OpCopy {
         self.flags & OP_COPY_REPLACE_METADATA != 0
     }
 
-    /// Set whether to replace the destination's whole metadata set.
-    ///
-    /// Call [`Self::check`] before dispatching modified arguments.
-    pub fn with_replace_metadata(mut self, replace_metadata: bool) -> Self {
-        if replace_metadata {
-            self.flags |= OP_COPY_REPLACE_METADATA;
-        } else {
-            self.flags &= !OP_COPY_REPLACE_METADATA;
-        }
-        self
-    }
-
     /// Get the replacement destination Content-Type.
     #[inline]
     pub fn content_type(&self) -> Option<&str> {
@@ -2416,21 +2377,6 @@ impl OpRename {
     /// Create a new `OpRename`.
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Set whether the rename should fail when the destination already exists.
-    ///
-    /// If `true`, the rename succeeds only when the destination does not exist.
-    /// If `false`, the rename uses OpenDAL's default overwrite behavior.
-    ///
-    /// ## Service Implementation
-    ///
-    /// Check [`crate::Capability::rename_with_if_not_exists`] before setting this to
-    /// `true`. A service might return `ErrorKind::Unsupported` if it cannot
-    /// enforce the condition.
-    pub fn with_if_not_exists(mut self, if_not_exists: bool) -> Self {
-        self.if_not_exists = if_not_exists;
-        self
     }
 
     /// Return whether the rename should fail when the destination already exists.
@@ -2581,12 +2527,6 @@ impl OpRestore {
     }
 }
 
-impl From<options::RestoreOptions> for OpRestore {
-    fn from(value: options::RestoreOptions) -> Self {
-        Self::encode_options(value).expect("restore options fit in compact storage")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2614,6 +2554,37 @@ mod tests {
         assert_eq!(size_of::<OpCopy>(), 64);
         assert_eq!(size_of::<OpList>(), 32);
         assert_eq!(size_of::<OpRestore>(), 24);
+    }
+
+    #[test]
+    fn default_write_concurrency_is_one() {
+        assert_eq!(OpWrite::new().concurrent(), 1);
+    }
+
+    #[test]
+    fn compose_source_rejects_read_only_conditions() {
+        let capability = Capability::new()
+            .with_read_with_if_version_match(true)
+            .with_read_with_if_modified_since(true)
+            .with_read_with_if_unmodified_since(true);
+        for options in [
+            options::ReadOptions {
+                if_version_match: Some("v1".to_owned()),
+                ..Default::default()
+            },
+            options::ReadOptions {
+                if_modified_since: Some(Timestamp::UNIX_EPOCH),
+                ..Default::default()
+            },
+            options::ReadOptions {
+                if_unmodified_since: Some(Timestamp::UNIX_EPOCH),
+                ..Default::default()
+            },
+        ] {
+            let (_, read, _) = OpRead::from_options(&capability, options).unwrap();
+            let err = read.check_compose_source(&capability).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        }
     }
 
     #[test]
@@ -2657,7 +2628,7 @@ mod tests {
             override_content_disposition: Some("attachment".to_owned()),
             ..Default::default()
         };
-        let (_, args, reader) = options.into();
+        let (_, args, reader) = OpRead::encode_read_options(options).unwrap();
 
         assert_eq!(reader.chunk(), None);
         assert_eq!(args.version(), Some("version"));
@@ -2712,9 +2683,10 @@ mod tests {
 
     #[test]
     fn checksum_hint_keeps_default_raw_options_empty() {
-        let (_, read, _) = options::ReadOptions::default().into();
-        let (reader, _) = options::ReaderOptions::default().into();
-        let stat = OpStat::from(options::StatOptions::default());
+        let cap = Capability::default();
+        let (_, read, _) = OpRead::from_options(&cap, Default::default()).unwrap();
+        let (reader, _) = OpRead::from_reader_options(&cap, Default::default()).unwrap();
+        let stat = OpStat::from_options(&cap, Default::default()).unwrap();
         assert!(read.values.as_encoded().is_none());
         assert!(reader.values.as_encoded().is_none());
         assert!(stat.values.as_encoded().is_none());
@@ -3283,24 +3255,34 @@ mod tests {
         assert_eq!(copy.content_encoding(), Some("gzip"));
         assert_eq!(copy.cache_control(), Some("no-cache"));
         assert_eq!(copy.user_metadata().unwrap().get("mtime"), Some("42"));
-        assert_eq!(
-            copy.with_replace_metadata(false)
-                .check(&Capability::new())
-                .unwrap_err()
-                .kind(),
-            ErrorKind::ConfigInvalid
-        );
+        let err = OpCopy::from_options(
+            &Capability::new(),
+            options::CopyOptions {
+                content_type: Some("text/plain".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
 
-        let list: OpList = options::ListOptions {
-            limit: Some(100),
-            start_after: Some("marker".to_owned()),
-            resume_token: None,
-            recursive: true,
-            versions: true,
-            deleted: true,
-            glob: Some("**/*.jpg".to_owned()),
-        }
-        .into();
+        let list = OpList::from_options(
+            &Capability::new()
+                .with_list_with_start_after(true)
+                .with_list_with_recursive(true)
+                .with_list_with_versions(true)
+                .with_list_with_deleted(true)
+                .with_list_with_glob(true),
+            options::ListOptions {
+                limit: Some(100),
+                start_after: Some("marker".to_owned()),
+                resume_token: None,
+                recursive: true,
+                versions: true,
+                deleted: true,
+                glob: Some("**/*.jpg".to_owned()),
+            },
+        )
+        .unwrap();
         assert_eq!(list.limit(), Some(100));
         assert_eq!(list.start_after(), Some("marker"));
         assert_eq!(list.glob(), Some("**/*.jpg"));
@@ -3324,11 +3306,17 @@ mod tests {
         assert_eq!(list.glob(), None);
         assert_eq!(list.start_after(), Some("marker"));
 
-        let restore: OpRestore = options::RestoreOptions {
-            version: Some("version".to_owned()),
-            if_not_exists: true,
-        }
-        .into();
+        let restore = OpRestore::from_options(
+            &Capability::new()
+                .with_restore(true)
+                .with_restore_with_version(true)
+                .with_restore_with_if_not_exists(true),
+            options::RestoreOptions {
+                version: Some("version".to_owned()),
+                if_not_exists: true,
+            },
+        )
+        .unwrap();
         assert_eq!(restore.version(), Some("version"));
         assert!(restore.if_not_exists());
         assert!(restore.is_conditional());
@@ -3341,8 +3329,8 @@ mod tests {
             .with_read_with_version(true)
             .with_stat_with_version(true)
             .with_compose_with_source_version(true);
-        // Version and the empty checksum flag each have an offset.
-        let version = "v".repeat(u16::MAX as usize - 6);
+        // Only the version needs an offset. The checksum hint uses a flag.
+        let version = "v".repeat(u16::MAX as usize - 4);
         let mut stat_options = options::StatOptions {
             version: Some(version.clone()),
             checksum: true,
@@ -3544,7 +3532,11 @@ mod tests {
             resume_token: Some("0:private".to_owned()),
             ..Default::default()
         };
-        let args = OpList::from(options.clone());
+        let args = OpList::from_options(
+            &Capability::new().with_list_with_resume_token(true),
+            options.clone(),
+        )
+        .unwrap();
         assert_eq!(args.resume_token(), Some("0:private"));
         for debug in [format!("{options:?}"), format!("{args:?}")] {
             assert!(debug.contains("<redacted>"));

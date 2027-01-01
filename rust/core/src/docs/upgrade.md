@@ -1,9 +1,26 @@
 # Unreleased
 
-## Migrate raw operation setters in Rust 0.61
+## Pass concrete options to the Rust 0.61 operator
 
-Set these options before calling the corresponding `Op*::from_options(&capability, options)` constructor.
+Pass `CopyOptions` to `Operator::copy_options` and `Operator::copier_options`,
+`RenameOptions` to `rename_options`, and `RestoreOptions` to `restore_options`.
+Call `.into()` explicitly if you use a custom options type. Replace
+`Operator::from_inner(service)` with
+`Operator::from_parts(OperationContext::default(), service)`.
 
+## Build raw operation arguments in Rust 0.61
+
+For `OpList`, `OpRead`, `OpStat`, and `OpRestore`, replace `From` and `.into()`
+with `Op*::from_options(&capability, options)?`. For `ReaderOptions`, use
+`OpRead::from_reader_options(&capability, options)?`. These constructors
+validate capabilities and return `ConfigInvalid` when options exceed the
+compact storage limit.
+
+Set the following fields before constructing raw arguments.
+
+- Set `ListOptions::limit` to `None` in place of `OpList::without_limit`.
+- `CopyOptions::replace_metadata` replaces `OpCopy::with_replace_metadata`.
+- `RenameOptions::if_not_exists` replaces `OpRename::with_if_not_exists`.
 - `ListOptions::glob` replaces `OpList::with_glob`.
 - `WriteOptions::content_language` replaces `OpWrite::with_content_language`.
 - `DeleteOptions::version` replaces the hidden `OpDelete::into_version`.
@@ -647,9 +664,22 @@ are private, so there are no positional constructor arguments to update).
 
 ## Unused raw types removed
 
-`opendal::raw` no longer exports `RpDelete`, `RpList`, `RpWrite`, `RpCopy`, and
-`FourWays`. No OpenDAL API uses them. Remove any imports of these types. If you
-use `FourWays`, copy the enum into your crate or nest `TwoWays`.
+`opendal::raw` no longer exports `RpDelete`, `RpList`, `RpWrite`, `RpCopy`,
+`ThreeWays`, or `FourWays`. Replace the enums with a local enum or nested
+`TwoWays`.
+
+- Remove `Operation::Info` match arms. `Operation` no longer implements
+  `Default`. Choose the operation explicitly.
+- Replace `build_abs_path`, `build_rooted_abs_path`, and `build_rel_path` with
+  `build_absolute_path`, `build_rooted_absolute_path`, and `build_relative_path`.
+- Use `jiff::SignedDuration` and `std::time::Duration::try_from` in place of
+  `raw::SignedDuration` and `signed_duration_to_duration`. For strings, use
+  `signed_to_duration`.
+- Use `parse_header_to_str(headers, CACHE_CONTROL)` in place of `parse_cache_control`.
+- Replace `RelatedPart::from_request` with `RelatedPart::new()`, `header`, and
+  `content`. Build HTTP responses directly instead of calling `RelatedPart::into_response`.
+- `BytesContentRange` no longer implements Serde's `Serialize` or `Deserialize`.
+  Use `to_header()?` and `parse::<BytesContentRange>()?` for HTTP header values.
 
 ## Handle errors from `raw::BytesContentRange::to_header`
 

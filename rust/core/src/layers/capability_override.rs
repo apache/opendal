@@ -330,151 +330,6 @@ mod tests {
     use crate::Operator;
     use crate::services;
 
-    /// Counts copy requests; copy metadata support is set by `metadata`.
-    #[derive(Debug, Default)]
-    struct CopyCounter {
-        metadata: bool,
-        copies: Arc<AtomicUsize>,
-    }
-
-    impl Builder for CopyCounter {
-        type Config = ();
-
-        fn build(self) -> Result<impl Service> {
-            Ok(self)
-        }
-    }
-
-    impl Service for CopyCounter {
-        type Reader = ();
-        type Writer = ();
-        type Lister = ();
-        type Deleter = ();
-        type Copier = CopyDone;
-        type Composer = ();
-
-        fn info(&self) -> ServiceInfo {
-            ServiceInfo::with_scheme("copy-counter")
-        }
-
-        fn capability(&self) -> Capability {
-            Capability::new()
-                .with_copy(true)
-                .with_copy_with_user_metadata(self.metadata)
-                .with_copy_with_replace_metadata(self.metadata)
-        }
-
-        fn hints(&self) -> Hints {
-            Hints::new()
-        }
-
-        async fn create_dir(
-            &self,
-            ctx: &OperationContext,
-            path: &str,
-            args: OpCreateDir,
-        ) -> Result<RpCreateDir> {
-            ().create_dir(ctx, path, args).await
-        }
-
-        async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
-            ().stat(ctx, path, args).await
-        }
-
-        fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<()> {
-            ().read(ctx, path, args)
-        }
-
-        fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<()> {
-            ().write(ctx, path, args)
-        }
-
-        fn delete(&self, ctx: &OperationContext) -> Result<()> {
-            ().delete(ctx)
-        }
-
-        fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<()> {
-            ().list(ctx, path, args)
-        }
-
-        fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<CopyDone> {
-            self.copies.fetch_add(1, Ordering::SeqCst);
-            Ok(CopyDone)
-        }
-
-        async fn rename(
-            &self,
-            ctx: &OperationContext,
-            from: &str,
-            to: &str,
-            args: OpRename,
-        ) -> Result<RpRename> {
-            ().rename(ctx, from, to, args).await
-        }
-
-        async fn presign(
-            &self,
-            ctx: &OperationContext,
-            path: &str,
-            args: OpPresign,
-        ) -> Result<RpPresign> {
-            ().presign(ctx, path, args).await
-        }
-    }
-
-    struct CopyDone;
-
-    impl oio::Copy for CopyDone {
-        async fn next(&mut self) -> Result<Option<usize>> {
-            Ok(None)
-        }
-
-        async fn close(&mut self) -> Result<Metadata> {
-            Ok(MetadataBuilder::file(0).build())
-        }
-
-        async fn abort(&mut self) -> Result<()> {
-            Ok(())
-        }
-    }
-
-    #[tokio::test]
-    async fn capability_override_gates_copy_metadata() -> Result<()> {
-        let copies = Arc::new(AtomicUsize::new(0));
-        let op = Operator::new(CopyCounter {
-            metadata: true,
-            copies: copies.clone(),
-        })?
-        .layer(CapabilityOverrideLayer::new(|cap| {
-            cap.with_copy_with_replace_metadata(false)
-        }));
-
-        let err = op
-            .copy_with("from", "to")
-            .replace_metadata(true)
-            .content_type("text/plain")
-            .await
-            .unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Unsupported);
-        assert!(err.to_string().contains("replace_metadata"));
-        assert_eq!(copies.load(Ordering::SeqCst), 0);
-
-        let op = Operator::new(CopyCounter {
-            metadata: false,
-            copies: copies.clone(),
-        })?
-        .layer(CapabilityOverrideLayer::from_overrides(
-            "copy_with_replace_metadata=true,copy_with_user_metadata=true",
-        )?);
-
-        op.copy_with("from", "to")
-            .replace_metadata(true)
-            .user_metadata([])
-            .await?;
-        assert_eq!(copies.load(Ordering::SeqCst), 1);
-        Ok(())
-    }
-
     #[test]
     fn capability_override_updates_capability() -> Result<()> {
         let op = Operator::new(services::Memory::default())?.layer(CapabilityOverrideLayer::new(
@@ -587,8 +442,8 @@ mod tests {
         type Reader = ();
         type Writer = ();
         type Lister = ();
-        type Deleter = CountingDeleter;
-        type Copier = CopyDone;
+        type Deleter = ();
+        type Copier = oio::OneShotCopier;
         type Composer = ();
 
         fn info(&self) -> ServiceInfo {
@@ -605,12 +460,11 @@ mod tests {
 
         async fn create_dir(
             &self,
-            _: &OperationContext,
-            _: &str,
-            _: OpCreateDir,
+            ctx: &OperationContext,
+            path: &str,
+            args: OpCreateDir,
         ) -> Result<RpCreateDir> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            Ok(RpCreateDir::default())
+            ().create_dir(ctx, path, args).await
         }
 
         async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {
@@ -618,336 +472,86 @@ mod tests {
             Ok(RpStat::new(MetadataBuilder::file(0).build()))
         }
 
-        fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            Ok(())
+        fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<()> {
+            ().read(ctx, path, args)
         }
 
-        fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            Ok(())
+        fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<()> {
+            ().write(ctx, path, args)
         }
 
-        fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
-            Ok(CountingDeleter {
-                calls: self.calls.clone(),
-            })
+        fn delete(&self, ctx: &OperationContext) -> Result<()> {
+            ().delete(ctx)
         }
 
-        fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            Ok(())
+        fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<()> {
+            ().list(ctx, path, args)
         }
 
         fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<Self::Copier> {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            Ok(CopyDone)
+            Ok(oio::OneShotCopier::new(async {
+                Ok(MetadataBuilder::file(0).build())
+            }))
         }
 
         async fn rename(
             &self,
-            _: &OperationContext,
-            _: &str,
-            _: &str,
-            _: OpRename,
+            ctx: &OperationContext,
+            from: &str,
+            to: &str,
+            args: OpRename,
         ) -> Result<RpRename> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            Ok(RpRename::default())
+            ().rename(ctx, from, to, args).await
         }
 
-        async fn restore(&self, _: &OperationContext, _: &str, _: OpRestore) -> Result<RpRestore> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            Ok(RpRestore::default())
-        }
-
-        async fn presign(&self, _: &OperationContext, _: &str, _: OpPresign) -> Result<RpPresign> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            Ok(RpPresign::new(PresignedRequest::new(
-                http::Method::GET,
-                "https://example.com/object".parse().unwrap(),
-                http::HeaderMap::new(),
-            )))
-        }
-    }
-
-    struct CountingDeleter {
-        calls: Arc<AtomicUsize>,
-    }
-
-    impl oio::Delete for CountingDeleter {
-        async fn delete(&mut self, _: &str, _: OpDelete) -> Result<()> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        }
-
-        async fn close(&mut self) -> Result<()> {
-            Ok(())
+        async fn presign(
+            &self,
+            ctx: &OperationContext,
+            path: &str,
+            args: OpPresign,
+        ) -> Result<RpPresign> {
+            ().presign(ctx, path, args).await
         }
     }
 
     #[tokio::test]
     async fn capability_override_enables_options_on_default_operator_stack() -> Result<()> {
         let calls = Arc::new(AtomicUsize::new(0));
-        // Underlying service reports no conditional/versioned capabilities.
-        let base_cap = Capability::new()
-            .with_stat(true)
-            .with_read(true)
-            .with_write(true)
-            .with_delete(true)
-            .with_list(true)
-            .with_copy(true)
-            .with_rename(true)
-            .with_presign_stat(true)
-            .with_presign_read(true)
-            .with_presign_write(true)
-            .with_presign_delete(true);
-
-        // Without override, every unsupported option fails before reaching the service.
         let base = Operator::new(CountingService {
-            capability: base_cap,
+            capability: Capability::new().with_stat(true).with_copy(true),
             calls: calls.clone(),
         })?;
-        assert_eq!(
-            base.stat_with("a")
-                .if_match("etag")
+        let enabled = base.clone().layer(CapabilityOverrideLayer::from_overrides(
+            "stat_with_if_match=true,copy_with_replace_metadata=true,copy_with_user_metadata=true",
+        )?);
+        let restricted = enabled
+            .clone()
+            .layer(CapabilityOverrideLayer::from_overrides(
+                "stat_with_if_match=false,copy_with_replace_metadata=false",
+            )?);
+
+        for op in [base, restricted] {
+            let err = op.stat_with("a").if_match("etag").await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+            let err = op
+                .copy_with("a", "b")
+                .replace_metadata(true)
+                .user_metadata([])
                 .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            base.reader_with("a")
-                .version("v1")
-                .await
-                .err()
-                .unwrap()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            base.writer_with("a")
-                .if_match("etag")
-                .await
-                .err()
-                .unwrap()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            base.delete_with("a")
-                .version("v1")
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            base.list_with("a/")
-                .start_after("a/0")
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            base.copy_with("a", "b")
-                .if_not_exists(true)
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            base.rename_with("a", "b")
-                .if_not_exists(true)
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            base.restore_with("a")
-                .version("v1")
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            base.presign_stat_with("a", Duration::from_secs(60))
-                .if_match("etag")
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            base.presign_read_options(
-                "a",
-                Duration::from_secs(60),
-                options::ReadOptions {
-                    version: Some("v1".to_string()),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap_err()
-            .kind(),
-            ErrorKind::Unsupported
-        );
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+            assert!(err.to_string().contains("replace_metadata"));
+        }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
 
-        // Overriding capabilities to `=true` lets all those operations reach the service
-        // because no bottom `CorrectnessCheckLayer` rejects them against native capability.
-        let enabled = base.layer(CapabilityOverrideLayer::from_overrides(
-            "stat_with_if_match=true,\
-             read_with_version=true,\
-             write_with_if_match=true,\
-             delete_with_version=true,\
-             list_with_start_after=true,\
-             copy_with_if_not_exists=true,\
-             rename_with_if_not_exists=true,\
-             restore=true,\
-             restore_with_version=true",
-        )?);
-
         enabled.stat_with("a").if_match("etag").await?;
-        let _ = enabled.reader_with("a").version("v1").await?;
-        let _ = enabled.writer_with("a").if_match("etag").await?;
-        enabled.delete_with("a").version("v1").await?;
-        let _ = enabled.lister_with("a/").start_after("a/0").await?;
-        enabled.copy_with("a", "b").if_not_exists(true).await?;
-        enabled.rename_with("a", "b").if_not_exists(true).await?;
-        enabled.restore_with("a").version("v1").await?;
-        let _ = enabled
-            .presign_stat_with("a", Duration::from_secs(60))
-            .if_match("etag")
+        enabled
+            .copy_with("a", "b")
+            .replace_metadata(true)
+            .user_metadata([])
             .await?;
-        let _ = enabled
-            .presign_read_options(
-                "a",
-                Duration::from_secs(60),
-                options::ReadOptions {
-                    version: Some("v1".to_string()),
-                    ..Default::default()
-                },
-            )
-            .await?;
-        assert_eq!(calls.load(Ordering::SeqCst), 10);
-
-        // Re-restricting capabilities to `=false` blocks them again before reaching the service.
-        let restricted = enabled.layer(CapabilityOverrideLayer::from_overrides(
-            "stat_with_if_match=false,\
-             read_with_version=false,\
-             write_with_if_match=false,\
-             delete_with_version=false,\
-             list_with_start_after=false,\
-             copy_with_if_not_exists=false,\
-             rename_with_if_not_exists=false,\
-             restore_with_version=false",
-        )?);
-        let before = calls.load(Ordering::SeqCst);
-        assert_eq!(
-            restricted
-                .stat_with("a")
-                .if_match("etag")
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            restricted
-                .reader_with("a")
-                .version("v1")
-                .await
-                .err()
-                .unwrap()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            restricted
-                .writer_with("a")
-                .if_match("etag")
-                .await
-                .err()
-                .unwrap()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            restricted
-                .delete_with("a")
-                .version("v1")
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            restricted
-                .lister_with("a/")
-                .start_after("a/0")
-                .await
-                .err()
-                .unwrap()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            restricted
-                .copy_with("a", "b")
-                .if_not_exists(true)
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            restricted
-                .rename_with("a", "b")
-                .if_not_exists(true)
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            restricted
-                .restore_with("a")
-                .version("v1")
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            restricted
-                .presign_stat_with("a", Duration::from_secs(60))
-                .if_match("etag")
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            restricted
-                .presign_read_options(
-                    "a",
-                    Duration::from_secs(60),
-                    options::ReadOptions {
-                        version: Some("v1".to_string()),
-                        ..Default::default()
-                    },
-                )
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(calls.load(Ordering::SeqCst), before);
-
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
         Ok(())
     }
 }

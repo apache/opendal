@@ -54,21 +54,10 @@ impl PendingDir {
         matches!(self, PendingDir::Discovered(_))
     }
 
-    fn try_into_entry(self) -> Result<oio::Entry> {
+    fn into_entry(self) -> oio::Entry {
         match self {
-            PendingDir::Initial(path) => {
-                // `oio::Entry` stores `path` inside a `CompactValues` block
-                // bounded by `u16::MAX` bytes (2-byte bitmap + 2-byte offset + path).
-                let encoded_len = 2 * size_of::<u16>() + path.len();
-                if encoded_len > u16::MAX as usize {
-                    return Err(Error::new(
-                        ErrorKind::Unexpected,
-                        "directory path exceeds compact entry metadata limit",
-                    ));
-                }
-                Ok(oio::Entry::with(path, MetadataBuilder::dir().build()))
-            }
-            PendingDir::Discovered(entry) => Ok(entry),
+            PendingDir::Initial(path) => oio::Entry::with(path, MetadataBuilder::dir().build()),
+            PendingDir::Discovered(entry) => entry,
         }
     }
 }
@@ -89,10 +78,7 @@ struct ActiveLister {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum FlatTraversal<'a> {
     List,
-    Delete {
-        target: &'a str,
-        explicit_markers: bool,
-    },
+    Delete { target: &'a str },
 }
 
 pub(super) struct ServicerFlatLister {
@@ -130,13 +116,6 @@ impl ServicerFlatLister {
         &mut self,
         traversal: FlatTraversal<'_>,
     ) -> Result<Option<oio::Entry>> {
-        let explicit_markers = matches!(
-            traversal,
-            FlatTraversal::Delete {
-                explicit_markers: true,
-                ..
-            }
-        );
         loop {
             if matches!(self.next_dir.as_ref(), Some(NextDir::Directory(_))) {
                 let Some(NextDir::Directory(de)) = self.next_dir.take() else {
@@ -144,7 +123,7 @@ impl ServicerFlatLister {
                 };
                 // A bare delete starts in its parent to find the exact file too.
                 // Prune siblings before opening a discovered directory.
-                if let FlatTraversal::Delete { target, .. } = traversal
+                if let FlatTraversal::Delete { target } = traversal
                     && de.is_discovered()
                     && !is_delete_target(target, de.path())
                 {
@@ -209,15 +188,12 @@ impl ServicerFlatLister {
                     // A non-recursive listing may omit the self-entry of an
                     // empty directory. Yield the exhausted directory in
                     // post-order only if a parent listing established its existence.
-                    None if de.is_discovered() && explicit_markers => {
-                        continue;
-                    }
-                    None if de.is_discovered() => return de.try_into_entry().map(Some),
+                    None if de.is_discovered() => return Ok(Some(de.into_entry())),
                     None => return Ok(None),
                 };
 
                 let discovered = de.is_discovered();
-                let de = de.try_into_entry()?;
+                let de = de.into_entry();
                 self.active_lister.push(ActiveLister {
                     entry: de.clone(),
                     lister,
@@ -228,9 +204,6 @@ impl ServicerFlatLister {
                     if v.path() != de.path() {
                         self.next_dir = Some(NextDir::Directory(PendingDir::Discovered(v)));
                         continue;
-                    }
-                    if explicit_markers {
-                        return Ok(Some(v));
                     }
                 } else {
                     return Ok(Some(v));
@@ -261,9 +234,6 @@ impl ServicerFlatLister {
                         self.next_dir = Some(NextDir::Directory(PendingDir::Discovered(v)));
                         continue;
                     }
-                    if explicit_markers {
-                        return Ok(Some(v));
-                    }
                 }
                 Ok(Some(v)) => return Ok(Some(v)),
                 Ok(None) => {
@@ -271,9 +241,7 @@ impl ServicerFlatLister {
                         .active_lister
                         .pop()
                         .expect("the exhausted lister must still be active");
-                    if !explicit_markers {
-                        return Ok(Some(active.entry));
-                    }
+                    return Ok(Some(active.entry));
                 }
             }
         }

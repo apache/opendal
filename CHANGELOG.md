@@ -1,3 +1,7 @@
+### Fixed
+
+- The S3 `ceph-rgw` preset now streams `Writer::copy_from` ranges through the client to enforce source ETag checks. This uses client bandwidth even for unconditional copies. `Operator::copy` is unchanged. Restore native range copies with `CapabilityOverrideLayer::from_overrides("write_can_copy_from=true")` only if you have verified that the endpoint enforces source conditions with the [Ceph fix](https://github.com/ceph/ceph/pull/74588) and no checksum algorithm is configured. See [the OpenDAL fix](https://github.com/apache/opendal/pull/10777).
+
 # v0.60.0
 
 - [Release notes](https://github.com/apache/opendal/releases/tag/v0.60.0)

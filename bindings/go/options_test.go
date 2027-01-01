@@ -25,6 +25,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"net/http"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -123,26 +124,13 @@ var (
 	_ func(prefetch uint) WithReaderFn            = ReaderWithPrefetch
 )
 
-// The public write options.
-// The generator must keep each of them with this exact signature.
 var (
-	_ func(*writeOptions)                              = WithWriteFn(nil)
-	_ func(append bool) WithWriteFn                    = WriteWithAppend
-	_ func(cacheControl string) WithWriteFn            = WriteWithCacheControl
-	_ func(contentType string) WithWriteFn             = WriteWithContentType
-	_ func(contentDisposition string) WithWriteFn      = WriteWithContentDisposition
-	_ func(contentEncoding string) WithWriteFn         = WriteWithContentEncoding
-	_ func(contentLanguage string) WithWriteFn         = WriteWithContentLanguage
-	_ func(userMetadata map[string]string) WithWriteFn = WriteWithUserMetadata
-	_ func(expires time.Duration) WithWriteFn          = WriteWithExpires
-	_ func(ifMatch string) WithWriteFn                 = WriteWithIfMatch
-	_ func(ifNoneMatch string) WithWriteFn             = WriteWithIfNoneMatch
-	_ func(metadata *Metadata) WithWriteFn             = WriteWithIfNotChanged
-	_ func(ifVersionMatch string) WithWriteFn          = WriteWithIfVersionMatch
-	_ func(ifVersionNotMatch string) WithWriteFn       = WriteWithIfVersionNotMatch
-	_ func(ifNotExists bool) WithWriteFn               = WriteWithIfNotExists
-	_ func(concurrent uint) WithWriteFn                = WriteWithConcurrent
-	_ func(chunk uint) WithWriteFn                     = WriteWithChunk
+	_ func(*Operator, context.Context, string, []byte) (*Metadata, error)                           = (*Operator).Write
+	_ func(*Operator, context.Context, string, []byte, *WriteOptions) (*Metadata, error)            = (*Operator).WriteWith
+	_ func(*Operator, context.Context, string) (*Writer, error)                                     = (*Operator).Writer
+	_ func(*Operator, context.Context, string, *WriteOptions) (*Writer, error)                      = (*Operator).WriterWith
+	_ func(*Operator, context.Context, string, time.Duration) (*http.Request, error)                = (*Operator).PresignWrite
+	_ func(*Operator, context.Context, string, time.Duration, *WriteOptions) (*http.Request, error) = (*Operator).PresignWriteWith
 )
 
 var (
@@ -262,15 +250,23 @@ func TestReaderOptionsExportedSet(t *testing.T) {
 
 // TestWriteOptionsExportedSet fails when the generator adds or drops a write option.
 func TestWriteOptionsExportedSet(t *testing.T) {
-	options := exportedFuncs(t, "WriteWith")
-	want := []string{
-		"WriteWithAppend", "WriteWithCacheControl", "WriteWithChunk", "WriteWithConcurrent",
-		"WriteWithContentDisposition", "WriteWithContentEncoding", "WriteWithContentLanguage", "WriteWithContentType",
-		"WriteWithExpires", "WriteWithIfMatch", "WriteWithIfNoneMatch", "WriteWithIfNotChanged",
-		"WriteWithIfNotExists", "WriteWithIfVersionMatch", "WriteWithIfVersionNotMatch", "WriteWithUserMetadata",
+	if funcs := exportedFuncs(t, "WriteWith"); len(funcs) != 0 {
+		t.Fatalf("unexpected write option constructors: %v", funcs)
 	}
-	if !slices.Equal(options, want) {
-		t.Fatalf("exported write options = %v, want %v", options, want)
+	var fields []string
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[WriteOptions]()) {
+		if field.IsExported() {
+			fields = append(fields, field.Name)
+		}
+	}
+	slices.Sort(fields)
+	want := []string{
+		"Append", "CacheControl", "Checksum", "Chunk", "Concurrent", "ContentDisposition", "ContentEncoding", "ContentLanguage", "ContentType", "Expires",
+		"IfMatch", "IfNoneMatch", "IfNotChanged", "IfNotExists", "IfVersionMatch", "IfVersionNotMatch",
+		"UserMetadata",
+	}
+	if !slices.Equal(fields, want) {
+		t.Fatalf("exported write options = %v, want %v", fields, want)
 	}
 }
 
@@ -1538,8 +1534,8 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 		return opendalErr.Code()
 	}
 	// The errors of Operator.Writer, of its two writes, and of Close.
-	writer := func(path string, opts ...WithWriteFn) [4]error {
-		w, err := op.Writer(ctx, path, opts...)
+	writer := func(path string, opts *WriteOptions) [4]error {
+		w, err := op.WriterWith(ctx, path, opts)
 		if err != nil {
 			return [4]error{err}
 		}
@@ -1552,29 +1548,28 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 	// Memory supports these write options, including empty header values.
 	for _, tc := range []struct {
 		name string
-		opts []WithWriteFn
+		opts *WriteOptions
 		meta map[string]string
 	}{
 		{"none", nil, nil},
-		{"chunk_concurrent", []WithWriteFn{WriteWithChunk(3), WriteWithConcurrent(2)}, nil},
-		{"strings", []WithWriteFn{
-			WriteWithCacheControl("max-age=60"), WriteWithContentType("text/plain"),
-			WriteWithContentDisposition("attachment"), WriteWithContentEncoding("identity"),
+		{"chunk_concurrent", &WriteOptions{Chunk: 3, Concurrent: 2}, nil},
+		{"strings", &WriteOptions{
+			CacheControl: new("max-age=60"), ContentType: new("text/plain"),
+			ContentDisposition: new("attachment"), ContentEncoding: new("identity"),
 		}, nil},
-		{"user_metadata", []WithWriteFn{WriteWithUserMetadata(map[string]string{"a": "1", "b": "2"})}, map[string]string{"a": "1", "b": "2"}},
-		{"empty_map_clears_user_metadata", []WithWriteFn{
-			WriteWithUserMetadata(map[string]string{"a": "1"}),
-			WriteWithUserMetadata(map[string]string{}),
+		{"user_metadata", &WriteOptions{UserMetadata: map[string]string{"a": "1", "b": "2"}}, map[string]string{"a": "1", "b": "2"}},
+		{"empty_map_clears_user_metadata", &WriteOptions{
+			UserMetadata: map[string]string{},
 		}, nil},
-		{"zero_values", []WithWriteFn{
-			WriteWithAppend(false), WriteWithCacheControl(""), WriteWithContentType(""),
-			WriteWithContentDisposition(""), WriteWithContentEncoding(""),
-			WriteWithIfNotExists(false), WriteWithConcurrent(0),
-			WriteWithChunk(0), WriteWithUserMetadata(map[string]string{}),
+		{"zero_values", &WriteOptions{
+			Append: false, CacheControl: new(""), ContentType: new(""),
+			ContentDisposition: new(""), ContentEncoding: new(""),
+			IfNotExists: false, Concurrent: 0,
+			Chunk: 0, UserMetadata: map[string]string{},
 		}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if errs := writer(tc.name, tc.opts...); errs != [4]error{} {
+			if errs := writer(tc.name, tc.opts); errs != [4]error{} {
 				t.Fatalf("Writer(%s) errors %v, want none", tc.name, errs)
 			}
 			data, err := op.Read(ctx, tc.name)
@@ -1594,12 +1589,12 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 	t.Run("content_language", func(t *testing.T) {
 		const path = "guide.txt"
 		const languages = "fr-CA, en"
-		meta, err := op.Write(ctx, path, []byte("guide"), WriteWithContentLanguage(languages))
+		meta, err := op.WriteWith(ctx, path, []byte("guide"), &WriteOptions{ContentLanguage: new(languages)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		assertOptionalString(t, "Write.ContentLanguage", meta.ContentLanguage, languages)
-		if errs := writer(path, WriteWithContentLanguage("")); errs != [4]error{} {
+		if errs := writer(path, &WriteOptions{ContentLanguage: new("")}); errs != [4]error{} {
 			t.Fatalf("Writer(%s) errors %v, want none", path, errs)
 		}
 		meta, err = op.Stat(ctx, path)
@@ -1619,23 +1614,26 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 	// Memory rejects these options before accessing storage, even on a missing path.
 	for _, tc := range []struct {
 		name string
-		opt  WithWriteFn
+		opt  *WriteOptions
 	}{
-		{"expires", WriteWithExpires(time.Nanosecond)},
-		{"zero_expires", WriteWithExpires(0)},
-		{"append", WriteWithAppend(true)},
-		{"if_match", WriteWithIfMatch(`"x"`)},
-		{"empty_if_match", WriteWithIfMatch("")},
-		{"if_none_match", WriteWithIfNoneMatch(`"x"`)},
-		{"empty_if_none_match", WriteWithIfNoneMatch("")},
-		{"if_version_match", WriteWithIfVersionMatch("v1")},
-		{"empty_if_version_match", WriteWithIfVersionMatch("")},
-		{"if_version_not_match", WriteWithIfVersionNotMatch("v2")},
-		{"empty_if_version_not_match", WriteWithIfVersionNotMatch("")},
+		{"expires", &WriteOptions{Expires: new(time.Nanosecond)}},
+		{"zero_expires", &WriteOptions{Expires: new(time.Duration(0))}},
+		{"any_checksum", &WriteOptions{Checksum: &WriteChecksum{Algorithm: "any"}}},
+		{"algorithm", &WriteOptions{Checksum: &WriteChecksum{Algorithm: "sha256"}}},
+		{"expected", &WriteOptions{Checksum: &WriteChecksum{Algorithm: "crc32c", Digest: []byte{0, 1, 2, 3}}}},
+		{"append", &WriteOptions{Append: true}},
+		{"if_match", &WriteOptions{IfMatch: new(`"x"`)}},
+		{"empty_if_match", &WriteOptions{IfMatch: new("")}},
+		{"if_none_match", &WriteOptions{IfNoneMatch: new(`"x"`)}},
+		{"empty_if_none_match", &WriteOptions{IfNoneMatch: new("")}},
+		{"if_version_match", &WriteOptions{IfVersionMatch: new("v1")}},
+		{"empty_if_version_match", &WriteOptions{IfVersionMatch: new("")}},
+		{"if_version_not_match", &WriteOptions{IfVersionNotMatch: new("v2")}},
+		{"empty_if_version_not_match", &WriteOptions{IfVersionNotMatch: new("")}},
 	} {
 		for _, path := range []string{"file", "missing"} {
 			t.Run(tc.name+"_"+path, func(t *testing.T) {
-				if _, err := op.Write(ctx, path, []byte("x"), tc.opt); err == nil || code(err) != CodeUnsupported {
+				if _, err := op.WriteWith(ctx, path, []byte("x"), tc.opt); err == nil || code(err) != CodeUnsupported {
 					t.Errorf("Write(%s) = %v, want CodeUnsupported", path, err)
 				}
 				if errs := writer(path, tc.opt); errs[0] == nil || code(errs[0]) != CodeUnsupported {
@@ -1656,39 +1654,63 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		meta     *Metadata
-		explicit WithWriteFn
+		explicit *WriteOptions
 		want     ErrorCode
 	}{
 		{"stat", stat, nil, CodeConfigInvalid},
 		{"weak", &Metadata{etag: &weak}, nil, CodeConfigInvalid},
 		{"unsupported", &Metadata{etag: &etag}, nil, CodeUnsupported},
-		{"etag_conflict", &Metadata{version: &version, etag: &etag}, WriteWithIfMatch(`"other"`), CodeConditionNotMatch},
-		{"version_conflict", &Metadata{version: &version, etag: &weak}, WriteWithIfVersionMatch("v2"), CodeConditionNotMatch},
+		{"etag_conflict", &Metadata{version: &version, etag: &etag}, &WriteOptions{IfMatch: new(`"other"`)}, CodeConditionNotMatch},
+		{"version_conflict", &Metadata{version: &version, etag: &weak}, &WriteOptions{IfVersionMatch: new("v2")}, CodeConditionNotMatch},
 		{"oversized", &Metadata{version: &oversized}, nil, CodeConfigInvalid},
 	} {
 		t.Run("if_not_changed_"+tc.name, func(t *testing.T) {
-			opt := WriteWithIfNotChanged(tc.meta)
-			if _, err := op.Write(ctx, "file", []byte("x"), tc.explicit, opt); err == nil || code(err) != tc.want {
+			opt := tc.explicit
+			if opt == nil {
+				opt = &WriteOptions{}
+			}
+			opt.IfNotChanged = tc.meta
+			if _, err := op.WriteWith(ctx, "file", []byte("x"), opt); err == nil || code(err) != tc.want {
 				t.Errorf("Write = %v, want error code %d", err, tc.want)
 			}
-			if errs := writer("file", opt, tc.explicit); errs[0] == nil || code(errs[0]) != tc.want {
+			if errs := writer("file", opt); errs[0] == nil || code(errs[0]) != tc.want {
 				t.Errorf("Writer = %v, want error code %d on creation", errs, tc.want)
 			}
 		})
 	}
-	cleared := []WithWriteFn{WriteWithIfNotChanged(stat), WriteWithIfNotChanged(nil)}
-	if _, err := op.Write(ctx, "cleared", []byte("x"), cleared...); err != nil {
+	cleared := &WriteOptions{IfNotChanged: stat}
+	cleared.IfNotChanged = nil
+	if _, err := op.WriteWith(ctx, "cleared", []byte("x"), cleared); err != nil {
 		t.Fatal(err)
 	}
-	if errs := writer("cleared", cleared...); errs != [4]error{} {
+	if errs := writer("cleared", cleared); errs != [4]error{} {
 		t.Fatalf("Writer after clearing if_not_changed = %v", errs)
 	}
 
+	for _, checksum := range []*WriteChecksum{
+		{}, {Algorithm: "fast"}, {Algorithm: "unknown"},
+		{Algorithm: "crc32c\x00"}, {Algorithm: "crc32c", Digest: []byte{}},
+		{Algorithm: "crc32c", Digest: []byte{1}}, {Algorithm: "any", Digest: []byte{1}},
+	} {
+		opts := &WriteOptions{Checksum: checksum}
+		_, err := op.WriteWith(ctx, "file", []byte("x"), opts)
+		if err == nil || code(err) != CodeConfigInvalid {
+			t.Errorf("WriteWith(%v) = %v, want CodeConfigInvalid", checksum, err)
+		}
+		if errs := writer("file", opts); errs[0] == nil || code(errs[0]) != CodeConfigInvalid {
+			t.Errorf("WriterWith(%v) = %v, want CodeConfigInvalid on open", checksum, errs)
+		}
+		_, err = op.PresignWriteWith(ctx, "file", time.Minute, opts)
+		if err == nil || code(err) != CodeConfigInvalid {
+			t.Errorf("PresignWriteWith(%v) = %v, want CodeConfigInvalid", checksum, err)
+		}
+	}
+
 	for _, ttl := range []time.Duration{-1, -1 << 63} {
-		if _, err := op.Write(ctx, "file", []byte("x"), WriteWithExpires(ttl)); err == nil || code(err) != CodeConfigInvalid {
+		if _, err := op.WriteWith(ctx, "file", []byte("x"), &WriteOptions{Expires: &ttl}); err == nil || code(err) != CodeConfigInvalid {
 			t.Errorf("Write with TTL %v = %v, want CodeConfigInvalid", ttl, err)
 		}
-		if errs := writer("file", WriteWithExpires(ttl)); errs[0] == nil || code(errs[0]) != CodeConfigInvalid {
+		if errs := writer("file", &WriteOptions{Expires: &ttl}); errs[0] == nil || code(errs[0]) != CodeConfigInvalid {
 			t.Errorf("Writer with TTL %v = %v, want CodeConfigInvalid on open", ttl, errs)
 		}
 	}
@@ -1698,15 +1720,15 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 	}
 
 	// Operator.Writer does not access storage, so on memory an existing file
-	// fails WriteWithIfNotExists when the Writer closes.
-	if _, err := op.Write(ctx, "file", []byte("x"), WriteWithIfNotExists(true)); err == nil || code(err) != CodeConditionNotMatch {
-		t.Fatalf("Write(file) with WriteWithIfNotExists = %v, want CodeConditionNotMatch", err)
+	// fails WriteOptions.IfNotExists when the Writer closes.
+	if _, err := op.WriteWith(ctx, "file", []byte("x"), &WriteOptions{IfNotExists: true}); err == nil || code(err) != CodeConditionNotMatch {
+		t.Fatalf("Write(file) with WriteOptions.IfNotExists = %v, want CodeConditionNotMatch", err)
 	}
-	if errs := writer("file", WriteWithIfNotExists(true)); errs[0] != nil || errs[1] != nil || errs[2] != nil || errs[3] == nil || code(errs[3]) != CodeConditionNotMatch {
-		t.Fatalf("Writer(file) with WriteWithIfNotExists errors %v, want CodeConditionNotMatch from Close", errs)
+	if errs := writer("file", &WriteOptions{IfNotExists: true}); errs[0] != nil || errs[1] != nil || errs[2] != nil || errs[3] == nil || code(errs[3]) != CodeConditionNotMatch {
+		t.Fatalf("Writer(file) with WriteOptions.IfNotExists errors %v, want CodeConditionNotMatch from Close", errs)
 	}
-	if errs := writer("new", WriteWithIfNotExists(true)); errs != [4]error{} {
-		t.Fatalf("Writer(new) with WriteWithIfNotExists errors %v, want none", errs)
+	if errs := writer("new", &WriteOptions{IfNotExists: true}); errs != [4]error{} {
+		t.Fatalf("Writer(new) with WriteOptions.IfNotExists errors %v, want none", errs)
 	}
 }
 
@@ -1750,6 +1772,10 @@ func TestWriteOptionsReachC(t *testing.T) {
 			got[name] = value
 		}
 	}
+	ffi.cWriteOptionsSetChecksum = func(_ *opendalWriteOptions, name *byte, digest *byte, length uint) *opendalError {
+		got["checksum"] = WriteChecksum{Algorithm: BytePtrToString(name), Digest: slices.Clone(unsafe.Slice(digest, length))}
+		return nil
+	}
 	ffi.cWriteOptionsSetExpires = func(_ *opendalWriteOptions, nanos uint64) {
 		got["expires"] = nanos
 	}
@@ -1761,23 +1787,33 @@ func TestWriteOptionsReachC(t *testing.T) {
 		got["user_metadata"] = metadata
 	}
 
-	_, err := newOpendalWriteOptions(ffi, parseWriteOptions(
-		WriteWithAppend(true),
-		WriteWithCacheControl("max-age=60"),
-		WriteWithContentType("text/plain"),
-		WriteWithContentDisposition("attachment"),
-		WriteWithContentEncoding("gzip"),
-		WriteWithContentLanguage("fr-CA, en"),
-		WriteWithUserMetadata(map[string]string{"a": "1", "b": "2"}),
-		WriteWithIfMatch(`"m"`),
-		WriteWithIfNoneMatch(`"n"`),
-		WriteWithIfVersionMatch("v1"),
-		WriteWithIfVersionNotMatch("v2"),
-		WriteWithIfNotExists(true),
-		WriteWithConcurrent(4),
-		WriteWithChunk(1024),
-		WriteWithExpires(1<<63-1),
-	))
+	for _, checksum := range []WriteChecksum{
+		{Algorithm: "any"}, {Algorithm: "crc32c"}, {Algorithm: "crc32c", Digest: []byte{0, 1, 0, 2}},
+	} {
+		clear(got)
+		_, err := newOpendalWriteOptions(ffi, &WriteOptions{Checksum: &checksum})
+		if err != nil || !reflect.DeepEqual(got["checksum"], checksum) {
+			t.Fatalf("checksum = %v, err = %v, want %v", got["checksum"], err, checksum)
+		}
+	}
+	clear(got)
+	_, err := newOpendalWriteOptions(ffi, &WriteOptions{
+		Append:             true,
+		CacheControl:       new("max-age=60"),
+		ContentType:        new("text/plain"),
+		ContentDisposition: new("attachment"),
+		ContentEncoding:    new("gzip"),
+		ContentLanguage:    new("fr-CA, en"),
+		UserMetadata:       map[string]string{"a": "1", "b": "2"},
+		IfMatch:            new(`"m"`),
+		IfNoneMatch:        new(`"n"`),
+		IfVersionMatch:     new("v1"),
+		IfVersionNotMatch:  new("v2"),
+		IfNotExists:        true,
+		Concurrent:         4,
+		Chunk:              1024,
+		Expires:            new(time.Duration(1<<63 - 1)),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1803,23 +1839,21 @@ func TestWriteOptionsReachC(t *testing.T) {
 	}
 
 	clear(got)
-	_, err = newOpendalWriteOptions(ffi, parseWriteOptions(
-		WriteWithCacheControl(""),
-		WriteWithContentType(""),
-		WriteWithContentDisposition(""),
-		WriteWithContentEncoding(""),
-		WriteWithContentLanguage(""),
-		WriteWithUserMetadata(map[string]string{}),
-		WriteWithIfMatch(`"x"`),
-		WriteWithIfMatch(""),
-		WriteWithIfNoneMatch(""),
-		WriteWithIfVersionMatch(""),
-		WriteWithIfVersionNotMatch(""),
-		WriteWithConcurrent(0),
-		WriteWithChunk(0),
-		WriteWithExpires(time.Second),
-		WriteWithExpires(0),
-	))
+	_, err = newOpendalWriteOptions(ffi, &WriteOptions{
+		CacheControl:       new(""),
+		ContentType:        new(""),
+		ContentDisposition: new(""),
+		ContentEncoding:    new(""),
+		ContentLanguage:    new(""),
+		UserMetadata:       map[string]string{},
+		IfMatch:            new(""),
+		IfNoneMatch:        new(""),
+		IfVersionMatch:     new(""),
+		IfVersionNotMatch:  new(""),
+		Concurrent:         0,
+		Chunk:              0,
+		Expires:            new(time.Duration(0)),
+	})
 	want = map[string]any{
 		"append": false, "if_not_exists": false, "expires": uint64(0),
 		"cache_control": "", "content_type": "", "content_disposition": "", "content_encoding": "",
@@ -1831,7 +1865,7 @@ func TestWriteOptionsReachC(t *testing.T) {
 	}
 
 	clear(got)
-	_, err = newOpendalWriteOptions(ffi, parseWriteOptions())
+	_, err = newOpendalWriteOptions(ffi, &WriteOptions{})
 	want = map[string]any{"append": false, "if_not_exists": false}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("default options reached C setters %v, err %v, want %v", got, err, want)
@@ -1843,21 +1877,21 @@ func TestWriteOptionsReachC(t *testing.T) {
 // take fails Operator.Write before any later C setter or the C write runs,
 // and frees the C options once.
 func TestWriteOptionsRejectInvalidStrings(t *testing.T) {
-	options := map[string]func(string) WithWriteFn{
-		"cache_control":        WriteWithCacheControl,
-		"content_type":         WriteWithContentType,
-		"content_disposition":  WriteWithContentDisposition,
-		"content_encoding":     WriteWithContentEncoding,
-		"content_language":     WriteWithContentLanguage,
-		"if_match":             WriteWithIfMatch,
-		"if_none_match":        WriteWithIfNoneMatch,
-		"if_version_match":     WriteWithIfVersionMatch,
-		"if_version_not_match": WriteWithIfVersionNotMatch,
-		"user_metadata_key": func(key string) WithWriteFn {
-			return WriteWithUserMetadata(map[string]string{key: "v"})
+	options := map[string]func(string) *WriteOptions{
+		"cache_control":        func(v string) *WriteOptions { return &WriteOptions{CacheControl: &v} },
+		"content_type":         func(v string) *WriteOptions { return &WriteOptions{ContentType: &v} },
+		"content_disposition":  func(v string) *WriteOptions { return &WriteOptions{ContentDisposition: &v} },
+		"content_encoding":     func(v string) *WriteOptions { return &WriteOptions{ContentEncoding: &v} },
+		"content_language":     func(v string) *WriteOptions { return &WriteOptions{ContentLanguage: &v} },
+		"if_match":             func(v string) *WriteOptions { return &WriteOptions{IfMatch: &v} },
+		"if_none_match":        func(v string) *WriteOptions { return &WriteOptions{IfNoneMatch: &v} },
+		"if_version_match":     func(v string) *WriteOptions { return &WriteOptions{IfVersionMatch: &v} },
+		"if_version_not_match": func(v string) *WriteOptions { return &WriteOptions{IfVersionNotMatch: &v} },
+		"user_metadata_key": func(key string) *WriteOptions {
+			return &WriteOptions{UserMetadata: map[string]string{key: "v"}}
 		},
-		"user_metadata_value": func(value string) WithWriteFn {
-			return WriteWithUserMetadata(map[string]string{"k": value})
+		"user_metadata_value": func(value string) *WriteOptions {
+			return &WriteOptions{UserMetadata: map[string]string{"k": value}}
 		},
 	}
 	for name, opt := range options {
@@ -1895,7 +1929,7 @@ func TestWriteOptionsRejectInvalidStrings(t *testing.T) {
 				}
 
 				op := &Operator{ffi: ffi, inner: newTestOperatorHandle()}
-				meta, err := op.Write(context.Background(), "file", []byte("x"), opt(value))
+				meta, err := op.WriteWith(context.Background(), "file", []byte("x"), opt(value))
 				if err == nil || meta != nil {
 					t.Fatalf("Write with %s %q = (%v, %v), want nil and error", name, value, meta, err)
 				}

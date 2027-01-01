@@ -138,13 +138,13 @@ def test_c_go_docs_name_released_api(generated):
     )
     methods = set(re.findall(r"^func \(\w+ \*?(\w+)\) (\w+)\(", sources, re.MULTILINE))
     released = {key for spec in c_options.RELEASED_OPTIONS for key, _, _ in spec.fields}
-    copy_fields = go.split("type CopyOptions struct {", 1)[1].split("\n}", 1)[0]
     comments = "\n".join(line for line in go.splitlines() if line.lstrip().startswith("//"))
     for span in set(re.findall(r"`([^`\n]+)`", comments)):
         assert "::" not in span and span not in released
-        if span.startswith("CopyOptions."):
-            field = span.removeprefix("CopyOptions.")
-            assert re.search(rf"^\t{re.escape(field)} ", copy_fields, re.MULTILINE)
+        if span.startswith(("CopyOptions.", "WriteOptions.")):
+            struct, field = span.split(".")
+            fields = go.split(f"type {struct} struct {{", 1)[1].split("\n}", 1)[0]
+            assert re.search(rf"^\t{re.escape(field)} ", fields, re.MULTILINE)
         elif re.fullmatch(r"[A-Z]\w+\.\w+", span):
             assert tuple(span.split(".")) in methods
         elif re.fullmatch(r"Code\w+", span):
@@ -319,6 +319,26 @@ def test_c_go_docs_follow_core_and_preserve_lifetimes(options, c_docs):
     assert "0 sets an empty map" in " ".join(fields["user_metadata"]["setter_doc"])
     assert "explicit empty set" in " ".join(fields["user_metadata"]["go_doc"])
     assert "multipart copy can succeed" in " ".join(fields["source_content_length_hint"]["go_doc"])
+
+
+def test_c_go_write_checksum(options, c_docs, monkeypatch):
+    spec = next(s for s in c_options.RELEASED_OPTIONS if s.core == "WriteOptions")
+    core = options[spec.core]
+    model = c_options.options_model(core, spec, c_docs)
+    fields = {field["name"]: field for field in model["fields"]}
+    assert fields.keys() == {f.name for f in core.fields} | {"checksum"}
+    assert fields["checksum"]["go_field_type"] == "*WriteChecksum"
+    assert fields["expires"]["go_field_type"] == "*time.Duration"
+    for field in fields.values():
+        if field["repr"] == "string":
+            assert field["go_field_type"] == "*string"
+    assert "OPENDAL_CHECKSUM_MISMATCH" in " ".join(fields["checksum"]["setter_doc"])
+    assert "CodeChecksumMismatch" in " ".join(fields["checksum"]["go_doc"])
+    with pytest.raises(ValueError, match="review unmirrored WriteOptions"):
+        c_options.options_model(replace(core, unmirrored=[]), spec, c_docs)
+    monkeypatch.setattr(checksum, "WRITE_CHECKSUMS", checksum.WRITE_CHECKSUMS[:-1])
+    with pytest.raises(ValueError, match="review write checksum intents"):
+        c_options.options_model(core, spec, c_docs)
 
 
 def test_go_frees_options_on_conversion_errors(monkeypatch):

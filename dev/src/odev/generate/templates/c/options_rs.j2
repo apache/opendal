@@ -96,6 +96,51 @@ impl {{ o.c_name }} {
             opts.inner.range = BytesRange::suffix(length);
         }
     }
+{%- elif f.repr == "checksum" %}
+    pub unsafe extern "C" fn opendal_write_options_set_checksum(
+        opts: *mut opendal_write_options,
+        algorithm: *const c_char,
+        digest: *const u8,
+        len: usize,
+    ) -> *mut crate::opendal_error {
+        use opendal::{Checksum, ChecksumAlgo, Error, ErrorKind, WriteChecksum};
+
+        let Some(opts) = opts.as_mut() else {
+            return std::ptr::null_mut();
+        };
+        let invalid = |message| crate::opendal_error::new(Error::new(ErrorKind::ConfigInvalid, message));
+        if digest.is_null() && len != 0 {
+            return invalid("missing checksum digest");
+        }
+        if algorithm.is_null() {
+            if !digest.is_null() {
+                return invalid("missing checksum algorithm");
+            }
+            opts.inner.checksum = None;
+            return std::ptr::null_mut();
+        }
+        let name = CStr::from_ptr(algorithm).to_bytes();
+        if name == b"any" && digest.is_null() {
+            opts.inner.checksum = Some(WriteChecksum::Any);
+            return std::ptr::null_mut();
+        }
+        let algo = match name {
+{%- for name, variant in algorithms %}
+            b"{{ name }}" => ChecksumAlgo::{{ variant }},
+{%- endfor %}
+            _ => return invalid("invalid checksum algorithm or digest"),
+        };
+        opts.inner.checksum = Some(if digest.is_null() {
+            WriteChecksum::Algo(algo)
+        } else {
+            if len != algo.digest_len() {
+                return invalid("invalid checksum digest length");
+            }
+            let bytes = std::slice::from_raw_parts(digest, len);
+            WriteChecksum::Expected(Checksum::new(algo, bytes))
+        });
+        std::ptr::null_mut()
+    }
 {%- elif f.repr == "metadata_pairs" %}
     pub unsafe extern "C" fn {{ o.c_name }}_set_{{ f.name }}(
         opts: *mut {{ o.c_name }},

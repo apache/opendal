@@ -87,7 +87,7 @@ func TestPreCanceledOperatorAndHandleMethodsShortCircuit(t *testing.T) {
 				"ReadWithOpts": func() error { _, err := op.Read(ctx, "file.txt", ReadWithRange(0, 1)); return err },
 				"Write":        func() error { _, err := op.Write(ctx, "file.txt", []byte("x")); return err },
 				"WriteWithOpts": func() error {
-					_, err := op.Write(ctx, "file.txt", []byte("x"), WriteWithContentType("text/plain"))
+					_, err := op.WriteWith(ctx, "file.txt", []byte("x"), &WriteOptions{ContentType: new("text/plain")})
 					return err
 				},
 				"Stat":           func() error { _, err := op.Stat(ctx, "file.txt"); return err },
@@ -102,15 +102,18 @@ func TestPreCanceledOperatorAndHandleMethodsShortCircuit(t *testing.T) {
 				"Reader":         func() error { _, err := op.Reader(ctx, "file.txt"); return err },
 				"ReaderWithOpts": func() error { _, err := op.Reader(ctx, "file.txt", ReaderWithVersion("v")); return err },
 				"Writer":         func() error { _, err := op.Writer(ctx, "file.txt"); return err },
-				"WriterWithOpts": func() error { _, err := op.Writer(ctx, "file.txt", WriteWithContentType("text/plain")); return err },
-				"Copier":         func() error { _, err := op.Copier(ctx, "a.txt", "b.txt"); return err },
-				"CopierWith":     func() error { _, err := op.CopierWith(ctx, "a.txt", "b.txt", &CopyOptions{Chunk: 1}); return err },
-				"Deleter":        func() error { _, err := op.Deleter(ctx); return err },
-				"WithDeleter":    func() error { return op.WithDeleter(ctx, func(*Deleter) error { return nil }) },
-				"PresignRead":    func() error { _, err := op.PresignRead(ctx, "file.txt", time.Minute); return err },
-				"PresignWrite":   func() error { _, err := op.PresignWrite(ctx, "file.txt", time.Minute); return err },
-				"PresignDelete":  func() error { _, err := op.PresignDelete(ctx, "file.txt", time.Minute); return err },
-				"PresignStat":    func() error { _, err := op.PresignStat(ctx, "file.txt", time.Minute); return err },
+				"WriterWithOpts": func() error {
+					_, err := op.WriterWith(ctx, "file.txt", &WriteOptions{ContentType: new("text/plain")})
+					return err
+				},
+				"Copier":        func() error { _, err := op.Copier(ctx, "a.txt", "b.txt"); return err },
+				"CopierWith":    func() error { _, err := op.CopierWith(ctx, "a.txt", "b.txt", &CopyOptions{Chunk: 1}); return err },
+				"Deleter":       func() error { _, err := op.Deleter(ctx); return err },
+				"WithDeleter":   func() error { return op.WithDeleter(ctx, func(*Deleter) error { return nil }) },
+				"PresignRead":   func() error { _, err := op.PresignRead(ctx, "file.txt", time.Minute); return err },
+				"PresignWrite":  func() error { _, err := op.PresignWrite(ctx, "file.txt", time.Minute); return err },
+				"PresignDelete": func() error { _, err := op.PresignDelete(ctx, "file.txt", time.Minute); return err },
+				"PresignStat":   func() error { _, err := op.PresignStat(ctx, "file.txt", time.Minute); return err },
 				"DeleterWithOptions": func() error {
 					_, err := op.DeleterWithOptions(ctx, DeleterWithConcurrent(4))
 					return err

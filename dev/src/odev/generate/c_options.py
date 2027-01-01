@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import rustdoc
+from . import checksum, rustdoc
 from .core_options import OptionKind
 
 
@@ -270,7 +270,7 @@ RELEASED_OPTIONS = [
                 ),
                 (
                     "\n"
-                    "`Operator.Writer` does not access storage, so depending on the service, a\n"
+                    "`Operator.WriterWith` does not access storage, so depending on the service, a\n"
                     "check against the stored file fails `Writer.Write` or `Writer.Close` on the\n"
                     "returned `Writer`."
                 ),
@@ -331,7 +331,7 @@ RELEASED_OPTIONS = [
                     "as `fs` with `direct_io` on Linux, can write the parts concurrently."
                 ),
                 (
-                    "`Operator.Write` without `chunk` passes the whole buffer to the service\n"
+                    "`Operator.WriteWith` without `chunk` passes the whole buffer to the service\n"
                     "writer as one write. A service that splits the buffer internally, such as\n"
                     "`fs` with `direct_io` on Linux, can write the parts concurrently."
                 ),
@@ -487,8 +487,8 @@ class Docs:
         def rewrite(code):
             name = code.removeprefix(spec.core + "::").removeprefix("Self::")
             if name in fields:
-                if go and spec.core == "CopyOptions":
-                    return "CopyOptions." + pascal(name)
+                if go and spec.core in ("CopyOptions", "WriteOptions"):
+                    return spec.core + "." + pascal(name)
                 return prefix + "With" + pascal(name) if go else name
             path = code.removeprefix("crate::")
             kind = path.removeprefix("ErrorKind::")
@@ -582,7 +582,7 @@ def notes(representation, core, param):
         case "string":
             c_note = "The setter copies the string before returning. An empty string is an explicit value."
             c_param = "A readable NUL-terminated UTF-8 string, or NULL to clear."
-            if core != "CopyOptions":
+            if core not in ("CopyOptions", "WriteOptions"):
                 go_note = "An empty string is an explicit value. Omit this option to leave it unset."
         case "optional_u64" if core == "CopyOptions":
             go_note = "A nil pointer omits the hint. A pointer to zero asserts an empty source."
@@ -596,7 +596,7 @@ def notes(representation, core, param):
         case "metadata":
             c_note = "The setter copies the metadata before returning. The caller retains ownership."
             c_param = "A valid `opendal_metadata` for the duration of the call, or NULL to clear."
-            if core == "CopyOptions":
+            if core in ("CopyOptions", "WriteOptions"):
                 go_note = "A nil value leaves the condition unset."
             else:
                 go_note = "Pass nil to clear an earlier condition set by this option."
@@ -607,7 +607,7 @@ def notes(representation, core, param):
                     "A nil map leaves the option unset. Pass `map[string]string{}` for an explicit empty set."
                 )
             else:
-                go_note = "A nil or empty map leaves metadata unset for this operation. It overrides any earlier value of this option."
+                go_note = "A nil or empty map leaves metadata unset for this operation."
     return c_param, c_note, go_note
 
 
@@ -669,6 +669,71 @@ def range_docs(spec, docs, opts, option):
     }
 
 
+def write_checksum(core, spec, docs, opts):
+    if [f.name for f in core.unmirrored] != ["checksum"]:
+        raise ValueError("review unmirrored WriteOptions fields for C and Go")
+    if dict(checksum.WRITE_CHECKSUMS) != {
+        "Any": checksum.WriteChecksumForm.NAME,
+        "Fast": checksum.WriteChecksumForm.DEFERRED,
+        "Algo": checksum.WriteChecksumForm.ALGORITHM,
+        "Expected": checksum.WriteChecksumForm.DIGEST,
+    }:
+        raise ValueError("review write checksum intents for C and Go")
+    lines = "\n".join(core.unmirrored[0].doc)
+    lines = (
+        lines.replace(
+            "[`WriteChecksum::Any`] and [`WriteChecksum::Fast`] allow verification",
+            'The name `"any"` allows verification',
+        )
+        .replace("[`WriteChecksum::Algo`]", "An algorithm name")
+        .replace("[`WriteChecksum::Expected`]", "an expected digest")
+        .replace("[`Metadata::checksum`]", "checksum")
+        .replace("`Algo` and `Expected`", "named algorithms and expected digests")
+    )
+    lines = lines.replace(
+        "A writer with a checksum reads every copied range from the source and\n"
+        "uploads it again when using [`crate::Writer::copy_from`]. Each copied\n"
+        "byte costs download and upload bandwidth.\n\n",
+        "",
+    ).replace("a non-temporary [`crate::ErrorKind::Unexpected`]", "[`crate::ErrorKind::Unexpected`]")
+    lines = (
+        lines.replace(
+            "returns a\nnon-temporary [`crate::ErrorKind::Unexpected`]",
+            "returns\n[`crate::ErrorKind::Unexpected`]",
+        )
+        .replace("`Unexpected` alone", "The error alone")
+        .splitlines()
+    )
+    algorithms = ", ".join(name for name, _ in checksum.CHECKSUM_ALGORITHMS)
+    return {
+        "name": "checksum",
+        "repr": "checksum",
+        "go_field": "Checksum",
+        "go_field_type": "*WriteChecksum",
+        "go_ffi": "cWriteOptionsSetChecksum",
+        "go_doc": docs.binding_doc(lines, spec, "Go"),
+        "setter_doc": [
+            "\\brief Set the checksum intent.",
+            "",
+            *docs.binding_doc(lines, spec, "C"),
+            "",
+            *wrap("The setter copies its inputs. Invalid arguments leave the previous intent unchanged."),
+            "",
+            opts,
+            *wrap(f"@param algorithm A NUL-terminated name (any, {algorithms}), or NULL to clear."),
+            *wrap(
+                "@param digest Raw expected bytes, or NULL to request verification without a known digest. "
+                "Use NULL with any or when clearing."
+            ),
+            "@param len Digest length in bytes, zero for NULL.",
+            *wrap(
+                "@return NULL on success, otherwise an OPENDAL_CONFIG_INVALID error to release "
+                "with opendal_error_free()."
+            ),
+        ],
+    }
+
+
 def options_model(core, spec, docs):
     prefix = spec.core.removesuffix("Options")
     base = re.sub(r"(?<!^)([A-Z])", r"_\1", prefix).lower()
@@ -683,7 +748,7 @@ def options_model(core, spec, docs):
     parsed = {f.name: f for f in core.fields}
     rendered = ["\n".join(core.doc)]
     fields = []
-    public_fields = spec.core == "CopyOptions"
+    public_fields = spec.core in ("CopyOptions", "WriteOptions")
     go_struct = []
     for name, rep, param in spec.fields:
         if spec.binding_note and f"`{name}`" not in spec.binding_note:
@@ -749,6 +814,8 @@ def options_model(core, spec, docs):
             go_ffi_type=ffi,
         )
 
+    if spec.core == "WriteOptions":
+        fields.append(write_checksum(core, spec, docs, opts))
     for source, _, _ in spec.rewrites:
         if not any(source in doc for doc in rendered):
             raise ValueError(
@@ -797,7 +864,11 @@ def options_model(core, spec, docs):
     if not go_doc:
         raise ValueError(f"missing Go options summary for {spec.core}")
     if public_fields:
-        go_doc[0] = "CopyOptions configures [Operator.CopyWith] and [Operator.CopierWith]."
+        go_doc[0] = (
+            "WriteOptions configures [Operator.WriteWith], [Operator.WriterWith] and [Operator.PresignWriteWith]."
+            if spec.core == "WriteOptions"
+            else "CopyOptions configures [Operator.CopyWith] and [Operator.CopierWith]."
+        )
         go_doc[1:1] = ["", "A nil string pointer omits the option. An empty string is an explicit value."]
     else:
         go_doc[0] = f"With{prefix}Fn is a functional option for " + go_doc[0].removeprefix("Options for ")
@@ -842,6 +913,7 @@ def render_context(parsed, capabilities):
     )
     return {
         "options": models,
+        "algorithms": checksum.CHECKSUM_ALGORITHMS,
         "go_ffi_width": width,
         "uses_metadata_pairs": "metadata_pairs" in reps,
         "uses_optional_timestamp": "millis" in reps,

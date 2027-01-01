@@ -36,6 +36,22 @@ check that `opendal_c_abi_version()` returns 3 before resolving operation
 symbols and remove both setters from their symbol tables. The 72-byte
 capability snapshot introduced in ABI 2 is unchanged.
 
+## Write verification
+
+Use a matching header and library for `opendal_write_options_set_checksum`.
+The existing opaque write options handle and its entry points are unchanged.
+To verify a write against raw CRC32C bytes from a trusted manifest, call
+`opendal_write_options_set_checksum(opts, "crc32c", digest, 4)`. CRCs use
+big-endian order. Check the return value before writing. Invalid arguments
+return an error to free with `opendal_error_free` and keep the previous
+setting. The setter copies the digest.
+
+Pass `NULL, 0` for the last two arguments to ask the service to compute a
+full-file checksum with a named algorithm. The name `"any"` also allows
+part-level verification. To clear the option, pass `NULL, NULL, 0` after
+`opts`. Use `opendal_operator_write_with_metadata` to retrieve the result.
+A service that verifies each part separately may omit the full-file digest.
+
 ## Full-file checksum metadata
 
 Use a matching header and library for the checksum functions. To request a

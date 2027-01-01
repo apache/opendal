@@ -68,7 +68,15 @@ func (op *Operator) PresignRead(ctx context.Context, path string, expire time.Du
 }
 
 // PresignWrite returns a presigned HTTP request that can be used to write the object at the given path.
-func (op *Operator) PresignWrite(ctx context.Context, path string, expire time.Duration, opts ...WithWriteFn) (*http.Request, error) {
+func (op *Operator) PresignWrite(ctx context.Context, path string, expire time.Duration) (*http.Request, error) {
+	return op.PresignWriteWith(ctx, path, expire, nil)
+}
+
+// PresignWriteWith signs a write with the supplied options. For S3 checksum
+// verification, supply an expected digest and send the matching body with
+// all headers returned by this method.
+// Pass nil to use defaults.
+func (op *Operator) PresignWriteWith(ctx context.Context, path string, expire time.Duration, opts *WriteOptions) (*http.Request, error) {
 	inner, release, err := op.acquire()
 	if err != nil {
 		return nil, err
@@ -83,9 +91,8 @@ func (op *Operator) PresignWrite(ctx context.Context, path string, expire time.D
 	}
 
 	var cOpts *opendalWriteOptions
-	if len(opts) > 0 {
-		o := parseWriteOptions(opts...)
-		cOpts, err = newOpendalWriteOptions(op.ffi, o)
+	if opts != nil {
+		cOpts, err = newOpendalWriteOptions(op.ffi, opts)
 		if err != nil {
 			return nil, err
 		}

@@ -25,10 +25,21 @@ import (
 {%- endfor %}
 )
 {%- for o in options %}
+{%- if o.core == "WriteOptions" %}
+
+// WriteChecksum requests native write verification. Algorithm is "any" or
+// one of {{ algorithms | map(attribute=0) | join(", ") }}.
+// A nil Digest lets the service compute the checksum. Supply raw bytes
+// with a named algorithm to require a match before commit.
+type WriteChecksum struct {
+	Algorithm string
+	Digest    []byte
+}
+{%- endif %}
 {% for line in o.go_doc %}
 //{{ " " ~ line if line else "" }}
 {%- endfor %}
-{%- if o.core == "CopyOptions" %}
+{%- if o.core in ["CopyOptions", "WriteOptions"] %}
 type {{ o.go_type }} struct {
 {%- for f in o.fields %}
 {%- for line in f.go_doc %}
@@ -131,6 +142,25 @@ func newOpendal{{ o.go_prefix }}Options(ffi *bindings, o *{{ o.go_type }}) (*ope
 		ffi.{{ f.go_ffi }}(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
+{%- elif f.repr == "checksum" %}
+	if checksum := o.Checksum; checksum != nil {
+		name, err := BytePtrFromString(checksum.Algorithm)
+		if err != nil || (checksum.Digest != nil && len(checksum.Digest) == 0) {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, &Error{code: CodeConfigInvalid, message: "invalid checksum algorithm or empty digest"}
+		}
+		var digest *byte
+		if checksum.Digest != nil {
+			digest = &checksum.Digest[0]
+		}
+		result := ffi.cWriteOptionsSetChecksum(cOpts, name, digest, uint(len(checksum.Digest)))
+		runtime.KeepAlive(name)
+		runtime.KeepAlive(checksum)
+		if result != nil {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, parseError(ffi, result)
+		}
+	}
 {%- elif f.repr == "metadata" %}
 	if o.{{ f.go_field }} != nil {
 		meta, err := ffi.newConditionMetadata(o.{{ f.go_field }})
@@ -196,6 +226,8 @@ type optionsBindings struct {
 {%- for f in o.fields %}
 {%- if f.repr == "string" %}
 	{{ field(f.go_ffi) }}func(*opendal{{ o.go_prefix }}Options, *byte)
+{%- elif f.repr == "checksum" %}
+	{{ field(f.go_ffi) }}func(*opendalWriteOptions, *byte, *byte, uint) *opendalError
 {%- elif f.repr == "metadata_pairs" %}
 	{{ field(f.go_ffi) }}func(*opendal{{ o.go_prefix }}Options, *opendalWriteUserMetadataPair, uint)
 {%- elif f.repr == "range" %}

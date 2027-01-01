@@ -436,11 +436,6 @@ func TestFunctionalOptionsIgnoreNil(t *testing.T) {
 		t.Fatal("parseDeleteOptions recursive = false, want true")
 	}
 
-	writeOpts := parseWriteOptions(nil, WriteWithContentType("text/plain"), nil)
-	if writeOpts.contentType == nil || *writeOpts.contentType != "text/plain" {
-		t.Fatal("parseWriteOptions did not keep content type text/plain with nil options")
-	}
-
 	readOpts := parseReadOptions(nil, ReadWithVersion("v2"), nil)
 	if readOpts.version == nil || *readOpts.version != "v2" {
 		t.Fatal("parseReadOptions did not keep version v2 with nil options")

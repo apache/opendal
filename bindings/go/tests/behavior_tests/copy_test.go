@@ -427,7 +427,7 @@ func testCopyWithSourceVersionToSameFile(ctx context.Context, assert *require.As
 func testCopyReplaceMetadata(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	src, content, _ := fixture.NewFile()
 	dest := fixture.NewFilePath()
-	_, err := op.Write(ctx, src, content, opendal.WriteWithUserMetadata(map[string]string{"old": "value"}))
+	_, err := op.WriteWith(ctx, src, content, &opendal.WriteOptions{UserMetadata: map[string]string{"old": "value"}})
 	assert.NoError(err)
 	source, err := op.Stat(ctx, src)
 	assert.NoError(err)

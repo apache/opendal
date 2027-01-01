@@ -850,6 +850,7 @@ typedef struct opendal_stat_options opendal_stat_options;
  * @see opendal_write_options_set_if_version_not_match
  * @see opendal_write_options_set_expires
  * @see opendal_write_options_set_if_not_changed
+ * @see opendal_write_options_set_checksum
  */
 typedef struct opendal_write_options opendal_write_options;
 
@@ -4719,6 +4720,54 @@ void opendal_write_options_set_expires(struct opendal_write_options *opts, uint6
  */
 void opendal_write_options_set_if_not_changed(struct opendal_write_options *opts,
                                               const struct opendal_metadata *if_not_changed);
+
+/**
+ * \brief Set the checksum intent.
+ *
+ * Request native checksum verification for this write.
+ *
+ * The name `"any"` allows verification
+ * at the part or block level. An algorithm name and
+ * an expected digest require full-file verification before
+ * commit. The write result's checksum carries a verified
+ * full-file checksum when the service produces one.
+ *
+ * Returns `OPENDAL_UNSUPPORTED` before I/O if the service
+ * lacks `OPENDAL_CAP_WRITE_WITH_CHECKSUM` or cannot fulfill the
+ * requested intent, algorithm, or write mode. Append always rejects
+ * named algorithms and expected digests. An expected digest of the wrong length returns
+ * `OPENDAL_CONFIG_INVALID`.
+ *
+ * A checksum rejection before commit leaves previously committed data
+ * intact, including earlier successful append blocks. A rejected
+ * whole-file creation leaves the key absent. OpenDAL returns
+ * `OPENDAL_CHECKSUM_MISMATCH` for a recognized pre-commit
+ * checksum rejection. If OpenDAL cannot identify the rejection in the
+ * service response, it propagates the service error, which may be
+ * `OPENDAL_UNEXPECTED`.
+ *
+ * Failure to confirm a required checksum after commit returns
+ * `OPENDAL_UNEXPECTED` and new data may already
+ * be visible. The error alone leaves the commit status unknown.
+ *
+ * See the checksum specification.
+ *
+ * The setter copies its inputs. Invalid arguments leave the previous intent
+ * unchanged.
+ *
+ * @param opts The opendal_write_options to modify, or NULL for a no-op.
+ * @param algorithm A NUL-terminated name (any, crc32c, crc64nvme, crc64ecma, md5,
+ * sha1, sha256), or NULL to clear.
+ * @param digest Raw expected bytes, or NULL to request verification without a
+ * known digest. Use NULL with any or when clearing.
+ * @param len Digest length in bytes, zero for NULL.
+ * @return NULL on success, otherwise an OPENDAL_CONFIG_INVALID error to release
+ * with opendal_error_free().
+ */
+struct opendal_error *opendal_write_options_set_checksum(struct opendal_write_options *opts,
+                                                         const char *algorithm,
+                                                         const uint8_t *digest,
+                                                         uintptr_t len);
 
 /**
  * \brief Release a opendal_write_options handle.

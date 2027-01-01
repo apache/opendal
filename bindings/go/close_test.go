@@ -133,7 +133,7 @@ func TestOperatorMethodsFailCleanlyAfterClose(t *testing.T) {
 				},
 				"Write": func(op *Operator) error { _, err := op.Write(bg, "file.txt", []byte("x")); return err },
 				"WriteWithOpts": func(op *Operator) error {
-					_, err := op.Write(bg, "file.txt", []byte("x"), WriteWithContentType("text/plain"))
+					_, err := op.WriteWith(bg, "file.txt", []byte("x"), &WriteOptions{ContentType: new("text/plain")})
 					return err
 				},
 				"Stat":         func(op *Operator) error { _, err := op.Stat(bg, "file.txt"); return err },
@@ -153,7 +153,7 @@ func TestOperatorMethodsFailCleanlyAfterClose(t *testing.T) {
 				},
 				"Writer": func(op *Operator) error { _, err := op.Writer(bg, "file.txt"); return err },
 				"WriterWithOpts": func(op *Operator) error {
-					_, err := op.Writer(bg, "file.txt", WriteWithContentType("text/plain"))
+					_, err := op.WriterWith(bg, "file.txt", &WriteOptions{ContentType: new("text/plain")})
 					return err
 				},
 				"Copier": func(op *Operator) error { _, err := op.Copier(bg, "a.txt", "b.txt"); return err },
@@ -172,7 +172,7 @@ func TestOperatorMethodsFailCleanlyAfterClose(t *testing.T) {
 				},
 				"PresignWrite": func(op *Operator) error { _, err := op.PresignWrite(bg, "file.txt", time.Minute); return err },
 				"PresignWriteWithOpts": func(op *Operator) error {
-					_, err := op.PresignWrite(bg, "file.txt", time.Minute, WriteWithContentType("text/plain"))
+					_, err := op.PresignWriteWith(bg, "file.txt", time.Minute, &WriteOptions{ContentType: new("text/plain")})
 					return err
 				},
 				"PresignDelete": func(op *Operator) error { _, err := op.PresignDelete(bg, "file.txt", time.Minute); return err },

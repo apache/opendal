@@ -156,9 +156,13 @@ demonstrated problem or meet a concrete use case.
 - Apply these rules to [.NET behavior tests](bindings/dotnet/README.md#behavior-tests). Keep binding-only checks in ordinary tests with explicit local operators.
 - Verify a bug before fixing it, and add tests that demonstrate the failure and
   protect the intended behavior when practical.
-- Explain the user-facing, correctness, or maintenance value of the change.
+- Explain the user-facing, correctness, or maintenance value of the change,
+  including who hits the scenario in practice. Changes that add core or
+  stack-wide complexity for rare or synthetic edge combinations may be declined
+  or asked to simplify even when tests pass.
 - Keep changes focused on the stated goal; avoid unrelated refactors,
-  formatting churn, or speculative abstractions.
+  formatting churn, speculative abstractions, or new mechanisms added to mask
+  an existing design flaw.
 - Report only checks and tests that actually ran, and do not weaken or delete
   existing tests or assertions to make CI pass.
 - Avoid opening multiple concurrent speculative or low-effort pull requests;
@@ -184,6 +188,9 @@ assistance, release checks, and routine maintenance changes.
 - **Committer and PMC authority:** Human OpenDAL committers and the PMC set
   project direction and remain accountable for it. See
   [Reviews & Approvals](#reviews--approvals) for the limits on delegation.
+- **Proportional review:** AI review applies the same real-usage and
+  maintenance-cost standard, prioritizing concrete defects and real workloads
+  over speculative edge hardening.
 - **Human escalation:** Automated triage and review can be wrong. If an AI
   maintenance agent misclassifies or closes an Issue or Pull Request, reply
   with concrete technical evidence and request review from a human maintainer.
@@ -199,7 +206,7 @@ A Proposal Discussion is a decision-making thread for converging on direction be
 - **When to open a proposal:** Open one when the direction itself is still open and needs consensus before anyone writes the implementation: new or changed `DESIGN.md` invariants or `rust/core/src/docs/specs/` portable contracts, new services or core dependencies, concurrency or consistency semantics, security boundaries, or a public API design with real alternatives.
 - **When a pull request is enough:** Changes whose direction is already clear go straight to a pull request, including breaking ones: removing deprecated, unused, or accidentally public items, narrowing visibility, and API or behavior changes a committer has agreed to on the issue. Declare them as described in [Breaking Changes](#breaking-changes); the pull request is where they are reviewed. Routine bug fixes, single-service protocol fixes, and contract-preserving refactors also go through normal Issues and Pull Requests. A committer may ask for a proposal on any pull request whose direction turns out to be contested.
 - **What to include:** Keep proposals concise and contract-first:
-  1. **Problem & Evidence:** Concrete user need, linked issue, or real-service reproduction.
+  1. **Problem & Evidence:** Concrete user need, expected usage breadth and depth, linked issue or real-service reproduction, and the real cost of doing nothing or keeping a simpler rule.
   2. **Living Truth Diff:** Exact changes proposed for `DESIGN.md` or `rust/core/src/docs/specs/` (attaching a draft PR with the living-doc diff, API signatures, or behavior-test outline is encouraged).
   3. **Alternatives & Trade-offs:** Key rejected options and why.
   4. **Compatibility & Migration:** Impact on Rust callers, services, layers, and language bindings.

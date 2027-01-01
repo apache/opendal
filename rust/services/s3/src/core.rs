@@ -22,7 +22,6 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use bytes::Buf;
 use bytes::Bytes;
 use constants::X_AMZ_META_PREFIX;
 use crc_fast::CrcAlgorithm;
@@ -2067,7 +2066,6 @@ impl Display for ChecksumAlgorithm {
 
 #[cfg(test)]
 mod tests {
-    use bytes::Buf;
     use bytes::Bytes;
 
     use super::*;
@@ -2165,7 +2163,7 @@ mod tests {
         );
 
         let out: InitiateMultipartUploadResult =
-            quick_xml::de::from_reader(bs.reader()).expect("must success");
+            deserialize_xml(&Buffer::from(bs)).expect("must success");
 
         assert_eq!(
             out.upload_id,
@@ -2233,7 +2231,7 @@ mod tests {
         );
 
         let out: CompleteMultipartUploadResult =
-            quick_xml::de::from_reader(bs.reader()).expect("must success");
+            deserialize_xml(&Buffer::from(bs)).expect("must success");
 
         assert_eq!(out.bucket, "Example-Bucket");
         assert_eq!(out.key, "Example-Object");
@@ -2258,7 +2256,7 @@ mod tests {
         );
 
         let out: CompleteMultipartUploadResult =
-            quick_xml::de::from_reader(bs.reader()).expect("must success");
+            deserialize_xml(&Buffer::from(bs)).expect("must success");
 
         assert_eq!(out.code, "InternalError");
         assert_eq!(
@@ -2329,8 +2327,7 @@ mod tests {
             </DeleteResult>"#,
         );
 
-        let out: DeleteObjectsResult =
-            quick_xml::de::from_reader(bs.reader()).expect("must success");
+        let out: DeleteObjectsResult = deserialize_xml(&Buffer::from(bs)).expect("must success");
 
         assert_eq!(out.error.len(), 1);
         assert_eq!(out.error[0].key, "sample2.txt");
@@ -2396,8 +2393,7 @@ mod tests {
             </ListBucketResult>"#,
         );
 
-        let out: ListObjectsOutputV1 =
-            quick_xml::de::from_reader(bs.reader()).expect("must success");
+        let out: ListObjectsOutputV1 = deserialize_xml(&Buffer::from(bs)).expect("must success");
 
         assert!(!out.is_truncated.unwrap());
         assert!(out.next_marker.is_none());
@@ -2460,8 +2456,7 @@ mod tests {
 </ListBucketResult>"#,
         );
 
-        let out: ListObjectsOutputV2 =
-            quick_xml::de::from_reader(bs.reader()).expect("must success");
+        let out: ListObjectsOutputV2 = deserialize_xml(&Buffer::from(bs)).expect("must success");
 
         assert!(!out.is_truncated.unwrap());
         assert!(out.next_continuation_token.is_none());
@@ -2554,7 +2549,7 @@ mod tests {
         );
 
         let output: ListObjectVersionsOutput =
-            quick_xml::de::from_reader(bs.reader()).expect("must succeed");
+            deserialize_xml(&Buffer::from(bs)).expect("must succeed");
 
         assert!(output.is_truncated.unwrap());
         assert_eq!(output.next_key_marker, Some("key3".to_owned()));
@@ -2654,6 +2649,14 @@ impl ErrorContext {
     }
 }
 
+pub(crate) fn deserialize_xml<T: serde::de::DeserializeOwned>(body: &Buffer) -> Result<T> {
+    let bytes = body.to_bytes();
+    let xml = std::str::from_utf8(&bytes)
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))?;
+    de::from_str(xml)
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))
+}
+
 /// Parse error response into Error.
 pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     let (parts, body) = resp.into_parts();
@@ -2672,9 +2675,12 @@ pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         _ => (ErrorKind::Unexpected, false),
     };
 
-    let (message, s3_err) = de::from_reader::<_, S3Error>(body.clone().reader())
+    let bytes = body.to_bytes();
+    let (message, s3_err) = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|xml| de::from_str::<S3Error>(xml).ok())
         .map(|s3_err| (format!("{s3_err:?}"), Some(s3_err)))
-        .unwrap_or_else(|_| (String::from_utf8_lossy(&body.to_bytes()).into_owned(), None));
+        .unwrap_or_else(|| (String::from_utf8_lossy(&bytes).into_owned(), None));
 
     if let Some(s3_err) = &s3_err
         && !s3_err.code.is_empty()
@@ -2943,5 +2949,57 @@ mod error_tests {
             assert_eq!(err.kind(), ErrorKind::NotFound, "{operation}");
             assert!(!err.is_temporary(), "{operation}");
         }
+    }
+
+    #[test]
+    fn deserialize_xml_handles_segmented_utf8_bom_and_invalid_utf8() {
+        // Split the 3-byte UTF-8 euro sign (0xE2, 0x82, 0xAC) across chunks.
+        let segmented = Buffer::from(vec![
+            Bytes::from_static(
+                b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><InitiateMultipartUploadResult><UploadId>up-\xe2",
+            ),
+            Bytes::from_static(b"\x82\xac-id</UploadId></InitiateMultipartUploadResult>"),
+        ]);
+        let out: InitiateMultipartUploadResult =
+            deserialize_xml(&segmented).expect("segmented UTF-8 XML must deserialize");
+        assert_eq!(out.upload_id, "up-\u{20ac}-id");
+
+        // Leading UTF-8 BOM must be accepted by SliceReader just like IoReader.
+        let with_bom = Buffer::from(
+            "\u{feff}<?xml version=\"1.0\" encoding=\"UTF-8\"?><InitiateMultipartUploadResult><UploadId>bom-id</UploadId></InitiateMultipartUploadResult>",
+        );
+        let out: InitiateMultipartUploadResult =
+            deserialize_xml(&with_bom).expect("UTF-8 BOM XML must deserialize");
+        assert_eq!(out.upload_id, "bom-id");
+
+        // Invalid UTF-8 bytes fail with Unexpected ("deserialize xml") and preserve source error.
+        let invalid = Buffer::from(Bytes::from_static(
+            b"<InitiateMultipartUploadResult><UploadId>\xff\xfe</UploadId></InitiateMultipartUploadResult>",
+        ));
+        let err = deserialize_xml::<InitiateMultipartUploadResult>(&invalid)
+            .expect_err("invalid UTF-8 must fail");
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(!err.is_temporary());
+        assert!(std::error::Error::source(&err).is_some());
+    }
+
+    #[test]
+    fn parse_error_handles_segmented_xml_and_invalid_utf8() {
+        let segmented_xml = Buffer::from(vec![
+            Bytes::from_static(b"<Error><Code>NoSuchKey</Code><Message>missing \xe2"),
+            Bytes::from_static(b"\x82\xac key</Message></Error>"),
+        ]);
+        let resp = Response::builder().status(404).body(segmented_xml).unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("GetObject")), resp);
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert!(!err.is_temporary());
+        assert!(err.to_string().contains("missing \u{20ac} key"), "{err}");
+
+        let invalid_utf8 = Buffer::from(Bytes::from_static(b"gateway error \xff\xfe"));
+        let resp = Response::builder().status(502).body(invalid_utf8).unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("GetObject")), resp);
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_temporary());
+        assert!(err.to_string().contains("gateway error"), "{err}");
     }
 }

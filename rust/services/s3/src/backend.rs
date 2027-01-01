@@ -22,7 +22,6 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use bytes::Buf;
 use http::HeaderValue;
 use http::StatusCode;
 use log::debug;
@@ -1499,9 +1498,7 @@ impl Service for S3Backend {
         }
 
         let output: ListObjectVersionsOutput =
-            quick_xml::de::from_reader(resp.into_body().reader())
-                .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))
-                .map_err(Error::set_temporary)?;
+            deserialize_xml(resp.body()).map_err(Error::set_temporary)?;
         let abs_path = build_absolute_path(&self.core.root, path);
 
         if output

@@ -101,10 +101,12 @@ VENDOR_TOKENS = {
 }
 ITEM_NODES = {
     "function_item",
+    "function_signature_item",
     "struct_item",
     "enum_item",
     "trait_item",
     "type_item",
+    "associated_type",
     "const_item",
     "static_item",
     "mod_item",
@@ -115,7 +117,8 @@ WORD_SPLIT = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?=[A-Z][a-z]|$)")
 
 def _use_paths(node, prefix=""):
     if node.type == "scoped_use_list":
-        prefix += text(node.child_by_field_name("path")) + "::"
+        if (path := node.child_by_field_name("path")) is not None:
+            prefix += text(path) + "::"
         node = node.child_by_field_name("list")
     if node.type == "use_list":
         for part in children(node):
@@ -178,70 +181,75 @@ def _in_use_declaration(node) -> bool:
 
 
 def _check_ops_sync(path: Path, root):
+    reported = set()
     for node in walk(root):
+        line = node.start_point[0] + 1
         if node.type == "use_declaration":
             for used in _use_paths(node.child_by_field_name("argument")):
                 leaf = used.split("::")[-1]
-                if _is_sync_primitive(leaf):
+                if _is_sync_primitive(leaf) and (line, leaf) not in reported:
+                    reported.add((line, leaf))
                     yield (
                         OPS_NO_SYNC,
                         Violation.source(
                             path,
-                            node.start_point[0] + 1,
+                            line,
                             f"sync primitive `{leaf}` imported in raw/ops.rs",
                         ),
                     )
         elif node.type == "type_identifier":
             name = text(node)
-            if _is_sync_primitive(name):
+            if _is_sync_primitive(name) and (line, name) not in reported:
+                reported.add((line, name))
                 yield (
                     OPS_NO_SYNC,
-                    Violation.source(
-                        path, node.start_point[0] + 1, f"sync primitive `{name}` used in raw/ops.rs"
-                    ),
+                    Violation.source(path, line, f"sync primitive `{name}` used in raw/ops.rs"),
                 )
         elif node.type == "scoped_identifier":
-            if _in_use_declaration(node) or (node.parent and node.parent.type == "scoped_identifier"):
+            if _in_use_declaration(node):
                 continue
-            parts = text(node).split("::")
-            for part in parts:
+            for part in text(node).split("::"):
                 if _is_sync_primitive(part):
-                    yield (
-                        OPS_NO_SYNC,
-                        Violation.source(
-                            path,
-                            node.start_point[0] + 1,
-                            f"sync primitive `{part}` used in raw/ops.rs",
-                        ),
-                    )
+                    if (line, part) not in reported:
+                        reported.add((line, part))
+                        yield (
+                            OPS_NO_SYNC,
+                            Violation.source(
+                                path,
+                                line,
+                                f"sync primitive `{part}` used in raw/ops.rs",
+                            ),
+                        )
                     break
 
 
 def _check_oio_handles(path: Path, root):
+    reported = set()
     for node in walk(root):
+        line = node.start_point[0] + 1
         if node.type == "use_declaration":
             for used in _use_paths(node.child_by_field_name("argument")):
-                if _is_public_handle_path(used):
+                if _is_public_handle_path(used) and (line, used) not in reported:
+                    reported.add((line, used))
                     yield (
                         OIO_NO_PUBLIC_HANDLES,
                         Violation.source(
                             path,
-                            node.start_point[0] + 1,
+                            line,
                             f"public handle path `{used}` imported in raw/oio",
                         ),
                     )
         elif node.type in {"scoped_type_identifier", "scoped_identifier"}:
-            if _in_use_declaration(node) or (
-                node.parent and node.parent.type in {"scoped_type_identifier", "scoped_identifier"}
-            ):
+            if _in_use_declaration(node):
                 continue
             target = text(node)
-            if _is_public_handle_path(target):
+            if _is_public_handle_path(target) and line not in reported:
+                reported.add(line)
                 yield (
                     OIO_NO_PUBLIC_HANDLES,
                     Violation.source(
                         path,
-                        node.start_point[0] + 1,
+                        line,
                         f"public handle path `{target}` referenced in raw/oio",
                     ),
                 )

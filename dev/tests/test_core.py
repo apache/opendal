@@ -59,8 +59,9 @@ def test_core_ops_no_sync_primitives(tmp_path):
         tmp_path,
         "raw/ops.rs",
         """
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex as Lock};
 use std::sync::atomic::AtomicBool;
+use ::{std::cell::Cell};
 
 pub struct OpWrite {
     backchannel: Option<Arc<Mutex<usize>>>,
@@ -70,6 +71,8 @@ pub struct OpWrite {
 impl OpWrite {
     fn touch() {
         let _ = RwLock::new(1);
+        let _ = std::cell::Cell::new(0);
+        let _ = Mutex::<u8>::new(0);
     }
 }
 
@@ -97,7 +100,7 @@ pub struct ReadContext { meta: OnceLock<usize> }
     findings = list(core.check([core.OPS_NO_SYNC], tmp_path))
     assert all(rule == core.OPS_NO_SYNC for rule, _ in findings)
     lines = [int(v.location.rsplit(":", 1)[1]) for _, v in findings]
-    assert lines == [2, 3, 6, 7, 12]
+    assert lines == [2, 3, 4, 7, 8, 13, 14, 15]
 
 
 def test_core_oio_no_public_handles(tmp_path):
@@ -105,7 +108,7 @@ def test_core_oio_no_public_handles(tmp_path):
         tmp_path,
         "raw/oio/write/api.rs",
         """
-use crate::Reader;
+use crate::Reader as PublicReader;
 use crate::types::write::Writer;
 use crate::types::context::read::ReadContext;
 use crate::types::resume::session_write_resume_token;
@@ -114,6 +117,10 @@ use crate::raw::oio;
 pub trait Write {
     fn bad_direct(&mut self, r: crate::Reader);
     fn bad_context(&mut self, ctx: crate::types::WriteContext);
+    fn bad_call(&mut self) {
+        let _ = crate::Reader::new();
+        let _ = crate::types::write::Writer::<u8>::new();
+    }
     fn good_oio(&mut self, r: std::sync::Arc<dyn oio::ReadDyn>, buf: crate::Buffer);
 }
 
@@ -126,7 +133,7 @@ mod tests {
     findings = list(core.check([core.OIO_NO_PUBLIC_HANDLES], tmp_path))
     assert all(rule == core.OIO_NO_PUBLIC_HANDLES for rule, _ in findings)
     lines = [int(v.location.rsplit(":", 1)[1]) for _, v in findings]
-    assert lines == [2, 3, 4, 9, 10]
+    assert lines == [2, 3, 4, 9, 10, 12, 13]
 
 
 def test_core_no_vendor_protocol_names(tmp_path):
@@ -139,6 +146,11 @@ pub enum WriteResumeState {
     Session { session: String, offset: u64 },
     GcsResumable { session_uri: String },
     OneDriveSession,
+}
+
+pub trait Write {
+    type S3Receipt;
+    fn s3_complete(&mut self);
 }
 
 pub fn gcs_write_resume_token() {}
@@ -160,4 +172,4 @@ mod tests {
     findings = list(core.check([core.NO_VENDOR_NAMES], tmp_path))
     assert all(rule == core.NO_VENDOR_NAMES for rule, _ in findings)
     lines = [int(v.location.rsplit(":", 1)[1]) for _, v in findings]
-    assert lines == [5, 6, 9, 10]
+    assert lines == [5, 6, 10, 11, 14, 15]

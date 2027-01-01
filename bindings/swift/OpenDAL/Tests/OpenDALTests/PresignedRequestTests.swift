@@ -28,7 +28,7 @@ final class PresignedRequestTests: XCTestCase {
             { try op.blockingPresignRead($0, expiresInSeconds: $1) },
             op.blockingPresignWrite,
             { try op.blockingPresignStat($0, expiresInSeconds: $1) },
-            op.blockingPresignDelete,
+            { try op.blockingPresignDelete($0, expiresInSeconds: $1) },
         ]
         for sign in operations {
             XCTAssertThrowsError(try sign("file", 60)) { error in
@@ -111,6 +111,19 @@ final class PresignedRequestTests: XCTestCase {
             XCTAssertTrue(stat.uri.removingPercentEncoding?.contains("response-content-type=text/plain") == true)
             XCTAssertTrue(stat.uri.contains("response-cache-control=private"))
             XCTAssertTrue(stat.uri.contains("response-content-disposition=attachment"))
+            let tag = "\"saved\""
+            let metadata = Metadata(consuming: try XCTUnwrap(opendal_metadata_new_for_condition("v1", tag)))
+            let delete = try op.blockingPresignDelete(
+                "a file", expiresInSeconds: 123, options: .init(version: "v2", ifNotChanged: metadata)
+            )
+            XCTAssertEqual(delete.method, "DELETE")
+            XCTAssertTrue(delete.uri.contains("versionId=v2"))
+            XCTAssertEqual(delete.headers.first { $0.name == "if-match" }?.value, Data(tag.utf8))
+            XCTAssertThrowsError(
+                try op.blockingPresignDelete("a file", expiresInSeconds: 123, options: .init(recursive: true))
+            ) {
+                XCTAssertEqual(($0 as? OperatorError)?.code, OPENDAL_UNSUPPORTED.rawValue)
+            }
             return try [
                 op.blockingPresignRead("a file", expiresInSeconds: 123),
                 op.blockingPresignWrite("a file", expiresInSeconds: 123),

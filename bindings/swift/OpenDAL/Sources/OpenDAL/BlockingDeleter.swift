@@ -31,13 +31,15 @@ public final class BlockingDeleter {
         opendal_deleter_free(nativeDeleter)
     }
 
-    /// Submits a path for nonrecursive deletion. The service may delete it immediately.
-    /// Throws `OperatorError` on failure or if the path contains a NUL character (U+0000).
-    public func delete(_ path: String) throws {
+    /// Submits a path with its own delete options. The service may delete it immediately.
+    /// Throws `OperatorError` on failure or if the path or a string option contains a NUL character.
+    /// A failed condition can surface here or when calling `flush()`.
+    public func delete(_ path: String, options: DeleteOptions = .init()) throws {
         try Operator.validatePath(path)
-
-        if let err = opendal_deleter_delete(nativeDeleter, path) {
-            throw OperatorError(consuming: err)
+        try options.withNativeOptions { nativeOptions in
+            if let err = opendal_deleter_delete_with(nativeDeleter, path, nativeOptions) {
+                throw OperatorError(consuming: err)
+            }
         }
     }
 

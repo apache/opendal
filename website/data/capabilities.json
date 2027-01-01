@@ -1707,7 +1707,8 @@
         "stat": true,
         "write": true,
         "write_can_empty": true,
-        "write_with_expires": true
+        "write_with_expires": true,
+        "write_with_if_not_exists": "When `cluster_endpoints` is not set"
       }
     },
     {

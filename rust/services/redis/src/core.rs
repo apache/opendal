@@ -215,23 +215,34 @@ impl RedisCore {
         }
     }
 
-    pub async fn set(&self, key: &str, value: Buffer, expires: Option<Duration>) -> Result<()> {
-        let expiration_ms = resolve_expiration(expires, self.default_ttl)?;
+    pub async fn set(&self, key: &str, value: Buffer, args: &OpWrite) -> Result<()> {
+        let mut options = redis::SetOptions::default();
+        if args.if_not_exists() {
+            options = options.conditional_set(redis::ExistenceCheck::NX);
+        }
+        if let Some(milliseconds) = resolve_expiration(args.expires(), self.default_ttl)? {
+            options = options.with_expiration(redis::SetExpiry::PX(milliseconds));
+        }
+
         let mut conn = self.conn().await?;
-        let value = value.to_vec();
-        if let Some(milliseconds) = expiration_ms {
-            let options =
-                redis::SetOptions::default().with_expiration(redis::SetExpiry::PX(milliseconds));
-            let _: () = conn.set_options(key, value, options).await.map_err(|err| {
+        let reply: Option<String> = conn
+            .set_options(key, value.to_vec(), options)
+            .await
+            .map_err(|err| {
                 // Redis also checks whether adding the TTL to its clock overflows.
                 if err.detail() == Some("invalid expire time in 'set' command") {
                     return Error::new(ErrorKind::ConfigInvalid, "expires is too large for Redis")
                         .set_source(err);
                 }
-                format_redis_error(err)
+                // If Redis committed SET NX but the reply was lost, a retry would
+                // report a conflict with our own write.
+                format_redis_error(err).with_permanent(args.if_not_exists())
             })?;
-        } else {
-            let _: () = conn.set(key, value).await.map_err(format_redis_error)?;
+        if reply.is_none() {
+            return Err(Error::new(
+                ErrorKind::ConditionNotMatch,
+                "write destination already exists",
+            ));
         }
         Ok(())
     }

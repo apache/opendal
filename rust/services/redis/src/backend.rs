@@ -259,7 +259,9 @@ impl Builder for RedisBuilder {
             .with_rename(self.config.cluster_endpoints.is_none())
             .with_rename_with_if_not_exists(self.config.cluster_endpoints.is_none())
             .with_write_can_empty(true)
-            .with_write_with_expires(true);
+            .with_write_with_expires(true)
+            // The cluster driver can replay SET NX after losing a successful reply.
+            .with_write_with_if_not_exists(self.config.cluster_endpoints.is_none());
 
         Ok(RedisBackend {
             info: ServiceInfo::new(REDIS_SCHEME, &root, core.addr()),
@@ -450,7 +452,7 @@ impl Service for RedisBackend {
 
     fn write(&self, _ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
         let path = build_absolute_path(&self.root, path);
-        Ok(RedisWriter::new(self.core.clone(), path, args.expires()))
+        Ok(RedisWriter::new(self.core.clone(), path, args))
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
@@ -533,6 +535,31 @@ mod tests {
             .expect_err("Redis requires a positive TTL");
         assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
         assert!(error.to_string().contains("expires must be positive"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn write_if_not_exists_requires_standalone() -> Result<()> {
+        let standalone = RedisBuilder::default().build()?;
+        assert!(standalone.capability().write_with_if_not_exists());
+
+        let cluster = RedisBuilder::default().cluster_endpoints("redis://127.0.0.1:0");
+        let op = Operator::new(cluster)?;
+        assert!(op.info().capability().write());
+        assert!(!op.info().capability().write_with_if_not_exists());
+
+        let err = op
+            .write_with("key", "owner")
+            .if_not_exists(true)
+            .await
+            .expect_err("cluster conditional write is unsupported");
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        let err = op
+            .writer_with("key")
+            .if_not_exists(true)
+            .await
+            .expect_err("cluster conditional writer is unsupported");
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
         Ok(())
     }
 

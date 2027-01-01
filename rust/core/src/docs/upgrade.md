@@ -1,5 +1,15 @@
 # Unreleased
 
+## Migrate raw operation setters in Rust 0.61
+
+Set these options before calling the corresponding `Op*::from_options(&capability, options)` constructor.
+
+- `ListOptions::glob` replaces `OpList::with_glob`.
+- `WriteOptions::content_language` replaces `OpWrite::with_content_language`.
+- `DeleteOptions::version` replaces the hidden `OpDelete::into_version`.
+
+Replace the hidden `OpWrite::into_content_type` and `OpCompose::into_content_type` with `OpWrite::with_content_type` and `OpCompose::with_content_type`. Both return `Result<Self>` and report `ErrorKind::ConfigInvalid` if the compact block exceeds `u16::MAX` bytes. `MimeGuessLayer` propagates this error on writes and compositions.
+
 ## Move per-request deadlines to the HTTP transport in Rust 0.61
 
 Remove `Execute::timeout()` from custom executors and wrappers. Executors

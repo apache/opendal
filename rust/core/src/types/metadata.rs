@@ -385,9 +385,9 @@ impl Metadata {
 pub fn metadata_with_checksum(mut metadata: Metadata, checksum: Checksum) -> Metadata {
     let field = ValueField::Checksum as usize;
     if metadata.values.get(field).is_none()
-        && metadata.values.can_add_field(1 + checksum.value.len())
+        && let Some(values) = metadata.values.try_replace(field, &checksum.encode()).ok()
     {
-        metadata.values = metadata.values.replace(field, &checksum.encode());
+        metadata.values = values;
     }
     metadata
 }

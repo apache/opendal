@@ -822,7 +822,9 @@ impl Service for OssBackend {
             ));
         }
 
-        let args = OpDelete::new().into_version(&marker.version_id);
+        let mut options = options::DeleteOptions::default();
+        options.version = Some(marker.version_id);
+        let args = OpDelete::from_options(&self.capability(), options)?;
         let req = self.core.oss_delete_object_request(path, &args)?;
         let req = self.core.sign(ctx, req).await?;
         // An uncertain DELETE may already have removed this marker. Replaying

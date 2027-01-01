@@ -40,7 +40,8 @@ pub fn register_mime_guess_layer(registry: &OperatorRegistry) {
 ///
 /// The layer preserves any `content_type` that callers or services set.
 ///
-/// Inferred `content_type` on writes and compositions is best-effort.
+/// Writes and compositions return [`ErrorKind::ConfigInvalid`] if the inferred
+/// content type would make the encoded options exceed `u16::MAX` bytes.
 ///
 /// For example, object storage services often return `content_type` from `stat`.
 /// In that case, the layer keeps the service's value and skips MIME guessing.
@@ -92,28 +93,24 @@ fn mime_from_path(path: &str) -> Option<&str> {
     mime_guess::from_path(path).first_raw()
 }
 
-fn opwrite_with_mime(path: &str, op: OpWrite) -> OpWrite {
-    if op.content_type().is_some() {
-        return op;
+fn opwrite_with_mime(path: &str, op: OpWrite) -> Result<OpWrite> {
+    if op.content_type().is_none()
+        && let Some(mime) = mime_from_path(path)
+    {
+        return op.with_content_type(mime);
     }
 
-    if let Some(mime) = mime_from_path(path) {
-        return op.into_content_type(mime);
-    }
-
-    op
+    Ok(op)
 }
 
-fn opcompose_with_mime(path: &str, op: OpCompose) -> OpCompose {
-    if op.content_type().is_some() {
-        return op;
+fn opcompose_with_mime(path: &str, op: OpCompose) -> Result<OpCompose> {
+    if op.content_type().is_none()
+        && let Some(mime) = mime_from_path(path)
+    {
+        return op.with_content_type(mime);
     }
 
-    if let Some(mime) = mime_from_path(path) {
-        return op.into_content_type(mime);
-    }
-
-    op
+    Ok(op)
 }
 
 fn rpstat_with_mime(path: &str, rp: RpStat) -> RpStat {
@@ -166,7 +163,7 @@ impl Service for MimeGuessService {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        self.0.write(ctx, path, opwrite_with_mime(path, args))
+        self.0.write(ctx, path, opwrite_with_mime(path, args)?)
     }
 
     fn copy(
@@ -180,7 +177,7 @@ impl Service for MimeGuessService {
     }
 
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
-        self.0.compose(ctx, to, opcompose_with_mime(to, args))
+        self.0.compose(ctx, to, opcompose_with_mime(to, args)?)
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {

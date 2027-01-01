@@ -107,15 +107,16 @@ attention and uphold project quality.
   back-channels, `thread_local!` state, high-level handle dependencies in
   `raw`, or stack-wide trait forwarding to `Op*`, `raw::oio::*`, `Service`,
   `OperationContext`, `Execute`, or public handles to defend rare or synthetic
-  `Layer × Layer` or `MockService` combinations. When an implementation or
-  review finding starts pushing toward a core-spine patch, stop and reassess
-  the premise first—prefer removing over-defensive code, keeping simple
-  explicit rules, or reusing existing primitives over adding a new mechanism to
-  mask an old one. Reviewers must not request core-level guards for synthetic
+  layer-on-layer or mock-service combinations. When an implementation or review
+  finding starts pushing toward a core-primitive patch, stop and reassess the
+  premise first—prefer removing over-defensive code, keeping simple explicit
+  rules, or reusing existing primitives over adding a new mechanism to mask an
+  old one. Reviewers must not request core-level guards for rare or synthetic
   combinations unless they demonstrate silent data corruption or a security
-  risk in real use, and must flag core-spine leaks or disproportionate
-  complexity as premise blockers; authors and maintainers should push back on
-  over-defensive review findings rather than patching core to clear them.
+  risk in real use, and must flag leaks into core primitives or
+  disproportionate complexity as premise blockers; authors and maintainers
+  should push back on over-defensive review findings rather than patching core
+  to clear them.
 - **High-signal comments:** Post review comments only for concrete defects,
   contract or capability mismatches, missing evidence, security risks, or
   maintainability regressions backed by specific code references. Omit filler,

@@ -157,9 +157,9 @@ demonstrated problem or meet a concrete use case.
 - Verify a bug before fixing it, and add tests that demonstrate the failure and
   protect the intended behavior when practical.
 - Explain the user-facing, correctness, or maintenance value of the change,
-  including who hits the scenario in practice. Changes that add core or
-  stack-wide complexity for rare or synthetic edge combinations may be declined
-  or asked to simplify even when tests pass.
+  including who hits the scenario in practice. Maintainers may decline changes
+  that add core or stack-wide complexity for rare or synthetic edge
+  combinations, or ask to simplify them, even when tests pass.
 - Keep changes focused on the stated goal; avoid unrelated refactors,
   formatting churn, speculative abstractions, or new mechanisms added to mask
   an existing design flaw.

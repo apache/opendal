@@ -380,11 +380,9 @@ impl Manager {
         let host = self.endpoint.known_hosts_name();
         // Probe idle sessions twice a minute and tolerate three missed
         // replies so brief network pauses don't force a new handshake.
-        let mut config = client::Config {
-            keepalive_interval: Some(Duration::from_secs(30)),
-            keepalive_max: 3,
-            ..Default::default()
-        };
+        let mut config = client::Config::default();
+        config.keepalive_interval = Some(Duration::from_secs(30));
+        config.keepalive_max = 3;
         config.preferred.key = Cow::Owned(prefer_recorded_algorithms(
             &config.preferred.key,
             &self.host_keys.recorded_algorithms(&host),

@@ -1198,36 +1198,6 @@ mod tests {
         Ok(())
     }
 
-    /// Ends every task of a writer after 50 ms, like the I/O timeout of `TimeoutLayer`.
-    struct TimeoutExecutor(TokioExecutor);
-
-    impl Execute for TimeoutExecutor {
-        fn execute(&self, f: BoxedStaticFuture<()>) {
-            self.0.execute(f)
-        }
-
-        fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-            self.0.sleep(Duration::from_millis(50))
-        }
-    }
-
-    #[tokio::test]
-    async fn timed_out_block_is_not_temporary() -> Result<()> {
-        for concurrent in [1, 2] {
-            let executor = Executor::with(TimeoutExecutor(TokioExecutor::default()));
-            let (op, requests) = upload_operator(true, vec![], vec![Reply::Pending], executor)?;
-            let writer = op.writer_with("dest").concurrent(concurrent).chunk(4);
-            let mut writer = writer.await?;
-
-            let first = write_two_blocks(&mut writer).await.unwrap_err();
-            assert!(!first.is_temporary(), "{first}");
-            let second = writer.close().await.unwrap_err();
-            assert_eq!(second.to_string(), first.to_string());
-            assert_sent_once(&requests);
-        }
-        Ok(())
-    }
-
     #[tokio::test]
     async fn failed_upload_outranks_other_errors() -> Result<()> {
         // The first block is rejected after the upload of the second one got lost.

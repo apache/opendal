@@ -112,11 +112,32 @@ fn operator_delete(_: &Lua, (operator, path): (LuaTable, String)) -> LuaResult<(
     }
 }
 
+/// Read the `if_not_exists` option, the only key an options table accepts.
+///
+/// Unknown keys and non-boolean values are errors because ignoring a mistyped
+/// condition would overwrite data the caller asked to protect.
+fn if_not_exists_option(options: Option<LuaTable>) -> LuaResult<bool> {
+    let mut if_not_exists = false;
+    if let Some(options) = options {
+        for pair in options.pairs::<LuaValue, LuaValue>() {
+            let (key, value) = pair?;
+            if key.as_string().is_none_or(|key| key != "if_not_exists") {
+                let key = key.to_string()?;
+                return Err(LuaError::external(format!("unknown option: {key}")));
+            }
+            if_not_exists = value
+                .as_boolean()
+                .ok_or_else(|| LuaError::external("if_not_exists must be a boolean"))?;
+        }
+    }
+    Ok(if_not_exists)
+}
+
 // `bytes` must stay `LuaString`: Lua strings are raw byte sequences and may
 // contain arbitrary binary data, which `String` rejects as invalid UTF-8.
 fn operator_write(
     _: &Lua,
-    (operator, path, bytes): (LuaTable, String, LuaString),
+    (operator, path, bytes, options): (LuaTable, String, LuaString, Option<LuaTable>),
 ) -> LuaResult<()> {
     let op = operator.get::<ODOperator>("_operator")?;
     let op = op.operator;
@@ -126,7 +147,9 @@ fn operator_write(
     }
 
     let path = path.as_str();
-    let res = op.write(path, bytes.as_bytes().to_vec());
+    let mut opts = od::options::WriteOptions::default();
+    opts.if_not_exists = if_not_exists_option(options)?;
+    let res = op.write_options(path, bytes.as_bytes().to_vec(), opts);
     match res {
         Ok(_) => Ok(()),
         Err(e) => Err(LuaError::external(e)),
@@ -144,11 +167,16 @@ fn operator_create_dir(_: &Lua, (operator, path): (LuaTable, String)) -> LuaResu
     }
 }
 
-fn operator_rename(_: &Lua, (operator, src, dst): (LuaTable, String, String)) -> LuaResult<()> {
+fn operator_rename(
+    _: &Lua,
+    (operator, src, dst, options): (LuaTable, String, String, Option<LuaTable>),
+) -> LuaResult<()> {
     let op = operator.get::<ODOperator>("_operator")?;
     let op = op.operator;
 
-    let res = op.rename(&src, &dst);
+    let mut opts = od::options::RenameOptions::default();
+    opts.if_not_exists = if_not_exists_option(options)?;
+    let res = op.rename_options(&src, &dst, opts);
     match res {
         Ok(_) => Ok(()),
         Err(e) => Err(LuaError::external(e)),

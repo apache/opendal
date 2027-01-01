@@ -44,6 +44,9 @@ local _M = {}
 --- Write raw bytes to a file.
 -- @tparam string path File path to write to.
 -- @tparam string bytes Data to write.
+-- @tparam[opt] table options Set `if_not_exists = true` to raise an error
+-- instead of replacing an existing file. Services without support for
+-- the condition raise an `Unsupported` error.
 -- @function write
 
 --- Read raw bytes from a file.
@@ -58,6 +61,9 @@ local _M = {}
 --- Rename an object.
 -- @tparam string src Source path.
 -- @tparam string dst Destination path.
+-- @tparam[opt] table options Set `if_not_exists = true` to raise an error
+-- instead of replacing an existing destination. Services without support for
+-- the condition raise an `Unsupported` error.
 -- @function rename
 
 --- Create a directory.

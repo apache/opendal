@@ -1558,8 +1558,11 @@ TEST(OptionsTest, WriteOptionsAppendAndConditionOnFs) {
   EXPECT_EQ(op.Read("append"), "hello world");
 }
 
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wmissing-field-initializers"
+#endif
 TEST(OptionsTest, CopyOptionsPositionalInitializerReachesBridge) {
-  // Every member in its released order.
   const opendal::CopyOptions options{
       /*if_not_exists=*/true,
       /*if_match=*/"if_match",
@@ -1584,20 +1587,89 @@ TEST(OptionsTest, CopyOptionsPositionalInitializerReachesBridge) {
   EXPECT_FALSE(ffi.replace_metadata);
 }
 
+TEST(OptionsTest, CopyOptionsPositionalReplaceMetadataOmitsNewFields) {
+  const opendal::CopyOptions options{
+      /*if_not_exists=*/false,
+      /*if_match=*/{},
+      /*source_version=*/{},
+      /*source_content_length_hint=*/1024,
+      /*concurrent=*/4,
+      /*chunk=*/16,
+      /*replace_metadata=*/true,
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+  EXPECT_TRUE(ffi.replace_metadata);
+  EXPECT_FALSE(ffi.user_metadata.has_value);
+  EXPECT_FALSE(ffi.content_type.has_value);
+  EXPECT_FALSE(ffi.content_language.has_value);
+  EXPECT_FALSE(ffi.content_disposition.has_value);
+  EXPECT_FALSE(ffi.content_encoding.has_value);
+  EXPECT_FALSE(ffi.cache_control.has_value);
+}
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+TEST(OptionsTest, CopyOptionsPositionalMetadataReachesBridge) {
+  const opendal::CopyOptions options{
+      /*if_not_exists=*/false,
+      /*if_match=*/{},
+      /*source_version=*/{},
+      /*source_content_length_hint=*/{},
+      /*concurrent=*/0,
+      /*chunk=*/{},
+      /*replace_metadata=*/true,
+      /*user_metadata=*/
+      std::unordered_map<std::string, std::string>{{"owner", "cpp"}},
+      /*content_type=*/"text/plain",
+      /*content_language=*/"fr-CA, en",
+      /*content_disposition=*/"inline",
+      /*content_encoding=*/"identity",
+      /*cache_control=*/"max-age=60",
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+  EXPECT_TRUE(ffi.replace_metadata);
+  ASSERT_TRUE(ffi.user_metadata.has_value);
+  ASSERT_EQ(ffi.user_metadata.value.size(), std::size_t{1});
+  EXPECT_EQ(std::string(ffi.user_metadata.value[0].key), "owner");
+  EXPECT_EQ(std::string(ffi.user_metadata.value[0].value), "cpp");
+  EXPECT_TRUE(ffi.content_type.has_value);
+  EXPECT_EQ(std::string(ffi.content_type.value), "text/plain");
+  EXPECT_TRUE(ffi.content_language.has_value);
+  EXPECT_EQ(std::string(ffi.content_language.value), "fr-CA, en");
+  EXPECT_TRUE(ffi.content_disposition.has_value);
+  EXPECT_EQ(std::string(ffi.content_disposition.value), "inline");
+  EXPECT_TRUE(ffi.content_encoding.has_value);
+  EXPECT_EQ(std::string(ffi.content_encoding.value), "identity");
+  EXPECT_TRUE(ffi.cache_control.has_value);
+  EXPECT_EQ(std::string(ffi.cache_control.value), "max-age=60");
+}
+
 TEST(OptionsTest, CopyOptionsStructuredBindingsKeepMemberOrder) {
   opendal::CopyOptions options;
   auto &[if_not_exists, if_match, source_version, source_content_length_hint,
-         concurrent, chunk, replace_metadata] = options;
+         concurrent, chunk, replace_metadata, user_metadata, content_type,
+         content_language, content_disposition, content_encoding,
+         cache_control] = options;
 
   static_assert(
-      std::is_same_v<std::tuple<decltype(if_not_exists), decltype(if_match),
-                                decltype(source_version),
-                                decltype(source_content_length_hint),
-                                decltype(concurrent), decltype(chunk),
-                                decltype(replace_metadata)>,
-                     std::tuple<bool, OptionalString, OptionalString,
-                                std::optional<std::uint64_t>, std::size_t,
-                                std::optional<std::size_t>, bool>>);
+      std::is_same_v<
+          std::tuple<decltype(if_not_exists), decltype(if_match),
+                     decltype(source_version),
+                     decltype(source_content_length_hint), decltype(concurrent),
+                     decltype(chunk), decltype(replace_metadata),
+                     decltype(user_metadata), decltype(content_type),
+                     decltype(content_language), decltype(content_disposition),
+                     decltype(content_encoding), decltype(cache_control)>,
+          std::tuple<
+              bool, OptionalString, OptionalString,
+              std::optional<std::uint64_t>, std::size_t,
+              std::optional<std::size_t>, bool,
+              std::optional<std::unordered_map<std::string, std::string>>,
+              OptionalString, OptionalString, OptionalString, OptionalString,
+              OptionalString>>);
 
   EXPECT_EQ(&if_not_exists, &options.if_not_exists);
   EXPECT_EQ(&if_match, &options.if_match);
@@ -1606,6 +1678,12 @@ TEST(OptionsTest, CopyOptionsStructuredBindingsKeepMemberOrder) {
   EXPECT_EQ(&concurrent, &options.concurrent);
   EXPECT_EQ(&chunk, &options.chunk);
   EXPECT_EQ(&replace_metadata, &options.replace_metadata);
+  EXPECT_EQ(&user_metadata, &options.user_metadata);
+  EXPECT_EQ(&content_type, &options.content_type);
+  EXPECT_EQ(&content_language, &options.content_language);
+  EXPECT_EQ(&content_disposition, &options.content_disposition);
+  EXPECT_EQ(&content_encoding, &options.content_encoding);
+  EXPECT_EQ(&cache_control, &options.cache_control);
 }
 
 TEST(OptionsTest, DefaultCopyOptionsReachBridgeAbsent) {
@@ -1619,6 +1697,14 @@ TEST(OptionsTest, DefaultCopyOptionsReachBridgeAbsent) {
   EXPECT_FALSE(ffi.source_content_length_hint.has_value);
   EXPECT_EQ(ffi.concurrent, std::size_t{0});
   EXPECT_FALSE(ffi.chunk.has_value);
+  EXPECT_FALSE(ffi.replace_metadata);
+  EXPECT_FALSE(ffi.user_metadata.has_value);
+  EXPECT_TRUE(ffi.user_metadata.value.empty());
+  EXPECT_FALSE(ffi.content_type.has_value);
+  EXPECT_FALSE(ffi.content_language.has_value);
+  EXPECT_FALSE(ffi.content_disposition.has_value);
+  EXPECT_FALSE(ffi.content_encoding.has_value);
+  EXPECT_FALSE(ffi.cache_control.has_value);
 }
 
 TEST(OptionsTest, CopyReplaceMetadataRequiresCapability) {

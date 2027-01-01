@@ -25,6 +25,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -334,6 +335,49 @@ TEST(OpenDALOptionsTest, WriterOptions) {
   ASSERT_TRUE(metadata.content_type.has_value());
   EXPECT_EQ(*metadata.content_type, "application/octet-stream");
   EXPECT_EQ(metadata.ContentLanguage(), "es-MX");
+}
+
+TEST(OpenDALOptionsTest, CopyMetadataRequiresReplacement) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  op.Write("source", "original");
+  op.Write("destination", "existing");
+
+  opendal::CopyOptions user_metadata;
+  user_metadata.user_metadata.emplace();
+  opendal::CopyOptions content_type;
+  content_type.content_type = "";
+  opendal::CopyOptions content_language;
+  content_language.content_language = "fr-CA";
+  opendal::CopyOptions content_disposition;
+  content_disposition.content_disposition = "inline";
+  opendal::CopyOptions content_encoding;
+  content_encoding.content_encoding = "identity";
+  opendal::CopyOptions cache_control;
+  cache_control.cache_control = "no-store";
+
+  const std::pair<const char *, opendal::CopyOptions> cases[] = {
+      {"user_metadata", user_metadata},
+      {"content_type", content_type},
+      {"content_language", content_language},
+      {"content_disposition", content_disposition},
+      {"content_encoding", content_encoding},
+      {"cache_control", cache_control},
+  };
+  const auto invalid = ThrowsMessage<std::exception>(
+      AllOf(StartsWith("ConfigInvalid"), HasSubstr("replace_metadata")));
+  for (const auto &item : cases) {
+    SCOPED_TRACE(item.first);
+    const auto &options = item.second;
+    EXPECT_THAT([&] { op.Copy("source", "destination", options); }, invalid);
+    EXPECT_THAT([&] { op.Copy("source", "source", options); }, invalid);
+  }
+  EXPECT_EQ(op.Read("source"), "original");
+  EXPECT_EQ(op.Read("destination"), "existing");
 }
 
 TEST(OpenDALOptionsTest, ListOptions) {

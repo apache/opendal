@@ -966,13 +966,51 @@ struct CopyOptions {
   std::optional<std::size_t> chunk;
   /// Replace the destination's metadata set. Defaults to `false`.
   ///
-  /// When enabled, the copy clears the copied metadata and uses service
-  /// defaults. Same-path copy is allowed and keeps the copied version's
-  /// content.
+  /// When enabled, the copy uses the supplied metadata and resets omitted
+  /// fields to service defaults or leaves them unset. Leave all metadata
+  /// options unset to clear the copied metadata. Same-path copy is allowed and
+  /// keeps the copied version's content.
   ///
   /// The operation returns `Unsupported` when enabled without
-  /// `opendal::Capability::copy_with_replace_metadata`.
+  /// `opendal::Capability::copy_with_replace_metadata`. It returns
+  /// `ConfigInvalid` if any metadata option is supplied while this flag is
+  /// `false`.
   bool replace_metadata{false};
+  /// Store these entries as the destination's complete user metadata.
+  ///
+  /// Requires `replace_metadata`. The operation returns `Unsupported` without
+  /// `opendal::Capability::copy_with_user_metadata`, even for an empty map.
+  std::optional<std::unordered_map<std::string, std::string>> user_metadata{};
+  /// Request the destination's Content-Type when replacing metadata.
+  ///
+  /// Requires `replace_metadata`. The service applies this field on a
+  /// best-effort basis. Stat the destination to verify the stored value.
+  std::optional<std::string> content_type{};
+  /// Request the destination's Content-Language when replacing metadata.
+  ///
+  /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+  /// Requires `replace_metadata`. The service applies this field on a
+  /// best-effort basis. Stat the destination to verify the stored value.
+  std::optional<std::string> content_language{};
+  /// Request the destination's Content-Disposition when replacing metadata.
+  ///
+  /// Use a value such as `inline` or `attachment; filename="report.pdf"`.
+  /// Requires `replace_metadata`. The service applies this field on a
+  /// best-effort basis. Stat the destination to verify the stored value.
+  std::optional<std::string> content_disposition{};
+  /// Request the destination's Content-Encoding when replacing metadata.
+  ///
+  /// Use a value such as `gzip` or `br`. OpenDAL does not encode the copied
+  /// bytes; the value describes the encoding the source content already has.
+  /// Requires `replace_metadata`. The service applies this field on a
+  /// best-effort basis. Stat the destination to verify the stored value.
+  std::optional<std::string> content_encoding{};
+  /// Request the destination's Cache-Control when replacing metadata.
+  ///
+  /// Use a value such as `max-age=3600` or `no-store`. Requires
+  /// `replace_metadata`. The service applies this field on a best-effort basis.
+  /// Stat the destination to verify the stored value.
+  std::optional<std::string> cache_control{};
 };
 
 /**

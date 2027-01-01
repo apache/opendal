@@ -575,6 +575,68 @@ def test_cpp_write_options_reject_content_language_drift(options, cpp_names, cha
         cpp.options_model(core, spec, cpp_names)
 
 
+def test_cpp_copy_options_layout_and_docs(options, cpp_names):
+    spec = next(s for s in cpp.OPTIONS if s.name == "CopyOptions")
+    model = cpp.options_model(options[spec.name], spec, cpp_names)
+    members = model["members"]
+    assert [m["hpp_member"] for m in members] == [
+        "bool if_not_exists{false};",
+        "std::optional<std::string> if_match;",
+        "std::optional<std::string> source_version;",
+        "std::optional<std::uint64_t> source_content_length_hint;",
+        "std::size_t concurrent{0};",
+        "std::optional<std::size_t> chunk;",
+        "bool replace_metadata{false};",
+        "std::optional<std::unordered_map<std::string, std::string>> user_metadata{};",
+        "std::optional<std::string> content_type{};",
+        "std::optional<std::string> content_language{};",
+        "std::optional<std::string> content_disposition{};",
+        "std::optional<std::string> content_encoding{};",
+        "std::optional<std::string> cache_control{};",
+    ]
+    assert model["unexposed"] == [
+        "if_none_match",
+        "if_version_match",
+        "if_version_not_match",
+        "if_not_changed",
+    ]
+    docs = {m["name"]: " ".join(m["hpp_doc_lines"]) for m in members}
+    assert (
+        "It returns `ConfigInvalid` if any metadata option is supplied while this flag is `false`."
+        in docs["replace_metadata"]
+    )
+    assert (
+        "Requires `replace_metadata`. The operation returns `Unsupported` without "
+        "`opendal::Capability::copy_with_user_metadata`, even for an empty map." in docs["user_metadata"]
+    )
+
+
+@pytest.mark.parametrize("name", ["user_metadata", "content_language"])
+def test_cpp_copy_options_reject_missing_metadata(options, cpp_names, name):
+    spec = next(s for s in cpp.OPTIONS if s.name == "CopyOptions")
+    core = options[spec.name]
+    core.fields = [f for f in core.fields if f.name != name]
+    with pytest.raises(ValueError, match=f"CopyOptions::{name} is missing from core"):
+        cpp.options_model(core, spec, cpp_names)
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "expected"),
+    [
+        ("user_metadata", OptionKind.OPTION_STRING, OptionKind.OPTION_STRING_MAP),
+        ("content_language", OptionKind.BOOL, OptionKind.OPTION_STRING),
+    ],
+)
+def test_cpp_copy_options_reject_metadata_type_changes(options, cpp_names, name, kind, expected):
+    spec = next(s for s in cpp.OPTIONS if s.name == "CopyOptions")
+    core = options[spec.name]
+    next(f for f in core.fields if f.name == name).kind = kind
+    with pytest.raises(
+        ValueError, match=f"CopyOptions::{name} has kind {kind}, but OPTIONS lists {expected}"
+    ):
+        cpp.options_model(core, spec, cpp_names)
+
+
 def test_missing_write_checksum(options, cpp_names):
     core = options["WriteOptions"]
     core.unmirrored.clear()

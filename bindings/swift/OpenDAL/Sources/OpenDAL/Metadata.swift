@@ -19,7 +19,9 @@ import COpenDAL
 import Foundation
 
 /// Describes an entry at the time it was inspected.
-public struct Metadata {
+/// Equality compares the snapshot, including the stored version and ETag.
+/// Use `DeleteOptions.ifNotChanged` to check the identity during a delete.
+public struct Metadata: Sendable, Equatable {
     /// Whether the entry is a file.
     public let isFile: Bool
 
@@ -38,8 +40,28 @@ public struct Metadata {
     /// contains raw bytes (big-endian for CRCs), not a hex or base64 string.
     public let checksum: (algorithm: String, digest: Data)?
 
+    // Keep the service identity after releasing the C metadata. Core chooses
+    // which field to use when evaluating an ifNotChanged condition.
+    let version: String?
+    let etag: String?
+
+    public static func == (lhs: Metadata, rhs: Metadata) -> Bool {
+        lhs.isFile == rhs.isFile && lhs.isDirectory == rhs.isDirectory
+            && lhs.contentLength == rhs.contentLength && lhs.lastModified == rhs.lastModified
+            && lhs.checksum?.algorithm == rhs.checksum?.algorithm && lhs.checksum?.digest == rhs.checksum?.digest
+            && lhs.version == rhs.version && lhs.etag == rhs.etag
+    }
+
     init(consuming metadata: UnsafeMutablePointer<opendal_metadata>) {
         defer { opendal_metadata_free(metadata) }
+        self.version = opendal_metadata_version(metadata).map { value in
+            defer { opendal_string_free(value) }
+            return String(cString: value)
+        }
+        self.etag = opendal_metadata_etag(metadata).map { value in
+            defer { opendal_string_free(value) }
+            return String(cString: value)
+        }
         let lastModifiedMilliseconds = opendal_metadata_last_modified_ms(metadata)
         var digest = opendal_bytes()
         if let algorithm = opendal_metadata_checksum(metadata, &digest) {

@@ -72,7 +72,14 @@ def generate(out: Output):
     meta = metadata_context(metadata.parse_accessors(TYPES / "metadata.rs"))
     checksum.check_checksum_variants((TYPES / "checksum.rs").read_text(encoding="utf-8"))
     parsed = {s.name: s for s in core_options.parse(TYPES / "options.rs")}
-    for name in ("ListOptions", "StatOptions", "ReadOptions", "PresignReadOptions", "ReaderOptions"):
+    for name in (
+        "ListOptions",
+        "StatOptions",
+        "ReadOptions",
+        "PresignReadOptions",
+        "ReaderOptions",
+        "DeleteOptions",
+    ):
         source = name.removeprefix("Presign")
         if source not in parsed:
             raise ValueError(f"missing core {source}")
@@ -132,6 +139,7 @@ SWIFT_TYPES = {
     OptionKind.USIZE: ("UInt", "0"),
     OptionKind.OPTION_USIZE: ("UInt?", "nil"),
     OptionKind.OPTION_STRING: ("String?", "nil"),
+    OptionKind.OPTION_METADATA: ("Metadata?", "nil"),
 }
 
 LIMIT_SUFFIX = [
@@ -229,6 +237,9 @@ def swift_docs(lines):
             return "Capability." + lower_first(pascal(path.removeprefix("Capability::")))
         return {
             "Self::recursive": "recursive",
+            "if_match": "ifMatch",
+            "if_version_match": "ifVersionMatch",
+            "Unsupported": "OPENDAL_UNSUPPORTED",
             "start_after": "startAfter",
             "content_length_hint": "contentLengthHint",
             "Some(0)": "0",
@@ -239,6 +250,7 @@ def swift_docs(lines):
             "ErrorKind::ConditionNotMatch": "OPENDAL_CONDITION_NOT_MATCH",
             "ErrorKind::Unsupported": "OPENDAL_UNSUPPORTED",
             "ErrorKind::ConfigInvalid": "OPENDAL_CONFIG_INVALID",
+            "ErrorKind::Conflict": "OPENDAL_CONFLICT",
         }.get(path)
 
     return [rustdoc.rewrite_code_spans(line, rewrite) for line in lines]

@@ -85,6 +85,7 @@ def test_generated_bindings_match_repository(generated):
             "ReadOptions",
             "PresignReadOptions",
             "ReaderOptions",
+            "DeleteOptions",
         )
     )
     expected.update(
@@ -406,6 +407,27 @@ def test_swift_reader_options(options):
     next(f for f in reader.fields if f.name == "chunk").doc = ["Changed length lookup."]
     with pytest.raises(ValueError, match="review the Swift ReaderOptions documentation"):
         c.swift_options("ReaderOptions", reader)
+
+
+def test_swift_delete_options(options):
+    model = c.swift_options("DeleteOptions", options["DeleteOptions"])
+    fields = {f["name"]: f for f in model["fields"]}
+    assert [(f["name"], f["ty"], f["default"]) for f in model["fields"]] == [
+        ("version", "String?", "nil"),
+        ("recursive", "Bool", "false"),
+        ("ifMatch", "String?", "nil"),
+        ("ifNoneMatch", "String?", "nil"),
+        ("ifVersionMatch", "String?", "nil"),
+        ("ifVersionNotMatch", "String?", "nil"),
+        ("ifNotChanged", "Metadata?", "nil"),
+    ]
+    assert "`OPENDAL_CONFLICT`" in " ".join(model["doc"])
+    assert "`Capability.deleteWithIfVersionMatch`" in " ".join(fields["ifVersionMatch"]["doc"])
+    assert (
+        "A changed or missing file fails the delete with `OPENDAL_CONDITION_NOT_MATCH`, as does combining this "
+        "option with a conflicting `ifMatch` or `ifVersionMatch` value."
+        in " ".join(fields["ifNotChanged"]["doc"])
+    )
 
 
 def test_swift_options_follow_core_and_reject_unsupported_fields(options):

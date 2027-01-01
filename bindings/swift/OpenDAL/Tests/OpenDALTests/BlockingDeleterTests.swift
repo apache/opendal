@@ -21,6 +21,58 @@ import XCTest
 @testable import OpenDAL
 
 final class BlockingDeleterTests: XCTestCase {
+    func testRecursiveDeleteKeepsSiblingPrefixes() throws {
+        let op = try Operator(scheme: "memory")
+        var data = Data([1, 2, 3])
+        for path in ["logs/first", "logs/nested/child", "logs-old/first", "batch/child", "batch-old"] {
+            try op.blockingWrite(&data, to: path)
+        }
+
+        let recursive = DeleteOptions(recursive: true)
+        try op.blockingDelete("logs/", options: recursive)
+        XCTAssertFalse(try op.blockingExists("logs/first"))
+        XCTAssertFalse(try op.blockingExists("logs/nested/child"))
+        XCTAssertEqual(try op.blockingRead("logs-old/first"), data)
+
+        let deleter = try op.blockingDeleter(concurrent: 2)
+        try deleter.delete("batch", options: recursive)
+        try deleter.flush()
+        XCTAssertFalse(try op.blockingExists("batch/child"))
+        XCTAssertEqual(try op.blockingRead("batch-old"), data)
+    }
+
+    func testInvalidDeleteConditionsKeepFile() throws {
+        let op = try Operator(scheme: "memory")
+        var data = Data([1])
+        try op.blockingWrite(&data, to: "file")
+        let deleter = try op.blockingDeleter()
+        func check(_ options: DeleteOptions, _ code: opendal_code) throws {
+            XCTAssertThrowsError(try op.blockingDelete("file", options: options)) {
+                XCTAssertEqual(($0 as? OperatorError)?.code, code.rawValue)
+            }
+            XCTAssertThrowsError(try deleter.delete("file", options: options)) {
+                XCTAssertEqual(($0 as? OperatorError)?.code, code.rawValue)
+            }
+            try deleter.flush()
+            XCTAssertEqual(try op.blockingRead("file"), data)
+        }
+
+        for value in ["v1", "v1\0suffix"] {
+            let code = value == "v1" ? OPENDAL_UNSUPPORTED : OPENDAL_UNEXPECTED
+            try check(.init(version: value), code)
+            try check(.init(ifMatch: value), code)
+            try check(.init(ifNoneMatch: value), code)
+            try check(.init(ifVersionMatch: value), code)
+            try check(.init(ifVersionNotMatch: value), code)
+        }
+
+        try check(.init(ifNotChanged: op.blockingStat("file")), OPENDAL_CONFIG_INVALID)
+        let weak = Metadata(consuming: try XCTUnwrap(opendal_metadata_new_for_condition(nil, "W/\"old\"")))
+        try check(.init(ifNotChanged: weak), OPENDAL_CONFIG_INVALID)
+        let versioned = Metadata(consuming: try XCTUnwrap(opendal_metadata_new_for_condition("v1", nil)))
+        try check(.init(ifVersionMatch: "v2", ifNotChanged: versioned), OPENDAL_CONDITION_NOT_MATCH)
+    }
+
     func testSerialOptionsReportErrorsOnDelete() throws {
         let op = try Operator(scheme: "memory")
         var data = Data([1])

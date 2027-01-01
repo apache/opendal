@@ -382,7 +382,7 @@ impl S3Core {
         &self,
         ctx: &OperationContext,
         req: Request<Buffer>,
-        reader: Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<Response<Buffer>> {
         let uri = req.uri().clone();

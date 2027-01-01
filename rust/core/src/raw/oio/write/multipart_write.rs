@@ -86,7 +86,7 @@ pub trait MultipartWrite: Send + Sync + Unpin + 'static {
     /// Upload the complete reader range in one request.
     fn write_once_source(
         &self,
-        _reader: crate::Reader,
+        _reader: Arc<dyn oio::ReadDyn>,
         _range: std::ops::Range<u64>,
     ) -> impl Future<Output = Result<Metadata>> + MaybeSend {
         async {
@@ -102,7 +102,7 @@ pub trait MultipartWrite: Send + Sync + Unpin + 'static {
         &self,
         _upload_id: &str,
         _part_number: usize,
-        _reader: crate::Reader,
+        _reader: Arc<dyn oio::ReadDyn>,
         _range: std::ops::Range<u64>,
     ) -> impl Future<Output = Result<MultipartPart>> + MaybeSend {
         async {
@@ -181,9 +181,15 @@ pub struct MultipartPart {
     pub size: Option<u64>,
 }
 
+#[derive(Clone)]
+enum CachedInput {
+    Buffer(Buffer),
+    Source(Arc<dyn oio::ReadDyn>, std::ops::Range<u64>),
+}
+
 enum MultipartInput {
     Source {
-        reader: crate::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     },
     Write(Buffer),
@@ -210,7 +216,7 @@ pub struct MultipartWriter<W: MultipartWrite> {
 
     upload_id: Option<Arc<String>>,
     parts: Vec<MultipartPart>,
-    cache: Option<crate::WriteInputInner>,
+    cache: Option<CachedInput>,
     next_part_number: usize,
 
     tasks: ConcurrentTasks<MultipartTask<W>, MultipartPart>,
@@ -322,7 +328,7 @@ impl<W: MultipartWrite> MultipartWriter<W> {
 
     fn fill_cache(&mut self, bs: Buffer) {
         assert!(self.cache.is_none());
-        self.cache = Some(crate::WriteInputInner::Buffer(bs));
+        self.cache = Some(CachedInput::Buffer(bs));
     }
 
     async fn upload_id(&mut self) -> Result<Arc<String>> {
@@ -374,7 +380,7 @@ where
             return Ok(());
         }
 
-        let Some(crate::WriteInputInner::Buffer(bytes)) = self.cache.clone() else {
+        let Some(CachedInput::Buffer(bytes)) = self.cache.clone() else {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "cannot mix reader and buffer writes",
@@ -391,7 +397,7 @@ where
 
     async fn write_source(
         &mut self,
-        reader: crate::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         let size = self.w.source_size().ok_or_else(|| {
@@ -407,7 +413,7 @@ where
             ));
         }
         if range.end - range.start == size {
-            self.cache = Some(crate::WriteInputInner::Source(reader, range));
+            self.cache = Some(CachedInput::Source(reader, range));
             return Ok(());
         }
         let upload_id = self.upload_id().await?;
@@ -425,7 +431,7 @@ where
         }
 
         let upload_id = self.upload_id().await?;
-        if let Some(crate::WriteInputInner::Buffer(bytes)) = self.cache.clone() {
+        if let Some(CachedInput::Buffer(bytes)) = self.cache.clone() {
             self.schedule(upload_id.clone(), MultipartInput::Write(bytes))
                 .await?;
             self.cache = None;
@@ -449,10 +455,10 @@ where
             Some(v) => v,
             None => {
                 let meta = match self.cache.clone() {
-                    Some(crate::WriteInputInner::Source(reader, range)) => {
+                    Some(CachedInput::Source(reader, range)) => {
                         self.w.write_once_source(reader, range).await?
                     }
-                    Some(crate::WriteInputInner::Buffer(body)) => {
+                    Some(CachedInput::Buffer(body)) => {
                         self.w.write_once(body.len() as u64, body).await?
                     }
                     None => self.w.write_once(0, Buffer::new()).await?,
@@ -463,7 +469,7 @@ where
             }
         };
 
-        if let Some(crate::WriteInputInner::Buffer(cache)) = self.cache.clone() {
+        if let Some(CachedInput::Buffer(cache)) = self.cache.clone() {
             self.schedule(upload_id.clone(), MultipartInput::Write(cache))
                 .await?;
             self.cache = None;

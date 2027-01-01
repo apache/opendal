@@ -18,7 +18,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::raw::oio::ReadStream;
+use crate::raw::oio::{Read as _, ReadStream};
 use crate::raw::*;
 use crate::*;
 
@@ -56,11 +56,16 @@ pub trait PositionWrite: Send + Sync + Unpin + 'static {
     fn abort(&self) -> impl Future<Output = Result<()>> + MaybeSend;
 }
 
+enum PositionInput {
+    Buffer(Buffer),
+    Source(Arc<dyn oio::ReadDyn>, Range<u64>),
+}
+
 struct PositionTask<W: PositionWrite> {
     w: Arc<W>,
     executor: Executor,
     offset: u64,
-    input: WriteInputInner,
+    input: PositionInput,
 }
 
 impl<W: PositionWrite> PositionTask<W> {
@@ -81,21 +86,18 @@ impl<W: PositionWrite> PositionTask<W> {
 
     async fn run(&self) -> Result<()> {
         let (reader, range) = match &self.input {
-            WriteInputInner::Buffer(bs) => {
+            PositionInput::Buffer(bs) => {
                 return self
                     .with_timeout(self.offset, self.w.write_all_at(self.offset, bs.clone()))
                     .await;
             }
-            WriteInputInner::Source(reader, range) => (reader, range),
+            PositionInput::Source(reader, range) => (reader, range),
         };
 
         // Each attempt reopens the absolute range. Only the destination offset
         // is relative to the start of the write.
-        let mut stream = self
-            .with_timeout(
-                self.offset,
-                open_upload_stream(reader.clone(), range.clone()),
-            )
+        let (_, mut stream) = self
+            .with_timeout(self.offset, reader.open(range.clone().into()))
             .await?;
         let mut remaining = range.end - range.start;
         let mut offset = self.offset;
@@ -159,10 +161,10 @@ impl<W: PositionWrite> PositionWriter<W> {
         }
     }
 
-    async fn schedule(&mut self, input: WriteInputInner) -> Result<()> {
+    async fn schedule(&mut self, input: PositionInput) -> Result<()> {
         let len = match &input {
-            WriteInputInner::Buffer(bs) => bs.len() as u64,
-            WriteInputInner::Source(_, range) => range.end - range.start,
+            PositionInput::Buffer(bs) => bs.len() as u64,
+            PositionInput::Source(_, range) => range.end - range.start,
         };
         let end = self.next_offset.checked_add(len).ok_or_else(|| {
             Error::new(ErrorKind::ConfigInvalid, "position write offset overflow")
@@ -188,8 +190,7 @@ impl<W: PositionWrite> oio::Write for PositionWriter<W> {
         match &self.state {
             PositionState::Empty | PositionState::Buffered(None) => {}
             PositionState::Buffered(Some(bytes)) => {
-                self.schedule(WriteInputInner::Buffer(bytes.clone()))
-                    .await?;
+                self.schedule(PositionInput::Buffer(bytes.clone())).await?;
             }
             PositionState::Source => {
                 return Err(Error::new(
@@ -208,7 +209,11 @@ impl<W: PositionWrite> oio::Write for PositionWriter<W> {
         Ok(())
     }
 
-    async fn write_source(&mut self, reader: Reader, range: Range<u64>) -> Result<()> {
+    async fn write_source(
+        &mut self,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: Range<u64>,
+    ) -> Result<()> {
         match &self.state {
             PositionState::Buffered(_) => {
                 return Err(Error::new(
@@ -235,7 +240,7 @@ impl<W: PositionWrite> oio::Write for PositionWriter<W> {
         }
         if !range.is_empty() {
             self.state = PositionState::IncompleteSource(range.clone());
-            if let Err(err) = self.schedule(WriteInputInner::Source(reader, range)).await {
+            if let Err(err) = self.schedule(PositionInput::Source(reader, range)).await {
                 if !err.is_temporary() {
                     self.state = PositionState::Failed;
                 }
@@ -249,8 +254,7 @@ impl<W: PositionWrite> oio::Write for PositionWriter<W> {
     async fn close(&mut self) -> Result<Metadata> {
         match &self.state {
             PositionState::Buffered(Some(bytes)) => {
-                self.schedule(WriteInputInner::Buffer(bytes.clone()))
-                    .await?;
+                self.schedule(PositionInput::Buffer(bytes.clone())).await?;
                 self.state = PositionState::Buffered(None);
             }
             PositionState::IncompleteSource(_) => {
@@ -508,7 +512,8 @@ mod tests {
                 b"_abcdefgh",
                 fault.clone(),
                 OpReader::new().with_chunk(2),
-            ));
+            ))
+            .into_write_source();
             let executor = Executor::with(TimeoutExecutor::new(Duration::from_millis(20)));
             let inner = StallingWrite::new(2);
             let mut writer = PositionWriter::new(executor, inner.clone(), concurrent);
@@ -554,7 +559,8 @@ mod tests {
             b"abc",
             fault.clone(),
             OpReader::new(),
-        ));
+        ))
+        .into_write_source();
         let executor = Executor::with(TimeoutExecutor::new(Duration::from_millis(20)));
         let inner = StallingWrite::new(u64::MAX);
         let mut writer = PositionWriter::new(executor, inner.clone(), 2);
@@ -573,7 +579,7 @@ mod tests {
     #[tokio::test]
     async fn position_source_checks_length_and_terminal_errors() -> Result<()> {
         struct ExtraRead {
-            inner: HttpBody,
+            inner: Buffer,
             error: Option<ErrorKind>,
         }
 
@@ -590,9 +596,18 @@ mod tests {
             }
         }
 
-        let source = Operator::new(services::Memory::default())?;
-        source.write("file", "abc").await?;
-        let reader = source.reader("file").await?;
+        struct Source(Option<ErrorKind>);
+        impl oio::StreamRead for Source {
+            async fn open(&self, _: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+                Ok((
+                    RpRead::default(),
+                    Box::new(ExtraRead {
+                        inner: Buffer::from("abc"),
+                        error: self.0,
+                    }),
+                ))
+            }
+        }
         for error in [
             None,
             Some(ErrorKind::ChecksumMismatch),
@@ -600,7 +615,7 @@ mod tests {
         ] {
             let inner = StallingWrite::new(u64::MAX);
             let mut writer = PositionWriter::new(crate::test_executor(), inner.clone(), 1);
-            let mapped = map_upload_stream(reader.clone(), move |inner| ExtraRead { inner, error });
+            let mapped = Arc::new(oio::StreamReader::new(Source(error)));
             let err = writer.write_source(mapped, 0..3).await.unwrap_err();
             assert_eq!(err.kind(), error.unwrap_or(ErrorKind::Unexpected));
             assert!(err.is_permanent());
@@ -615,6 +630,9 @@ mod tests {
 
         let mut writer =
             PositionWriter::new(crate::test_executor(), StallingWrite::new(u64::MAX), 1);
+        let source = Operator::new(services::Memory::default())?;
+        source.write("file", "abc").await?;
+        let reader = source.reader("file").await?.into_write_source();
         let err = writer.write_source(reader, 0..4).await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unexpected);
         assert!(err.is_permanent());
@@ -625,7 +643,8 @@ mod tests {
     #[tokio::test]
     async fn empty_source_skips_reads_and_selects_input_mode() -> Result<()> {
         let fault = Arc::new(ReadFault::new());
-        let reader = Reader::new(new_mock_read_context(b"", fault.clone(), OpReader::new()));
+        let reader = Reader::new(new_mock_read_context(b"", fault.clone(), OpReader::new()))
+            .into_write_source();
         let inner = StallingWrite::new(u64::MAX);
         let mut writer = PositionWriter::new(crate::test_executor(), inner.clone(), 1);
         writer.write_source(reader.clone(), 7..7).await?;

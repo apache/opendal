@@ -317,7 +317,7 @@ HDFS Native accepts `(reader, start..end)` and streams the range in order to the
 
 Dropping a write future can leave an unfinished multipart upload.
 
-Custom HTTP transports must implement single-hop `fetch_stream` for pull writes. Custom raw writers and wrapping layers must implement or forward `write_source` (`write_source_dyn` for direct dynamic implementations). The defaults return `Unsupported`. Browser streaming and prebuilt reqwest clients with opaque redirect policies are unsupported.
+Custom HTTP transports must implement single-hop `fetch_stream` for pull writes. Custom raw writers and wrapping layers must implement or forward `write_source` (`write_source_dyn` for direct dynamic implementations). The defaults return `Unsupported`. Raw source methods take `Arc<dyn oio::ReadDyn>` and an absolute range. Wrap the reader to intercept replays and call `oio::Read::open` on every attempt, checking the exact length through EOF. Browser streaming and prebuilt reqwest clients with opaque redirect policies are unsupported.
 
 ## Forward list checkpoints in custom services and layers
 

@@ -96,7 +96,7 @@ impl oio::OneShotWrite for OneDriveWriter {
 
     async fn write_once_source(
         &self,
-        reader: Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<Metadata> {
         let size = range
@@ -124,7 +124,7 @@ impl OneDriveWriter {
 
     async fn write_simple_source(
         &self,
-        reader: Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
         size: u64,
     ) -> Result<Metadata> {
@@ -216,7 +216,7 @@ impl OneDriveWriter {
 
     async fn write_chunked_source(
         &self,
-        reader: Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
         total_len: u64,
     ) -> Result<Metadata> {
@@ -231,7 +231,7 @@ impl OneDriveWriter {
 
     async fn write_chunked_source_with_chunk_size(
         &self,
-        reader: Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
         total_len: u64,
         chunk_size: u64,
@@ -490,6 +490,15 @@ mod tests {
         Ok((op, requests))
     }
 
+    async fn raw_source(data: &'static str) -> Result<Arc<dyn oio::ReadDyn>> {
+        let op = Operator::new(services::Memory::default())?;
+        op.write("input", data).await?;
+        Ok(op
+            .service()
+            .read(op.context(), "input", OpRead::new())?
+            .into())
+    }
+
     async fn source(data: impl Into<Buffer>) -> Result<Reader> {
         let op = Operator::new(services::Memory::default())?;
         op.write("input", data.into()).await?;
@@ -623,7 +632,7 @@ mod tests {
         let op = Operator::new(Onedrive::default().access_token("token"))?.with_context(
             OperationContext::new().with_http_transport(HttpTransporter::new(transport)),
         );
-        let reader = source("0123456789").await?;
+        let reader = raw_source("0123456789").await?;
         let mut writer = op
             .service()
             .write(op.context(), "file.txt", OpWrite::new())?;
@@ -757,7 +766,12 @@ mod tests {
 
             let writer = OneDriveWriter::new(core, ctx, args, "large.bin".to_string());
             let meta = writer
-                .write_chunked_source_with_chunk_size(source("x0123456789y").await?, 1..11, 10, 4)
+                .write_chunked_source_with_chunk_size(
+                    raw_source("x0123456789y").await?,
+                    1..11,
+                    10,
+                    4,
+                )
                 .await?;
             assert_eq!(meta.content_length(), 10);
             assert_eq!(meta.etag(), Some("etag-large"));
@@ -841,7 +855,7 @@ mod tests {
         let writer = OneDriveWriter::new(core, ctx, OpWrite::new(), "large.bin".to_string());
 
         let err = writer
-            .write_chunked_source_with_chunk_size(source("01234567").await?, 0..8, 8, 4)
+            .write_chunked_source_with_chunk_size(raw_source("01234567").await?, 0..8, 8, 4)
             .await
             .unwrap_err();
         assert!(err.is_persistent());
@@ -893,7 +907,7 @@ mod tests {
         let writer = OneDriveWriter::new(core, ctx, OpWrite::new(), "large.bin".to_string());
 
         let err = writer
-            .write_chunked_source_with_chunk_size(source("01234567").await?, 0..8, 8, 4)
+            .write_chunked_source_with_chunk_size(raw_source("01234567").await?, 0..8, 8, 4)
             .await
             .unwrap_err();
         assert!(err.is_temporary());

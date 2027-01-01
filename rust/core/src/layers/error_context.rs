@@ -327,7 +327,7 @@ impl<T: oio::Write> oio::Write for ErrorContextWrapper<T> {
 
     async fn write_source(
         &mut self,
-        reader: crate::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         let size = range.end - range.start;

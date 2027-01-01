@@ -17,12 +17,9 @@
 
 #![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 
-use std::task::{Context, Waker};
-
 // The shared behavior tests import I/O and stream extensions through `futures`.
 extern crate futures_util as futures;
 
-use gloo_timers::future::sleep;
 use opendal::raw::BoxedStaticFuture;
 use opendal::*;
 use wasm_bindgen_test::{console_log, wasm_bindgen_test, wasm_bindgen_test_configure};
@@ -183,35 +180,6 @@ async fn timeout_requires_executor_sleep() {
     let err = op.write("key", "value").await.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
     assert!(err.is_permanent());
-    assert!(op.context().executor().inner().timeout().is_none());
-}
-
-#[wasm_bindgen_test]
-async fn timeout_preserves_inner_task_deadline_without_sleep() {
-    struct TaskExecutor;
-
-    impl Execute for TaskExecutor {
-        fn execute(&self, future: BoxedStaticFuture<()>) {
-            wasm_bindgen_futures::spawn_local(future);
-        }
-
-        fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-            Some(Box::pin(sleep(std::time::Duration::ZERO)))
-        }
-    }
-
-    let op = Operator::new(services::Memory::default())
-        .unwrap()
-        .with_context(OperationContext::default().with_executor(Executor::with(TaskExecutor)))
-        .layer(layers::TimeoutLayer::default());
-    let mut deadline = op.context().executor().inner().timeout().unwrap();
-    assert!(
-        deadline
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-            .is_pending()
-    );
-    deadline.await;
 }
 
 #[wasm_bindgen_test]

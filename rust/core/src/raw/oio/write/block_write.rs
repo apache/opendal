@@ -99,7 +99,6 @@ pub trait BlockWrite: Send + Sync + Unpin + 'static {
 
 struct WriteInput<W: BlockWrite> {
     w: Arc<W>,
-    executor: Executor,
     block_id: String,
     bytes: Buffer,
 }
@@ -108,7 +107,6 @@ struct WriteInput<W: BlockWrite> {
 /// uploads.
 pub struct BlockWriter<W: BlockWrite> {
     w: Arc<W>,
-    executor: Executor,
 
     /// Blocks scheduled for upload, in submission order.
     ///
@@ -135,25 +133,20 @@ impl<W: BlockWrite> BlockWriter<W> {
 
         Self {
             w: Arc::new(inner),
-            executor: executor.clone(),
             blocks: Vec::new(),
             confirmed: 0,
             state: State::Open(None),
 
             tasks: ConcurrentTasks::new(executor, concurrent, 0, |input| {
                 Box::pin(async move {
-                    let fut = input.w.write_block(
-                        &input.block_id,
-                        input.bytes.len() as u64,
-                        input.bytes.clone(),
-                    );
-                    let result = match input.executor.timeout() {
-                        None => fut.await,
-                        Some(timeout) => race_timeout(fut, timeout).await.unwrap_or_else(|| {
-                            Err(Error::new(ErrorKind::Unexpected, "write block timeout")
-                                .set_temporary())
-                        }),
-                    };
+                    let result = input
+                        .w
+                        .write_block(
+                            &input.block_id,
+                            input.bytes.len() as u64,
+                            input.bytes.clone(),
+                        )
+                        .await;
                     (input, result)
                 })
             }),
@@ -201,7 +194,6 @@ impl<W: BlockWrite> BlockWriter<W> {
         self.tasks
             .execute(WriteInput {
                 w: self.w.clone(),
-                executor: self.executor.clone(),
                 block_id: block_id.clone(),
                 bytes,
             })

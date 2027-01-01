@@ -33,7 +33,6 @@ futures-util = { version = "0.3", default-features = false, features = [
   "sink",
 ] }
 getrandom = { version = "0.4", features = ["wasm_js"] }
-gloo-timers = { version = "0.4", features = ["futures"] }
 http = { workspace = true }
 opendal = { path = "../../opendal", default-features = false, features = [
   "futures",

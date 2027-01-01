@@ -212,10 +212,6 @@ impl Execute for FastraceExecutor {
         self.inner.try_execute(Box::pin(f.in_span(span)))
     }
 
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        self.inner.timeout()
-    }
-
     fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
         self.inner.sleep(duration)
     }

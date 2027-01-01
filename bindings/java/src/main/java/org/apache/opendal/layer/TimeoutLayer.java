@@ -140,9 +140,9 @@ public class TimeoutLayer extends Layer {
         }
 
         /**
-         * Sets the default timeout for individual I/O calls and concurrent I/O tasks.
+         * Sets the default timeout for individual I/O calls.
          *
-         * @param ioTimeout the timeout for individual I/O calls and tasks
+         * @param ioTimeout the timeout for individual I/O calls
          * @return this builder
          * @throws NullPointerException if the timeout is null
          * @throws IllegalArgumentException if the duration is negative or exceeds {@link Long#MAX_VALUE} nanoseconds
@@ -204,8 +204,7 @@ public class TimeoutLayer extends Layer {
      * Returns a new layer with a timeout override for the specified operation.
      * The override replaces the control operation default for operations such as stat and rename.
      * For read, write, list, delete, copy, and compose, it replaces the I/O default for each
-     * individual I/O call and concurrent I/O task. Each call replaces the previous override
-     * for the same operation.
+     * individual I/O call. Each call replaces the previous override for the same operation.
      *
      * @param operation the operation whose timeout to override
      * @param timeout the timeout, which may be zero

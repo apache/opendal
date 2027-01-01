@@ -240,10 +240,6 @@ pub struct ChunkedReader {
 
 impl ChunkedReader {
     /// Create a new chunked reader.
-    ///
-    /// # Notes
-    ///
-    /// We don't need to handle `Executor::timeout` since we are outside the layer.
     fn new(
         ctx: Arc<ReadContext>,
         range: BytesRange,

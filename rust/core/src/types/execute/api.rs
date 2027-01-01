@@ -52,11 +52,6 @@ pub trait Execute: Send + Sync + 'static {
         Ok(())
     }
 
-    /// Return the configured timeout for an individual I/O task, if any.
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        None
-    }
-
     /// Return a future that completes after `duration`, if timers are supported.
     ///
     /// The timer must make progress independently of the executor's task queue.
@@ -211,7 +206,6 @@ mod tests {
     #[tokio::test]
     async fn accepted_task_discarded_by_executor_returns_an_error() {
         let executor = AbandoningExecutor;
-        assert!(executor.timeout().is_none());
         let task = Task::submit(&executor, async { 42 }).unwrap();
         let err = task.await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unexpected);

@@ -19,12 +19,10 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -98,9 +96,11 @@ pub enum TimeoutOperation {
 ///
 /// - `timeout` bounds asynchronous service calls such as `stat`, `create_dir`,
 ///   `rename`, `restore`, and `presign`.
-/// - `io_timeout` bounds each I/O body method and each concurrent I/O task that
-///   uses the executor's timeout. This includes opening a read range, reading
-///   from its stream, fetching a list entry, and uploading a multipart part.
+/// - `io_timeout` bounds each asynchronous I/O body method, such as opening a
+///   read range, reading from its stream, fetching a list entry, or closing a
+///   writer. Concurrent parts have no separate deadline from this layer.
+///   Configure per-request deadlines on the [`HttpTransport`], including for
+///   individual multipart requests.
 ///
 /// [`with_operation_timeout`](Self::with_operation_timeout) replaces the
 /// applicable default for the specified operation.
@@ -132,10 +132,10 @@ pub enum TimeoutOperation {
 /// the timeout bounds:
 ///
 /// - Adding `TimeoutLayer` before `RetryLayer` applies the timeout to each
-///   individual attempt. When a deadline cancels a writer's `write`, `copy_from`,
-///   or `close`, the error is non-temporary because the call may have made
-///   progress. `RetryLayer` can still retry timed-out `abort` calls and temporary
-///   errors returned by the writer, including recoverable part timeouts.
+///   individual attempt. When a deadline cancels a writer's `write`, `write_source`,
+///   `copy_from`, or `close`, the error is non-temporary because the call may have
+///   made progress. `RetryLayer` can still retry timed-out `abort` calls and
+///   temporary errors returned by the writer.
 /// - Adding `TimeoutLayer` after `RetryLayer` bounds total time across all
 ///   retries of one call without losing `RetryLayer` handle state.
 ///
@@ -186,15 +186,14 @@ pub enum TimeoutOperation {
 ///
 /// # Implementation Notes
 ///
-/// `TimeoutLayer` uses the configured executor's timer to bound service calls,
-/// I/O body methods, and individual concurrent I/O tasks. On targets other than
-/// `wasm32-unknown-unknown`, the layer falls back to Tokio when [`Execute::sleep`]
-/// returns `None`. This fallback requires a Tokio runtime with time enabled.
+/// `TimeoutLayer` uses the configured executor's timer to bound service calls
+/// and I/O body methods. On targets other than `wasm32-unknown-unknown`, the layer
+/// falls back to Tokio when [`Execute::sleep`] returns `None`. This fallback
+/// requires a Tokio runtime with time enabled.
 ///
 /// On `wasm32-unknown-unknown`, a missing executor timer causes timed operations
 /// and I/O body methods to return a permanent [`ErrorKind::ConfigInvalid`] before
 /// polling the protected future. Synchronous factories may already have run.
-/// The layer preserves any inner task deadline but cannot add its own.
 ///
 /// This introduces a small amount of overhead for IO operations, but it is needed
 /// to implement timeouts correctly. OpenDAL used to implement this as a
@@ -211,22 +210,14 @@ pub enum TimeoutOperation {
 /// limit.
 #[derive(Clone, Debug)]
 pub struct TimeoutLayer {
-    id: u64,
     timeout: Duration,
     io_timeout: Duration,
     operation_timeouts: HashMap<Operation, Duration>,
 }
 
-static NEXT_LAYER_ID: AtomicU64 = AtomicU64::new(1);
-
-fn next_layer_id() -> u64 {
-    NEXT_LAYER_ID.fetch_add(1, Ordering::Relaxed)
-}
-
 impl Default for TimeoutLayer {
     fn default() -> Self {
         Self {
-            id: next_layer_id(),
             timeout: Duration::from_secs(60),
             io_timeout: Duration::from_secs(10),
             operation_timeouts: HashMap::new(),
@@ -245,17 +236,15 @@ impl TimeoutLayer {
     /// <!-- @default 60s -->
     /// <!-- @example 10s -->
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.id = next_layer_id();
         self.timeout = timeout;
         self
     }
 
-    /// Set the default timeout for I/O body methods and concurrent I/O tasks.
+    /// Set the default timeout for each asynchronous I/O body method.
     ///
     /// <!-- @default 10s -->
     /// <!-- @example 30s -->
     pub fn with_io_timeout(mut self, timeout: Duration) -> Self {
-        self.id = next_layer_id();
         self.io_timeout = timeout;
         self
     }
@@ -265,10 +254,9 @@ impl TimeoutLayer {
     /// Control operations use this value in place of [`with_timeout`](Self::with_timeout).
     /// Operations with I/O bodies such as read, write, list, delete, copy, and compose
     /// use it in place of [`with_io_timeout`](Self::with_io_timeout) for each async
-    /// body method and each concurrent I/O task that uses the executor's timeout.
-    /// For example, a write override applies to each write, close, or abort call
-    /// and each multipart upload task separately. Synchronous calls such as
-    /// retrieving operator info and constructing I/O bodies have no deadline.
+    /// body method. For example, a write override applies separately to each
+    /// `write`, `close`, or `abort` call. Synchronous calls such as retrieving
+    /// operator info and constructing I/O bodies have no deadline.
     ///
     /// Each call replaces any previous override for the same operation.
     pub fn with_operation_timeout(
@@ -289,7 +277,6 @@ impl TimeoutLayer {
             TimeoutOperation::List => Operation::List,
             TimeoutOperation::Presign => Operation::Presign,
         };
-        self.id = next_layer_id();
         self.operation_timeouts.insert(operation, timeout);
         self
     }
@@ -301,10 +288,6 @@ impl Layer for TimeoutLayer {
             inner,
             config: self.clone(),
         })
-    }
-
-    fn apply_context(&self, _srv: Servicer, inner: OperationContext) -> OperationContext {
-        TimeoutExecutor::wrap_context(&inner, self.io_timeout, self.id, false)
     }
 }
 
@@ -330,19 +313,12 @@ impl TimeoutService {
         execute_with_timeout(ctx.executor(), timeout, TimeoutKind::Service(op), fut).await
     }
 
-    fn io_context(&self, ctx: &OperationContext, op: Operation) -> (Duration, OperationContext) {
-        let timeout = self
-            .config
+    fn io_timeout(&self, op: Operation) -> Duration {
+        self.config
             .operation_timeouts
             .get(&op)
             .copied()
-            .unwrap_or(self.config.io_timeout);
-
-        // Bodies such as MultipartWriter retain the executor for their individual tasks.
-        (
-            timeout,
-            TimeoutExecutor::wrap_context(ctx, timeout, self.config.id, true),
-        )
+            .unwrap_or(self.config.io_timeout)
     }
 }
 
@@ -381,16 +357,16 @@ impl Service for TimeoutService {
     }
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let (timeout, io_ctx) = self.io_context(ctx, Operation::Read);
+        let timeout = self.io_timeout(Operation::Read);
         self.inner
-            .read(&io_ctx, path, args)
+            .read(ctx, path, args)
             .map(|r| TimeoutWrapper::new(r, timeout, ctx.executor().clone()))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let (timeout, io_ctx) = self.io_context(ctx, Operation::Write);
+        let timeout = self.io_timeout(Operation::Write);
         self.inner
-            .write(&io_ctx, path, args)
+            .write(ctx, path, args)
             .map(|r| TimeoutWrapper::new(r, timeout, ctx.executor().clone()))
     }
 
@@ -401,16 +377,16 @@ impl Service for TimeoutService {
         to: &str,
         args: OpCopy,
     ) -> Result<Self::Copier> {
-        let (timeout, io_ctx) = self.io_context(ctx, Operation::Copy);
+        let timeout = self.io_timeout(Operation::Copy);
         self.inner
-            .copy(&io_ctx, from, to, args)
+            .copy(ctx, from, to, args)
             .map(|c| TimeoutWrapper::new(c, timeout, ctx.executor().clone()))
     }
 
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
-        let (timeout, io_ctx) = self.io_context(ctx, Operation::Compose);
+        let timeout = self.io_timeout(Operation::Compose);
         self.inner
-            .compose(&io_ctx, to, args)
+            .compose(ctx, to, args)
             .map(|c| TimeoutWrapper::new(c, timeout, ctx.executor().clone()))
     }
 
@@ -445,16 +421,16 @@ impl Service for TimeoutService {
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let (timeout, io_ctx) = self.io_context(ctx, Operation::Delete);
+        let timeout = self.io_timeout(Operation::Delete);
         self.inner
-            .delete(&io_ctx)
+            .delete(ctx)
             .map(|r| TimeoutWrapper::new(r, timeout, ctx.executor().clone()))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let (timeout, io_ctx) = self.io_context(ctx, Operation::List);
+        let timeout = self.io_timeout(Operation::List);
         self.inner
-            .list(&io_ctx, path, args)
+            .list(ctx, path, args)
             .map(|r| TimeoutWrapper::new(r, timeout, ctx.executor().clone()))
     }
 
@@ -466,113 +442,6 @@ impl Service for TimeoutService {
     ) -> Result<RpPresign> {
         self.timeout(ctx, Operation::Presign, self.inner.presign(ctx, path, args))
             .await
-    }
-}
-
-thread_local! {
-    // Tracks which TimeoutLayer instances have already installed an operation
-    // deadline during `Execute::timeout()` so each layer's `apply_context`
-    // default yields to its own operation-level deadline without clobbering
-    // tighter deadlines from other stacked TimeoutLayers.
-    //
-    // Invariant: `Execute::timeout()` must remain a synchronous stack walk
-    // without `.await` points, and any wrapping executor in the stack must
-    // forward `timeout()` synchronously to its inner executor.
-    static OVERRIDDEN_LAYER_IDS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
-}
-
-struct OverrideGuard;
-
-impl OverrideGuard {
-    fn enter(layer_id: u64) -> Self {
-        OVERRIDDEN_LAYER_IDS.with(|ids| ids.borrow_mut().push(layer_id));
-        Self
-    }
-}
-
-impl Drop for OverrideGuard {
-    fn drop(&mut self) {
-        OVERRIDDEN_LAYER_IDS.with(|ids| {
-            let _ = ids.borrow_mut().pop();
-        });
-    }
-}
-
-fn is_layer_overridden(layer_id: u64) -> bool {
-    OVERRIDDEN_LAYER_IDS.with(|ids| ids.borrow().contains(&layer_id))
-}
-
-fn race_timeouts(
-    mut a: BoxedStaticFuture<()>,
-    mut b: BoxedStaticFuture<()>,
-) -> BoxedStaticFuture<()> {
-    Box::pin(async move {
-        poll_fn(|cx| {
-            if a.as_mut().poll(cx).is_ready() {
-                Poll::Ready(())
-            } else {
-                b.as_mut().poll(cx)
-            }
-        })
-        .await
-    })
-}
-
-struct TimeoutExecutor {
-    exec: Arc<dyn Execute>,
-    timeout: Duration,
-    layer_id: u64,
-    is_operation_override: bool,
-}
-
-impl TimeoutExecutor {
-    fn wrap_context(
-        ctx: &OperationContext,
-        timeout: Duration,
-        layer_id: u64,
-        is_operation_override: bool,
-    ) -> OperationContext {
-        ctx.with_executor(Executor::with(Self {
-            exec: ctx.executor().clone().into_inner(),
-            timeout,
-            layer_id,
-            is_operation_override,
-        }))
-    }
-}
-
-impl Execute for TimeoutExecutor {
-    fn execute(&self, f: BoxedStaticFuture<()>) {
-        self.exec.execute(f)
-    }
-
-    fn try_execute(&self, f: BoxedStaticFuture<()>) -> Result<()> {
-        self.exec.try_execute(f)
-    }
-
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        if !self.is_operation_override && is_layer_overridden(self.layer_id) {
-            return self.exec.timeout();
-        }
-
-        let inner = {
-            let _guard = self
-                .is_operation_override
-                .then(|| OverrideGuard::enter(self.layer_id));
-            self.exec.timeout()
-        };
-        let Some(mine) = timer(self.exec.as_ref(), self.timeout) else {
-            return inner;
-        };
-
-        Some(match inner {
-            Some(inner) => race_timeouts(mine, inner),
-            None => mine,
-        })
-    }
-
-    fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
-        self.exec.sleep(duration)
     }
 }
 
@@ -803,7 +672,7 @@ impl<C: oio::Compose> oio::Compose for TimeoutWrapper<C> {
 #[cfg(test)]
 mod tests {
     use std::future::pending;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use opendal_layer_retry::{RetryEvent, RetryLayer};
     use tokio::time::{Instant, sleep, timeout};
@@ -813,8 +682,8 @@ mod tests {
     #[derive(Debug, Default)]
     struct MockService {
         stat_delay: Duration,
-        write_part_delay: Duration,
-        slow_part_attempts: Option<usize>,
+        first_part_delay: Duration,
+        fail_first_part: bool,
         write_part_calls: Arc<AtomicUsize>,
     }
 
@@ -872,8 +741,8 @@ mod tests {
             Ok(oio::MultipartWriter::new(
                 ctx.executor().clone(),
                 MockMultipartUpload {
-                    delay: self.write_part_delay,
-                    slow_part_attempts: self.slow_part_attempts,
+                    first_part_delay: self.first_part_delay,
+                    fail_first_part: AtomicBool::new(self.fail_first_part),
                     calls: self.write_part_calls.clone(),
                 },
                 args.concurrent(),
@@ -938,8 +807,8 @@ mod tests {
     }
 
     struct MockMultipartUpload {
-        delay: Duration,
-        slow_part_attempts: Option<usize>,
+        first_part_delay: Duration,
+        fail_first_part: AtomicBool,
         calls: Arc<AtomicUsize>,
     }
 
@@ -959,10 +828,14 @@ mod tests {
             size: u64,
             _: Buffer,
         ) -> Result<oio::MultipartPart> {
-            let attempt = self.calls.fetch_add(1, Ordering::SeqCst);
-            let should_delay = self.slow_part_attempts.is_none_or(|limit| attempt < limit);
-            if should_delay {
-                sleep(self.delay).await;
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if part_number == 0 {
+                if self.fail_first_part.swap(false, Ordering::SeqCst) {
+                    return Err(
+                        Error::new(ErrorKind::Unexpected, "temporary part failure").set_temporary()
+                    );
+                }
+                sleep(self.first_part_delay).await;
             }
             Ok(oio::MultipartPart {
                 part_number,
@@ -1191,9 +1064,9 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn test_read_and_concurrent_multipart_write_timeout_overrides() {
-        for (part_secs, should_succeed) in [(3, true), (6, false)] {
+        for (part_secs, should_succeed) in [(6, true), (8, false)] {
             let service = MockService {
-                write_part_delay: Duration::from_secs(part_secs),
+                first_part_delay: Duration::from_secs(part_secs),
                 ..Default::default()
             };
             let ctx = OperationContext::default().with_executor(Executor::with(TestExecutor));
@@ -1213,19 +1086,20 @@ mod tests {
 
             let mut writer = op.writer_with("test").concurrent(2).await.unwrap();
             writer.write("a").await.unwrap();
-            let start = Instant::now();
             writer.write("b").await.unwrap();
-            // Start closing after the first part's timer has started so the
-            // part deadline can expire before the close deadline.
-            sleep(Duration::from_secs(1)).await;
+            // Only the time spent waiting in close counts toward its deadline.
+            sleep(Duration::from_secs(2)).await;
+            let start = Instant::now();
             let result = writer.close().await;
             if should_succeed {
                 assert_eq!(result.unwrap().content_length(), 2);
+                assert_eq!(start.elapsed(), Duration::from_secs(4));
             } else {
                 let err = result.unwrap_err();
                 assert_eq!(err.kind(), ErrorKind::Unexpected);
-                assert_eq!(err.message(), "write part timeout");
-                assert_eq!(start.elapsed().as_secs(), 5);
+                assert_eq!(err.message(), "io operation timeout reached");
+                assert!(!err.is_temporary());
+                assert_eq!(start.elapsed(), Duration::from_secs(5));
             }
         }
     }
@@ -1330,129 +1204,41 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn test_stacked_timeout_layers_preserve_shorter_inner_io_timeout() {
-        timeout(Duration::from_secs(10), async {
+    async fn stacked_timeout_layers_apply_the_shorter_writer_deadline() {
+        let short = TimeoutLayer::new().with_io_timeout(Duration::from_secs(1));
+        let overridden = short
+            .clone()
+            .with_operation_timeout(TimeoutOperation::Write, Duration::from_secs(5));
+        let long = TimeoutLayer::new().with_io_timeout(Duration::from_secs(10));
+        for (inner, outer, expected_secs) in [
+            (short.clone(), long.clone(), 1),
+            (overridden.clone(), short, 1),
+            (overridden, long, 5),
+        ] {
             let service = MockService {
-                write_part_delay: Duration::from_secs(3),
+                first_part_delay: Duration::from_secs(6),
                 ..Default::default()
             };
             let ctx = OperationContext::default().with_executor(Executor::with(TestExecutor));
             let op = Operator::from_parts(ctx, Arc::new(service))
-                .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(1)))
-                .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(5)));
-
+                .layer(inner)
+                .layer(outer);
             let mut writer = op.writer_with("test").concurrent(2).await.unwrap();
             writer.write("a").await.unwrap();
-            let start = Instant::now();
             writer.write("b").await.unwrap();
-            sleep(Duration::from_millis(200)).await;
-
+            let start = Instant::now();
             let err = writer.close().await.unwrap_err();
             assert_eq!(err.kind(), ErrorKind::Unexpected);
-            assert_eq!(err.message(), "write part timeout");
-            assert_eq!(start.elapsed(), Duration::from_secs(1));
-        })
-        .await
-        .expect("test should not hang");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn test_stacked_timeout_layers_preserve_shorter_outer_io_timeout_over_inner_override() {
-        timeout(Duration::from_secs(10), async {
-            let service = MockService {
-                write_part_delay: Duration::from_secs(3),
-                ..Default::default()
-            };
-            let ctx = OperationContext::default().with_executor(Executor::with(TestExecutor));
-            let op = Operator::from_parts(ctx, Arc::new(service))
-                .layer(
-                    TimeoutLayer::new()
-                        .with_io_timeout(Duration::from_secs(10))
-                        .with_operation_timeout(TimeoutOperation::Write, Duration::from_secs(5)),
-                )
-                .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(1)));
-
-            let mut writer = op.writer_with("test").concurrent(2).await.unwrap();
-            writer.write("a").await.unwrap();
-            let start = Instant::now();
-            writer.write("b").await.unwrap();
-            sleep(Duration::from_millis(200)).await;
-
-            let err = writer.close().await.unwrap_err();
-            assert_eq!(err.kind(), ErrorKind::Unexpected);
-            assert_eq!(err.message(), "write part timeout");
-            assert_eq!(start.elapsed(), Duration::from_secs(1));
-        })
-        .await
-        .expect("test should not hang");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn test_stacked_timeout_layers_honor_inner_write_override_longer_than_its_io_timeout() {
-        timeout(Duration::from_secs(15), async {
-            for (part_secs, should_succeed) in [(3, true), (6, false)] {
-                let service = MockService {
-                    write_part_delay: Duration::from_secs(part_secs),
-                    ..Default::default()
-                };
-                let ctx = OperationContext::default().with_executor(Executor::with(TestExecutor));
-                let op = Operator::from_parts(ctx, Arc::new(service))
-                    .layer(
-                        TimeoutLayer::new()
-                            .with_io_timeout(Duration::from_secs(1))
-                            .with_operation_timeout(
-                                TimeoutOperation::Write,
-                                Duration::from_secs(5),
-                            ),
-                    )
-                    .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(10)));
-
-                let mut writer = op.writer_with("test").concurrent(2).await.unwrap();
-                writer.write("a").await.unwrap();
-                let start = Instant::now();
-                writer.write("b").await.unwrap();
-                sleep(Duration::from_secs(1)).await;
-
-                let result = writer.close().await;
-                if should_succeed {
-                    assert_eq!(result.unwrap().content_length(), 2);
-                } else {
-                    let err = result.unwrap_err();
-                    assert_eq!(err.kind(), ErrorKind::Unexpected);
-                    assert_eq!(err.message(), "write part timeout");
-                    assert_eq!(start.elapsed(), Duration::from_secs(5));
-                }
-            }
-        })
-        .await
-        .expect("test should not hang");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn test_stacked_timeout_layers_context_executor_uses_shorter_timeout() {
-        timeout(Duration::from_secs(10), async {
-            let ctx = OperationContext::default().with_executor(Executor::with(TestExecutor));
-            let op = Operator::from_parts(ctx, Arc::new(MockService::default()))
-                .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(1)))
-                .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(5)));
-
-            let start = Instant::now();
-            op.context()
-                .executor()
-                .inner()
-                .timeout()
-                .expect("stacked timeout layers must configure an executor timeout")
-                .await;
-            assert_eq!(start.elapsed(), Duration::from_secs(1));
-        })
-        .await
-        .expect("test should not hang");
+            assert_eq!(err.message(), "io operation timeout reached");
+            assert!(!err.is_temporary());
+            assert_eq!(start.elapsed(), Duration::from_secs(expected_secs));
+        }
     }
 
     #[tokio::test(start_paused = true)]
     async fn writer_deadline_cancels_backoff_on_the_expiring_poll() {
         let service = MockService {
-            write_part_delay: Duration::from_secs(3),
+            fail_first_part: true,
             ..Default::default()
         };
         let ctx = OperationContext::default().with_executor(Executor::with(TestExecutor));
@@ -1463,7 +1249,7 @@ mod tests {
                 RetryLayer::new()
                     .with_min_delay(Duration::from_secs(2))
                     .with_notify(move |event: RetryEvent<'_>| {
-                        assert_eq!(event.err.message(), "write part timeout");
+                        assert_eq!(event.err.message(), "temporary part failure");
                         observed.fetch_add(1, Ordering::SeqCst);
                     }),
             )
@@ -1471,13 +1257,18 @@ mod tests {
         let mut writer = op.writer_with("test").concurrent(2).await.unwrap();
         writer.write("a").await.unwrap();
         writer.write("b").await.unwrap();
-        // Let the first part time out before close starts its retry backoff.
-        sleep(Duration::from_millis(1100)).await;
         {
             let mut close = pin!(writer.close());
+            poll_fn(|cx| {
+                assert!(close.as_mut().poll(cx).is_pending());
+                if retries.load(Ordering::SeqCst) == 1 {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            })
+            .await;
             let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-            assert!(close.as_mut().poll(&mut cx).is_pending());
-            assert_eq!(retries.load(Ordering::SeqCst), 1);
             tokio::time::advance(Duration::from_secs(1)).await;
             let Poll::Ready(Err(err)) = close.as_mut().poll(&mut cx) else {
                 panic!("the expired close must not be scheduled again");
@@ -1490,66 +1281,37 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn test_stacked_timeout_layers_around_retry_layer() {
-        timeout(Duration::from_secs(15), async {
-            // Transient stall: inner 1s timeout cancels the stalled part attempt
-            // so RetryLayer retries it and finishes within the outer 5s deadline.
-            let calls = Arc::new(AtomicUsize::new(0));
+        // Retry a temporary part error. The inner deadline bounds each close
+        // attempt, and the outer deadline includes the backoff.
+        for (retry_secs, backoff_secs, elapsed_secs, succeeds) in
+            [(1, 1, 2, true), (4, 1, 4, false), (4, 3, 5, false)]
+        {
             let service = MockService {
-                write_part_delay: Duration::from_secs(3),
-                slow_part_attempts: Some(1),
-                write_part_calls: calls.clone(),
+                fail_first_part: true,
+                first_part_delay: Duration::from_secs(retry_secs),
                 ..Default::default()
             };
+            let calls = service.write_part_calls.clone();
             let ctx = OperationContext::default().with_executor(Executor::with(TestExecutor));
             let op = Operator::from_parts(ctx, Arc::new(service))
-                .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(1)))
-                .layer(RetryLayer::default())
+                .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(3)))
+                .layer(RetryLayer::new().with_min_delay(Duration::from_secs(backoff_secs)))
                 .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(5)));
-
             let mut writer = op.writer_with("test").concurrent(2).await.unwrap();
             writer.write("a").await.unwrap();
+            writer.write("b").await.unwrap();
             let start = Instant::now();
-            writer.write("b").await.unwrap();
-            sleep(Duration::from_millis(200)).await;
-
-            let meta = writer.close().await.unwrap();
-            assert_eq!(meta.content_length(), 2);
-            // 1s inner timeout + 1s default RetryLayer backoff; faster than the 3s stall.
-            assert_eq!(start.elapsed(), Duration::from_secs(2));
+            let result = writer.close().await;
+            if succeeds {
+                assert_eq!(result.unwrap().content_length(), 2);
+            } else {
+                let err = result.unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::Unexpected);
+                assert_eq!(err.message(), "io operation timeout reached");
+                assert!(!err.is_temporary());
+            }
+            assert_eq!(start.elapsed(), Duration::from_secs(elapsed_secs));
             assert_eq!(calls.load(Ordering::SeqCst), 3);
-
-            // A persistent stall reaches the outer deadline during a retried `close()`.
-            let calls = Arc::new(AtomicUsize::new(0));
-            let service = MockService {
-                write_part_delay: Duration::from_secs(3),
-                write_part_calls: calls.clone(),
-                ..Default::default()
-            };
-            let ctx = OperationContext::default().with_executor(Executor::with(TestExecutor));
-            let op = Operator::from_parts(ctx, Arc::new(service))
-                .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(1)))
-                // The first part expires 800ms into close. Resume at 4.8s so the
-                // outer deadline interrupts the retry before its own 1s timeout.
-                .layer(RetryLayer::default().with_min_delay(Duration::from_secs(4)))
-                .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(5)));
-
-            let mut writer = op.writer_with("test").concurrent(2).await.unwrap();
-            writer.write("a").await.unwrap();
-            writer.write("b").await.unwrap();
-            sleep(Duration::from_millis(200)).await;
-
-            let close_start = Instant::now();
-            let err = writer.close().await.unwrap_err();
-            assert_eq!(err.kind(), ErrorKind::Unexpected);
-            assert_eq!(err.message(), "io operation timeout reached");
-            assert!(!err.is_temporary());
-            assert_eq!(close_start.elapsed(), Duration::from_secs(5));
-            assert!(
-                calls.load(Ordering::SeqCst) > 2,
-                "inner timeout must have triggered retries before outer timeout fired"
-            );
-        })
-        .await
-        .expect("test should not hang");
+        }
     }
 }

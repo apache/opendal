@@ -66,7 +66,6 @@ pub trait MultipartCopy: Send + Sync + Unpin + 'static {
 
 struct CopyInput<C: MultipartCopy> {
     copier: Arc<C>,
-    executor: Executor,
     upload_id: Arc<String>,
     part_number: usize,
     range: BytesRange,
@@ -91,7 +90,6 @@ enum State {
 /// MultipartCopier implements [`oio::Copy`] based on multipart copy.
 pub struct MultipartCopier<C: MultipartCopy> {
     copier: Arc<C>,
-    executor: Executor,
     capability: Capability,
 
     upload_id: Option<Arc<String>>,
@@ -123,7 +121,6 @@ impl<C: MultipartCopy> MultipartCopier<C> {
 
         Self {
             copier,
-            executor: executor.clone(),
             capability,
             upload_id: None,
             parts: Vec::new(),
@@ -141,21 +138,11 @@ impl<C: MultipartCopy> MultipartCopier<C> {
                         .range
                         .size()
                         .expect("multipart copy range must be sized");
-                    let fut =
-                        input
-                            .copier
-                            .copy_part(&input.upload_id, input.part_number, input.range);
-
-                    let result = match input.executor.timeout() {
-                        None => fut.await,
-                        Some(timeout) => race_timeout(fut, timeout).await.unwrap_or_else(|| {
-                            Err(Error::new(ErrorKind::Unexpected, "copy part timeout")
-                                .with_context("upload_id", input.upload_id.to_string())
-                                .with_context("part_number", input.part_number.to_string())
-                                .set_temporary())
-                        }),
-                    }
-                    .map(|part| CopiedPart { part, size });
+                    let result = input
+                        .copier
+                        .copy_part(&input.upload_id, input.part_number, input.range)
+                        .await
+                        .map(|part| CopiedPart { part, size });
                     (input, result)
                 })
             }),
@@ -215,7 +202,6 @@ impl<C: MultipartCopy> MultipartCopier<C> {
 
     async fn fill_tasks(&mut self, upload_id: Arc<String>, source_size: u64) -> Result<()> {
         let mut scheduled = 0;
-        let executor = self.executor.clone();
 
         while self.next_offset < source_size
             && self.tasks.has_remaining()
@@ -226,7 +212,6 @@ impl<C: MultipartCopy> MultipartCopier<C> {
 
             let input = CopyInput {
                 copier: self.copier.clone(),
-                executor: executor.clone(),
                 upload_id: upload_id.clone(),
                 part_number: self.next_part_number,
                 range,

@@ -178,10 +178,6 @@ impl Execute for AwaitTreeExecutor {
         self.inner.try_execute(Self::instrument_task(f))
     }
 
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        self.inner.timeout()
-    }
-
     fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
         self.inner.sleep(duration)
     }

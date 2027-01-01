@@ -160,10 +160,6 @@ impl Execute for OtelTraceExecutor {
             .try_execute(Box::pin(task.with_current_context()))
     }
 
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        self.inner.timeout()
-    }
-
     fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
         self.inner.sleep(duration)
     }

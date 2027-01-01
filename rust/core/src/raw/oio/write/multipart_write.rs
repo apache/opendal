@@ -196,7 +196,6 @@ enum MultipartInput {
 
 struct MultipartTask<W: MultipartWrite> {
     w: Arc<W>,
-    executor: Executor,
     upload_id: Arc<String>,
     part_number: usize,
     input: MultipartInput,
@@ -206,7 +205,6 @@ struct MultipartTask<W: MultipartWrite> {
 /// uploads.
 pub struct MultipartWriter<W: MultipartWrite> {
     w: Arc<W>,
-    executor: Executor,
 
     upload_id: Option<Arc<String>>,
     parts: Vec<MultipartPart>,
@@ -223,74 +221,59 @@ impl<W: MultipartWrite> MultipartWriter<W> {
         let w = Arc::new(inner);
         Self {
             w,
-            executor: executor.clone(),
             upload_id: None,
             parts: Vec::new(),
             cache: None,
             next_part_number: 0,
 
             tasks: ConcurrentTasks::new(executor, concurrent, 0, |input| {
-                Box::pin({
-                    async move {
-                        let fut = async {
-                            let size = match &input.input {
-                                MultipartInput::Source { range, .. } => range.end - range.start,
-                                MultipartInput::Write(bytes) => bytes.len() as u64,
-                                MultipartInput::Copy { range, .. } => {
-                                    range.size().expect("bounded copy")
-                                }
-                            };
-                            let mut part = match &input.input {
-                                MultipartInput::Source { reader, range } => {
-                                    input
-                                        .w
-                                        .write_part_source(
-                                            &input.upload_id,
-                                            input.part_number,
-                                            reader.clone(),
-                                            range.clone(),
-                                        )
-                                        .await
-                                }
-                                MultipartInput::Write(bytes) => {
-                                    input
-                                        .w
-                                        .write_part(
-                                            &input.upload_id,
-                                            input.part_number,
-                                            size,
-                                            bytes.clone(),
-                                        )
-                                        .await
-                                }
-                                MultipartInput::Copy { path, args, range } => {
-                                    input
-                                        .w
-                                        .copy_part(
-                                            &input.upload_id,
-                                            input.part_number,
-                                            path,
-                                            args.as_ref().clone(),
-                                            *range,
-                                        )
-                                        .await
-                                }
-                            }?;
-                            part.size.get_or_insert(size);
-                            Ok(part)
-                        };
-                        let result = match input.executor.timeout() {
-                            None => fut.await,
-                            Some(timeout) => {
-                                race_timeout(fut, timeout).await.unwrap_or_else(|| {
-                                    Err(Error::new(ErrorKind::Unexpected, "write part timeout")
-                                        .with_context("part_number", input.part_number.to_string())
-                                        .set_temporary())
-                                })
-                            }
-                        };
-                        (input, result)
+                Box::pin(async move {
+                    let size = match &input.input {
+                        MultipartInput::Source { range, .. } => range.end - range.start,
+                        MultipartInput::Write(bytes) => bytes.len() as u64,
+                        MultipartInput::Copy { range, .. } => range.size().expect("bounded copy"),
+                    };
+                    let result = match &input.input {
+                        MultipartInput::Source { reader, range } => {
+                            input
+                                .w
+                                .write_part_source(
+                                    &input.upload_id,
+                                    input.part_number,
+                                    reader.clone(),
+                                    range.clone(),
+                                )
+                                .await
+                        }
+                        MultipartInput::Write(bytes) => {
+                            input
+                                .w
+                                .write_part(
+                                    &input.upload_id,
+                                    input.part_number,
+                                    size,
+                                    bytes.clone(),
+                                )
+                                .await
+                        }
+                        MultipartInput::Copy { path, args, range } => {
+                            input
+                                .w
+                                .copy_part(
+                                    &input.upload_id,
+                                    input.part_number,
+                                    path,
+                                    args.as_ref().clone(),
+                                    *range,
+                                )
+                                .await
+                        }
                     }
+                    .map(|mut part| {
+                        part.size.get_or_insert(size);
+                        part
+                    });
+                    (input, result)
                 })
             }),
         }
@@ -340,7 +323,6 @@ impl<W: MultipartWrite> MultipartWriter<W> {
         self.tasks
             .execute(MultipartTask {
                 w: self.w.clone(),
-                executor: self.executor.clone(),
                 upload_id,
                 part_number,
                 input,
@@ -675,36 +657,11 @@ mod tests {
         }
     }
 
-    struct TimeoutExecutor {
-        exec: Arc<dyn Execute>,
-    }
-
-    impl TimeoutExecutor {
-        pub fn new() -> Self {
-            Self {
-                exec: crate::test_executor().into_inner(),
-            }
-        }
-    }
-
-    impl Execute for TimeoutExecutor {
-        fn execute(&self, f: BoxedStaticFuture<()>) {
-            self.exec.execute(f)
-        }
-
-        fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-            let time = rng().random_range(0..100);
-            self.exec.sleep(Duration::from_nanos(time))
-        }
-    }
-
     #[tokio::test]
     async fn test_multipart_upload_writer_with_concurrent_errors() {
         let mut rng = rng();
 
-        let executor = Executor::with(TimeoutExecutor::new());
-
-        let mut w = MultipartWriter::new(executor, TestWrite::new(), 200);
+        let mut w = MultipartWriter::new(crate::test_executor(), TestWrite::new(), 200);
         let mut total_size = 0u64;
 
         for _ in 0..1000 {

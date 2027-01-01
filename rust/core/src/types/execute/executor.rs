@@ -87,11 +87,6 @@ impl Executor {
         self.executor.as_ref()
     }
 
-    /// Return the configured timeout for an individual I/O task.
-    pub(crate) fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        self.executor.timeout()
-    }
-
     /// Run given future in background immediately.
     pub(crate) fn execute<F>(&self, f: F) -> Result<Task<F::Output>>
     where
@@ -117,10 +112,6 @@ impl Execute for DefaultExecutor {
             Some(executor) => executor.inner().try_execute(f),
             None => ().try_execute(f),
         }
-    }
-
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        DEFAULT_EXECUTOR.get()?.timeout()
     }
 
     fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {

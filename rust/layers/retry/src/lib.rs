@@ -134,11 +134,15 @@ fn parse_delay(option: &'static str, value: &str) -> Result<Duration> {
 /// Layer order controls which deadline `TimeoutLayer` enforces when composed with `RetryLayer`:
 ///
 /// - Adding `TimeoutLayer` before `RetryLayer` applies the timeout to each individual attempt.
-///   `RetryLayer` does not replay `write`, `copy_from`, or `close` when `TimeoutLayer` or
-///   `TailCutLayer` cancels the writer call. It still retries temporary errors returned by
-///   the writer, including recoverable part timeouts.
+///   `RetryLayer` does not replay `write`, `write_source`, `copy_from`, or `close` when
+///   `TimeoutLayer` or `TailCutLayer` cancels the writer call. It still retries temporary
+///   errors returned by the writer.
 /// - Adding `TimeoutLayer` after `RetryLayer` bounds total time across all retries of a single
 ///   call.
+///
+/// Configure deadlines for individual HTTP requests, including multipart requests,
+/// on the [`HttpTransport`]. `TimeoutLayer` bounds each asynchronous service or I/O
+/// body call, which may wait for several parts.
 ///
 /// Dropping an in-flight retry future keeps the underlying handle usable instead of poisoning
 /// `RetryLayer`, and callers still follow each handle's recovery contract:

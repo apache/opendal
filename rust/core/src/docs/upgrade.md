@@ -1,5 +1,16 @@
 # Unreleased
 
+## Move per-request deadlines to the HTTP transport in Rust 0.61
+
+Remove `Execute::timeout()` from custom executors and wrappers. Executors
+schedule tasks and can still provide timers through `Execute::sleep`.
+
+`TimeoutLayer` now uses only `apply_service`. It bounds each asynchronous service
+or I/O body method, including the time `close` spends waiting for outstanding
+parts. It no longer sets a separate deadline for each background write or copy
+task. For per-request deadlines, including individual part uploads and copies,
+configure your `HttpTransport` (for example, the reqwest `timeout` option).
+
 ## Provide a Reqsign crypto provider for GHAC v2 in Rust 0.61
 
 `opendal-service-ghac` now computes the cache service v2 version SHA-256 digest

@@ -2545,7 +2545,7 @@
           "registry_key": "io_timeout",
           "rust_method": "with_io_timeout",
           "rust_only": false,
-          "comments": "Set the default timeout for I/O body methods and concurrent I/O tasks."
+          "comments": "Set the default timeout for each asynchronous I/O body method."
         },
         {
           "name": "operation_timeout",
@@ -2554,7 +2554,7 @@
           "group": "General",
           "rust_method": "with_operation_timeout",
           "rust_only": false,
-          "comments": "Set the timeout for the specified operation.\n\nControl operations use this value in place of `with_timeout`. Operations with I/O bodies such as read, write, list, delete, copy, and compose use it in place of `with_io_timeout` for each async body method and each concurrent I/O task that uses the executor's timeout. For example, a write override applies to each write, close, or abort call and each multipart upload task separately. Synchronous calls such as retrieving operator info and constructing I/O bodies have no deadline.\n\nEach call replaces any previous override for the same operation."
+          "comments": "Set the timeout for the specified operation.\n\nControl operations use this value in place of `with_timeout`. Operations with I/O bodies such as read, write, list, delete, copy, and compose use it in place of `with_io_timeout` for each async body method. For example, a write override applies separately to each `write`, `close`, or `abort` call. Synchronous calls such as retrieving operator info and constructing I/O bodies have no deadline.\n\nEach call replaces any previous override for the same operation."
         }
       ],
       "examples": [
@@ -2562,8 +2562,8 @@
           "binding": "rust",
           "language": "rust",
           "minimal": "use std::time::Duration;\nuse opendal::layers::TimeoutLayer;\n\nlet op = op.layer(\n    TimeoutLayer::new()\n        .with_timeout(Duration::from_secs(10))\n        .with_io_timeout(Duration::from_secs(30)),\n);",
-          "full": "use std::time::Duration;\nuse opendal::layers::TimeoutLayer;\n\nlet layer = TimeoutLayer::new()\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // .with_timeout(Duration::from_secs(10))\n    // Set the default timeout for I/O body methods and concurrent I/O tasks.\n    // .with_io_timeout(Duration::from_secs(30))\n    ;\nlet op = op.layer(layer);",
-          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"timeout\".to_string()),\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // (\"layer.timeout.timeout\".to_string(), \"10s\".to_string()),\n    // Set the default timeout for I/O body methods and concurrent I/O tasks.\n    // (\"layer.timeout.io_timeout\".to_string(), \"30s\".to_string()),\n])?;",
+          "full": "use std::time::Duration;\nuse opendal::layers::TimeoutLayer;\n\nlet layer = TimeoutLayer::new()\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // .with_timeout(Duration::from_secs(10))\n    // Set the default timeout for each asynchronous I/O body method.\n    // .with_io_timeout(Duration::from_secs(30))\n    ;\nlet op = op.layer(layer);",
+          "registry": "use opendal::Operator;\n\nlet op = Operator::via_iter(\"memory\", [\n    (\"layers\".to_string(), \"timeout\".to_string()),\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // (\"layer.timeout.timeout\".to_string(), \"10s\".to_string()),\n    // Set the default timeout for each asynchronous I/O body method.\n    // (\"layer.timeout.io_timeout\".to_string(), \"30s\".to_string()),\n])?;",
           "configs": {
             "io_timeout": {
               "name": "with_io_timeout",
@@ -2585,8 +2585,8 @@
           "binding": "java",
           "language": "java",
           "minimal": "import org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.*;\n\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", java.util.Collections.emptyMap());\n     AsyncOperator op = base.layer(new TimeoutLayer()\n         .withTimeout(java.time.Duration.ofSeconds(10))\n         .withIoTimeout(java.time.Duration.ofSeconds(30)))) {\n    // Use op here.\n}",
-          "full": "import java.time.Duration;\nimport java.util.Collections;\nimport org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.TimeoutLayer;\n\nTimeoutLayer layer = TimeoutLayer.builder()\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // .timeout(Duration.ofSeconds(10))\n    // Set the default timeout for I/O body methods and concurrent I/O tasks.\n    // .ioTimeout(Duration.ofSeconds(30))\n    .build();\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", Collections.emptyMap());\n     AsyncOperator op = base.layer(layer)) {\n    // Use op here.\n}",
-          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"timeout\");\n// Set the default timeout for control operations such as `stat` and `rename`.\n// config.put(\"layer.timeout.timeout\", \"10s\");\n// Set the default timeout for I/O body methods and concurrent I/O tasks.\n// config.put(\"layer.timeout.io_timeout\", \"30s\");\nOperator op = Operator.of(\"memory\", config);",
+          "full": "import java.time.Duration;\nimport java.util.Collections;\nimport org.apache.opendal.AsyncOperator;\nimport org.apache.opendal.layer.TimeoutLayer;\n\nTimeoutLayer layer = TimeoutLayer.builder()\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // .timeout(Duration.ofSeconds(10))\n    // Set the default timeout for each asynchronous I/O body method.\n    // .ioTimeout(Duration.ofSeconds(30))\n    .build();\ntry (AsyncOperator base = AsyncOperator.of(\"memory\", Collections.emptyMap());\n     AsyncOperator op = base.layer(layer)) {\n    // Use op here.\n}",
+          "registry": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"layers\", \"timeout\");\n// Set the default timeout for control operations such as `stat` and `rename`.\n// config.put(\"layer.timeout.timeout\", \"10s\");\n// Set the default timeout for each asynchronous I/O body method.\n// config.put(\"layer.timeout.io_timeout\", \"30s\");\nOperator op = Operator.of(\"memory\", config);",
           "configs": {
             "io_timeout": {
               "name": "ioTimeout",
@@ -2608,8 +2608,8 @@
           "binding": "python",
           "language": "python",
           "minimal": "import opendal\n\nop = opendal.Operator(\"memory\")\nop = op.layer(opendal.layers.TimeoutLayer(timeout=10, io_timeout=30))",
-          "full": "import opendal\n\nop = opendal.Operator(\"memory\")\nop = op.layer(\n    opendal.layers.TimeoutLayer(\n        # Set the default timeout for control operations such as `stat` and `rename`.\n        # timeout=10,\n        # Set the default timeout for I/O body methods and concurrent I/O tasks.\n        # io_timeout=30,\n    )\n)",
-          "registry": "import opendal\n\nop = opendal.Operator(\n    \"memory\",\n    **{\n        \"layers\": \"timeout\",\n        # Set the default timeout for control operations such as `stat` and `rename`.\n        # \"layer.timeout.timeout\": \"10s\",\n        # Set the default timeout for I/O body methods and concurrent I/O tasks.\n        # \"layer.timeout.io_timeout\": \"30s\",\n    },\n)",
+          "full": "import opendal\n\nop = opendal.Operator(\"memory\")\nop = op.layer(\n    opendal.layers.TimeoutLayer(\n        # Set the default timeout for control operations such as `stat` and `rename`.\n        # timeout=10,\n        # Set the default timeout for each asynchronous I/O body method.\n        # io_timeout=30,\n    )\n)",
+          "registry": "import opendal\n\nop = opendal.Operator(\n    \"memory\",\n    **{\n        \"layers\": \"timeout\",\n        # Set the default timeout for control operations such as `stat` and `rename`.\n        # \"layer.timeout.timeout\": \"10s\",\n        # Set the default timeout for each asynchronous I/O body method.\n        # \"layer.timeout.io_timeout\": \"30s\",\n    },\n)",
           "configs": {
             "io_timeout": {
               "name": "io_timeout",
@@ -2629,8 +2629,8 @@
           "binding": "nodejs",
           "language": "javascript",
           "minimal": "import { Operator, layers } from \"opendal\";\n\nconst layer = new layers.TimeoutLayer();\nlayer.timeout = 10_000;\nlayer.ioTimeout = 30_000;\nconst op = new Operator(\"memory\").layer(layer.build());",
-          "full": "import { Operator, layers } from \"opendal\";\n\nconst layer = new layers.TimeoutLayer();\n// Set the default timeout for control operations such as `stat` and `rename`.\n// layer.timeout = 10_000;\n// Set the default timeout for I/O body methods and concurrent I/O tasks.\n// layer.ioTimeout = 30_000;\nconst op = new Operator(\"memory\").layer(layer.build());",
-          "registry": "import { Operator } from \"opendal\";\n\nconst op = new Operator(\"memory\", {\n  \"layers\": \"timeout\",\n  // Set the default timeout for control operations such as `stat` and `rename`.\n  // \"layer.timeout.timeout\": \"10s\",\n  // Set the default timeout for I/O body methods and concurrent I/O tasks.\n  // \"layer.timeout.io_timeout\": \"30s\",\n});",
+          "full": "import { Operator, layers } from \"opendal\";\n\nconst layer = new layers.TimeoutLayer();\n// Set the default timeout for control operations such as `stat` and `rename`.\n// layer.timeout = 10_000;\n// Set the default timeout for each asynchronous I/O body method.\n// layer.ioTimeout = 30_000;\nconst op = new Operator(\"memory\").layer(layer.build());",
+          "registry": "import { Operator } from \"opendal\";\n\nconst op = new Operator(\"memory\", {\n  \"layers\": \"timeout\",\n  // Set the default timeout for control operations such as `stat` and `rename`.\n  // \"layer.timeout.timeout\": \"10s\",\n  // Set the default timeout for each asynchronous I/O body method.\n  // \"layer.timeout.io_timeout\": \"30s\",\n});",
           "configs": {
             "io_timeout": {
               "name": "ioTimeout",
@@ -2650,7 +2650,7 @@
           "binding": "ruby",
           "language": "ruby",
           "minimal": "require \"opendal\"\n\nop = OpenDal::Operator.new(\"memory\", {})\nop = op.middleware(OpenDal::Middleware::Timeout.new(10, 30))",
-          "registry": "require \"opendal\"\n\nop = OpenDal::Operator.new(\"memory\", {\n  \"layers\" => \"timeout\",\n  # Set the default timeout for control operations such as `stat` and `rename`.\n  # \"layer.timeout.timeout\" => \"10s\",\n  # Set the default timeout for I/O body methods and concurrent I/O tasks.\n  # \"layer.timeout.io_timeout\" => \"30s\",\n})",
+          "registry": "require \"opendal\"\n\nop = OpenDal::Operator.new(\"memory\", {\n  \"layers\" => \"timeout\",\n  # Set the default timeout for control operations such as `stat` and `rename`.\n  # \"layer.timeout.timeout\" => \"10s\",\n  # Set the default timeout for each asynchronous I/O body method.\n  # \"layer.timeout.io_timeout\" => \"30s\",\n})",
           "configs": {
             "io_timeout": {
               "name": "io_timeout",
@@ -2670,7 +2670,7 @@
           "binding": "go",
           "language": "go",
           "minimal": "import (\n\t\"log\"\n\t\"time\"\n\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\nop, err := opendal.NewOperator(\n\t\"memory\", opendal.OperatorOptions{},\n\topendal.WithTimeout(10*time.Second, 30*time.Second),\n)\nif err != nil {\n\tlog.Fatal(err)\n}\ndefer op.Close()",
-          "registry": "import opendal \"github.com/apache/opendal/bindings/go\"\n\nop, err := opendal.NewOperator(\"memory\", opendal.OperatorOptions{\n\t\"layers\": \"timeout\",\n\t// Set the default timeout for control operations such as `stat` and `rename`.\n\t// \"layer.timeout.timeout\": \"10s\",\n\t// Set the default timeout for I/O body methods and concurrent I/O tasks.\n\t// \"layer.timeout.io_timeout\": \"30s\",\n})",
+          "registry": "import opendal \"github.com/apache/opendal/bindings/go\"\n\nop, err := opendal.NewOperator(\"memory\", opendal.OperatorOptions{\n\t\"layers\": \"timeout\",\n\t// Set the default timeout for control operations such as `stat` and `rename`.\n\t// \"layer.timeout.timeout\": \"10s\",\n\t// Set the default timeout for each asynchronous I/O body method.\n\t// \"layer.timeout.io_timeout\": \"30s\",\n})",
           "configs": {
             "io_timeout": {
               "name": "ioTimeout",
@@ -2688,7 +2688,7 @@
           "binding": "c",
           "language": "c",
           "minimal": "#include \"opendal.h\"\n\nopendal_operator_options *opts = opendal_operator_options_new();\nopendal_operator_options_set(opts, \"layers\", \"timeout\");\nopendal_operator_options_set(opts, \"layer.timeout.timeout\", \"10s\");\nopendal_operator_options_set(opts, \"layer.timeout.io_timeout\", \"30s\");\n\nopendal_operator *op = NULL;\nopendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\nopendal_operator_options_free(opts);\nif (err) {\n    opendal_error_free(err);\n    return 1;\n}\n// Use op here.\nopendal_operator_free(op);",
-          "full": "#include \"opendal.h\"\n\nopendal_operator_options *opts = opendal_operator_options_new();\nopendal_operator_options_set(opts, \"layers\", \"timeout\");\n// Set the default timeout for control operations such as `stat` and `rename`.\n// opendal_operator_options_set(opts, \"layer.timeout.timeout\", \"10s\");\n// Set the default timeout for I/O body methods and concurrent I/O tasks.\n// opendal_operator_options_set(opts, \"layer.timeout.io_timeout\", \"30s\");\n\nopendal_operator *op = NULL;\nopendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\nopendal_operator_options_free(opts);\nif (err) {\n    opendal_error_free(err);\n    return 1;\n}\n// Use op here.\nopendal_operator_free(op);",
+          "full": "#include \"opendal.h\"\n\nopendal_operator_options *opts = opendal_operator_options_new();\nopendal_operator_options_set(opts, \"layers\", \"timeout\");\n// Set the default timeout for control operations such as `stat` and `rename`.\n// opendal_operator_options_set(opts, \"layer.timeout.timeout\", \"10s\");\n// Set the default timeout for each asynchronous I/O body method.\n// opendal_operator_options_set(opts, \"layer.timeout.io_timeout\", \"30s\");\n\nopendal_operator *op = NULL;\nopendal_error *err = opendal_operator_new_with_layers(\"memory\", opts, NULL, &op);\nopendal_operator_options_free(opts);\nif (err) {\n    opendal_error_free(err);\n    return 1;\n}\n// Use op here.\nopendal_operator_free(op);",
           "configs": {
             "io_timeout": {
               "name": "layer.timeout.io_timeout",
@@ -2706,7 +2706,7 @@
           "binding": "cpp",
           "language": "cpp",
           "minimal": "#include <chrono>\n#include <memory>\n#include <vector>\n#include \"opendal.hpp\"\n\nstd::vector<std::unique_ptr<opendal::OperatorOption>> options;\noptions.push_back(opendal::WithTimeout(std::chrono::seconds(10), std::chrono::seconds(30)));\nopendal::Operator op(\"memory\", {}, std::move(options));",
-          "registry": "#include \"opendal.hpp\"\n\nstd::unordered_map<std::string, std::string> config{\n    {\"layers\", \"timeout\"},\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // {\"layer.timeout.timeout\", \"10s\"},\n    // Set the default timeout for I/O body methods and concurrent I/O tasks.\n    // {\"layer.timeout.io_timeout\", \"30s\"},\n};\nopendal::Operator op(\"memory\", config);",
+          "registry": "#include \"opendal.hpp\"\n\nstd::unordered_map<std::string, std::string> config{\n    {\"layers\", \"timeout\"},\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // {\"layer.timeout.timeout\", \"10s\"},\n    // Set the default timeout for each asynchronous I/O body method.\n    // {\"layer.timeout.io_timeout\", \"30s\"},\n};\nopendal::Operator op(\"memory\", config);",
           "configs": {
             "io_timeout": {
               "name": "io_timeout",
@@ -2724,8 +2724,8 @@
           "binding": "dotnet",
           "language": "csharp",
           "minimal": "using System;\nusing OpenDAL;\nusing OpenDAL.Layer;\n\nusing var baseOp = new Operator(\"memory\");\nusing var op = baseOp.WithLayer(new TimeoutLayer {\n    Timeout = TimeSpan.FromSeconds(10),\n    IoTimeout = TimeSpan.FromSeconds(30),\n});",
-          "full": "using System;\nusing OpenDAL;\nusing OpenDAL.Layer;\n\nusing var baseOp = new Operator(\"memory\");\nusing var op = baseOp.WithLayer(new TimeoutLayer\n{\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // Timeout = TimeSpan.FromSeconds(10),\n    // Set the default timeout for I/O body methods and concurrent I/O tasks.\n    // IoTimeout = TimeSpan.FromSeconds(30),\n});",
-          "registry": "using OpenDAL;\n\nusing var op = new Operator(\"memory\", new Dictionary<string, string>\n{\n    [\"layers\"] = \"timeout\",\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // [\"layer.timeout.timeout\"] = \"10s\",\n    // Set the default timeout for I/O body methods and concurrent I/O tasks.\n    // [\"layer.timeout.io_timeout\"] = \"30s\",\n});",
+          "full": "using System;\nusing OpenDAL;\nusing OpenDAL.Layer;\n\nusing var baseOp = new Operator(\"memory\");\nusing var op = baseOp.WithLayer(new TimeoutLayer\n{\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // Timeout = TimeSpan.FromSeconds(10),\n    // Set the default timeout for each asynchronous I/O body method.\n    // IoTimeout = TimeSpan.FromSeconds(30),\n});",
+          "registry": "using OpenDAL;\n\nusing var op = new Operator(\"memory\", new Dictionary<string, string>\n{\n    [\"layers\"] = \"timeout\",\n    // Set the default timeout for control operations such as `stat` and `rename`.\n    // [\"layer.timeout.timeout\"] = \"10s\",\n    // Set the default timeout for each asynchronous I/O body method.\n    // [\"layer.timeout.io_timeout\"] = \"30s\",\n});",
           "configs": {
             "io_timeout": {
               "name": "IoTimeout",

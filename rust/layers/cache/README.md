@@ -63,8 +63,6 @@ sources. These fields can be identical across tenants, credentials, endpoints,
 branches, revisions, or repository types. With fresh metadata and all requested
 chunks in the cache, `CacheLayer` can serve a read without contacting the
 source or rechecking access.
-When a read requests an applicable checksum missing from cached metadata,
-`CacheLayer` can still contact the source before the metadata TTL expires.
 
 The default chunk size is 1 MiB. Use `with_chunk_size` to set an exact size in
 bytes, or pass `0` to restore the default. The cache operator's advertised

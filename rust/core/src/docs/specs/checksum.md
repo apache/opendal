@@ -96,13 +96,11 @@ An explicit write checksum makes `Writer::copy_from` stream the source bytes
 through the client and upload them as part of the write. The destination
 verification covers those bytes alongside any other data in the write.
 
-If a streaming copy reports a source `ChecksumMismatch` after the writer has
-accepted any bytes from that logical copy, the writer requires `abort()`.
-Progress includes queued bytes and bytes accepted on earlier attempts of the
-same copy. Further writes, copies, and close fail. With zero progress on that
-copy, the writer remains usable. A successful close without more input commits
-only the previously accepted data. Ordinary temporary read errors can still
-resume the same copy.
+If a copy fails or is cancelled after the writer accepts any bytes from that
+call, including queued bytes, the writer requires `abort()`. Further writes,
+copies, and close fail. This applies to source `ChecksumMismatch` and temporary
+read errors alike. With zero progress on that copy, the writer remains usable.
+A successful close without more input commits only the previously accepted data.
 
 ## Historical decisions
 

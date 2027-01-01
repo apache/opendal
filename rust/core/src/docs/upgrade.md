@@ -21,6 +21,17 @@ parts. It no longer sets a separate deadline for each background write or copy
 task. For per-request deadlines, including individual part uploads and copies,
 configure your `HttpTransport` (for example, the reqwest `timeout` option).
 
+## Abort partial writer copies in Rust 0.61
+
+`Writer::copy_from` and `Writer::copy_from_options` now follow `Writer::write`.
+If the call fails or is cancelled after the writer accepts any bytes, including
+buffered bytes, call `abort()` and restart with a new writer. Repeating the
+same call no longer resumes the copy. The writer remains usable if it accepted
+no bytes from that call. Copies with a read limit always stream through the client.
+
+The internal `OpRead::same_read` comparison used for resumption was removed.
+It was crate-private and requires no downstream code change.
+
 ## Simplify the raw read checksum hint in Rust 0.61
 
 Rust 0.61 removes four `raw::OpRead` methods from 0.60. Use `checksum()` in

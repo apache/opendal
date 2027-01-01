@@ -673,7 +673,7 @@ async fn writer_close_and_abort_cancel_mid_flight_recover() -> Result<()> {
 }
 
 #[tokio::test]
-async fn writer_copy_from_cancel_mid_flight_resumes_under_retry_layer() -> Result<()> {
+async fn writer_copy_from_cancel_after_progress_requires_abort_under_retry_layer() -> Result<()> {
     let state = CancelState::default();
     *state.copy_from_actions.lock().unwrap() =
         VecDeque::from([Action::Ok, Action::Pending, Action::Ok]);
@@ -689,14 +689,21 @@ async fn writer_copy_from_cancel_mid_flight_resumes_under_retry_layer() -> Resul
         assert!(poll_once(&mut fut).is_none());
     }
 
-    writer.copy_from("source", 0..20).await?;
-    writer.close().await?;
+    assert!(
+        writer
+            .copy_from("source", 0..20)
+            .await
+            .unwrap_err()
+            .is_persistent()
+    );
+    assert!(writer.close().await.unwrap_err().is_persistent());
+    writer.abort().await?;
+    assert!(state.write_aborted.load(Ordering::SeqCst));
 
     assert_eq!(
         *state.copy_from_ranges.lock().unwrap(),
         vec![
             ("source".to_owned(), BytesRange::new(0, Some(10))),
-            ("source".to_owned(), BytesRange::new(10, Some(10))),
             ("source".to_owned(), BytesRange::new(10, Some(10))),
         ]
     );

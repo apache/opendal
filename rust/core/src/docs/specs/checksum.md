@@ -68,17 +68,15 @@ separate step.
 
 ## Verifying reads
 
-When enabled, `ChecksumLayer` verifies a supported stored checksum when a
-single response covers the whole object. An unbounded read from offset zero
-qualifies. A bounded read from zero or a suffix read also qualifies when its
-response reports the complete object length and the requested size covers
-that length. For example, an HTTP partial-content response can cover the
-entire object.
+When read verification is enabled, `ChecksumLayer` sets the `checksum` hint on
+every read and preserves the requested range. When verification is disabled,
+the layer forwards the caller's `checksum` hint unchanged.
 
-The layer requests the digest for unbounded and nonempty bounded reads from
-offset zero. Prefix reads and
-the first request of a chunked read can therefore request the digest. The
-layer preserves the range and any caller-requested checksum hint.
+The layer verifies a supported stored checksum only when a single response
+covers the whole object. An unbounded read from offset zero qualifies. A
+bounded read from zero or a suffix read also qualifies when its response
+reports the complete object length and the requested size covers that length.
+For example, an HTTP partial-content response can cover the entire object.
 
 By default, a whole-object read can succeed without a supported checksum.
 In strict mode (`with_require_read(true)`), the layer returns `Unsupported`

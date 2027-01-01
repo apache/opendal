@@ -130,7 +130,11 @@ impl oio::Write for FsLazyWriter {
         }
     }
 
-    async fn write_source(&mut self, reader: Reader, range: Range<u64>) -> Result<()> {
+    async fn write_source(
+        &mut self,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: Range<u64>,
+    ) -> Result<()> {
         if range.start > range.end {
             return Err(Error::new(
                 ErrorKind::ConfigInvalid,
@@ -1943,6 +1947,7 @@ mod tests {
             .if_not_exists(true)
             .await?;
         assert_eq!(meta.content_length(), 10);
+        assert_eq!(reader.metadata().unwrap().content_length(), 14);
         assert_eq!(
             std::fs::read(root.path().join("file")).unwrap(),
             b"abcdefghij"
@@ -1976,19 +1981,84 @@ mod tests {
         use opendal_layer_retry::{RetryEvent, RetryLayer};
         use std::sync::atomic::AtomicUsize;
 
-        struct FailSecondRead {
-            inner: HttpBody,
-            reads: Arc<AtomicUsize>,
-        }
+        #[derive(Clone, Debug, Default)]
+        struct FailSecondRead(Arc<AtomicUsize>);
 
-        impl oio::ReadStream for FailSecondRead {
-            async fn read(&mut self) -> Result<Buffer> {
-                if self.reads.fetch_add(1, Ordering::Relaxed) == 1 {
+        impl oio::StreamRead for FailSecondRead {
+            async fn open(
+                &self,
+                range: BytesRange,
+            ) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+                if self.0.fetch_add(1, Ordering::Relaxed) == 1 {
                     return Err(
                         Error::new(ErrorKind::Unexpected, "source interrupted").set_temporary()
                     );
                 }
-                oio::ReadStream::read(&mut self.inner).await
+                let data = Buffer::from("_abcdef");
+                let chunk = data.slice(range.to_content_range(data.len())?);
+                Ok((RpRead::default(), Box::new(chunk)))
+            }
+        }
+
+        impl Service for FailSecondRead {
+            type Reader = oio::StreamReader<Self>;
+            type Writer = ();
+            type Lister = ();
+            type Deleter = ();
+            type Copier = ();
+            type Composer = ();
+
+            fn info(&self) -> ServiceInfo {
+                ServiceInfo::with_scheme("source")
+            }
+            fn capability(&self) -> Capability {
+                Capability::new().with_read(true)
+            }
+            fn hints(&self) -> Hints {
+                Hints::new()
+            }
+            fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
+                Ok(oio::StreamReader::new(self.clone()))
+            }
+            async fn create_dir(
+                &self,
+                _: &OperationContext,
+                _: &str,
+                _: OpCreateDir,
+            ) -> Result<RpCreateDir> {
+                unreachable!()
+            }
+            async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {
+                unreachable!()
+            }
+            fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> Result<()> {
+                unreachable!()
+            }
+            fn delete(&self, _: &OperationContext) -> Result<()> {
+                unreachable!()
+            }
+            fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<()> {
+                unreachable!()
+            }
+            fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<()> {
+                unreachable!()
+            }
+            async fn rename(
+                &self,
+                _: &OperationContext,
+                _: &str,
+                _: &str,
+                _: OpRename,
+            ) -> Result<RpRename> {
+                unreachable!()
+            }
+            async fn presign(
+                &self,
+                _: &OperationContext,
+                _: &str,
+                _: OpPresign,
+            ) -> Result<RpPresign> {
+                unreachable!()
             }
         }
 
@@ -2009,14 +2079,9 @@ mod tests {
                     observed.fetch_add(1, Ordering::Relaxed);
                 }),
         );
-        let source = Operator::new(services::Memory::default())?;
-        source.write("input", "_abcdef").await?;
+        let source =
+            Operator::from_parts(OperationContext::new(), Arc::new(FailSecondRead::default()));
         let reader = source.reader_with("input").chunk(3).await?;
-        let reads = Arc::new(AtomicUsize::new(0));
-        let reader = map_upload_stream(reader, move |inner| FailSecondRead {
-            inner,
-            reads: reads.clone(),
-        });
 
         let meta = op.write("out", (reader, 1..7)).await?;
         assert_eq!(retries.load(Ordering::Relaxed), 1);

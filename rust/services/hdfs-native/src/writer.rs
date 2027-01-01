@@ -18,12 +18,13 @@
 use std::future::Future;
 use std::mem;
 use std::ops::Range;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use hdfs_native::file::FileWriter;
 
 use crate::core::parse_hdfs_error;
-use opendal_core::raw::oio::ReadStream;
+use opendal_core::raw::oio::{Read as _, ReadStream};
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -121,7 +122,7 @@ impl<S: HdfsFileSink> HdfsNativeWriter<S> {
         &mut self,
         range: Range<u64>,
         first: Buffer,
-        stream: HttpBody,
+        stream: Box<dyn oio::ReadStreamDyn>,
     ) -> Result<()> {
         self.check_open()?;
         self.check_source_finished()?;
@@ -131,7 +132,7 @@ impl<S: HdfsFileSink> HdfsNativeWriter<S> {
         self.stream_range(stream).await
     }
 
-    async fn stream_range(&mut self, mut stream: HttpBody) -> Result<()> {
+    async fn stream_range(&mut self, mut stream: Box<dyn oio::ReadStreamDyn>) -> Result<()> {
         let mut remaining = match &self.source {
             Some((range, next)) => range.end - *next,
             None => return Ok(()),
@@ -192,7 +193,11 @@ impl<S: HdfsFileSink> oio::Write for HdfsNativeWriter<S> {
         self.send(buf).await
     }
 
-    async fn write_source(&mut self, reader: Reader, range: Range<u64>) -> Result<()> {
+    async fn write_source(
+        &mut self,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: Range<u64>,
+    ) -> Result<()> {
         self.check_open()?;
         if range.start > range.end {
             return Err(Error::new(
@@ -209,8 +214,8 @@ impl<S: HdfsFileSink> oio::Write for HdfsNativeWriter<S> {
         };
 
         self.source = Some((range.clone(), next));
-        let stream = match open_upload_stream(reader, next..range.end).await {
-            Ok(stream) => stream,
+        let stream = match reader.open((next..range.end).into()).await {
+            Ok((_, stream)) => stream,
             Err(err) => {
                 if !err.is_temporary() {
                     self.state = WriterState::Failed;
@@ -346,14 +351,29 @@ mod tests {
         }
     }
 
-    async fn memory_reader(content: &[u8]) -> Reader {
-        let op = Operator::new(opendal_core::services::Memory::default()).unwrap();
-        op.write("input", content.to_vec()).await.unwrap();
-        op.reader("input").await.unwrap()
+    struct Source<F>(&'static str, F);
+
+    impl<F, R> oio::StreamRead for Source<F>
+    where
+        F: Fn(Buffer) -> R + Send + Sync + Unpin + 'static,
+        R: ReadStream + 'static,
+    {
+        async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+            let data = Buffer::from(self.0);
+            let body = data.slice(range.to_content_range(data.len())?);
+            Ok((RpRead::default(), Box::new((self.1)(body))))
+        }
+    }
+
+    fn source<R: ReadStream + 'static>(
+        data: &'static str,
+        open: impl Fn(Buffer) -> R + Send + Sync + Unpin + 'static,
+    ) -> Arc<dyn oio::ReadDyn> {
+        Arc::new(oio::StreamReader::new(Source(data, open)))
     }
 
     struct FailOnce {
-        body: HttpBody,
+        body: Buffer,
         sent: bool,
         failed: Arc<AtomicBool>,
         temporary: bool,
@@ -378,7 +398,7 @@ mod tests {
     }
 
     struct FailOnEofOnce {
-        body: HttpBody,
+        body: Buffer,
         failed: Arc<AtomicBool>,
         temporary: bool,
         extra_on_retry: Option<Buffer>,
@@ -415,7 +435,7 @@ mod tests {
 
     #[tokio::test]
     async fn write_source_streams_exact_range_empty_range_and_mixed_write() {
-        let reader = memory_reader(b"0123456789").await;
+        let reader = source("0123456789", |body| body);
         let sink = MockSink::default();
         let mut writer = HdfsNativeWriter::new(sink.clone(), 0);
 
@@ -456,18 +476,9 @@ mod tests {
 
     #[tokio::test]
     async fn write_source_stream_and_verified_chunk_handle_lazy_first_chunk() {
-        let reader = memory_reader(b"abcdef").await;
         let sink = MockSink::default();
         let mut writer = HdfsNativeWriter::new(sink.clone(), 0);
-
-        let mut stream = open_upload_stream(
-            map_upload_stream(reader, |_| {
-                FixedChunks(vec![Buffer::from("b"), Buffer::from("cde")])
-            }),
-            1..5,
-        )
-        .await
-        .unwrap();
+        let mut stream = Box::new(FixedChunks(vec![Buffer::from("b"), Buffer::from("cde")]));
         let first = stream.read().await.unwrap();
         writer
             .write_source_stream(1..5, first, stream)
@@ -486,7 +497,7 @@ mod tests {
 
     #[tokio::test]
     async fn write_source_rejects_inverted_range() {
-        let reader = memory_reader(b"abcdef").await;
+        let reader = source("abcdef", |body| body);
         let sink = MockSink::default();
         let mut writer = HdfsNativeWriter::new(sink.clone(), 0);
 
@@ -502,7 +513,7 @@ mod tests {
     async fn interrupted_source_resumes_from_next_unsent_byte() {
         let failed = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&failed);
-        let reader = map_upload_stream(memory_reader(b"_abcdef_").await, move |body| FailOnce {
+        let reader = source("_abcdef_", move |body| FailOnce {
             body,
             sent: false,
             failed: Arc::clone(&flag),
@@ -549,13 +560,11 @@ mod tests {
     async fn temporary_eof_error_holds_final_chunk_and_replays_cleanly() {
         let failed = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&failed);
-        let reader = map_upload_stream(memory_reader(b"_abcdef_").await, move |body| {
-            FailOnEofOnce {
-                body,
-                failed: Arc::clone(&flag),
-                temporary: true,
-                extra_on_retry: None,
-            }
+        let reader = source("_abcdef_", move |body| FailOnEofOnce {
+            body,
+            failed: Arc::clone(&flag),
+            temporary: true,
+            extra_on_retry: None,
         });
         let sink = MockSink::default();
         let mut writer = HdfsNativeWriter::new(sink.clone(), 0);
@@ -580,13 +589,11 @@ mod tests {
         // If retry reports extra trailing bytes after the range, reject and poison.
         let failed2 = Arc::new(AtomicBool::new(false));
         let flag2 = Arc::clone(&failed2);
-        let bad_retry = map_upload_stream(memory_reader(b"_abcdef_").await, move |body| {
-            FailOnEofOnce {
-                body,
-                failed: Arc::clone(&flag2),
-                temporary: true,
-                extra_on_retry: Some(Buffer::from("!")),
-            }
+        let bad_retry = source("_abcdef_", move |body| FailOnEofOnce {
+            body,
+            failed: Arc::clone(&flag2),
+            temporary: true,
+            extra_on_retry: Some(Buffer::from("!")),
         });
         let sink2 = MockSink::default();
         let mut writer2 = HdfsNativeWriter::new(sink2.clone(), 0);
@@ -613,7 +620,7 @@ mod tests {
     async fn permanent_source_error_poisons_writer() {
         let failed = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&failed);
-        let reader = map_upload_stream(memory_reader(b"_abcdef_").await, move |body| FailOnce {
+        let reader = source("_abcdef_", move |body| FailOnce {
             body,
             sent: false,
             failed: Arc::clone(&flag),
@@ -638,9 +645,7 @@ mod tests {
     #[tokio::test]
     async fn short_or_oversized_source_poisons_writer() {
         // Source ends early.
-        let short_reader = map_upload_stream(memory_reader(b"abcdef").await, |_| {
-            FixedChunks(vec![Buffer::from("ab")])
-        });
+        let short_reader = source("abcdef", |_| FixedChunks(vec![Buffer::from("ab")]));
         let sink = MockSink::default();
         let mut writer = HdfsNativeWriter::new(sink.clone(), 0);
         let err = writer.write_source(short_reader, 0..5).await.unwrap_err();
@@ -653,7 +658,7 @@ mod tests {
         assert!(!sink.closed());
 
         // Source yields more bytes than requested range.
-        let long_reader = map_upload_stream(memory_reader(b"abcdef").await, |_| {
+        let long_reader = source("abcdef", |_| {
             FixedChunks(vec![Buffer::from("ab"), Buffer::from("cdef")])
         });
         let sink = MockSink::default();
@@ -690,7 +695,7 @@ mod tests {
         assert!(!sink.closed());
 
         // Destination close failure marks the error permanent and poisons future close calls.
-        let reader = memory_reader(b"abcdef").await;
+        let reader = source("abcdef", |body| body);
         let sink = MockSink::with_state(MockSinkState {
             fail_close: true,
             fail_close_temporary: true,

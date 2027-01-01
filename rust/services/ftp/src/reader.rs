@@ -197,7 +197,11 @@ impl oio::Write for FtpLazyWriter {
         self.inner().await?.write(bs).await
     }
 
-    async fn write_source(&mut self, reader: Reader, range: std::ops::Range<u64>) -> Result<()> {
+    async fn write_source(
+        &mut self,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
         self.inner().await?.write_source(reader, range).await
     }
 

@@ -78,7 +78,7 @@ impl oio::OneShotWrite for WebdavWriter {
     }
     async fn write_once_source(
         &self,
-        reader: Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<Metadata> {
         let uri = self.core.put_uri(&self.path)?;

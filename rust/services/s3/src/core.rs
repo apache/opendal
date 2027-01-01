@@ -382,7 +382,7 @@ impl S3Core {
         &self,
         ctx: &OperationContext,
         req: Request<Buffer>,
-        reader: Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<Response<Buffer>> {
         let uri = req.uri().clone();
@@ -821,7 +821,7 @@ impl S3Core {
         args: &OpRead,
     ) -> Result<Response<HttpBody>> {
         let mut req = self.s3_get_object_request(path, range, args)?;
-        if args.checksum_for_range(range) && self.read_checksum_mode {
+        if args.checksum() && self.read_checksum_mode {
             req.headers_mut().insert(
                 constants::X_AMZ_CHECKSUM_MODE,
                 HeaderValue::from_static("ENABLED"),

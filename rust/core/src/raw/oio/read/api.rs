@@ -18,6 +18,7 @@
 use std::mem;
 use std::ops::Deref;
 use std::ops::DerefMut;
+use std::sync::Arc;
 
 use bytes::Bytes;
 
@@ -105,6 +106,16 @@ impl<T: Read + ?Sized> ReadDyn for T {
 }
 
 impl<T: ReadDyn + ?Sized> Read for Box<T> {
+    async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn ReadStreamDyn>)> {
+        self.deref().open_dyn(range).await
+    }
+
+    async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
+        self.deref().read_dyn(range).await
+    }
+}
+
+impl<T: ReadDyn + ?Sized> Read for Arc<T> {
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn ReadStreamDyn>)> {
         self.deref().open_dyn(range).await
     }

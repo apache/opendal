@@ -223,7 +223,11 @@ impl oio::Write for SftpLazyWriter {
         self.inner().await?.write(bs).await
     }
 
-    async fn write_source(&mut self, reader: Reader, range: Range<u64>) -> Result<()> {
+    async fn write_source(
+        &mut self,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: Range<u64>,
+    ) -> Result<()> {
         // Opening the destination can truncate it, even before the first write.
         if range.start > range.end {
             return Err(Error::new(

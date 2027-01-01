@@ -93,9 +93,7 @@ const DEFAULT_CHUNK_SIZE: usize = 1024 * 1024;
 /// instance. The scheme, root, and name in `ServiceInfo` can be identical
 /// across tenants, credentials, endpoints, branches, revisions, or repository
 /// types. A read can reuse fresh metadata and cached chunks without contacting
-/// the source. When a read requests an applicable checksum missing from cached
-/// metadata, `CacheLayer` can still contact the source before the metadata TTL
-/// expires.
+/// the source.
 ///
 /// Add source retry layers before this layer so they retry individual source
 /// requests. If a cached stream detects that the source changed after yielding

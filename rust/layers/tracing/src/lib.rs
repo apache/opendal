@@ -399,7 +399,7 @@ impl<R: oio::Write> oio::Write for TracingWrapper<R> {
 
     async fn write_source(
         &mut self,
-        reader: opendal_core::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         self.inner

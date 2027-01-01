@@ -21,7 +21,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use super::*;
-use opendal_core::raw::oio::{Read as _, ReadStream as _};
+use opendal_core::raw::oio::{Read as _, ReadStream as _, Write as _};
 
 fn test_limiter(burst: u32) -> Arc<BandwidthLimiter> {
     Arc::new(BandwidthLimiter::new(
@@ -318,6 +318,55 @@ async fn public_memory_limit_charges_only_bytes_delivered() -> Result<()> {
             .unwrap()
             .is_ok()
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn pull_writes_share_delivery_quota_across_reopens() -> Result<()> {
+    struct ReopeningWriter;
+
+    impl oio::Write for ReopeningWriter {
+        async fn write(&mut self, _: Buffer) -> Result<()> {
+            panic!("expected a source range")
+        }
+
+        async fn write_source(
+            &mut self,
+            source: Arc<dyn oio::ReadDyn>,
+            range: std::ops::Range<u64>,
+        ) -> Result<()> {
+            let (_, mut first) = source.open(range.clone().into()).await?;
+            let Poll::Ready(chunk) = poll_once(first.read()).await else {
+                panic!("the first burst must be available immediately");
+            };
+            assert_eq!(chunk?.to_vec(), b"bcd");
+            assert!(poll_once(first.read()).await.is_pending());
+            drop(first);
+
+            let (_, mut retry) = source.open(range.into()).await?;
+            assert!(poll_once(retry.read()).await.is_pending());
+            Ok(())
+        }
+
+        async fn close(&mut self) -> Result<Metadata> {
+            unreachable!()
+        }
+        async fn abort(&mut self) -> Result<()> {
+            unreachable!()
+        }
+    }
+
+    let calls = Arc::new(ReadCalls::default());
+    let reader = Arc::new(CountingReader {
+        calls: calls.clone(),
+    });
+    let mut writer = ThrottleWrapper::new(ReopeningWriter, test_limiter(3));
+    let Poll::Ready(result) = poll_once(writer.write_source(reader, 1..6)).await else {
+        panic!("forwarding the range must not wait for delivery quota");
+    };
+    result?;
+    assert_eq!(calls.open.load(Ordering::Relaxed), 2);
+    assert_eq!(calls.body.load(Ordering::Relaxed), 2);
     Ok(())
 }
 

@@ -25,6 +25,7 @@ use bytes::BufMut;
 
 use crate::raw::ConcurrentTasks;
 use crate::raw::RpRead;
+use crate::raw::oio;
 use crate::raw::oio::Read as _;
 use crate::types::BytesRange;
 use crate::*;
@@ -104,7 +105,45 @@ use crate::*;
 #[derive(Clone)]
 pub struct Reader {
     ctx: Arc<ReadContext>,
-    pub(crate) upload_map: Option<Arc<dyn Fn(HttpBody) -> HttpBody + Send + Sync>>,
+}
+
+// Reopen through BufferStream so replays use the source's chunk plan and
+// update the metadata shared with the caller's reader.
+struct WriteSource(Arc<ReadContext>);
+
+impl oio::Read for WriteSource {
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+        let stream = BufferStream::create(self.0.clone(), range, None).await?;
+        Ok((
+            RpRead::default(),
+            Box::new(SourceStream(std::sync::Mutex::new(stream))),
+        ))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    async fn open(&self, _: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "streaming writes require a native target",
+        ))
+    }
+
+    async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
+        let (rp, mut stream) = self.open(range).await?;
+        Ok((rp, stream.read_all_dyn().await?))
+    }
+}
+
+// BufferStream can hold Send-only futures. Exclusive access avoids locking.
+#[cfg(not(target_arch = "wasm32"))]
+struct SourceStream(std::sync::Mutex<BufferStream>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl oio::ReadStream for SourceStream {
+    async fn read(&mut self) -> Result<Buffer> {
+        Ok(self.0.get_mut().unwrap().next().await?.unwrap_or_default())
+    }
 }
 
 /// [`Reader::fetch_with`] returns this future.
@@ -175,10 +214,11 @@ impl Reader {
     /// We don't want to expose those details to users so keep this function
     /// in crate only.
     pub(crate) fn new(ctx: ReadContext) -> Self {
-        Reader {
-            ctx: Arc::new(ctx),
-            upload_map: None,
-        }
+        Reader { ctx: Arc::new(ctx) }
+    }
+
+    pub(crate) fn into_write_source(self) -> Arc<dyn oio::ReadDyn> {
+        Arc::new(WriteSource(self.ctx))
     }
 
     /// Get complete object metadata observed by this reader.

@@ -828,51 +828,10 @@ pub(crate) fn check_complete(size: Option<u64>, actual: u64) -> Result<()> {
     }
 }
 
-/// State of a [`CompleteWriter`].
-///
-/// The writer lives in the state because each phase decides what to do with it:
-/// `Open` and `Written` keep it for the next write, `Failed` keeps it so the
-/// caller can still abort, and `Closed` holds none.
-///
-/// A failure stays recorded until the writer is closed or aborted, so a later
-/// successful operation does not clear it.
-enum State {
-    /// The writer has not accepted data yet.
-    Open(oio::Writer),
-    /// The writer accepted data and must be closed or aborted.
-    Written(oio::Writer),
-    /// The writer is closed or aborted and accepts no more data.
-    Closed,
-    /// A write, copy, or close failed. The writer is kept so the caller can
-    /// still abort it.
-    Failed(oio::Writer),
-}
-
-impl State {
-    /// Record that the writer accepted data.
-    fn written(self) -> State {
-        match self {
-            State::Open(writer) | State::Written(writer) => State::Written(writer),
-            State::Failed(writer) => State::Failed(writer),
-            State::Closed => State::Closed,
-        }
-    }
-
-    /// Record that a write, copy, or close failed.
-    fn failed(self) -> State {
-        match self {
-            State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
-                State::Failed(writer)
-            }
-            State::Closed => State::Closed,
-        }
-    }
-}
-
 struct CompleteWriter {
     append: bool,
     size: u64,
-    state: State,
+    inner: Option<oio::Writer>,
 }
 
 impl CompleteWriter {
@@ -880,7 +839,7 @@ impl CompleteWriter {
         CompleteWriter {
             append,
             size,
-            state: State::Open(inner),
+            inner: Some(inner),
         }
     }
 
@@ -927,49 +886,25 @@ impl CompleteWriter {
         Ok(builder.build())
     }
 
-    /// Move the state out so an operation can record its outcome on it.
-    ///
-    /// The writer moves to the next state through this call. `State::Closed`
-    /// fills the slot during the move, and no await point is crossed here.
-    fn take_state(&mut self) -> State {
-        std::mem::replace(&mut self.state, State::Closed)
+    fn writer(&mut self) -> Result<&mut oio::Writer> {
+        self.inner
+            .as_mut()
+            .ok_or_else(|| Error::new(ErrorKind::Unexpected, "writer has been closed or aborted"))
     }
 }
 
 impl oio::Write for CompleteWriter {
     fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
-        match &self.state {
-            State::Open(w) | State::Written(w) | State::Failed(w) => w.resume_token(),
-            State::Closed => Ok(None),
+        match &self.inner {
+            Some(writer) => writer.resume_token(),
+            None => Ok(None),
         }
     }
 
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         let len = bs.len() as u64;
-
-        // The writer stays in the state while the write runs, so a canceled
-        // write never loses it.
-        let result = match &mut self.state {
-            State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
-                writer.write(bs).await
-            }
-            State::Closed => {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "writer has been closed or aborted",
-                ));
-            }
-        };
-
-        let state = self.take_state();
-        self.state = if result.is_ok() {
-            state.written()
-        } else {
-            state.failed()
-        };
-        result?;
+        self.writer()?.write(bs).await?;
         self.size += len;
-
         Ok(())
     }
 
@@ -979,112 +914,36 @@ impl oio::Write for CompleteWriter {
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         let len = range.end - range.start;
-
-        // The writer stays in the state while the write runs, so a canceled
-        // write never loses it.
-        let result = match &mut self.state {
-            State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
-                writer.write_source(reader, range).await
-            }
-            State::Closed => {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "writer has been closed or aborted",
-                ));
-            }
-        };
-
-        let state = self.take_state();
-        self.state = if result.is_ok() {
-            state.written()
-        } else {
-            state.failed()
-        };
-        result?;
+        self.writer()?.write_source(reader, range).await?;
         self.size += len;
-
         Ok(())
     }
 
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
-        // The writer stays in the state while the copy runs, so a canceled copy
-        // never loses it.
-        let writer = match &mut self.state {
-            State::Open(writer) | State::Written(writer) | State::Failed(writer) => writer,
-            State::Closed => {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "writer has been closed or aborted",
-                ));
-            }
-        };
+        let writer = self.writer()?;
         let size = range.size().ok_or_else(|| {
             Error::new(
                 ErrorKind::Unexpected,
                 "native writer copy requires a bounded range",
             )
         })?;
-        let result = writer.copy_from(path, args, range).await;
-
-        let state = self.take_state();
-        self.state = if result.is_ok() {
-            state.written()
-        } else {
-            state.failed()
-        };
-        result?;
+        writer.copy_from(path, args, range).await?;
         self.size += size;
-
         Ok(())
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        // The writer stays in the state while closing, so a failed close can be
-        // retried.
-        let result = match &mut self.state {
-            State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
-                writer.close().await
-            }
-            State::Closed => {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "writer has been closed or aborted",
-                ));
-            }
-        };
-        let result = result.and_then(|metadata| self.check_close(metadata));
-
-        // Keep the writer when closing failed: `RetryLayer` closes it again.
-        let state = self.take_state();
-        self.state = if result.is_ok() {
-            State::Closed
-        } else {
-            state.failed()
-        };
-        result
+        // RetryLayer can retry a failed close while the writer is still present.
+        let metadata = self.writer()?.close().await?;
+        let metadata = self.check_close(metadata)?;
+        self.inner = None;
+        Ok(metadata)
     }
 
     async fn abort(&mut self) -> Result<()> {
-        let result = match &mut self.state {
-            State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
-                writer.abort().await
-            }
-            State::Closed => {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "writer has been closed or aborted",
-                ));
-            }
-        };
-
-        // Keep the writer when aborting failed, so `abort` can be retried.
-        let state = self.take_state();
-        self.state = if result.is_ok() {
-            State::Closed
-        } else {
-            state.failed()
-        };
-        result
+        self.writer()?.abort().await?;
+        self.inner = None;
+        Ok(())
     }
 }
 
@@ -1200,8 +1059,6 @@ mod tests {
 
     struct MockWriter {
         metadata: Metadata,
-        /// Number of `write` calls that fail before one succeeds.
-        write_failures: usize,
         /// Number of `close` calls that fail before one succeeds.
         close_failures: usize,
     }
@@ -1210,7 +1067,6 @@ mod tests {
         fn new(metadata: Metadata) -> Self {
             Self {
                 metadata,
-                write_failures: 0,
                 close_failures: 0,
             }
         }
@@ -1218,10 +1074,6 @@ mod tests {
 
     impl oio::Write for MockWriter {
         async fn write(&mut self, _: Buffer) -> Result<()> {
-            if self.write_failures > 0 {
-                self.write_failures -= 1;
-                return Err(Error::new(ErrorKind::Unexpected, "mock write failed"));
-            }
             Ok(())
         }
 
@@ -1382,7 +1234,6 @@ mod tests {
             .await
             .expect_err("copy_from should fail");
         assert_eq!(err.kind(), ErrorKind::Unsupported);
-        assert!(matches!(writer.state, State::Failed(_)));
 
         writer.abort().await.unwrap();
         assert!(writer.close().await.is_err());
@@ -1415,30 +1266,11 @@ mod tests {
 
         let err = writer.close().await.expect_err("first close must fail");
         assert_eq!(err.kind(), ErrorKind::Unexpected);
-        assert!(matches!(writer.state, State::Failed(_)));
 
         // The failed close keeps the writer, so a retry can still close it.
         let metadata = writer.close().await?;
         assert!(metadata.is_file());
         assert_eq!(metadata.content_length(), 3);
-        assert!(writer.close().await.is_err());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_writer_records_failure_until_closed_or_aborted() -> Result<()> {
-        let mut inner = MockWriter::new(MetadataBuilder::unknown().build());
-        inner.write_failures = 1;
-        let mut writer = CompleteWriter::new(Box::new(inner), false, 0);
-
-        assert!(writer.write(Buffer::from("abc")).await.is_err());
-        assert!(matches!(writer.state, State::Failed(_)));
-
-        // A later successful write does not clear the recorded failure.
-        writer.write(Buffer::from("abc")).await?;
-        assert!(matches!(writer.state, State::Failed(_)));
-
-        writer.abort().await?;
         assert!(writer.close().await.is_err());
         Ok(())
     }

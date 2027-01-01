@@ -256,7 +256,29 @@ impl FsCore {
         // metadata from the previous file must be replaced explicitly.
         #[cfg(unix)]
         if let Some(user_metadata) = user_metadata {
-            Self::replace_user_metadata(&to, Some(&user_metadata))?;
+            use std::os::unix::fs::PermissionsExt;
+
+            // The copy carries over the source mode, and setting a "user."
+            // xattr requires write permission on the destination. Grant it to
+            // the owner only while a read-only destination is updated.
+            let permissions = tokio::fs::metadata(&to)
+                .await
+                .map_err(new_std_io_error)?
+                .permissions();
+            let read_only = permissions.mode() & 0o200 == 0;
+            if read_only {
+                let writable = std::fs::Permissions::from_mode(permissions.mode() | 0o200);
+                tokio::fs::set_permissions(&to, writable)
+                    .await
+                    .map_err(new_std_io_error)?;
+            }
+            let replaced = Self::replace_user_metadata(&to, Some(&user_metadata));
+            if read_only {
+                tokio::fs::set_permissions(&to, permissions)
+                    .await
+                    .map_err(new_std_io_error)?;
+            }
+            replaced?;
         }
 
         Ok(size)
@@ -970,6 +992,37 @@ mod tests {
         op.copy(src, dst).await.unwrap();
 
         assert_eq!(FsCore::get_user_metadata(&dst_path).unwrap(), meta);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_copy_read_only_source_preserves_user_metadata_and_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        if !xattrs_supported(temp_dir.path()) {
+            return;
+        }
+        let op =
+            Operator::new(crate::Fs::default().root(temp_dir.path().to_str().unwrap())).unwrap();
+
+        op.write_with("src", "content")
+            .user_metadata([("key".to_string(), "value".to_string())])
+            .await
+            .unwrap();
+        let read_only = std::fs::Permissions::from_mode(0o444);
+        std::fs::set_permissions(temp_dir.path().join("src"), read_only).unwrap();
+
+        op.copy("src", "dst").await.unwrap();
+
+        assert_eq!(op.read("dst").await.unwrap().to_bytes(), "content");
+        let meta = op.stat("dst").await.unwrap();
+        assert_eq!(meta.user_metadata().unwrap().get("key"), Some("value"));
+        let mode = std::fs::metadata(temp_dir.path().join("dst"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o444);
     }
 
     #[cfg(unix)]

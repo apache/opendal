@@ -197,6 +197,10 @@ impl oio::Write for FtpLazyWriter {
         self.inner().await?.write(bs).await
     }
 
+    async fn write_source(&mut self, reader: Reader, range: std::ops::Range<u64>) -> Result<()> {
+        self.inner().await?.write_source(reader, range).await
+    }
+
     async fn close(&mut self) -> Result<Metadata> {
         // Create the inner writer even when nothing was written so that
         // closing the writer still creates or touches the remote file and

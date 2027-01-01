@@ -93,6 +93,9 @@ each range. The server's payload limit bounds each request. Set `chunk` to
 limit how much data a retry replays. Without it, a retry replays the entire
 input. `concurrent` does not change the SFTP pipeline depth.
 
+FTP streams the input in order over one data connection and ignores
+`concurrent`. A retry continues from the next unsent byte.
+
 The write side retains stream buffers per active request. Account separately
 for source prefetch, read concurrency, and layers that cache whole objects.
 Use separate concurrency limit pools so uploads waiting for reads cannot

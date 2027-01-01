@@ -679,7 +679,7 @@ impl OssCore {
     pub async fn oss_delete_objects(
         &self,
         ctx: &OperationContext,
-        paths: Vec<(String, OpDelete)>,
+        paths: &[(String, OpDelete)],
     ) -> Result<Response<Buffer>> {
         let url = format!("{}/?delete", self.endpoint);
 
@@ -687,9 +687,9 @@ impl OssCore {
 
         let content = quick_xml::se::to_string(&DeleteObjectsRequest {
             object: paths
-                .into_iter()
+                .iter()
                 .map(|(path, op)| DeleteObjectsRequestObject {
-                    key: build_absolute_path(&self.root, &path),
+                    key: build_absolute_path(&self.root, path),
                     version_id: op.version().map(|v| v.to_owned()),
                 })
                 .collect(),

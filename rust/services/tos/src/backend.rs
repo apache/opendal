@@ -32,6 +32,7 @@ use crate::writer::TosWriter;
 use bytes::Buf;
 use http::StatusCode;
 use opendal_core::OperationContext;
+use opendal_core::options;
 use opendal_core::raw::*;
 use opendal_core::{Buffer, Builder, Capability, Error, ErrorKind, Hints, Result};
 use reqsign_core::OsEnv;
@@ -502,7 +503,9 @@ impl Service for TosBackend {
             ));
         }
 
-        let args = OpDelete::new().into_version(&marker);
+        let mut options = options::DeleteOptions::default();
+        options.version = Some(marker);
+        let args = OpDelete::from_options(&self.capability(), options)?;
         let req = self.core.tos_delete_object_request(path, &args)?;
         let req = self.core.sign(ctx, req).await?;
         // Replaying discovery after a lost response can remove the next marker.

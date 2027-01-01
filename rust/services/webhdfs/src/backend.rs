@@ -33,6 +33,7 @@ use super::message::BooleanResp;
 use super::message::FileStatusType;
 use super::message::FileStatusWrapper;
 use super::reader::*;
+use super::writer::WebhdfsBlockWriter;
 use super::writer::WebhdfsWriter;
 use super::writer::WebhdfsWriters;
 use opendal_core::raw::oio;
@@ -361,7 +362,7 @@ impl Service for WebhdfsBackend {
         let w = if args.append() {
             WebhdfsWriters::Two(oio::AppendWriter::new(w))
         } else {
-            WebhdfsWriters::One(oio::BlockWriter::new(
+            WebhdfsWriters::One(WebhdfsBlockWriter::new(
                 ctx.executor().clone(),
                 w,
                 args.concurrent(),

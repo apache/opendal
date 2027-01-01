@@ -1158,6 +1158,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn close_after_a_partly_accepted_write_does_not_send_again() -> Result<()> {
+        let (mut writer, requests) = upload_writer((true, 1), vec![], vec![Reply::Lost]).await?;
+        // The first upload fails while `write` still holds the last of the three blocks.
+        let err = writer.write("dataDATAlast").await.unwrap_err();
+        assert!(!err.is_temporary(), "{err}");
+        for _ in 0..2 {
+            let err = writer.close().await.unwrap_err();
+            assert!(!err.is_temporary(), "{err}");
+        }
+        assert_eq!(requests_of(&requests, "UPLOAD").len(), 1);
+        assert_sent_once(&requests);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn canceled_upload_is_not_sent_again() -> Result<()> {
         // Concurrent uploads run in their own tasks, which survive a dropped future.
         for layout in [(false, 1), (true, 1)] {

@@ -73,9 +73,12 @@ Every `CREATE` is sent with `overwrite=true`. If the connection breaks, a DataNo
 later one to the same path has finished, and replace the complete file with a partial one.
 
 So if an upload may have reached a DataNode and its outcome is unknown, the writer does not repeat it, even with
-`RetryLayer`. This includes lost replies, canceled uploads and gateway errors such as 503. The write fails, and closing
-the writer again returns the recorded error. `RetryLayer` can still repeat temporary failures to get the upload URL,
-uploads whose connection was refused, and uploads that HDFS rejects because of safe mode.
+`RetryLayer`. This includes lost replies, canceled uploads and gateway errors such as 503. `RetryLayer` can still repeat
+temporary failures to get the upload URL, uploads whose connection was refused, and uploads that HDFS rejects because of
+safe mode.
+
+If such an upload fails while the writer is being closed, closing it again returns the recorded error. If it fails during a
+`write`, closing the writer fails too, but the error may only say that the writer must be aborted.
 
 The late upload can even overwrite a separate, later write to the same path that has already succeeded. This affects
 all writes that go directly to the target, including those that fit in one chunk when `atomic_write_dir` is set. A late

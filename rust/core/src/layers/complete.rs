@@ -134,7 +134,7 @@ impl CompleteService {
 }
 
 impl Service for CompleteService {
-    type Reader = CompleteReader<oio::Reader>;
+    type Reader = CompleteReader<TwoWays<oio::Reader, SuffixReader>>;
     type Writer = CompleteWriter;
     type Lister = CompleteLister;
     type Deleter = CompleteDeleter;
@@ -169,18 +169,22 @@ impl Service for CompleteService {
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
         let capability = self.inner.capability();
-        // A length hint can resolve a suffix even when the service has no stat.
-        if self.fallbacks.suffix_read() && capability.read() && !capability.read_with_suffix() {
-            let reader = self.inner.read(ctx, path, args.clone())?;
-            return Ok(CompleteReader::new(Box::new(SuffixReader {
+        let reader = if self.fallbacks.suffix_read()
+            && capability.read()
+            && capability.stat()
+            && !capability.read_with_suffix()
+        {
+            TwoWays::Two(SuffixReader {
                 ctx: ctx.clone(),
                 srv: self.inner.clone(),
                 path: path.to_string(),
-                args,
-                inner: reader,
-            })));
-        }
-        Ok(CompleteReader::new(self.inner.read(ctx, path, args)?))
+                version: args.version().map(str::to_owned),
+                inner: self.inner.read(ctx, path, args)?,
+            })
+        } else {
+            TwoWays::One(self.inner.read(ctx, path, args)?)
+        };
+        Ok(CompleteReader::new(reader))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
@@ -611,34 +615,13 @@ struct SuffixReader {
     ctx: OperationContext,
     srv: Servicer,
     path: String,
-    args: OpRead,
+    version: Option<String>,
     inner: oio::Reader,
 }
 
 impl SuffixReader {
     async fn stat_content_length(&self) -> Result<u64> {
-        self.check_stat_for_suffix()?;
-        let args = options::StatOptions {
-            version: self.args.version().map(str::to_owned),
-            ..Default::default()
-        }
-        .into();
-
-        stat_read_length(&self.ctx, &self.srv, &self.path, args).await
-    }
-
-    fn check_stat_for_suffix(&self) -> Result<()> {
-        let capability = self.srv.capability();
-        if !capability.stat() {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "suffix read simulation requires stat or a content length hint",
-            )
-            .with_operation(Operation::Read)
-            .with_context("service", self.srv.info().scheme())
-            .with_context("path", &self.path));
-        }
-        if self.args.version().is_some() && !capability.stat_with_version() {
+        if self.version.is_some() && !self.srv.capability().stat_with_version() {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "suffix read simulation needs stat for the requested version",
@@ -647,7 +630,12 @@ impl SuffixReader {
             .with_context("service", self.srv.info().scheme())
             .with_context("path", &self.path));
         }
-        Ok(())
+        let args = options::StatOptions {
+            version: self.version.clone(),
+            ..Default::default()
+        }
+        .into();
+        stat_read_length(&self.ctx, &self.srv, &self.path, args).await
     }
 
     fn suffix_to_range(content_length: u64, size: u64) -> BytesRange {
@@ -668,23 +656,12 @@ impl SuffixReader {
         .with_context("actual_size", actual_size.to_string())
     }
 
-    async fn read_suffix<T, F>(
-        &self,
-        size: u64,
-        read_range: impl Fn(BytesRange) -> F,
-    ) -> Result<(RpRead, T)>
-    where
-        F: std::future::Future<Output = Result<(RpRead, T)>>,
-    {
-        if let Some(hint) = self.args.content_length_hint() {
-            return read_range(Self::suffix_to_range(hint, size)).await;
-        }
-
+    async fn open_suffix(&self, size: u64) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let mut expected_len = self.stat_content_length().await?;
         let mut retried = false;
         loop {
             let resolved = Self::suffix_to_range(expected_len, size);
-            match read_range(resolved).await {
+            match self.inner.open_dyn(resolved).await {
                 Ok((rp, body)) => {
                     if let Some(actual_len) = rp
                         .metadata()
@@ -717,24 +694,26 @@ impl SuffixReader {
     }
 }
 
-impl oio::Read for SuffixReader {
+impl oio::Read for TwoWays<oio::Reader, SuffixReader> {
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-        match range {
-            BytesRange::Suffix { size } => {
-                self.read_suffix(size, |resolved| self.inner.open(resolved))
-                    .await
-            }
-            _ => self.inner.open(range).await,
+        match self {
+            Self::One(reader) => reader.open(range).await,
+            Self::Two(reader) => match range {
+                BytesRange::Suffix { size } => reader.open_suffix(size).await,
+                _ => reader.inner.open(range).await,
+            },
         }
     }
 
     async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
-        match range {
-            BytesRange::Suffix { size } => {
-                self.read_suffix(size, |resolved| self.inner.read(resolved))
-                    .await
+        match self {
+            Self::One(reader) => reader.read(range).await,
+            Self::Two(_) if range.is_suffix() => {
+                // Revalidate the length before a bounded read can reject a shortened response.
+                let (rp, mut stream) = self.open(range).await?;
+                Ok((rp, stream.read_all_dyn().await?))
             }
-            _ => self.inner.read(range).await,
+            Self::Two(reader) => reader.inner.read(range).await,
         }
     }
 }

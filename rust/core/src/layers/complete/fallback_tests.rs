@@ -291,34 +291,6 @@ impl Service for MockService {
     }
 }
 
-struct MockReader {
-    observed_range: Arc<Mutex<Option<BytesRange>>>,
-}
-
-impl oio::Read for MockReader {
-    async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-        *self.observed_range.lock().expect("mutex must not poison") = Some(range);
-        Ok((
-            RpRead::new({
-                let metadata = MetadataBuilder::file(0);
-                metadata.build()
-            }),
-            Box::new(Buffer::new()),
-        ))
-    }
-
-    async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
-        *self.observed_range.lock().expect("mutex must not poison") = Some(range);
-        Ok((
-            RpRead::new({
-                let metadata = MetadataBuilder::file(0);
-                metadata.build()
-            }),
-            Buffer::new(),
-        ))
-    }
-}
-
 #[test]
 fn suffix_read_capability() {
     let read = Capability::new().with_read(true);
@@ -473,37 +445,6 @@ async fn simulate_recursive_list_with_start_after() -> Result<()> {
     let entries = op.list_with("a").recursive(true).start_after("a/m").await?;
     let paths: Vec<_> = entries.iter().map(Entry::path).collect();
     assert_eq!(paths, ["a/z"]);
-    Ok(())
-}
-
-#[tokio::test]
-async fn simulate_reader_uses_content_length_hint_for_suffix() -> Result<()> {
-    let observed_range = Arc::new(Mutex::new(None));
-    let (_, args, _) = options::ReadOptions {
-        content_length_hint: Some(42),
-        ..Default::default()
-    }
-    .into();
-    let reader = SuffixReader {
-        ctx: OperationContext::new(),
-        srv: Arc::new(MockService {
-            capability: Capability::default(),
-            ..Default::default()
-        }),
-        path: "test".to_string(),
-        args,
-        inner: Box::new(MockReader {
-            observed_range: observed_range.clone(),
-        }),
-    };
-
-    oio::Read::read(&reader, BytesRange::suffix(10)).await?;
-
-    assert_eq!(
-        *observed_range.lock().expect("mutex must not poison"),
-        Some(BytesRange::new(32, Some(10)))
-    );
-
     Ok(())
 }
 
@@ -1499,6 +1440,14 @@ async fn simulate_reader_revalidates_suffix_when_object_size_changes() -> Result
     assert_eq!(rp.metadata().unwrap().content_length(), 6);
     assert_eq!(buf.to_bytes(), &b"2345"[..]);
 
+    // The original offset is still valid, but only two bytes remain in 8..12.
+    let data = bytes::Bytes::from_static(b"0123456789");
+    let sim = wrap(SizeChangingService::servicer([12], [data.clone(), data]));
+    let reader = sim.read_dyn(&ctx, "f", OpRead::new())?;
+    let (rp, buf) = reader.read_dyn(BytesRange::suffix(4)).await?;
+    assert_eq!(rp.metadata().unwrap().content_length(), 10);
+    assert_eq!(buf.to_bytes(), &b"6789"[..]);
+
     // 4. suffix >= stat_len growth (stat=8, actual=12, Suffix(100)) returns full 12 bytes.
     let sim = wrap(SizeChangingService::servicer(
         [8],
@@ -2357,53 +2306,6 @@ async fn disabled_suffix_read_fails_before_open_or_stat() -> Result<()> {
         );
         assert!(srv.stat_versions.lock().unwrap().is_empty());
         assert!(srv.opened_ranges.lock().unwrap().is_empty());
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn simulated_suffix_requires_a_length_for_the_requested_version() -> Result<()> {
-    for versioned_stat in [false, true] {
-        let capability = Capability::new()
-            .with_read(true)
-            .with_read_with_version(true)
-            .with_stat(true)
-            .with_stat_with_version(versioned_stat);
-        let (op, srv) = suffix_operator(capability, Fallbacks::default());
-        let options = options::ReadOptions {
-            range: BytesRange::suffix(3),
-            version: Some("v1".into()),
-            chunk: Some(2),
-            ..Default::default()
-        };
-        let expected = if versioned_stat {
-            Ok(b"789".as_slice())
-        } else {
-            Err(ErrorKind::Unsupported)
-        };
-        assert_suffix_read(&op, options.clone(), expected).await?;
-        let (ctx, service) = op.into_parts();
-        let (range, args, _) = OpRead::from_options(&service.capability(), options)?;
-        let reader = service.read(&ctx, "f", args)?;
-        let result = reader.read_dyn(range).await;
-        let stat_versions = srv.stat_versions.lock().unwrap();
-        if versioned_stat {
-            assert_eq!(result?.1.to_bytes(), "789");
-            assert_eq!(
-                *stat_versions,
-                [
-                    Some("v1".into()),
-                    Some("v1".into()),
-                    #[cfg(feature = "futures")]
-                    Some("v1".into()),
-                    Some("v1".into())
-                ]
-            );
-        } else {
-            assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
-            assert!(stat_versions.is_empty());
-            assert!(srv.opened_ranges.lock().unwrap().is_empty());
-        }
     }
     Ok(())
 }

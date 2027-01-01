@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Released C setters and their Go functional options."""
+"""Released C setters and their Go options."""
 
 import re
 from dataclasses import dataclass, field
@@ -32,6 +32,16 @@ class OptionsSpec:
     binding_note: str = ""
     docs: dict[str, list[str]] = field(default_factory=dict)
     rewrites: list[tuple[str, str, str]] = field(default_factory=list)
+
+
+# Go operations that take a public options struct instead of functional options.
+GO_STRUCT_OPTIONS = {
+    "CopyOptions": "[Operator.CopyWith] and [Operator.CopierWith]",
+    "DeleterOptions": "[Operator.DeleterWith]",
+    "RenameOptions": "[Operator.RenameWith]",
+    "RestoreOptions": "[Operator.RestoreWith]",
+    "WriteOptions": "[Operator.WriteWith], [Operator.WriterWith] and [Operator.PresignWriteWith]",
+}
 
 
 # Keep the released setter representation and Go parameter independent of core declaration order.
@@ -487,7 +497,7 @@ class Docs:
         def rewrite(code):
             name = code.removeprefix(spec.core + "::").removeprefix("Self::")
             if name in fields:
-                if go and spec.core in ("CopyOptions", "WriteOptions"):
+                if go and spec.core in GO_STRUCT_OPTIONS:
                     return spec.core + "." + pascal(name)
                 return prefix + "With" + pascal(name) if go else name
             path = code.removeprefix("crate::")
@@ -582,7 +592,7 @@ def notes(representation, core, param):
         case "string":
             c_note = "The setter copies the string before returning. An empty string is an explicit value."
             c_param = "A readable NUL-terminated UTF-8 string, or NULL to clear."
-            if core not in ("CopyOptions", "WriteOptions"):
+            if core not in GO_STRUCT_OPTIONS:
                 go_note = "An empty string is an explicit value. Omit this option to leave it unset."
         case "optional_u64" if core == "CopyOptions":
             go_note = "A nil pointer omits the hint. A pointer to zero asserts an empty source."
@@ -596,7 +606,7 @@ def notes(representation, core, param):
         case "metadata":
             c_note = "The setter copies the metadata before returning. The caller retains ownership."
             c_param = "A valid `opendal_metadata` for the duration of the call, or NULL to clear."
-            if core in ("CopyOptions", "WriteOptions"):
+            if core in GO_STRUCT_OPTIONS:
                 go_note = "A nil value leaves the condition unset."
             else:
                 go_note = "Pass nil to clear an earlier condition set by this option."
@@ -748,7 +758,7 @@ def options_model(core, spec, docs):
     parsed = {f.name: f for f in core.fields}
     rendered = ["\n".join(core.doc)]
     fields = []
-    public_fields = spec.core in ("CopyOptions", "WriteOptions")
+    public_fields = spec.core in GO_STRUCT_OPTIONS
     go_struct = []
     for name, rep, param in spec.fields:
         if spec.binding_note and f"`{name}`" not in spec.binding_note:
@@ -864,12 +874,9 @@ def options_model(core, spec, docs):
     if not go_doc:
         raise ValueError(f"missing Go options summary for {spec.core}")
     if public_fields:
-        go_doc[0] = (
-            "WriteOptions configures [Operator.WriteWith], [Operator.WriterWith] and [Operator.PresignWriteWith]."
-            if spec.core == "WriteOptions"
-            else "CopyOptions configures [Operator.CopyWith] and [Operator.CopierWith]."
-        )
-        go_doc[1:1] = ["", "A nil string pointer omits the option. An empty string is an explicit value."]
+        go_doc[0] = f"{spec.core} configures {GO_STRUCT_OPTIONS[spec.core]}."
+        if any(f["repr"] == "string" for f in fields):
+            go_doc[1:1] = ["", "A nil string pointer omits the option. An empty string is an explicit value."]
     else:
         go_doc[0] = f"With{prefix}Fn is a functional option for " + go_doc[0].removeprefix("Options for ")
     width = max((len(key) for key, _ in go_struct), default=0)
@@ -881,6 +888,7 @@ def options_model(core, spec, docs):
         "free_doc": free_doc,
         "fallible": any(f["repr"] == "millis" for f in fields),
         "go_prefix": prefix,
+        "go_public_fields": public_fields,
         "go_doc": go_doc,
         "go_type": spec.core if public_fields else lower_first(prefix) + "Options",
         "go_struct": [f"{key:<{width}} {ty}" for key, ty in go_struct],

@@ -39,7 +39,7 @@ type WriteChecksum struct {
 {% for line in o.go_doc %}
 //{{ " " ~ line if line else "" }}
 {%- endfor %}
-{%- if o.core in ["CopyOptions", "WriteOptions"] %}
+{%- if o.go_public_fields %}
 type {{ o.go_type }} struct {
 {%- for f in o.fields %}
 {%- for line in f.go_doc %}

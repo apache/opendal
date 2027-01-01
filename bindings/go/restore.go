@@ -22,10 +22,16 @@ import (
 	"runtime"
 )
 
-// Restore recovers the latest deleted state of a file by default.
-// Use RestoreWithVersion to select a historical version. Add
-// RestoreWithIfNotExists(true) to protect a file recreated at path.
-func (op *Operator) Restore(ctx context.Context, path string, opts ...WithRestoreFn) error {
+// Restore recovers the latest deleted state of a file.
+// Use [Operator.RestoreWith] to select a historical version.
+func (op *Operator) Restore(ctx context.Context, path string) error {
+	return op.RestoreWith(ctx, path, nil)
+}
+
+// RestoreWith restores a file using opts. Passing nil is equivalent to
+// calling [Operator.Restore]. Set [RestoreOptions.Version] together with
+// [RestoreOptions.IfNotExists] to protect a file recreated at path.
+func (op *Operator) RestoreWith(ctx context.Context, path string, opts *RestoreOptions) error {
 	inner, release, err := op.acquire()
 	if err != nil {
 		return err
@@ -36,9 +42,8 @@ func (op *Operator) Restore(ctx context.Context, path string, opts ...WithRestor
 	}
 
 	var cOpts *opendalRestoreOptions
-	if len(opts) > 0 {
-		o := parseRestoreOptions(opts...)
-		cOpts, err = newOpendalRestoreOptions(op.ffi, o)
+	if opts != nil {
+		cOpts, err = newOpendalRestoreOptions(op.ffi, opts)
 		if err != nil {
 			return err
 		}

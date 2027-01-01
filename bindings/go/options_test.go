@@ -78,10 +78,9 @@ var (
 )
 
 var (
-	_ func(*deleterOptions)                                        = WithDeleterFn(nil)
-	_ func(uint) WithDeleterFn                                     = DeleterWithConcurrent
-	_ func(*Operator, context.Context) (*Deleter, error)           = (*Operator).Deleter
-	_ func(*Operator, context.Context, func(*Deleter) error) error = (*Operator).WithDeleter
+	_ func(*Operator, context.Context, *DeleterOptions) (*Deleter, error) = (*Operator).DeleterWith
+	_ func(*Operator, context.Context) (*Deleter, error)                  = (*Operator).Deleter
+	_ func(*Operator, context.Context, func(*Deleter) error) error        = (*Operator).WithDeleter
 )
 
 // The read options released before options.go was generated from core.
@@ -141,10 +140,10 @@ var (
 )
 
 var (
-	_ func(*Operator, context.Context, string, string) error                  = (*Operator).Rename
-	_ func(*Operator, context.Context, string, string, ...WithRenameFn) error = (*Operator).RenameWithOptions
-	_ func(*renameOptions)                                                    = WithRenameFn(nil)
-	_ func(bool) WithRenameFn                                                 = RenameWithIfNotExists
+	_ func(*Operator, context.Context, string, string) error                 = (*Operator).Rename
+	_ func(*Operator, context.Context, string, string, *RenameOptions) error = (*Operator).RenameWith
+	_ func(*Operator, context.Context, string) error                         = (*Operator).Restore
+	_ func(*Operator, context.Context, string, *RestoreOptions) error        = (*Operator).RestoreWith
 )
 
 // exportedFuncs returns the sorted package-level functions whose names start
@@ -210,11 +209,26 @@ func TestDeleteOptionsExportedSet(t *testing.T) {
 	}
 }
 
-func TestDeleterOptionsExportedSet(t *testing.T) {
-	options := exportedFuncs(t, "DeleterWith")
-	if !slices.Equal(options, []string{"DeleterWithConcurrent"}) {
-		t.Fatalf("exported deleter options = %v, want [DeleterWithConcurrent]", options)
+func checkOptionFields(t *testing.T, typ reflect.Type, want ...string) {
+	t.Helper()
+	prefix := strings.TrimSuffix(typ.Name(), "Options") + "With"
+	if funcs := exportedFuncs(t, prefix); len(funcs) != 0 {
+		t.Fatalf("unexpected %s constructors: %v", typ, funcs)
 	}
+	var fields []string
+	for _, field := range reflect.VisibleFields(typ) {
+		if field.IsExported() {
+			fields = append(fields, field.Name)
+		}
+	}
+	slices.Sort(fields)
+	if !slices.Equal(fields, want) {
+		t.Fatalf("exported %s fields = %v, want %v", typ, fields, want)
+	}
+}
+
+func TestDeleterOptionsExportedSet(t *testing.T) {
+	checkOptionFields(t, reflect.TypeFor[DeleterOptions](), "Concurrent")
 }
 
 // TestReadOptionsExportedSet fails when the generator adds or drops a read
@@ -250,53 +264,23 @@ func TestReaderOptionsExportedSet(t *testing.T) {
 
 // TestWriteOptionsExportedSet fails when the generator adds or drops a write option.
 func TestWriteOptionsExportedSet(t *testing.T) {
-	if funcs := exportedFuncs(t, "WriteWith"); len(funcs) != 0 {
-		t.Fatalf("unexpected write option constructors: %v", funcs)
-	}
-	var fields []string
-	for _, field := range reflect.VisibleFields(reflect.TypeFor[WriteOptions]()) {
-		if field.IsExported() {
-			fields = append(fields, field.Name)
-		}
-	}
-	slices.Sort(fields)
-	want := []string{
+	checkOptionFields(t, reflect.TypeFor[WriteOptions](),
 		"Append", "CacheControl", "Checksum", "Chunk", "Concurrent", "ContentDisposition", "ContentEncoding", "ContentLanguage", "ContentType", "Expires",
 		"IfMatch", "IfNoneMatch", "IfNotChanged", "IfNotExists", "IfVersionMatch", "IfVersionNotMatch",
 		"UserMetadata",
-	}
-	if !slices.Equal(fields, want) {
-		t.Fatalf("exported write options = %v, want %v", fields, want)
-	}
+	)
 }
 
 func TestCopyOptionsExportedSet(t *testing.T) {
-	if funcs := exportedFuncs(t, "CopyWith"); len(funcs) != 0 {
-		t.Fatalf("unexpected copy option constructors: %v", funcs)
-	}
-	var fields []string
-	for _, field := range reflect.VisibleFields(reflect.TypeFor[CopyOptions]()) {
-		if field.IsExported() {
-			fields = append(fields, field.Name)
-		}
-	}
-	slices.Sort(fields)
-	want := []string{
+	checkOptionFields(t, reflect.TypeFor[CopyOptions](),
 		"CacheControl", "Chunk", "Concurrent", "ContentDisposition", "ContentEncoding", "ContentLanguage", "ContentType",
 		"IfMatch", "IfNoneMatch", "IfNotChanged", "IfNotExists", "IfVersionMatch", "IfVersionNotMatch",
 		"ReplaceMetadata", "SourceContentLengthHint", "SourceVersion", "UserMetadata",
-	}
-	if !slices.Equal(fields, want) {
-		t.Fatalf("exported copy options = %v, want %v", fields, want)
-	}
+	)
 }
 
 func TestRenameOptionsExportedSet(t *testing.T) {
-	options := exportedFuncs(t, "RenameWith")
-	want := []string{"RenameWithIfNotExists"}
-	if !slices.Equal(options, want) {
-		t.Fatalf("exported rename options = %v, want %v", options, want)
-	}
+	checkOptionFields(t, reflect.TypeFor[RenameOptions](), "IfNotExists")
 }
 
 func TestRenameOptionsOnFs(t *testing.T) {
@@ -312,42 +296,92 @@ func TestRenameOptionsOnFs(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		src  string
-		opts []WithRenameFn
+		opts *RenameOptions
 	}{
 		{"omitted", nil},
-		{"explicit-false", []WithRenameFn{RenameWithIfNotExists(false)}},
-		{"last-wins", []WithRenameFn{RenameWithIfNotExists(true), nil, RenameWithIfNotExists(false)}},
+		{"explicit-false", &RenameOptions{IfNotExists: false}},
 	} {
 		if _, err := op.Write(ctx, tc.src, []byte(tc.src)); err != nil {
 			t.Fatal(err)
 		}
-		if err := op.RenameWithOptions(ctx, tc.src, "dest", tc.opts...); err != nil {
+		if err := op.RenameWith(ctx, tc.src, "dest", tc.opts); err != nil {
 			t.Fatal(err)
 		}
 		if data, err := op.Read(ctx, "dest"); err != nil || string(data) != tc.src {
 			t.Fatalf("Read(dest) = %q, %v, want %q", data, err, tc.src)
 		}
 	}
+	if _, err := op.Write(ctx, "source", []byte("replacement")); err != nil {
+		t.Fatal(err)
+	}
+	opts := &RenameOptions{IfNotExists: true}
+	err = op.RenameWith(ctx, "source", "dest", opts)
+	var opErr *Error
+	want := CodeConditionNotMatch
+	if !op.Info().GetCapability().RenameWithIfNotExists() {
+		want = CodeUnsupported
+	}
+	if !errors.As(err, &opErr) || opErr.Code() != want {
+		t.Fatalf("conditional rename = %v, want code %v", err, want)
+	}
+	opts.IfNotExists = false
+	if err := op.RenameWith(ctx, "source", "dest", opts); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := op.Read(ctx, "dest"); err != nil || string(data) != "replacement" {
+		t.Fatalf("Read(dest) = %q, %v, want replacement", data, err)
+	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	err = op.RenameWithOptions(cancelled, "dest", "other", RenameWithIfNotExists(true))
+	err = op.RenameWith(cancelled, "dest", "other", &RenameOptions{IfNotExists: true})
 	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("RenameWithOptions = %v, want context.Canceled", err)
+		t.Fatalf("RenameWith = %v, want context.Canceled", err)
 	}
 }
 
-var (
-	_ func(*restoreOptions)                                            = WithRestoreFn(nil)
-	_ func(string) WithRestoreFn                                       = RestoreWithVersion
-	_ func(bool) WithRestoreFn                                         = RestoreWithIfNotExists
-	_ func(*Operator, context.Context, string, ...WithRestoreFn) error = (*Operator).Restore
-)
-
 func TestRestoreOptionsExportedSet(t *testing.T) {
-	options := exportedFuncs(t, "RestoreWith")
-	want := []string{"RestoreWithIfNotExists", "RestoreWithVersion"}
-	if !slices.Equal(options, want) {
-		t.Fatalf("exported restore options = %v, want %v", options, want)
+	checkOptionFields(t, reflect.TypeFor[RestoreOptions](), "IfNotExists", "Version")
+}
+
+func TestRestoreOptionsReachC(t *testing.T) {
+	ffi := &bindings{}
+	op := &Operator{ffi: ffi, inner: &opendalOperator{}}
+	var calls []string
+	ffi.cRestoreOptionsNew = func() *opendalRestoreOptions { return &opendalRestoreOptions{} }
+	ffi.cRestoreOptionsSetVersion = func(_ *opendalRestoreOptions, v *byte) {
+		calls = append(calls, "version="+BytePtrToString(v))
+	}
+	ffi.cRestoreOptionsSetIfNotExists = func(_ *opendalRestoreOptions, v bool) {
+		if v {
+			calls = append(calls, "if-not-exists")
+		}
+	}
+	ffi.cOperatorRestore = func(_ *opendalOperator, _ *byte, opts *opendalRestoreOptions, _ *opendalCancelToken) *opendalError {
+		if opts == nil {
+			calls = append(calls, "default")
+		} else {
+			calls = append(calls, "restore")
+		}
+		return nil
+	}
+	ffi.cRestoreOptionsFree = func(*opendalRestoreOptions) { calls = append(calls, "free") }
+
+	for _, tc := range []struct {
+		opts *RestoreOptions
+		want []string
+	}{
+		{nil, []string{"default"}},
+		{&RestoreOptions{}, []string{"restore", "free"}},
+		{&RestoreOptions{Version: new("")}, []string{"version=", "restore", "free"}},
+		{&RestoreOptions{Version: new("v1"), IfNotExists: true}, []string{"version=v1", "if-not-exists", "restore", "free"}},
+	} {
+		calls = nil
+		if err := op.RestoreWith(context.Background(), "file", tc.opts); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(calls, tc.want) {
+			t.Fatalf("restore calls = %v, want %v", calls, tc.want)
+		}
 	}
 }
 
@@ -362,23 +396,23 @@ func TestRestoreOptionsOnMemory(t *testing.T) {
 
 	for _, tc := range []struct {
 		name string
-		opts []WithRestoreFn
+		opts *RestoreOptions
 		want ErrorCode
 	}{
 		{"default", nil, CodeUnsupported},
-		{"oversized version", []WithRestoreFn{RestoreWithVersion(strings.Repeat("x", 1<<16))}, CodeConfigInvalid},
-		{"missing version", []WithRestoreFn{RestoreWithIfNotExists(true)}, CodeConfigInvalid},
-		{"version", []WithRestoreFn{RestoreWithVersion("v1"), RestoreWithIfNotExists(true)}, CodeUnsupported},
-		{"explicit empty version", []WithRestoreFn{RestoreWithVersion(""), RestoreWithIfNotExists(true)}, CodeUnsupported},
-		{"reset condition", []WithRestoreFn{RestoreWithIfNotExists(true), nil, RestoreWithIfNotExists(false)}, CodeUnsupported},
+		{"zero value", &RestoreOptions{}, CodeUnsupported},
+		{"oversized version", &RestoreOptions{Version: new(strings.Repeat("x", 1<<16))}, CodeConfigInvalid},
+		{"missing version", &RestoreOptions{IfNotExists: true}, CodeConfigInvalid},
+		{"version", &RestoreOptions{Version: new("v1"), IfNotExists: true}, CodeUnsupported},
+		{"explicit empty version", &RestoreOptions{Version: new(""), IfNotExists: true}, CodeUnsupported},
 	} {
-		err := op.Restore(t.Context(), "file", tc.opts...)
+		err := op.RestoreWith(t.Context(), "file", tc.opts)
 		var opErr *Error
 		if !errors.As(err, &opErr) || opErr.Code() != tc.want {
 			t.Errorf("Restore(%s) = %v, want code %v", tc.name, err, tc.want)
 		}
 	}
-	if err := op.Restore(t.Context(), "file", RestoreWithVersion("\xff")); !errors.Is(err, errInvalidUTF8) {
+	if err := op.RestoreWith(t.Context(), "file", &RestoreOptions{Version: new("\xff")}); !errors.Is(err, errInvalidUTF8) {
 		t.Fatalf("Restore with invalid version = %v, want %v", err, errInvalidUTF8)
 	}
 }

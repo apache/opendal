@@ -372,8 +372,14 @@ async fn final_chunk_is_withheld_and_mismatch_stays_latched() -> Result<()> {
     let reader = op.reader("object").await?;
     let mut stream = reader.into_stream(0..9).await?;
     assert_eq!(stream.next().await?.unwrap().to_bytes(), "1234");
+    assert_mismatch(stream.next().await.unwrap_err());
+    assert!(stream.next().await?.is_none());
+
+    let reader = op.service().read(op.context(), "object", OpRead::new())?;
+    let (_, mut verifier) = reader.open_dyn((0..9).into()).await?;
+    assert_eq!(verifier.read_dyn().await?.to_bytes(), "1234");
     for _ in 0..2 {
-        assert_mismatch(stream.next().await.unwrap_err());
+        assert_mismatch(verifier.read_dyn().await.unwrap_err());
     }
     Ok(())
 }

@@ -351,6 +351,10 @@ Use `while let Some(item) = stream.next().await? { ... }`. For the previous
 `Option<Result<T>>` order, call `StreamExt::next(&mut stream)` explicitly
 with the `futures` feature enabled.
 
+`BufferStream` now yields a permanent read error once and then terminates.
+Handle the error when it occurs. Subsequent calls to `BufferStream::next`
+return `Ok(None)`, including after a `ChecksumMismatch`.
+
 HTTP transports now implement `HttpBodyStream::poll_next` for their body
 streams. `HttpBody::new`, `map_inner`, and `into_stream` use this trait.
 Use `HttpBody::empty()` or `HttpBody::from_buffer(buf)` for fixed bodies.

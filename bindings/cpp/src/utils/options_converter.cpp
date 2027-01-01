@@ -239,6 +239,10 @@ ffi::options::FfiCopyOptions ToFfiOptions(const CopyOptions &options) {
       ToFfiOptionalString(options.content_disposition),
       ToFfiOptionalString(options.content_encoding),
       ToFfiOptionalString(options.cache_control),
+      ToFfiOptionalString(options.if_none_match),
+      ToFfiOptionalString(options.if_version_match),
+      ToFfiOptionalString(options.if_version_not_match),
+      ToFfiOptionalMetadataCondition(options.if_not_changed),
   };
 }
 

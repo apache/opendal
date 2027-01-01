@@ -17,6 +17,8 @@
  * under the License.
  */
 
+#include <gmock/gmock.h>
+
 #include <exception>
 #include <iostream>
 #include <string>
@@ -57,7 +59,94 @@ class ScopedCopyTestCleanup {
 
 }  // namespace
 
-class CopyBehaviorTest : public OpenDALTest {};
+class CopyBehaviorTest : public OpenDALTest {
+ protected:
+  bool SupportsConditionalCopy() const {
+    return supports_copy() && supports_write() && supports_delete() &&
+           capability_.read && capability_.stat;
+  }
+
+  // The source stays unchanged while the destination gets a new identity.
+  template <typename SetConditions>
+  void CheckDestinationCondition(SetConditions set_conditions) {
+    ScopedCopyTestCleanup cleanup(op_);
+    const auto source = random_path();
+    const auto target = random_path();
+    cleanup.TrackPath(source);
+    cleanup.TrackPath(target);
+    op_.Write(source, "source");
+    op_.Write(target, "old");
+    const auto old = op_.Stat(target);
+    op_.Write(target, "current");
+    const auto current = op_.Stat(target);
+
+    CopyOptions reject;
+    CopyOptions accept;
+    ASSERT_NO_FATAL_FAILURE(set_conditions(old, current, reject, accept));
+    EXPECT_THAT([&] { op_.Copy(source, target, reject); },
+                ::testing::ThrowsMessage<std::exception>(
+                    ::testing::StartsWith("ConditionNotMatch")));
+    ASSERT_EQ(op_.Read(target), "current");
+    op_.Copy(source, target, accept);
+    EXPECT_EQ(op_.Read(target), "source");
+  }
+};
+
+OPENDAL_TEST_F(CopyBehaviorTest, CopyWithIfNotChanged) {
+  if (!SupportsConditionalCopy() || (!capability_.copy_with_if_version_match &&
+                                     !capability_.copy_with_if_match)) {
+    GTEST_SKIP() << "Copy with a destination snapshot not supported";
+  }
+
+  CheckDestinationCondition([](const Metadata& old, const Metadata& current,
+                               CopyOptions& reject, CopyOptions& accept) {
+    reject.if_not_changed = old;
+    accept.if_not_changed = current;
+  });
+}
+
+OPENDAL_TEST_F(CopyBehaviorTest, CopyWithIfNoneMatch) {
+  if (!SupportsConditionalCopy() || !capability_.copy_with_if_none_match) {
+    GTEST_SKIP() << "Copy with if_none_match not supported";
+  }
+
+  CheckDestinationCondition([](const Metadata& old, const Metadata& current,
+                               CopyOptions& reject, CopyOptions& accept) {
+    ASSERT_TRUE(old.etag.has_value());
+    ASSERT_TRUE(current.etag.has_value());
+    reject.if_none_match = current.etag;
+    accept.if_none_match = old.etag;
+  });
+}
+
+OPENDAL_TEST_F(CopyBehaviorTest, CopyWithIfVersionMatch) {
+  if (!SupportsConditionalCopy() || !capability_.copy_with_if_version_match) {
+    GTEST_SKIP() << "Copy with if_version_match not supported";
+  }
+
+  CheckDestinationCondition([](const Metadata& old, const Metadata& current,
+                               CopyOptions& reject, CopyOptions& accept) {
+    ASSERT_TRUE(old.version.has_value());
+    ASSERT_TRUE(current.version.has_value());
+    reject.if_version_match = old.version;
+    accept.if_version_match = current.version;
+  });
+}
+
+OPENDAL_TEST_F(CopyBehaviorTest, CopyWithIfVersionNotMatch) {
+  if (!SupportsConditionalCopy() ||
+      !capability_.copy_with_if_version_not_match) {
+    GTEST_SKIP() << "Copy with if_version_not_match not supported";
+  }
+
+  CheckDestinationCondition([](const Metadata& old, const Metadata& current,
+                               CopyOptions& reject, CopyOptions& accept) {
+    ASSERT_TRUE(old.version.has_value());
+    ASSERT_TRUE(current.version.has_value());
+    reject.if_version_not_match = current.version;
+    accept.if_version_not_match = old.version;
+  });
+}
 
 OPENDAL_TEST_F(CopyBehaviorTest, CopyReplaceMetadataInPlace) {
   if (!supports_copy() || !capability_.copy_with_replace_metadata ||

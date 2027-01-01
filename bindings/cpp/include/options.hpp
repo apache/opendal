@@ -1033,6 +1033,50 @@ struct CopyOptions {
   /// `replace_metadata`. The service applies this field on a best-effort basis.
   /// Stat the destination to verify the stored value.
   std::optional<std::string> cache_control{};
+  /// Copy only when the destination file does not have this ETag.
+  ///
+  /// With a concrete ETag value, the condition succeeds when the destination
+  /// file has a different ETag or does not exist; the copy then replaces or
+  /// creates the destination file. A destination file whose ETag equals this
+  /// value fails the copy with `ConditionNotMatch`. Only concrete ETag values
+  /// are portable; a wildcard such as `"*"` has no portable meaning here.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::copy_with_if_none_match`.
+  std::optional<std::string> if_none_match{};
+  /// Copy only when the destination file has this exact version.
+  ///
+  /// The condition succeeds when the destination file exists and its version
+  /// equals this value. A destination file with a different version, or a
+  /// missing destination file, fails the copy with `ConditionNotMatch`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::copy_with_if_version_match`.
+  std::optional<std::string> if_version_match{};
+  /// Copy only when the destination file does not have this version.
+  ///
+  /// The condition succeeds when the destination file exists with a different
+  /// version. A destination file whose version equals this value fails the copy
+  /// with `ConditionNotMatch`. When no destination file exists, no portable
+  /// behavior is defined.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::copy_with_if_version_not_match`.
+  std::optional<std::string> if_version_not_match{};
+  /// Copy only when the destination file still has the identity recorded in
+  /// this metadata.
+  ///
+  /// Pass metadata previously returned by OpenDAL for the destination path.
+  /// OpenDAL derives a version match when the service supports version
+  /// conditions and the metadata contains a version. Otherwise it uses a
+  /// non-weak ETag if present. A changed or missing destination file fails the
+  /// copy with `ConditionNotMatch`, as does combining this option with a
+  /// conflicting `if_match` or `if_version_match` value.
+  ///
+  /// The operation returns `Unsupported` when the service does not support the
+  /// derived primitive condition, and `ConfigInvalid` when the metadata
+  /// contains neither a version nor a non-weak ETag.
+  std::optional<Metadata> if_not_changed{};
 };
 
 /**

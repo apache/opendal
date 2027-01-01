@@ -452,6 +452,10 @@ OPTIONS = [
             ("content_disposition", OptionKind.OPTION_STRING),
             ("content_encoding", OptionKind.OPTION_STRING),
             ("cache_control", OptionKind.OPTION_STRING),
+            ("if_none_match", OptionKind.OPTION_STRING),
+            ("if_version_match", OptionKind.OPTION_STRING),
+            ("if_version_not_match", OptionKind.OPTION_STRING),
+            ("if_not_changed", OptionKind.OPTION_METADATA),
         ],
         cpp_rewrites=[
             (
@@ -542,6 +546,10 @@ APPENDED_OPTIONALS = {
     ("CopyOptions", "content_disposition"),
     ("CopyOptions", "content_encoding"),
     ("CopyOptions", "cache_control"),
+    ("CopyOptions", "if_none_match"),
+    ("CopyOptions", "if_version_match"),
+    ("CopyOptions", "if_version_not_match"),
+    ("CopyOptions", "if_not_changed"),
 }
 
 

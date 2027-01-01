@@ -170,6 +170,10 @@ pub mod ffi {
         content_disposition: OptionalString,
         content_encoding: OptionalString,
         cache_control: OptionalString,
+        if_none_match: OptionalString,
+        if_version_match: OptionalString,
+        if_version_not_match: OptionalString,
+        if_not_changed: OptionalMetadataCondition,
     }
 
     struct FfiRenameOptions {
@@ -462,11 +466,10 @@ impl From<ffi::FfiCopyOptions> for opendal::options::CopyOptions {
         options.content_disposition = optional_string(opts.content_disposition);
         options.content_encoding = optional_string(opts.content_encoding);
         options.cache_control = optional_string(opts.cache_control);
-        // Not exposed in C++ yet:
-        // - `if_none_match`
-        // - `if_version_match`
-        // - `if_version_not_match`
-        // - `if_not_changed`
+        options.if_none_match = optional_string(opts.if_none_match);
+        options.if_version_match = optional_string(opts.if_version_match);
+        options.if_version_not_match = optional_string(opts.if_version_not_match);
+        options.if_not_changed = optional_metadata_condition(opts.if_not_changed);
         options
     }
 }

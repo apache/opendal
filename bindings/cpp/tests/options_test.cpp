@@ -1682,14 +1682,45 @@ TEST(OptionsTest, CopyOptionsPositionalMetadataReachesBridge) {
   EXPECT_EQ(std::string(ffi.content_encoding.value), "identity");
   EXPECT_TRUE(ffi.cache_control.has_value);
   EXPECT_EQ(std::string(ffi.cache_control.value), "max-age=60");
+  EXPECT_FALSE(ffi.if_none_match.has_value);
+  EXPECT_FALSE(ffi.if_version_match.has_value);
+  EXPECT_FALSE(ffi.if_version_not_match.has_value);
+  EXPECT_FALSE(ffi.if_not_changed.has_value);
+}
+
+TEST(OptionsTest, CopyConditionsKeepSourceAndDestinationDistinct) {
+  opendal::CopyOptions options;
+  options.source_version = "source";
+  options.if_none_match = "";
+  options.if_version_match = "destination-v1";
+  options.if_version_not_match = "destination-v2";
+  options.if_not_changed.emplace();
+  options.if_not_changed->version = "snapshot";
+  options.if_not_changed->etag = "W/\"weak\"";
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+  ASSERT_TRUE(ffi.source_version.has_value);
+  EXPECT_EQ(std::string(ffi.source_version.value), "source");
+  ASSERT_TRUE(ffi.if_none_match.has_value);
+  EXPECT_TRUE(ffi.if_none_match.value.empty());
+  ASSERT_TRUE(ffi.if_version_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_version_match.value), "destination-v1");
+  ASSERT_TRUE(ffi.if_version_not_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_version_not_match.value), "destination-v2");
+  ASSERT_TRUE(ffi.if_not_changed.has_value);
+  ASSERT_TRUE(ffi.if_not_changed.version.has_value);
+  EXPECT_EQ(std::string(ffi.if_not_changed.version.value), "snapshot");
+  ASSERT_TRUE(ffi.if_not_changed.etag.has_value);
+  EXPECT_EQ(std::string(ffi.if_not_changed.etag.value), "W/\"weak\"");
 }
 
 TEST(OptionsTest, CopyOptionsStructuredBindingsKeepMemberOrder) {
   opendal::CopyOptions options;
   auto &[if_not_exists, if_match, source_version, source_content_length_hint,
          concurrent, chunk, replace_metadata, user_metadata, content_type,
-         content_language, content_disposition, content_encoding,
-         cache_control] = options;
+         content_language, content_disposition, content_encoding, cache_control,
+         if_none_match, if_version_match, if_version_not_match,
+         if_not_changed] = options;
 
   static_assert(
       std::is_same_v<
@@ -1699,14 +1730,17 @@ TEST(OptionsTest, CopyOptionsStructuredBindingsKeepMemberOrder) {
                      decltype(chunk), decltype(replace_metadata),
                      decltype(user_metadata), decltype(content_type),
                      decltype(content_language), decltype(content_disposition),
-                     decltype(content_encoding), decltype(cache_control)>,
+                     decltype(content_encoding), decltype(cache_control),
+                     decltype(if_none_match), decltype(if_version_match),
+                     decltype(if_version_not_match), decltype(if_not_changed)>,
           std::tuple<
               bool, OptionalString, OptionalString,
               std::optional<std::uint64_t>, std::size_t,
               std::optional<std::size_t>, bool,
               std::optional<std::unordered_map<std::string, std::string>>,
               OptionalString, OptionalString, OptionalString, OptionalString,
-              OptionalString>>);
+              OptionalString, OptionalString, OptionalString, OptionalString,
+              std::optional<opendal::Metadata>>>);
 
   EXPECT_EQ(&if_not_exists, &options.if_not_exists);
   EXPECT_EQ(&if_match, &options.if_match);
@@ -1721,6 +1755,10 @@ TEST(OptionsTest, CopyOptionsStructuredBindingsKeepMemberOrder) {
   EXPECT_EQ(&content_disposition, &options.content_disposition);
   EXPECT_EQ(&content_encoding, &options.content_encoding);
   EXPECT_EQ(&cache_control, &options.cache_control);
+  EXPECT_EQ(&if_none_match, &options.if_none_match);
+  EXPECT_EQ(&if_version_match, &options.if_version_match);
+  EXPECT_EQ(&if_version_not_match, &options.if_version_not_match);
+  EXPECT_EQ(&if_not_changed, &options.if_not_changed);
 }
 
 TEST(OptionsTest, DefaultCopyOptionsReachBridgeAbsent) {
@@ -1742,6 +1780,10 @@ TEST(OptionsTest, DefaultCopyOptionsReachBridgeAbsent) {
   EXPECT_FALSE(ffi.content_disposition.has_value);
   EXPECT_FALSE(ffi.content_encoding.has_value);
   EXPECT_FALSE(ffi.cache_control.has_value);
+  EXPECT_FALSE(ffi.if_none_match.has_value);
+  EXPECT_FALSE(ffi.if_version_match.has_value);
+  EXPECT_FALSE(ffi.if_version_not_match.has_value);
+  EXPECT_FALSE(ffi.if_not_changed.has_value);
 }
 
 TEST(OptionsTest, CopyReplaceMetadataRequiresCapability) {
@@ -1810,16 +1852,28 @@ TEST(OptionsTest, CopyOptionsErrorsStartWithErrorKind) {
   ASSERT_FALSE(info.copy_with_if_not_exists);
   ASSERT_FALSE(info.copy_with_if_match);
   ASSERT_FALSE(info.copy_with_source_version);
+  ASSERT_FALSE(info.copy_with_if_none_match);
+  ASSERT_FALSE(info.copy_with_if_version_match);
+  ASSERT_FALSE(info.copy_with_if_version_not_match);
   opendal::CopyOptions if_not_exists;
   if_not_exists.if_not_exists = true;
   opendal::CopyOptions if_match;
   if_match.if_match = "\"etag\"";
   opendal::CopyOptions source_version;
   source_version.source_version = "version";
+  opendal::CopyOptions if_none_match;
+  if_none_match.if_none_match = "\"other\"";
+  opendal::CopyOptions if_version_match;
+  if_version_match.if_version_match = "v1";
+  opendal::CopyOptions if_version_not_match;
+  if_version_not_match.if_version_not_match = "v2";
   const std::pair<std::string, opendal::CopyOptions> cases[] = {
       {"if_not_exists", if_not_exists},
       {"if_match", if_match},
       {"source_version", source_version},
+      {"if_none_match", if_none_match},
+      {"if_version_match", if_version_match},
+      {"if_version_not_match", if_version_not_match},
   };
   for (const auto &item : cases) {
     for (const char *source : {"source", "missing"}) {
@@ -1830,6 +1884,17 @@ TEST(OptionsTest, CopyOptionsErrorsStartWithErrorKind) {
           << item.first << " from " << source;
     }
   }
+  EXPECT_EQ(op.Read("destination"), "world");
+
+  opendal::CopyOptions snapshot;
+  snapshot.if_not_changed.emplace();
+  snapshot.if_not_changed->etag = "W/\"weak\"";
+  EXPECT_THAT([&] { op.Copy("source", "destination", snapshot); },
+              ThrowsMessage<std::exception>(StartsWith("ConfigInvalid")));
+  snapshot.if_not_changed->etag = "\"current\"";
+  snapshot.if_match = "\"stale\"";
+  EXPECT_THAT([&] { op.Copy("source", "destination", snapshot); },
+              ThrowsMessage<std::exception>(StartsWith("ConditionNotMatch")));
   EXPECT_EQ(op.Read("destination"), "world");
 
   // A missing source fails the copy.

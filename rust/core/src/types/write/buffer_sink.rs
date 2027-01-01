@@ -146,10 +146,18 @@ impl BufferSink {
                 ErrorKind::Unexpected,
                 "state invalid: sink has been closed",
             )),
-            State::Idle(_) | State::Writing(_) | State::Closing(_) => {
+            State::Closing(_) => Err(Error::new(
+                ErrorKind::Unexpected,
+                "state invalid: sink is closing",
+            )),
+            State::Idle(_) if self.buf.is_empty() => {
                 self.buf = item;
                 Ok(())
             }
+            State::Idle(_) | State::Writing(_) => Err(Error::new(
+                ErrorKind::Unexpected,
+                "state invalid: sink is not ready",
+            )),
         }
     }
 
@@ -445,8 +453,30 @@ mod tests {
         assert_eq!(gates.close_attempts.load(Ordering::SeqCst), 2);
     }
 
+    #[tokio::test]
+    async fn test_start_send_preserves_pending_item() -> Result<()> {
+        let gates = GatedWriter::default();
+        let mut sink = gates.sink();
+        sink.feed(Buffer::from("first")).await?;
+        for in_flight in [false, true] {
+            if in_flight {
+                assert!(futures::poll!(sink.flush()).is_pending());
+            }
+            let err = Pin::new(&mut sink)
+                .start_send(Buffer::from("x"))
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+        }
+
+        gates.write_gate.store(true, Ordering::SeqCst);
+        sink.flush().await?;
+        assert_eq!(sink.position(), 5);
+        gates.close_gate.store(true, Ordering::SeqCst);
+        sink.close().await
+    }
+
     #[test]
-    fn test_poll_flush_rejects_while_closing() {
+    fn test_send_and_flush_reject_while_closing() {
         let gates = GatedWriter::default();
         let mut sink = gates.sink();
         let mut cx = Context::from_waker(std::task::Waker::noop());
@@ -454,6 +484,12 @@ mod tests {
         assert!(Pin::new(&mut sink).poll_close(&mut cx).is_pending());
         assert!(sink.is_closing());
         assert!(!sink.is_closed());
+
+        let err = Pin::new(&mut sink)
+            .start_send(Buffer::from("late"))
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.message().contains("sink is closing"));
 
         let Poll::Ready(Err(err)) = Pin::new(&mut sink).poll_flush(&mut cx) else {
             panic!("flush while closing must fail immediately");

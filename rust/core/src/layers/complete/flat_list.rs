@@ -19,10 +19,8 @@ use crate::raw::oio::List;
 use crate::raw::*;
 use crate::*;
 
-// A signing failure can also be PermissionDenied, but the storage service
-// did not deny access to the directory. Propagate it to the caller.
 pub(super) fn is_directory_permission_denied(error: &Error) -> bool {
-    error.kind() == ErrorKind::PermissionDenied && !error.is_request_signing_failure()
+    error.kind() == ErrorKind::PermissionDenied
 }
 
 pub(super) fn is_delete_target(target: &str, key: &str) -> bool {

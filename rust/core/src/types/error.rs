@@ -253,7 +253,6 @@ pub struct Error {
     message: String,
 
     status: ErrorStatus,
-    request_signing_failure: bool,
     operation: &'static str,
     context: Vec<(&'static str, String)>,
 
@@ -340,13 +339,6 @@ impl std::error::Error for Error {
     }
 }
 
-/// Mark a signing failure so listing simulations propagate permission errors
-/// even when they can skip inaccessible storage paths.
-pub fn with_request_signing_failure(mut error: Error) -> Error {
-    error.request_signing_failure = true;
-    error
-}
-
 impl Error {
     /// Create a new Error with error kind and message.
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
@@ -355,7 +347,6 @@ impl Error {
             message: message.into(),
 
             status: ErrorStatus::Permanent,
-            request_signing_failure: false,
             operation: "",
             context: Vec::default(),
             source: None,
@@ -370,10 +361,6 @@ impl Error {
                 .filter(|bt| bt.status() == BacktraceStatus::Captured)
                 .map(Box::new),
         }
-    }
-
-    pub(crate) fn is_request_signing_failure(&self) -> bool {
-        self.request_signing_failure
     }
 
     /// Update error's operation.
@@ -561,7 +548,6 @@ mod tests {
         kind: ErrorKind::Unexpected,
         message: "something wrong happened".to_string(),
         status: ErrorStatus::Permanent,
-        request_signing_failure: false,
         operation: "Read",
         context: vec![
             ("path", "/path/to/file".to_string()),

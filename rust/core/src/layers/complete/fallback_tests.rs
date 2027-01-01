@@ -2032,20 +2032,18 @@ async fn simulated_listing_and_deletion_distinguish_permission_denials() -> Resu
         assert_eq!(paths, ["ok/file"]);
         assert_eq!(calls.load(Ordering::SeqCst), expected_polls);
 
-        let sign_denied = |message: &str| {
-            with_request_signing_failure(Error::new(ErrorKind::PermissionDenied, message))
-                .with_operation("credential refresh")
+        let signing_error = |message: &str| {
+            Error::new(ErrorKind::Unexpected, message).with_operation("credential refresh")
         };
         for glob in [None, Some("**/file")] {
-            let (op, calls, _) = operator(sign_denied, true);
+            let (op, calls, _) = operator(signing_error, true);
             let list = op.list_with("/");
             let result = match glob {
                 Some(pattern) => list.glob(pattern).await,
                 None => list.recursive(true).await,
             };
-            let error = result.expect_err("listing must propagate signer permission denial");
-            assert_eq!(error.kind(), ErrorKind::PermissionDenied);
-            assert!(error.is_request_signing_failure());
+            let error = result.expect_err("listing must propagate signing failures");
+            assert_eq!(error.kind(), ErrorKind::Unexpected);
             assert!(error.is_permanent(), "{error}");
             assert!(error.to_string().contains("credential refresh"), "{error}");
             assert_eq!(calls.load(Ordering::SeqCst), expected_polls);

@@ -165,12 +165,14 @@ impl Service for MemoryBackend {
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let root_key = &self.root[1..];
+        let start_after = args
+            .start_after()
+            .map(|marker| format!("{}{marker}", &self.root[1..]));
         let p = build_absolute_path(&self.root, path);
         let keys = if args.recursive() {
-            self.core.scan(root_key, &p, args.start_after())?
+            self.core.scan(&p, start_after.as_deref())?
         } else {
-            self.core.scan_shallow(root_key, &p, args.start_after())?
+            self.core.scan_shallow(&p, start_after.as_deref())?
         };
 
         Ok(MemoryLister::new(&self.root, keys))
@@ -256,8 +258,6 @@ impl oio::StreamRead for MemoryReader {
 
 #[cfg(test)]
 mod tests {
-    use crate::raw::oio::Write as _;
-    use crate::raw::{OpWrite, Service as _};
     use crate::*;
 
     #[tokio::test]
@@ -484,7 +484,7 @@ mod tests {
                     "no marker non-recursive",
                     false,
                     None,
-                    &["-dir/", "-first.txt", ".env", "/", "0.txt", "a.txt", "a/"],
+                    &["-dir/", "-first.txt", ".env", "0.txt", "a.txt", "a/"],
                 ),
                 (
                     "no marker recursive",
@@ -495,7 +495,6 @@ mod tests {
                         "-dir/y",
                         "-first.txt",
                         ".env",
-                        "/",
                         "0.txt",
                         "a.txt",
                         "a/1",
@@ -505,7 +504,7 @@ mod tests {
                     "empty marker non-recursive",
                     false,
                     Some(""),
-                    &["-dir/", "-first.txt", ".env", "/", "0.txt", "a.txt", "a/"],
+                    &["-dir/", "-first.txt", ".env", "0.txt", "a.txt", "a/"],
                 ),
                 (
                     "empty marker recursive",
@@ -516,7 +515,6 @@ mod tests {
                         "-dir/y",
                         "-first.txt",
                         ".env",
-                        "/",
                         "0.txt",
                         "a.txt",
                         "a/1",
@@ -526,25 +524,25 @@ mod tests {
                     "pre-slash folder marker non-recursive",
                     false,
                     Some("-dir/x"),
-                    &["-first.txt", ".env", "/", "0.txt", "a.txt", "a/"],
+                    &["-first.txt", ".env", "0.txt", "a.txt", "a/"],
                 ),
                 (
                     "pre-slash folder marker recursive",
                     true,
                     Some("-dir/x"),
-                    &["-dir/y", "-first.txt", ".env", "/", "0.txt", "a.txt", "a/1"],
+                    &["-dir/y", "-first.txt", ".env", "0.txt", "a.txt", "a/1"],
                 ),
                 (
                     "pre-slash file marker non-recursive",
                     false,
                     Some("-first.txt"),
-                    &[".env", "/", "0.txt", "a.txt", "a/"],
+                    &[".env", "0.txt", "a.txt", "a/"],
                 ),
                 (
                     "pre-slash file marker recursive",
                     true,
                     Some("-first.txt"),
-                    &[".env", "/", "0.txt", "a.txt", "a/1"],
+                    &[".env", "0.txt", "a.txt", "a/1"],
                 ),
                 (
                     "root marker non-recursive",
@@ -574,11 +572,6 @@ mod tests {
 
             for root in ["/", "/root/"] {
                 let op = Operator::new(services::Memory::default().root(root))?;
-                // Cover root markers written before create_dir("/") became a no-op.
-                let mut writer = op
-                    .base_service()
-                    .write(op.base_context(), "/", OpWrite::new())?;
-                writer.close().await?;
                 for path in [
                     "-dir/x",
                     "-dir/y",
@@ -670,101 +663,90 @@ mod tests {
 
         for root in ["/", "/root/", "/nested/root/"] {
             let norm_root = normalize_root(root);
-            let root_key = &norm_root[1..];
+            let core = MemoryCore::new();
+            let backend = MemoryBackend::new(core.clone()).with_normalized_root(norm_root.clone());
+            let op = Operator::new(SharedMemoryBuilder(Some(backend)))?;
 
-            for with_root_marker in [false, true] {
-                let core = MemoryCore::new();
-                let backend =
-                    MemoryBackend::new(core.clone()).with_normalized_root(norm_root.clone());
-                let op = Operator::new(SharedMemoryBuilder(Some(backend)))?;
+            for (path, body) in [
+                ("-dir/x", "1"),
+                ("-dir/y", "22"),
+                ("-first.txt", "333"),
+                (".env", "4444"),
+                ("0.txt", "5"),
+                ("a/d", "file-coexist"),
+                ("a/d-1", "pre-slash"),
+                ("a/d.txt", "dot"),
+                ("a/d/x", "x"),
+                ("a/d/y", "yy"),
+                ("a/d/sub/z", "zzz"),
+                ("a/d0", "post-slash-zero"),
+                ("a/da", "da"),
+                ("a/da/1", "1"),
+                ("single/only", "s"),
+                ("目录.", "utf8-dot"),
+                ("目录/文件1", "u1"),
+                ("目录/文件2", "u2"),
+                ("目录0", "utf8-zero"),
+            ] {
+                op.write(path, body).await?;
+            }
+            op.create_dir("a/d/").await?;
+            op.create_dir("empty/").await?;
+            for i in 0..16usize {
+                op.write(&format!("deep/d0/sub/{i:02}"), "deep-v").await?;
+                op.write(&format!("目录/子/深/{i:02}"), "utf8-deep").await?;
+            }
 
-                if with_root_marker {
-                    let mut writer =
-                        op.base_service()
-                            .write(op.base_context(), "/", OpWrite::new())?;
-                    writer.close().await?;
-                }
-
-                for (path, body) in [
-                    ("-dir/x", "1"),
-                    ("-dir/y", "22"),
-                    ("-first.txt", "333"),
-                    (".env", "4444"),
-                    ("0.txt", "5"),
-                    ("a/d", "file-coexist"),
-                    ("a/d-1", "pre-slash"),
-                    ("a/d.txt", "dot"),
-                    ("a/d/x", "x"),
-                    ("a/d/y", "yy"),
-                    ("a/d/sub/z", "zzz"),
-                    ("a/d0", "post-slash-zero"),
-                    ("a/da", "da"),
-                    ("a/da/1", "1"),
-                    ("single/only", "s"),
-                    ("目录.", "utf8-dot"),
-                    ("目录/文件1", "u1"),
-                    ("目录/文件2", "u2"),
-                    ("目录0", "utf8-zero"),
-                ] {
-                    op.write(path, body).await?;
-                }
-                op.create_dir("a/d/").await?;
-                op.create_dir("empty/").await?;
-                for i in 0..16usize {
-                    op.write(&format!("deep/d0/sub/{i:02}"), "deep-v").await?;
-                    op.write(&format!("目录/子/深/{i:02}"), "utf8-deep").await?;
-                }
-
-                for &prefix in &prefixes {
-                    let p = build_absolute_path(&norm_root, prefix);
-                    for &marker in markers {
-                        let mut op_list = op.list_with(prefix).recursive(false);
-                        if let Some(m) = marker {
-                            op_list = op_list.start_after(m);
-                        }
-                        let actual: Vec<(String, EntryMode, u64)> = op_list
-                            .await?
-                            .into_iter()
-                            .map(|e| {
-                                (
-                                    e.path().to_string(),
-                                    e.metadata().mode(),
-                                    e.metadata().content_length(),
-                                )
-                            })
-                            .collect();
-
-                        // Reference oracle: eager scan + original keys.retain + HierarchyLister.
-                        let mut ref_keys = core.scan(root_key, &p, marker)?;
-                        if let Some(m) = marker
-                            && let Some(rest) = m.strip_prefix(&p[root_key.len()..])
-                            && let Some(idx) = rest.find('/')
-                        {
-                            let dir = format!("{p}{}", &rest[..=idx]);
-                            ref_keys.retain(|key| !key.starts_with(&dir));
-                        }
-                        let mut ref_lister = oio::HierarchyLister::new(
-                            MemoryLister::new(&norm_root, ref_keys),
-                            prefix,
-                            false,
-                        );
-                        let mut expected = Vec::new();
-                        while let Some(entry) = ref_lister.next().await? {
-                            let path = entry.path().to_string();
-                            let (mode, len) = if entry.mode() == EntryMode::Unknown {
-                                let meta = op.stat(&path).await?;
-                                (meta.mode(), meta.content_length())
-                            } else {
-                                (entry.mode(), entry.metadata().content_length())
-                            };
-                            expected.push((path, mode, len));
-                        }
-
-                        assert_eq!(
-                            actual, expected,
-                            "mismatch root={root} root_marker={with_root_marker} prefix={prefix} marker={marker:?}"
-                        );
+            for &prefix in &prefixes {
+                let p = build_absolute_path(&norm_root, prefix);
+                for &marker in markers {
+                    let mut op_list = op.list_with(prefix).recursive(false);
+                    if let Some(m) = marker {
+                        op_list = op_list.start_after(m);
                     }
+                    let actual: Vec<(String, EntryMode, u64)> = op_list
+                        .await?
+                        .into_iter()
+                        .map(|e| {
+                            (
+                                e.path().to_string(),
+                                e.metadata().mode(),
+                                e.metadata().content_length(),
+                            )
+                        })
+                        .collect();
+
+                    // Reference oracle: eager scan + original keys.retain + HierarchyLister.
+                    let abs_marker = marker.map(|m| format!("{}{m}", &norm_root[1..]));
+                    let mut ref_keys = core.scan(&p, abs_marker.as_deref())?;
+                    if let Some(m) = abs_marker
+                        && let Some(rest) = m.strip_prefix(&p)
+                        && let Some(idx) = rest.find('/')
+                    {
+                        let dir = format!("{p}{}", &rest[..=idx]);
+                        ref_keys.retain(|key| !key.starts_with(&dir));
+                    }
+                    let mut ref_lister = oio::HierarchyLister::new(
+                        MemoryLister::new(&norm_root, ref_keys),
+                        prefix,
+                        false,
+                    );
+                    let mut expected = Vec::new();
+                    while let Some(entry) = ref_lister.next().await? {
+                        let path = entry.path().to_string();
+                        let (mode, len) = if entry.mode() == EntryMode::Unknown {
+                            let meta = op.stat(&path).await?;
+                            (meta.mode(), meta.content_length())
+                        } else {
+                            (entry.mode(), entry.metadata().content_length())
+                        };
+                        expected.push((path, mode, len));
+                    }
+
+                    assert_eq!(
+                        actual, expected,
+                        "mismatch root={root} prefix={prefix} marker={marker:?}"
+                    );
                 }
             }
         }

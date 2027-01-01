@@ -77,13 +77,9 @@ pub use futures_util::BoxedFuture;
 pub use futures_util::BoxedStaticFuture;
 pub use futures_util::ConcurrentTasks;
 pub use futures_util::MaybeSend;
-pub(crate) use futures_util::race_timeout;
 
 mod enum_utils;
-pub use enum_utils::*;
-
-pub use crate::types::error::with_request_signing_failure;
-pub use crate::types::metadata::metadata_with_checksum;
+pub use enum_utils::TwoWays;
 
 // Expose as a pub mod to avoid confusing.
 pub mod oio;

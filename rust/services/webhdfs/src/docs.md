@@ -50,7 +50,7 @@ This issue, identified as [HDFS-6641](https://issues.apache.org/jira/browse/HDFS
 Despite the option's name, a multi-write overwrite is not atomic. Closing the writer deletes the existing file and then
 renames the new file into place. Readers can find no file in between, and if the rename fails, the old file is lost. If
 another client creates a directory at the target in between, HDFS moves the new file into that directory and closing the
-writer still succeeds.
+writer still succeeds. An earlier write that failed can also replace the new file later, see [Failed Uploads](#failed-uploads).
 
 Once the deletion may have taken effect, aborting the writer fails instead of removing the staged file from
 `atomic_write_dir`. Errors from closing or aborting the writer name that file in `staged_data`, relative to `root`. A
@@ -81,10 +81,33 @@ is still written directly to the target.
 Without `atomic_write_dir`, the range is written directly to the target in one upload, and `chunk` and `concurrent` are
 ignored. A failure can then leave a partial file and lose the old one.
 
-Keep the source unchanged until the write completes, and do not write a file onto itself. Retries of an upload and HTTP
-307 or 308 redirects can read the affected range again.
+Keep the source unchanged until the write completes, and do not write a file onto itself. Safe retries and HTTP 307 or
+308 redirects can read the affected range again. An upload with an unknown outcome is not repeated, see
+[Failed Uploads](#failed-uploads). That includes a source that fails during an upload, so add `RetryLayer` to the source
+operator as well. It also includes a connection that is refused after the source has been read, for example by the
+target of a redirect.
 
 Dropping the write future does not clean up and can leave temporary files in `atomic_write_dir`.
+
+### Failed Uploads
+
+Every `CREATE` is sent with `overwrite=true`. If the connection breaks, a DataNode can still handle that upload after a
+later one to the same path has finished, and replace the complete file with a partial one.
+
+So if an upload may have reached a DataNode and its outcome is unknown, the writer does not repeat it, even with
+`RetryLayer`. This includes lost replies, canceled uploads and gateway errors such as 503. `RetryLayer` can still repeat
+temporary failures to get the upload URL, uploads whose connection was refused, and uploads that HDFS rejects because of
+safe mode.
+
+If such an upload fails while the writer is being closed, closing it again returns the recorded error. If it fails during a
+`write`, closing the writer fails too, but the error may only say that the writer must be aborted.
+
+The late upload can even overwrite a separate, later write to the same path that has already succeeded. This affects
+all writes that go directly to the target, including buffered input that fits in one chunk when `atomic_write_dir` is
+set. A late upload of a staged chunk only affects its temporary file, but can leave that file in `atomic_write_dir`
+after the writer was aborted.
+
+Appends are not protected in this way. `RetryLayer` can repeat them after a lost reply.
 
 In summary, OpenDAL WebHDFS is designed for optimal compatibility with HDFS, specifically versions 2.9 and later.
 

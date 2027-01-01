@@ -142,7 +142,7 @@ class TimeoutLayerConfig(TypedDict):
     timeout: NotRequired[timedelta]
     """Set the default timeout for control operations such as `stat` and `rename`."""
     io_timeout: NotRequired[timedelta]
-    """Set the default timeout for I/O body methods and concurrent I/O tasks."""
+    """Set the default timeout for each asynchronous I/O body method."""
 
 
 LayerConfig = (

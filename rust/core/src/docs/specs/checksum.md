@@ -68,17 +68,15 @@ separate step.
 
 ## Verifying reads
 
-When enabled, `ChecksumLayer` verifies a supported stored checksum when a
-single response covers the whole object. An unbounded read from offset zero
-qualifies. A bounded read from zero or a suffix read also qualifies when its
-response reports the complete object length and the requested size covers
-that length. For example, an HTTP partial-content response can cover the
-entire object.
+When read verification is enabled, `ChecksumLayer` sets the `checksum` hint on
+every read and preserves the requested range. When verification is disabled,
+the layer forwards the caller's `checksum` hint unchanged.
 
-The layer requests the digest for unbounded and nonempty bounded reads from
-offset zero. Prefix reads and
-the first request of a chunked read can therefore request the digest. The
-layer preserves the range and any caller-requested checksum hint.
+The layer verifies a supported stored checksum only when a single response
+covers the whole object. An unbounded read from offset zero qualifies. A
+bounded read from zero or a suffix read also qualifies when its response
+reports the complete object length and the requested size covers that length.
+For example, an HTTP partial-content response can cover the entire object.
 
 By default, a whole-object read can succeed without a supported checksum.
 In strict mode (`with_require_read(true)`), the layer returns `Unsupported`
@@ -90,7 +88,9 @@ A digest mismatch during verification returns a non-temporary
 `ChecksumMismatch`. A verifying stream checks the digest before yielding the
 buffer that completes the known object length, or at end of stream if the
 length is unknown. Earlier buffers can already have reached the caller.
-The verifier returns the same failure on subsequent polls of that stream.
+The verifying `oio::ReadStream` returns the same failure on every subsequent
+read. `BufferStream` yields the permanent `ChecksumMismatch` once and then
+terminates.
 
 ## Copying through a writer
 
@@ -98,13 +98,11 @@ An explicit write checksum makes `Writer::copy_from` stream the source bytes
 through the client and upload them as part of the write. The destination
 verification covers those bytes alongside any other data in the write.
 
-If a streaming copy reports a source `ChecksumMismatch` after the writer has
-accepted any bytes from that logical copy, the writer requires `abort()`.
-Progress includes queued bytes and bytes accepted on earlier attempts of the
-same copy. Further writes, copies, and close fail. With zero progress on that
-copy, the writer remains usable. A successful close without more input commits
-only the previously accepted data. Ordinary temporary read errors can still
-resume the same copy.
+If a copy fails or is cancelled after the writer accepts any bytes from that
+call, including queued bytes, the writer requires `abort()`. Further writes,
+copies, and close fail. This applies to source `ChecksumMismatch` and temporary
+read errors alike. With zero progress on that copy, the writer remains usable.
+A successful close without more input commits only the previously accepted data.
 
 ## Historical decisions
 

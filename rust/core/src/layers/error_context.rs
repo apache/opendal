@@ -38,6 +38,8 @@ use crate::*;
 /// - `size`: The size of the current write operation.
 /// - `written`: The already written size in given writer.
 /// - `listed`: The already listed size in given lister.
+/// - `from`: The source path of a copy.
+/// - `copied`: The number of bytes copied before a copy failed.
 pub struct ErrorContextLayer;
 
 impl std::fmt::Debug for ErrorContextLayer {
@@ -68,7 +70,7 @@ impl Service for ErrorContextService {
     type Writer = ErrorContextWrapper<oio::Writer>;
     type Lister = ErrorContextWrapper<oio::Lister>;
     type Deleter = ErrorContextWrapper<oio::Deleter>;
-    type Copier = ErrorContextWrapper<oio::Copier>;
+    type Copier = ErrorContextWrapper<(oio::Copier, String)>;
     type Composer = ErrorContextWrapper<oio::Composer>;
 
     fn info(&self) -> ServiceInfo {
@@ -131,7 +133,9 @@ impl Service for ErrorContextService {
     ) -> Result<Self::Copier> {
         self.inner
             .copy(ctx, from, to, args)
-            .map(|p| ErrorContextWrapper::new(self.info().scheme(), to, p))
+            .map(|copier| {
+                ErrorContextWrapper::new(self.info().scheme(), to, (copier, from.to_owned()))
+            })
             .map_err(|err| {
                 err.with_operation(Operation::Copy)
                     .with_context("service", self.info().scheme())
@@ -256,10 +260,6 @@ impl<T> ErrorContextWrapper<T> {
 }
 
 impl<T: oio::Read> oio::Read for ErrorContextWrapper<T> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.inner.check_range(range)
-    }
-
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         self.inner
             .open(range)
@@ -327,7 +327,7 @@ impl<T: oio::Write> oio::Write for ErrorContextWrapper<T> {
 
     async fn write_source(
         &mut self,
-        reader: crate::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         let size = range.end - range.start;
@@ -347,17 +347,11 @@ impl<T: oio::Write> oio::Write for ErrorContextWrapper<T> {
     }
 
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
-        let size = range.size().ok_or_else(|| {
-            Error::new(
-                ErrorKind::Unexpected,
-                "native writer copy requires a bounded range",
-            )
-        })?;
         self.inner
             .copy_from(path, args, range)
             .await
             .inspect(|_| {
-                self.processed += size;
+                self.processed += range.size().unwrap_or_default();
             })
             .map_err(|err| {
                 err.with_operation(Operation::Write)
@@ -383,7 +377,7 @@ impl<T: oio::Write> oio::Write for ErrorContextWrapper<T> {
             err.with_operation(Operation::Write)
                 .with_context("service", self.scheme)
                 .with_context("path", &self.path)
-                .with_context("processed", self.processed.to_string())
+                .with_context("written", self.processed.to_string())
         })
     }
 }
@@ -426,38 +420,33 @@ impl<T: oio::Delete> oio::Delete for ErrorContextWrapper<T> {
     }
 }
 
-impl<T: oio::Copy> oio::Copy for ErrorContextWrapper<T> {
+impl ErrorContextWrapper<(oio::Copier, String)> {
+    fn copy_error(&self, err: Error) -> Error {
+        let (_, from) = &self.inner;
+        err.with_operation(Operation::Copy)
+            .with_context("service", self.scheme)
+            .with_context("from", from)
+            .with_context("path", &self.path)
+            .with_context("copied", self.processed.to_string())
+    }
+}
+
+impl oio::Copy for ErrorContextWrapper<(oio::Copier, String)> {
     async fn next(&mut self) -> Result<Option<usize>> {
-        self.inner
-            .next()
-            .await
-            .inspect(|size| {
-                self.processed += size.unwrap_or_default() as u64;
-            })
-            .map_err(|err| {
-                err.with_operation(Operation::Copy)
-                    .with_context("service", self.scheme)
-                    .with_context("path", &self.path)
-                    .with_context("copied", self.processed.to_string())
-            })
+        let (copier, _) = &mut self.inner;
+        let size = copier.next().await.map_err(|err| self.copy_error(err))?;
+        self.processed += size.unwrap_or_default() as u64;
+        Ok(size)
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        self.inner.close().await.map_err(|err| {
-            err.with_operation(Operation::Copy)
-                .with_context("service", self.scheme)
-                .with_context("path", &self.path)
-                .with_context("copied", self.processed.to_string())
-        })
+        let (copier, _) = &mut self.inner;
+        copier.close().await.map_err(|err| self.copy_error(err))
     }
 
     async fn abort(&mut self) -> Result<()> {
-        self.inner.abort().await.map_err(|err| {
-            err.with_operation(Operation::Copy)
-                .with_context("service", self.scheme)
-                .with_context("path", &self.path)
-                .with_context("copied", self.processed.to_string())
-        })
+        let (copier, _) = &mut self.inner;
+        copier.abort().await.map_err(|err| self.copy_error(err))
     }
 }
 
@@ -494,6 +483,17 @@ mod tests {
 
     use super::*;
     use crate::raw::oio::Delete;
+
+    #[tokio::test]
+    async fn test_copy_body_error_identifies_both_paths() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        let err = op.copy("missing", "destination").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        let rendered = err.to_string();
+        assert!(rendered.contains("from: missing"), "{rendered}");
+        assert!(rendered.contains("path: destination"), "{rendered}");
+        Ok(())
+    }
 
     struct FailingDeleter;
 

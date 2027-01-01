@@ -620,28 +620,6 @@ impl RelatedPart {
         }
     }
 
-    /// Builds a related part from the request headers and body.
-    pub fn from_request(req: Request<Buffer>) -> Self {
-        let (parts, content) = req.into_parts();
-
-        Self {
-            headers: parts.headers,
-            content,
-        }
-    }
-
-    /// Builds a response from the related part's headers and body.
-    pub fn into_response(mut self) -> Response<Buffer> {
-        let mut builder = Response::builder();
-
-        // Swap headers directly instead of copy the entire map.
-        mem::swap(builder.headers_mut().unwrap(), &mut self.headers);
-
-        builder
-            .body(self.content)
-            .expect("a related part must be valid response")
-    }
-
     /// Insert a header into part.
     pub fn header(mut self, key: HeaderName, value: HeaderValue) -> Self {
         self.headers.insert(key, value);

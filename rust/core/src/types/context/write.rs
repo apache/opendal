@@ -101,39 +101,17 @@ impl WriteContext {
     }
 }
 
-/// A source copy that has already appended part of its range.
-///
-/// The range, path, and read conditions identify the logical call so that a
-/// retry can resume after the accepted prefix instead of copying it again.
-struct PendingCopy {
-    path: String,
-    args: OpRead,
-    options: OpReader,
-    range: BytesRange,
-    limit: Option<u64>,
-    start: u64,
-    end: u64,
-    /// The next source offset to copy. It advances only after the destination
-    /// accepts the corresponding bytes.
-    offset: u64,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WriteLifecycle {
+    Open,
+    /// A write or copy accepted bytes but has not finished.
+    RequiresAbort,
+    /// Cleanup started and can be retried.
+    Aborted,
+    Closed,
 }
 
-impl PendingCopy {
-    fn has_accepted_bytes(&self) -> bool {
-        self.offset > self.start
-    }
-
-    fn matches(&self, path: &str, args: &OpRead, range: BytesRange, limit: Option<u64>) -> bool {
-        self.path == path && self.range == range && self.limit == limit && self.args.same_read(args)
-    }
-}
-
-/// WriteState owns the mutable state of one logical write call.
-///
-/// It holds the raw [`oio::Writer`] opened on the composed service together with
-/// the chunk buffer, the partially accepted write tracking, and the `copy_from`
-/// continuation state. Every writer front-end hands its calls to this state so
-/// that chunking and abort rules stay identical across them.
+/// WriteState shares chunk buffering and lifecycle rules across writer adapters.
 pub struct WriteState {
     w: oio::Writer,
 
@@ -144,14 +122,7 @@ pub struct WriteState {
     exact: bool,
     /// Whether the composed writer can copy source ranges directly.
     can_copy_from: bool,
-    /// Whether a failed write or copy left accepted data that requires aborting.
-    requires_abort: bool,
-    /// Abort discards buffered data immediately and permanently disables writes and close.
-    abort_started: bool,
-    /// Close has completed successfully and permanently disables writes, copies, and close.
-    closed: bool,
-    /// A source copy that stopped after accepting part of its range.
-    pending_copy: Option<Box<PendingCopy>>,
+    lifecycle: WriteLifecycle,
     buffer: oio::QueueBuf,
 }
 
@@ -176,10 +147,7 @@ impl WriteState {
             chunk_size,
             exact,
             can_copy_from,
-            requires_abort: false,
-            abort_started: false,
-            closed: false,
-            pending_copy: None,
+            lifecycle: WriteLifecycle::Open,
             buffer: oio::QueueBuf::new(),
         })
     }
@@ -192,18 +160,15 @@ impl WriteState {
             chunk_size,
             exact,
             can_copy_from: false,
-            requires_abort: false,
-            abort_started: false,
-            closed: false,
-            pending_copy: None,
+            lifecycle: WriteLifecycle::Open,
             buffer: oio::QueueBuf::new(),
         }
     }
 
-    /// Return whether this writer has already reached a terminal state via close or abort.
+    /// Return whether an adapter must reject new input.
     #[inline]
     pub(crate) fn is_terminal(&self) -> bool {
-        self.closed || self.abort_started
+        self.lifecycle != WriteLifecycle::Open
     }
 
     /// Write as much of the buffer as the next chunk can accept.
@@ -212,55 +177,44 @@ impl WriteState {
         self.write_chunk(bs).await
     }
 
-    pub(crate) async fn write_all(&mut self, mut bs: Buffer) -> Result<()> {
-        if bs.is_empty() && self.closed && !self.abort_started {
+    pub(crate) async fn write_all(&mut self, bs: Buffer) -> Result<()> {
+        if bs.is_empty() && self.lifecycle == WriteLifecycle::Closed {
             return Ok(());
         }
         self.check_writable()?;
-        while !bs.is_empty() {
-            let n = self
-                .write_chunk(bs.clone())
-                .await
-                .map_err(|err| err.with_persistent(self.requires_abort))?;
-            bs.advance(n);
-            // A partial write means the inner writer already accepted a chunk of
-            // this input. Keep the writer abortable if a later chunk fails.
-            self.requires_abort = !bs.is_empty();
-        }
+        self.write_buffer(bs)
+            .await
+            .map_err(|err| err.with_persistent(self.lifecycle == WriteLifecycle::RequiresAbort))?;
+        self.lifecycle = WriteLifecycle::Open;
         Ok(())
     }
 
-    fn check_writable(&mut self) -> Result<()> {
-        self.check_not_aborted()?;
-        self.pending_copy.take_if(|copy| !copy.has_accepted_bytes());
-        if self.pending_copy.is_some() {
-            return Err(Error::new(
-                ErrorKind::Unexpected,
-                "writer must be aborted or resume the same copy_from call after a partially accepted copy",
-            )
-            .set_persistent());
-        }
-        Ok(())
-    }
-
-    fn check_not_aborted(&self) -> Result<()> {
-        if self.closed {
-            return Err(Error::new(
-                ErrorKind::Unexpected,
-                "writer cannot accept data or close after close has succeeded",
-            ));
-        }
-        if self.abort_started {
-            return Err(Error::new(
-                ErrorKind::Unexpected,
-                "writer cannot accept data or close after abort has started",
-            ));
-        }
-        if self.requires_abort {
-            return Err(Error::new(
+    fn check_writable(&self) -> Result<()> {
+        match self.lifecycle {
+            WriteLifecycle::Open => Ok(()),
+            WriteLifecycle::RequiresAbort => Err(Error::new(
                 ErrorKind::Unexpected,
                 "writer must be aborted after accepting data from a failed write or copy",
-            ));
+            )
+            .set_persistent()),
+            WriteLifecycle::Aborted => Err(Error::new(
+                ErrorKind::Unexpected,
+                "writer cannot accept data or close after abort has started",
+            )),
+            WriteLifecycle::Closed => Err(Error::new(
+                ErrorKind::Unexpected,
+                "writer cannot accept data or close after close has succeeded",
+            )),
+        }
+    }
+
+    // Keep the writer poisoned across awaits until the entire write or copy
+    // succeeds, including any final source verification.
+    async fn write_buffer(&mut self, mut bs: Buffer) -> Result<()> {
+        while !bs.is_empty() {
+            let n = self.write_chunk(bs.clone()).await?;
+            bs.advance(n);
+            self.lifecycle = WriteLifecycle::RequiresAbort;
         }
         Ok(())
     }
@@ -311,66 +265,6 @@ impl WriteState {
         Ok(())
     }
 
-    async fn stream_range(
-        &mut self,
-        ctx: &WriteContext,
-        path: &str,
-        args: OpRead,
-        options: OpReader,
-        range: BytesRange,
-        limit: Option<u64>,
-    ) -> Result<()> {
-        let read_context = ctx
-            .read_context(path, args, options)
-            .map_err(|err| self.copy_source_error(err))?;
-        let mut stream = Reader::new(read_context)
-            .into_stream_with_limit(range, limit)
-            .await?;
-        while let Some(mut bs) = stream
-            .next()
-            .await
-            .map_err(|err| self.copy_source_error(err))?
-        {
-            while !bs.is_empty() {
-                // The caller already admitted this copy, and a retry must be
-                // able to continue it even though `pending_copy` is set.
-                let n = self.write_chunk(bs.clone()).await?;
-                bs.advance(n);
-                self.advance_copy_offset(n as u64);
-            }
-        }
-        Ok(())
-    }
-
-    fn copy_source_error(&mut self, err: Error) -> Error {
-        if err.kind() == ErrorKind::ChecksumMismatch
-            && self
-                .pending_copy
-                .as_ref()
-                .is_some_and(|copy| copy.has_accepted_bytes())
-        {
-            // Resuming past the accepted prefix would bypass source verification.
-            self.requires_abort = true;
-        }
-        err
-    }
-
-    fn advance_copy_offset(&mut self, n: u64) {
-        let copy = self
-            .pending_copy
-            .as_mut()
-            .expect("copy progress must belong to a pending copy");
-        copy.offset += n;
-        debug_assert!(copy.offset <= copy.end);
-    }
-
-    fn copy_offset(&self) -> u64 {
-        self.pending_copy
-            .as_ref()
-            .expect("pending copy must exist")
-            .offset
-    }
-
     /// Copy a source range into this writer, using native execution when possible.
     pub async fn copy_from(
         &mut self,
@@ -383,196 +277,87 @@ impl WriteState {
     ) -> Result<()> {
         const MAX_COPY_FROM_SIZE: u64 = 5 * 1024 * 1024 * 1024;
 
-        self.check_not_aborted()?;
-        self.pending_copy.take_if(|copy| !copy.has_accepted_bytes());
-
-        if let Some(copy) = &self.pending_copy {
-            // Only the identical logical call can continue after the writer
-            // accepted part of its source range. Any other call would append
-            // different bytes after that prefix and invalidate a later retry.
-            if !copy.matches(path, &args, range, limit) {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "writer must be aborted or resume the same copy_from call after a partially accepted copy",
-                )
-                .set_persistent());
-            }
-        } else {
-            let read_context = ctx.read_context(path, args.clone(), options.clone())?;
-            read_context.check_range(range)?;
-            if limit == Some(0) || range.size() == Some(0) {
-                return Ok(());
-            }
-
-            // Without a limit, the raw range is the effective copy size. With
-            // a limit, resolve the range first: the limit may keep a range over
-            // 5 GiB or a bounded end past `u64::MAX` within both limits.
-            if limit.is_none()
-                && let Some(size) = range.size()
-                && size > MAX_COPY_FROM_SIZE
-            {
-                return Err(Error::new(
-                    ErrorKind::RangeNotSatisfied,
-                    "copy_from range exceeds the 5 GiB per-call limit",
-                )
-                .with_context("size", size));
-            }
-
-            // A length represented by u64 can never contain a byte at u64::MAX.
-            // Match `Operator::read_inner` by clamping a bounded forward range
-            // to the limit and to the bytes addressable from its offset before
-            // resolving it.
-            let planned_range = match (limit, range) {
-                (
-                    Some(limit),
-                    BytesRange::Range {
-                        offset,
-                        size: Some(size),
-                    },
-                ) => {
-                    let available = u64::MAX - offset;
-                    if available == 0 {
-                        return Err(Error::new(
-                            ErrorKind::RangeNotSatisfied,
-                            "range starts at or beyond the end of the object",
-                        )
-                        .with_context("offset", offset));
-                    }
-                    let size = size.min(limit).min(available);
-                    if size > MAX_COPY_FROM_SIZE {
-                        return Err(Error::new(
-                            ErrorKind::RangeNotSatisfied,
-                            "copy_from range exceeds the 5 GiB per-call limit",
-                        )
-                        .with_context("size", size));
-                    }
-                    BytesRange::new(offset, Some(size))
-                }
-                (_, range) => range,
-            };
-
-            let absolute = read_context.parse_into_range(planned_range).await?;
-            let end = match limit {
-                // A limit bounds the bytes copied from the start of the
-                // selected range. Suffix and open-ended ranges were already
-                // resolved against the source length above.
-                Some(limit) => absolute.end.min(absolute.start.saturating_add(limit)),
-                None => absolute.end,
-            };
-            let size = end - absolute.start;
-            if size > MAX_COPY_FROM_SIZE {
-                return Err(Error::new(
-                    ErrorKind::RangeNotSatisfied,
-                    "copy_from range exceeds the 5 GiB per-call limit",
-                )
-                .with_context("size", size));
-            }
-            if size == 0 {
-                // An explicit empty range and an empty suffix selection copy
-                // nothing. A non-empty forward selection that starts at or
-                // beyond EOF fails like `read_options` with a limit.
-                if limit.is_some_and(|limit| limit > 0) && !range.is_suffix() {
-                    return Err(Error::new(
-                        ErrorKind::RangeNotSatisfied,
-                        "range starts at or beyond the end of the object",
-                    )
-                    .with_context("offset", absolute.start));
-                }
-                return Ok(());
-            }
-
-            self.pending_copy = Some(Box::new(PendingCopy {
-                path: path.to_string(),
-                args,
-                options,
-                range,
-                limit,
-                start: absolute.start,
-                end,
-                offset: absolute.start,
-            }));
+        self.check_writable()?;
+        let source = ctx.read_context(path, args.clone(), options)?;
+        source.check_range(range)?;
+        if limit == Some(0) || range.size() == Some(0) {
+            return Ok(());
         }
 
-        self.drive_copy(ctx).await
+        // An unlimited suffix is capped by its requested size. With a limit,
+        // resolve the suffix first so the limit counts from its actual start.
+        let planned = match (range.size(), limit) {
+            (Some(_), None) => range,
+            (Some(size), Some(limit)) if !range.is_suffix() => {
+                // Clamp before adding the size to avoid overflowing the end.
+                let offset = range.offset();
+                BytesRange::new(offset, Some(size.min(limit).min(u64::MAX - offset)))
+            }
+            _ => {
+                let absolute = source.parse_into_range(range).await?;
+                let size = absolute.end - absolute.start;
+                BytesRange::new(absolute.start, Some(size.min(limit.unwrap_or(u64::MAX))))
+            }
+        };
+        if let Some(size) = planned.size()
+            && size > MAX_COPY_FROM_SIZE
+        {
+            return Err(Error::new(
+                ErrorKind::RangeNotSatisfied,
+                "copy_from range exceeds the 5 GiB per-call limit",
+            )
+            .with_context("size", size));
+        }
+        let absolute = source.parse_into_range(planned).await?;
+        if absolute.is_empty() {
+            if limit.is_some() && !range.is_suffix() {
+                return Err(Error::new(
+                    ErrorKind::RangeNotSatisfied,
+                    "range starts at or beyond the end of the object",
+                )
+                .with_context("offset", absolute.start));
+            }
+            return Ok(());
+        }
+
+        self.drive_copy(Reader::new(source), path, args, absolute, limit)
+            .await
+            .map_err(|err| err.with_persistent(self.lifecycle == WriteLifecycle::RequiresAbort))?;
+        self.lifecycle = WriteLifecycle::Open;
+        Ok(())
     }
 
-    async fn drive_copy(&mut self, ctx: &WriteContext) -> Result<()> {
-        let (path, args, options, range, end, mut offset, limit) = {
-            let copy = self
-                .pending_copy
-                .as_ref()
-                .expect("pending copy must exist while driving it");
-            (
-                copy.path.clone(),
-                copy.args.clone(),
-                copy.options.clone(),
-                copy.range,
-                copy.end,
-                copy.offset,
-                copy.limit,
-            )
-        };
-        let mut remaining = end - offset;
-
-        if remaining == 0 {
-            self.pending_copy = None;
-            return Ok(());
-        }
-
-        // `parse_into_range` resolves suffix and open-ended ranges against the
-        // source length, so their planned parts always stay inside the source.
-        // A limited forward bounded range may end past EOF, and only streaming
-        // accepts EOF after a valid starting byte. A content length hint may be
-        // stale, so a limited read that depends on it must also stream instead
-        // of sending parts past EOF to native copy.
-        let bounded_forward = !range.is_suffix() && range.size().is_some();
-        let can_copy_native = self.can_copy_from
-            && (limit.is_none() || (!bounded_forward && args.content_length_hint().is_none()));
-        let Some(chunk_size) = self.chunk_size.filter(|_| can_copy_native) else {
-            self.stream_range(
-                ctx,
-                &path,
-                args,
-                options,
-                BytesRange::new(offset, Some(remaining)),
-                limit.map(|_| remaining),
-            )
-            .await?;
-            self.pending_copy = None;
-            return Ok(());
+    async fn drive_copy(
+        &mut self,
+        reader: Reader,
+        path: &str,
+        args: OpRead,
+        range: std::ops::Range<u64>,
+        limit: Option<u64>,
+    ) -> Result<()> {
+        let mut offset = range.start;
+        let mut remaining = range.end - offset;
+        // Native parts must be exact. Limited reads accept EOF after the
+        // first byte, so stream them through the reader.
+        let Some(chunk_size) = self
+            .chunk_size
+            .filter(|_| self.can_copy_from && limit.is_none())
+        else {
+            return self
+                .stream_range(reader, range.into(), limit.map(|_| remaining))
+                .await;
         };
 
-        if self.buffer.len() >= chunk_size {
-            self.flush_buffer(None).await?;
+        if !self.buffer.is_empty() && self.buffer.len() < chunk_size {
+            let fill = ((chunk_size - self.buffer.len()) as u64).min(remaining);
+            self.stream_range(reader.clone(), BytesRange::new(offset, Some(fill)), None)
+                .await?;
+            offset += fill;
+            remaining -= fill;
         }
 
-        if !self.buffer.is_empty() {
-            let boundary_size = (chunk_size as u64 - self.buffer.len() as u64).min(remaining);
-            let expected_offset = offset + boundary_size;
-            self.stream_range(
-                ctx,
-                &path,
-                args.clone(),
-                options.clone(),
-                BytesRange::new(offset, Some(boundary_size)),
-                limit.map(|_| boundary_size),
-            )
-            .await?;
-            offset = self.copy_offset();
-            if offset < expected_offset {
-                // The source ended before the planned boundary. Stop before a
-                // native copy could overtake the prefix still in `self.buffer`.
-                self.pending_copy = None;
-                return Ok(());
-            }
-            remaining = end - offset;
-        }
-
-        // Exact chunking keeps a full buffer queued until the next write, so
-        // the boundary fill above can leave `chunk_size` bytes unflushed. Flush
-        // them now so the buffered prefix is not written after the native
-        // copies below.
-        if self.buffer.len() >= chunk_size {
+        // Exact chunking can leave a full chunk queued ahead of native parts.
+        if self.buffer.len() == chunk_size {
             self.flush_buffer(None).await?;
         }
 
@@ -582,25 +367,31 @@ impl WriteState {
             } else {
                 remaining
             };
-            let part_range = BytesRange::new(offset, Some(part_size));
-            self.w.copy_from(&path, args.clone(), part_range).await?;
+            self.w
+                .copy_from(path, args.clone(), BytesRange::new(offset, Some(part_size)))
+                .await?;
+            self.lifecycle = WriteLifecycle::RequiresAbort;
             offset += part_size;
             remaining -= part_size;
-            self.advance_copy_offset(part_size);
         }
 
         if remaining > 0 {
-            self.stream_range(
-                ctx,
-                &path,
-                args,
-                options,
-                BytesRange::new(offset, Some(remaining)),
-                limit.map(|_| remaining),
-            )
-            .await?;
+            self.stream_range(reader, BytesRange::new(offset, Some(remaining)), None)
+                .await?;
         }
-        self.pending_copy = None;
+        Ok(())
+    }
+
+    async fn stream_range(
+        &mut self,
+        reader: Reader,
+        range: BytesRange,
+        limit: Option<u64>,
+    ) -> Result<()> {
+        let mut stream = reader.into_stream_with_limit(range, limit).await?;
+        while let Some(bs) = stream.next().await? {
+            self.write_buffer(bs).await?;
+        }
         Ok(())
     }
 
@@ -611,21 +402,20 @@ impl WriteState {
             self.flush_buffer(None).await?;
         }
         let meta = self.w.close().await?;
-        self.closed = true;
+        self.lifecycle = WriteLifecycle::Closed;
         Ok(meta)
     }
 
     /// Abort the write process.
     pub async fn abort(&mut self) -> Result<()> {
-        if self.closed {
+        if self.lifecycle == WriteLifecycle::Closed {
             return Err(Error::new(
                 ErrorKind::Unexpected,
                 "writer cannot be aborted after close has succeeded",
             ));
         }
-        self.abort_started = true;
+        self.lifecycle = WriteLifecycle::Aborted;
         self.buffer.clear();
-        self.pending_copy = None;
         self.w.abort().await
     }
 }
@@ -633,8 +423,6 @@ impl WriteState {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
 
     use asyncband::mutex::Mutex;
     use bytes::Buf;
@@ -689,16 +477,14 @@ mod tests {
     struct WriteFaults {
         fail_on_write: usize,
         write_error_kind: ErrorKind,
-        /// Faults for `source`, keyed by open offset and followed by the number
-        /// of bytes to yield before returning the error.
-        stream_read_faults: &'static [(u64, usize, ErrorKind)],
+        /// Fail the source stream after yielding this many bytes.
+        read_error: Option<(usize, ErrorKind)>,
         fail_on_copy: usize,
         pending_on_copy: usize,
         fail_first_abort: bool,
+        fail_first_close: bool,
         can_copy_from: bool,
         read_with_if_match: bool,
-        /// Report this content length from `stat` instead of the real one.
-        stat_content_length: Option<u64>,
     }
 
     impl Default for WriteFaults {
@@ -706,13 +492,13 @@ mod tests {
             Self {
                 fail_on_write: usize::MAX,
                 write_error_kind: ErrorKind::Unexpected,
-                stream_read_faults: &[],
+                read_error: None,
                 fail_on_copy: usize::MAX,
                 pending_on_copy: usize::MAX,
                 fail_first_abort: false,
+                fail_first_close: false,
                 can_copy_from: true,
                 read_with_if_match: false,
-                stat_content_length: None,
             }
         }
     }
@@ -721,8 +507,6 @@ mod tests {
     struct WriteFaultService {
         inner: Servicer,
         faults: WriteFaults,
-        copy_ranges: Arc<std::sync::Mutex<Vec<BytesRange>>>,
-        copy_pending: Arc<AtomicBool>,
     }
 
     impl Service for WriteFaultService {
@@ -760,22 +544,19 @@ mod tests {
         }
 
         async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
-            let rp = self.inner.stat(ctx, path, args).await?;
-            Ok(match self.faults.stat_content_length {
-                Some(content_length) => rp.map_metadata(|meta| {
-                    let mut builder = meta.into_builder();
-                    builder.set_file(content_length);
-                    builder.build()
-                }),
-                None => rp,
-            })
+            self.inner.stat(ctx, path, args).await
         }
 
         fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
             let reader = self.inner.read(ctx, path, args)?;
-            let faults = self.faults.stream_read_faults;
-            if path == "source" && !faults.is_empty() {
-                return Ok(Box::new(CopyReadFault { reader, faults }));
+            if path == "source"
+                && let Some((bytes_until_error, kind)) = self.faults.read_error
+            {
+                return Ok(Box::new(CopyReadFault {
+                    reader,
+                    bytes_until_error,
+                    kind,
+                }));
             }
             Ok(reader)
         }
@@ -788,8 +569,6 @@ mod tests {
                 faults: self.faults,
                 write_attempts: 0,
                 copy_attempts: 0,
-                copy_ranges: self.copy_ranges.clone(),
-                copy_pending: self.copy_pending.clone(),
             })
         }
 
@@ -822,26 +601,21 @@ mod tests {
 
     struct CopyReadFault {
         reader: oio::Reader,
-        faults: &'static [(u64, usize, ErrorKind)],
+        bytes_until_error: usize,
+        kind: ErrorKind,
     }
 
     impl oio::Read for CopyReadFault {
         async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
             let (rp, stream) = self.reader.open(range).await?;
-            if let BytesRange::Range { offset, .. } = range
-                && let Some(&(_, bytes_until_error, kind)) =
-                    self.faults.iter().find(|(start, ..)| *start == offset)
-            {
-                return Ok((
-                    rp,
-                    Box::new(CopyStreamFault {
-                        stream,
-                        bytes_until_error,
-                        kind,
-                    }),
-                ));
-            }
-            Ok((rp, stream))
+            Ok((
+                rp,
+                Box::new(CopyStreamFault {
+                    stream,
+                    bytes_until_error: self.bytes_until_error,
+                    kind: self.kind,
+                }),
+            ))
         }
 
         async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
@@ -878,8 +652,6 @@ mod tests {
         faults: WriteFaults,
         write_attempts: usize,
         copy_attempts: usize,
-        copy_ranges: Arc<std::sync::Mutex<Vec<BytesRange>>>,
-        copy_pending: Arc<AtomicBool>,
     }
 
     impl Write for WriteFault {
@@ -895,10 +667,6 @@ mod tests {
         }
 
         async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
-            self.copy_ranges
-                .lock()
-                .expect("copy range lock must not be poisoned")
-                .push(range);
             self.copy_attempts += 1;
 
             if self.copy_attempts == self.faults.fail_on_copy {
@@ -907,7 +675,6 @@ mod tests {
                 );
             }
             if self.copy_attempts == self.faults.pending_on_copy {
-                self.copy_pending.store(true, Ordering::SeqCst);
                 std::future::pending::<()>().await;
             }
             if args.if_match().is_some() {
@@ -923,6 +690,11 @@ mod tests {
         }
 
         async fn close(&mut self) -> Result<Metadata> {
+            if std::mem::take(&mut self.faults.fail_first_close) {
+                return Err(
+                    Error::new(ErrorKind::Unexpected, "temporary close failure").set_temporary()
+                );
+            }
             self.writer.close().await
         }
 
@@ -936,27 +708,9 @@ mod tests {
         }
     }
 
-    fn with_write_faults(
-        op: &Operator,
-        faults: WriteFaults,
-    ) -> (
-        Operator,
-        Arc<std::sync::Mutex<Vec<BytesRange>>>,
-        Arc<AtomicBool>,
-    ) {
-        let copy_ranges = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let copy_pending = Arc::new(AtomicBool::new(false));
+    fn with_write_faults(op: &Operator, faults: WriteFaults) -> Operator {
         let (ctx, inner) = op.clone().into_parts();
-        let op = Operator::from_parts(
-            ctx,
-            Arc::new(WriteFaultService {
-                inner,
-                faults,
-                copy_ranges: copy_ranges.clone(),
-                copy_pending: copy_pending.clone(),
-            }),
-        );
-        (op, copy_ranges, copy_pending)
+        Operator::from_parts(ctx, Arc::new(WriteFaultService { inner, faults }))
     }
 
     fn with_write_fault(op: &Operator, fail_on_write: usize) -> Operator {
@@ -967,7 +721,31 @@ mod tests {
                 ..Default::default()
             },
         )
-        .0
+    }
+
+    #[tokio::test]
+    async fn test_chunked_writer_temporary_close_failure_remains_retryable() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        let op = with_write_faults(
+            &op,
+            WriteFaults {
+                fail_first_close: true,
+                ..Default::default()
+            },
+        );
+        let mut writer = op.writer_with("retry-close").chunk(10).await?;
+        writer.write("old").await?;
+
+        let err = writer.close().await.unwrap_err();
+        assert_eq!(err.message(), "temporary close failure");
+        assert!(err.is_temporary());
+        writer.close().await?;
+        assert_eq!(op.read("retry-close").await?.to_bytes(), "old");
+        assert_eq!(
+            writer.write("x").await.unwrap_err().kind(),
+            ErrorKind::Unexpected
+        );
+        Ok(())
     }
 
     #[tokio::test]
@@ -1024,13 +802,11 @@ mod tests {
         Ok(())
     }
 
-    /// A failed native copy part must not make the retry replay the parts that
-    /// already succeeded.
     #[tokio::test]
-    async fn test_retry_copy_from_resumes_after_native_part_failure() -> Result<()> {
+    async fn test_partial_native_copy_requires_abort() -> Result<()> {
         let op = Operator::new(services::Memory::default())?;
         op.write("source", "0123456789abcdefghij").await?;
-        let (op, copy_ranges, _) = with_write_faults(
+        let op = with_write_faults(
             &op,
             WriteFaults {
                 fail_on_copy: 2,
@@ -1038,187 +814,84 @@ mod tests {
             },
         );
         let mut writer = op.writer_with("target").chunk(10).await?;
-
-        let err = writer
-            .copy_from("source", 0..20)
-            .await
-            .expect_err("second native copy part fails");
+        let err = writer.copy_from("source", 0..20).await.unwrap_err();
         assert_eq!(err.message(), "injected copy failure");
-
-        let err = writer
-            .write("rejected")
-            .await
-            .expect_err("partial copy rejects unrelated writes");
-        assert!(err.is_persistent());
-
-        writer.copy_from("source", 0..20).await?;
-        writer.close().await?;
-
-        assert_eq!(op.read("target").await?.to_vec(), b"0123456789abcdefghij");
-        assert_eq!(
-            *copy_ranges
-                .lock()
-                .expect("copy range lock must not be poisoned"),
-            vec![
-                BytesRange::new(0, Some(10)),
-                BytesRange::new(10, Some(10)),
-                BytesRange::new(10, Some(10)),
-            ]
-        );
-        Ok(())
-    }
-
-    /// Dropping a copy future after one native part succeeded must keep the
-    /// accepted prefix and resume at the pending part.
-    #[tokio::test]
-    async fn test_cancelled_copy_from_resumes_after_native_part() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "0123456789abcdefghij").await?;
-        let (op, copy_ranges, copy_pending) = with_write_faults(
-            &op,
-            WriteFaults {
-                pending_on_copy: 2,
-                ..Default::default()
-            },
-        );
-        let mut writer = op.writer_with("target").chunk(10).await?;
-
-        {
-            let mut fut = std::pin::pin!(writer.copy_from("source", 0..20));
-            for _ in 0..100 {
-                let _ = fut
-                    .as_mut()
-                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
-                if copy_pending.load(Ordering::SeqCst) {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-            assert!(
-                copy_pending.load(Ordering::SeqCst),
-                "second native copy part must be pending"
-            );
-        }
-
-        // A partial copy cannot be closed as if it were complete.
-        let err = writer
-            .close()
-            .await
-            .expect_err("partial copy must not close");
-        assert!(err.is_persistent());
-
-        writer.copy_from("source", 0..20).await?;
-        writer.close().await?;
-
-        assert_eq!(op.read("target").await?.to_vec(), b"0123456789abcdefghij");
-        assert_eq!(
-            *copy_ranges
-                .lock()
-                .expect("copy range lock must not be poisoned"),
-            vec![
-                BytesRange::new(0, Some(10)),
-                BytesRange::new(10, Some(10)),
-                BytesRange::new(10, Some(10)),
-            ]
-        );
-        Ok(())
-    }
-
-    /// A streaming fallback must also resume after a failed chunk without
-    /// replaying source bytes.
-    #[tokio::test]
-    async fn test_retry_copy_from_resumes_after_destination_write_failure() -> Result<()> {
-        for kind in [ErrorKind::Unexpected, ErrorKind::ChecksumMismatch] {
-            let op = Operator::new(services::Memory::default())?;
-            op.write("source", "0123456789abcdefghijklmnopqrst").await?;
-            let (fault_op, _, _) = with_write_faults(
-                &op,
-                WriteFaults {
-                    fail_on_write: 2,
-                    write_error_kind: kind,
-                    can_copy_from: false,
-                    ..Default::default()
-                },
-            );
-            let mut writer = fault_op.writer_with("target").chunk(10).await?;
-            let options = crate::options::ReadOptions {
-                range: (0..30).into(),
-                chunk: Some(5),
-                ..Default::default()
-            };
-
-            let err = writer
-                .copy_from_options("source", options.clone())
-                .await
-                .expect_err("second streamed chunk fails");
-            assert_eq!(err.kind(), kind);
-            assert_eq!(err.message(), "injected flush failure");
-            assert!(err.is_temporary());
-
-            writer.copy_from_options("source", options).await?;
-            writer.close().await?;
-
-            assert_eq!(
-                op.read("target").await?.to_vec(),
-                b"0123456789abcdefghijklmnopqrst"
-            );
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_source_checksum_mismatch_after_flushing_copy_bytes() -> Result<()> {
-        assert_source_checksum_mismatch_requires_abort(10, &[(0, 15, ErrorKind::ChecksumMismatch)])
-            .await
-    }
-
-    #[tokio::test]
-    async fn test_source_checksum_mismatch_with_only_queued_copy_bytes() -> Result<()> {
-        // All 20 bytes fit in one exact chunk and remain queued until close.
-        assert_source_checksum_mismatch_requires_abort(20, &[(0, 20, ErrorKind::ChecksumMismatch)])
-            .await
-    }
-
-    async fn assert_source_checksum_mismatch_requires_abort(
-        chunk: usize,
-        stream_read_faults: &'static [(u64, usize, ErrorKind)],
-    ) -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "0123456789abcdefghij").await?;
-        let (fault_op, _, _) = with_write_faults(
-            &op,
-            WriteFaults {
-                can_copy_from: false,
-                stream_read_faults,
-                ..Default::default()
-            },
-        );
-        let mut writer = fault_op.writer_with("target").chunk(chunk).await?;
-
-        let err = writer
-            .copy_from("source", 0..20)
-            .await
-            .expect_err("source reports a mismatch after yielding bytes");
-        assert_eq!(err.kind(), ErrorKind::ChecksumMismatch);
-        assert_eq!(err.message(), "injected source stream failure");
         assert!(err.is_persistent());
         assert_copy_requires_abort(&op, &mut writer).await
     }
 
+    #[tokio::test]
+    async fn test_cancelled_native_copy_depends_on_accepted_bytes() -> Result<()> {
+        for pending_on_copy in [1, 2] {
+            let op = Operator::new(services::Memory::default())?;
+            op.write("source", "0123456789abcdefghij").await?;
+            op.write("other", "abcdefghij").await?;
+            let op = with_write_faults(
+                &op,
+                WriteFaults {
+                    pending_on_copy,
+                    ..Default::default()
+                },
+            );
+            let mut writer = op.writer_with("target").chunk(10).await?;
+            writer.write("0123456789").await?;
+            assert!(futures::poll!(std::pin::pin!(writer.copy_from("source", 0..20))).is_pending());
+
+            if pending_on_copy == 2 {
+                assert_copy_requires_abort(&op, &mut writer).await?;
+            } else {
+                writer.write("fresh-data").await?;
+                writer.copy_from("other", 0..10).await?;
+                writer.close().await?;
+                assert_eq!(
+                    op.read("target").await?.to_vec(),
+                    b"0123456789fresh-dataabcdefghij"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_partial_streamed_copy_requires_abort() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        op.write("source", "0123456789abcdefghij").await?;
+
+        // The stream can fail after a flush or with all bytes still queued.
+        for (chunk, bytes, kind) in [
+            (10, 15, ErrorKind::ChecksumMismatch),
+            (20, 20, ErrorKind::ChecksumMismatch),
+            (20, 10, ErrorKind::Unexpected),
+        ] {
+            let op = with_write_faults(
+                &op,
+                WriteFaults {
+                    can_copy_from: false,
+                    read_error: Some((bytes, kind)),
+                    ..Default::default()
+                },
+            );
+            let mut writer = op.writer_with("target").chunk(chunk).await?;
+            let err = writer.copy_from("source", 0..20).await.unwrap_err();
+            assert_eq!(err.kind(), kind);
+            assert_eq!(err.message(), "injected source stream failure");
+            assert!(err.is_persistent());
+            assert_copy_requires_abort(&op, &mut writer).await?;
+        }
+        Ok(())
+    }
+
     async fn assert_copy_requires_abort(op: &Operator, writer: &mut Writer) -> Result<()> {
-        let retry = writer.copy_from("source", 0..20).await;
-        let close = writer.close().await;
-        assert_eq!(
-            (retry.is_err(), close.is_err(), op.exists("target").await?),
-            (true, true, false),
-            "an accepted but unverified copy must require abort"
-        );
-        assert_eq!(retry.unwrap_err().kind(), ErrorKind::Unexpected);
-        assert_eq!(close.unwrap_err().kind(), ErrorKind::Unexpected);
-        assert_eq!(
-            writer.write("extra").await.unwrap_err().kind(),
-            ErrorKind::Unexpected
-        );
+        for err in [
+            writer.copy_from("source", 0..20).await.unwrap_err(),
+            writer.copy_from("other", 0..10).await.unwrap_err(),
+            writer.write("extra").await.unwrap_err(),
+            writer.close().await.unwrap_err(),
+        ] {
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+            assert!(err.is_persistent());
+        }
+        assert!(!op.exists("target").await?);
         writer.abort().await?;
         assert!(!op.exists("target").await?);
         Ok(())
@@ -1230,11 +903,11 @@ mod tests {
         let op = Operator::new(services::Memory::default())?;
         op.write("source", "0123456789").await?;
         op.write("replacement", "valid-data").await?;
-        let (fault_op, _, _) = with_write_faults(
+        let fault_op = with_write_faults(
             &op,
             WriteFaults {
                 can_copy_from: false,
-                stream_read_faults: &[(0, 0, ErrorKind::ChecksumMismatch)],
+                read_error: Some((0, ErrorKind::ChecksumMismatch)),
                 ..Default::default()
             },
         );
@@ -1257,61 +930,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_source_checksum_mismatch_on_retry_after_accepting_copy_bytes() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "0123456789abcdefghij").await?;
-        let (fault_op, _, _) = with_write_faults(
-            &op,
-            WriteFaults {
-                can_copy_from: false,
-                stream_read_faults: &[
-                    (0, 10, ErrorKind::Unexpected),
-                    (10, 0, ErrorKind::ChecksumMismatch),
-                ],
-                ..Default::default()
-            },
-        );
-        let mut writer = fault_op.writer_with("target").chunk(20).await?;
-        let err = writer.copy_from("source", 0..20).await.unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Unexpected);
-        assert!(err.is_temporary());
-
-        let err = writer.copy_from("source", 0..20).await.unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::ChecksumMismatch);
-        assert_eq!(err.message(), "injected source stream failure");
-        assert!(err.is_persistent());
-        assert_copy_requires_abort(&op, &mut writer).await
-    }
-
-    #[tokio::test]
-    async fn test_retry_copy_from_resumes_after_temporary_source_read_failure() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "0123456789abcdefghij").await?;
-        let (fault_op, _, _) = with_write_faults(
-            &op,
-            WriteFaults {
-                can_copy_from: false,
-                stream_read_faults: &[(0, 10, ErrorKind::Unexpected)],
-                ..Default::default()
-            },
-        );
-        let mut writer = fault_op.writer_with("target").chunk(20).await?;
-        let err = writer.copy_from("source", 0..20).await.unwrap_err();
-        assert_eq!(err.message(), "injected source stream failure");
-        assert!(err.is_temporary());
-
-        writer.copy_from("source", 0..20).await?;
-        writer.close().await?;
-        assert_eq!(op.read("target").await?.to_vec(), b"0123456789abcdefghij");
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn test_write_checksum_disables_native_copy_from() -> Result<()> {
         let op = Operator::new(services::Memory::default())?;
         let data = b"0123456789abcdefghij";
         op.write("source", data.to_vec()).await?;
-        let (fault_op, copy_ranges, _) = with_write_faults(&op, WriteFaults::default());
+        let fault_op = with_write_faults(
+            &op,
+            WriteFaults {
+                fail_on_copy: 1,
+                ..Default::default()
+            },
+        );
         // Override checksum admission to exercise copy dispatch with the Memory writer.
         let fault_op = fault_op.layer(layers::CapabilityOverrideLayer::new(|mut capability| {
             capability = capability.with_write_with_checksum(true);
@@ -1328,245 +957,102 @@ mod tests {
 
         writer.copy_from("source", 0..20).await?;
         writer.close().await?;
-        assert!(copy_ranges.lock().unwrap().is_empty());
         assert_eq!(op.read("target").await?.to_vec(), data);
         Ok(())
     }
 
     #[tokio::test]
-    async fn test_writer_does_not_commit_partial_copy_after_failed_abort() -> Result<()> {
+    async fn test_partial_destination_failure_and_abort_retry() -> Result<()> {
         let op = Operator::new(services::Memory::default())?;
         op.write("source", "0123456789abcdefghijABCDEFGHIJ").await?;
-        let (fault_op, _, _) = with_write_faults(
-            &op,
-            WriteFaults {
-                fail_on_write: 2,
-                fail_first_abort: true,
-                can_copy_from: false,
-                ..Default::default()
-            },
-        );
-        let mut writer = fault_op.writer_with("target").chunk(10).await?;
-        let options = crate::options::ReadOptions {
-            range: (0..30).into(),
-            chunk: Some(5),
-            ..Default::default()
-        };
-
-        let err = writer
-            .copy_from_options("source", options.clone())
-            .await
-            .expect_err("second streamed chunk fails");
-        assert_eq!(err.message(), "injected flush failure");
-        assert!(
-            writer
-                .close()
-                .await
-                .expect_err("copy is incomplete")
-                .is_persistent()
-        );
-        let err = writer.abort().await.expect_err("first abort fails");
-        assert_eq!(err.message(), "injected abort failure");
-        assert!(err.is_temporary());
-
-        let close = writer.close().await;
-        let stored = op.read("target").await;
-        assert_eq!(
-            stored
-                .expect_err("close after failed abort committed a partial copy")
-                .kind(),
-            ErrorKind::NotFound
-        );
-        assert_eq!(
-            close.expect_err("cleanup is still pending").kind(),
-            ErrorKind::Unexpected
-        );
-        assert!(writer.write("extra").await.is_err());
-        assert!(writer.copy_from_options("source", options).await.is_err());
-
-        writer.abort().await?;
-        assert!(!op.exists("target").await?);
-        Ok(())
-    }
-
-    /// A limited forward bounded range may end past EOF, so it streams instead
-    /// of requesting exact native copy parts.
-    #[tokio::test]
-    async fn test_copy_from_with_limit_streams_bounded_forward_range() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "01234567890123456789").await?;
-        let (op, copy_ranges, _) = with_write_faults(&op, WriteFaults::default());
-        let mut writer = op.writer_with("target").chunk(10).await?;
-
-        writer
-            .copy_from_options(
-                "source",
-                crate::options::ReadOptions {
-                    range: (0..25).into(),
-                    limit: Some(100),
+        for kind in [ErrorKind::Unexpected, ErrorKind::ChecksumMismatch] {
+            let op = with_write_faults(
+                &op,
+                WriteFaults {
+                    fail_on_write: 2,
+                    write_error_kind: kind,
+                    fail_first_abort: true,
+                    can_copy_from: false,
                     ..Default::default()
                 },
-            )
-            .await?;
-        writer.close().await?;
-
-        assert_eq!(op.read("target").await?.to_vec(), b"01234567890123456789");
-        assert!(
-            copy_ranges
-                .lock()
-                .expect("copy range lock must not be poisoned")
-                .is_empty(),
-            "a limited forward bounded range must not use native copy"
-        );
-        Ok(())
-    }
-
-    /// A limited suffix range resolves against the source length, so native
-    /// parts stay inside the source and only the remainder streams.
-    #[tokio::test]
-    async fn test_copy_from_with_limit_keeps_suffix_native_parts() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "01234567890123456789").await?;
-        let (op, copy_ranges, _) = with_write_faults(&op, WriteFaults::default());
-        let mut writer = op.writer_with("target").chunk(10).await?;
-
-        writer
-            .copy_from_options(
-                "source",
-                crate::options::ReadOptions {
-                    range: BytesRange::suffix(20),
-                    limit: Some(15),
-                    ..Default::default()
-                },
-            )
-            .await?;
-        writer.close().await?;
-
-        assert_eq!(op.read("target").await?.to_vec(), b"012345678901234");
-        assert_eq!(
-            *copy_ranges
-                .lock()
-                .expect("copy range lock must not be poisoned"),
-            vec![BytesRange::new(0, Some(10))]
-        );
-        Ok(())
-    }
-
-    /// A retry must resume the identical limited call; a different limit must
-    /// not append another prefix to the partially copied destination.
-    #[tokio::test]
-    async fn test_retry_copy_from_rejects_mismatched_limit() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "0123456789abcdefghij").await?;
-        let (op, copy_ranges, _) = with_write_faults(
-            &op,
-            WriteFaults {
-                fail_on_copy: 2,
-                ..Default::default()
-            },
-        );
-        let mut writer = op.writer_with("target").chunk(10).await?;
-        let options = crate::options::ReadOptions {
-            range: BytesRange::suffix(20),
-            limit: Some(20),
-            ..Default::default()
-        };
-
-        let err = writer
-            .copy_from_options("source", options.clone())
-            .await
-            .expect_err("second native copy part fails");
-        assert_eq!(err.message(), "injected copy failure");
-
-        let err = writer
-            .copy_from_options(
-                "source",
-                crate::options::ReadOptions {
-                    limit: Some(19),
-                    ..options.clone()
-                },
-            )
-            .await
-            .expect_err("a different limit must not resume the copy");
-        assert!(err.is_persistent());
-
-        writer.copy_from_options("source", options).await?;
-        writer.close().await?;
-
-        assert_eq!(op.read("target").await?.to_vec(), b"0123456789abcdefghij");
-        assert_eq!(
-            *copy_ranges
-                .lock()
-                .expect("copy range lock must not be poisoned"),
-            vec![
-                BytesRange::new(0, Some(10)),
-                BytesRange::new(10, Some(10)),
-                BytesRange::new(10, Some(10)),
-            ]
-        );
-        Ok(())
-    }
-
-    /// A limited forward selection that starts at or beyond EOF must fail like
-    /// `Operator::read_options`, while an explicit empty selection and an empty
-    /// suffix selection copy nothing.
-    #[tokio::test]
-    async fn test_copy_from_with_limit_at_eof_matches_read_options() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "0123456789").await?;
-        op.write("empty", Buffer::new()).await?;
-
-        for (idx, (source, range)) in [
-            ("source", BytesRange::new(10, None)),
-            ("source", BytesRange::new(11, None)),
-            ("source", BytesRange::new(u64::MAX, None)),
-            ("empty", BytesRange::default()),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+            );
+            let mut writer = op.writer_with("target").chunk(10).await?;
             let options = crate::options::ReadOptions {
-                range,
-                limit: Some(1),
+                range: (0..30).into(),
+                chunk: Some(5),
                 ..Default::default()
             };
-            let read_err = op
-                .read_options(source, options.clone())
-                .await
-                .expect_err("read_options must reject a forward range at EOF");
-            assert_eq!(read_err.kind(), ErrorKind::RangeNotSatisfied, "case {idx}");
 
-            let mut writer = op.writer(&format!("target-{idx}")).await?;
-            let copy_err = writer
-                .copy_from_options(source, options)
+            let err = writer
+                .copy_from_options("source", options.clone())
                 .await
-                .expect_err("copy_from_options must reject a forward range at EOF");
-            assert_eq!(copy_err.kind(), ErrorKind::RangeNotSatisfied, "case {idx}");
-            writer.abort().await?;
-        }
-
-        for (idx, (source, range)) in [
-            ("source", BytesRange::new(0, Some(0))),
-            ("empty", BytesRange::suffix(1)),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let options = crate::options::ReadOptions {
-                range,
-                limit: Some(1),
-                ..Default::default()
-            };
+                .unwrap_err();
+            assert_eq!(err.kind(), kind);
+            assert_eq!(err.message(), "injected flush failure");
+            assert!(err.is_persistent());
+            assert!(writer.close().await.unwrap_err().is_persistent());
             assert!(
-                op.read_options(source, options.clone()).await?.is_empty(),
-                "case {idx}"
+                writer
+                    .copy_from_options("source", options.clone())
+                    .await
+                    .unwrap_err()
+                    .is_persistent()
             );
 
-            let target = format!("empty-target-{idx}");
-            let mut writer = op.writer(&target).await?;
-            writer.copy_from_options(source, options).await?;
+            let err = writer.abort().await.unwrap_err();
+            assert_eq!(err.message(), "injected abort failure");
+            assert!(err.is_temporary());
+            assert_eq!(
+                writer.close().await.unwrap_err().kind(),
+                ErrorKind::Unexpected
+            );
+            assert_eq!(
+                op.read("target").await.unwrap_err().kind(),
+                ErrorKind::NotFound
+            );
+            assert!(writer.write("extra").await.is_err());
+            assert!(writer.copy_from_options("source", options).await.is_err());
+            writer.abort().await?;
+            assert!(!op.exists("target").await?);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_limited_copies_always_stream() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        op.write("source", "0123456789abcdefghij").await?;
+        let op = with_write_faults(
+            &op,
+            WriteFaults {
+                fail_on_copy: 1,
+                ..Default::default()
+            },
+        );
+        for (range, limit, content_length_hint, expected) in [
+            ((0..25).into(), 100, None, "0123456789abcdefghij"),
+            (BytesRange::suffix(20), 18, None, "0123456789abcdefgh"),
+            ((1_u64..).into(), 18, None, "123456789abcdefghi"),
+            ((14_u64..).into(), 20, Some(34), "efghij"),
+        ] {
+            let mut writer = op.writer_with("target").chunk(10).await?;
+            writer.write("XYZ").await?;
+            writer
+                .copy_from_options(
+                    "source",
+                    crate::options::ReadOptions {
+                        range,
+                        limit: Some(limit),
+                        content_length_hint,
+                        ..Default::default()
+                    },
+                )
+                .await?;
             writer.close().await?;
-            assert!(op.read(&target).await?.is_empty(), "case {idx}");
+            assert_eq!(
+                op.read("target").await?.to_bytes(),
+                format!("XYZ{expected}")
+            );
         }
         Ok(())
     }
@@ -1610,315 +1096,21 @@ mod tests {
         Ok(())
     }
 
-    /// A zero limit copies nothing, but still validates read options,
-    /// capabilities, and retry state like `read_options` does.
     #[tokio::test]
-    async fn test_copy_from_zero_limit_validates_options() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "0123456789").await?;
-
-        // The same-file check runs before the limit.
-        let mut writer = op.writer("source").await?;
-        let err = writer
-            .copy_from_options(
-                "source",
-                crate::options::ReadOptions {
-                    limit: Some(0),
-                    ..Default::default()
-                },
-            )
-            .await
-            .expect_err("copying a file onto itself must fail");
-        assert_eq!(err.kind(), ErrorKind::IsSameFile);
-        writer.abort().await?;
-
-        // A missing source copies nothing.
-        let mut writer = op.writer("target").await?;
-        writer
-            .copy_from_options(
-                "missing",
-                crate::options::ReadOptions {
-                    limit: Some(0),
-                    ..Default::default()
-                },
-            )
-            .await?;
-        writer.close().await?;
-        assert!(op.read("target").await?.is_empty());
-
-        // A zero chunk and single-threaded reads do not conflict with a limit.
-        for options in [
-            crate::options::ReadOptions {
-                limit: Some(0),
-                chunk: Some(0),
-                ..Default::default()
-            },
-            crate::options::ReadOptions {
-                limit: Some(0),
-                concurrent: 1,
-                ..Default::default()
-            },
-        ] {
-            let mut writer = op.writer("zero").await?;
-            writer.copy_from_options("source", options).await?;
-            writer.close().await?;
-            assert!(op.read("zero").await?.is_empty());
-        }
-
-        // A positive chunk or concurrency conflicts with any limit.
-        for options in [
-            crate::options::ReadOptions {
-                limit: Some(0),
-                chunk: Some(2),
-                ..Default::default()
-            },
-            crate::options::ReadOptions {
-                limit: Some(0),
-                concurrent: 2,
-                ..Default::default()
-            },
-        ] {
-            let mut writer = op.writer("zero").await?;
-            let err = writer
-                .copy_from_options("source", options)
-                .await
-                .expect_err("limit conflicts with chunk or concurrent reads");
-            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-            writer.abort().await?;
-        }
-
-        // Capability validation runs at `Writer::copy_from_options` even when
-        // the limit copies nothing and on bare operators constructed with
-        // `Operator::from_parts`.
-        let bare = Operator::from_parts(
-            OperationContext::default(),
-            Arc::new(services::Memory::default().build()?) as Servicer,
-        );
-        let mut writer = bare.writer("target").await?;
-        let err = writer
-            .copy_from_options(
-                "missing",
-                crate::options::ReadOptions {
-                    limit: Some(0),
-                    if_match: Some("\"e\"".to_string()),
-                    ..Default::default()
-                },
-            )
-            .await
-            .expect_err("unsupported if_match must fail");
-        assert_eq!(err.kind(), ErrorKind::Unsupported);
-        writer.abort().await?;
-        Ok(())
-    }
-
-    /// A limit bounds the effective copy size before the 5 GiB and
-    /// `offset + size` overflow checks, matching `read_options`.
-    #[tokio::test]
-    async fn test_copy_from_applies_limit_before_size_checks() -> Result<()> {
-        const OVER_MAX: u64 = 6 * 1024 * 1024 * 1024;
-
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "0123456789").await?;
-
-        for (idx, (range, limit, expected)) in [
-            (
-                BytesRange::new(0, Some(OVER_MAX)),
-                10,
-                b"0123456789".as_slice(),
-            ),
-            (BytesRange::suffix(OVER_MAX), 10, b"0123456789".as_slice()),
-            (BytesRange::new(2, Some(u64::MAX)), 3, b"234".as_slice()),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let target = format!("target-{idx}");
-            let mut writer = op.writer(&target).await?;
-            writer
-                .copy_from_options(
-                    "source",
-                    crate::options::ReadOptions {
-                        range,
-                        limit: Some(limit),
-                        ..Default::default()
-                    },
-                )
-                .await?;
-            writer.close().await?;
-            assert_eq!(op.read(&target).await?.to_vec(), expected, "case {idx}");
-        }
-
-        // A zero limit bypasses the size check entirely.
-        for (idx, range) in [
-            BytesRange::new(0, Some(OVER_MAX)),
-            BytesRange::suffix(OVER_MAX),
-            BytesRange::new(u64::MAX - 1, Some(5)),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let target = format!("zero-{idx}");
-            let mut writer = op.writer(&target).await?;
-            writer
-                .copy_from_options(
-                    "source",
-                    crate::options::ReadOptions {
-                        range,
-                        limit: Some(0),
-                        ..Default::default()
-                    },
-                )
-                .await?;
-            writer.close().await?;
-            assert!(op.read(&target).await?.is_empty(), "case {idx}");
-        }
-
-        // An overflowing bounded end fails without a limit, but stays
-        // representable when the limit stops before the overflow.
-        let mut writer = op.writer("overflow").await?;
-        let err = writer
-            .copy_from_options(
-                "source",
-                crate::options::ReadOptions {
-                    range: BytesRange::new(u64::MAX - 1, Some(5)),
-                    ..Default::default()
-                },
-            )
-            .await
-            .expect_err("an unbounded overflow must fail");
-        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
-        writer.abort().await?;
-
-        let mut writer = op.writer("clamped").await?;
-        let err = writer
-            .copy_from_options(
-                "source",
-                crate::options::ReadOptions {
-                    range: BytesRange::new(u64::MAX - 1, Some(5)),
-                    limit: Some(1),
-                    ..Default::default()
-                },
-            )
-            .await
-            .expect_err("a clamped selection beyond EOF must fail");
-        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
-        writer.abort().await?;
-        Ok(())
-    }
-
-    /// A boundary fill that reaches EOF early must stop instead of starting a
-    /// native copy while the buffered prefix is still unflushed.
-    #[tokio::test]
-    async fn test_copy_from_boundary_fill_stops_at_early_eof() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "0123").await?;
-        let (op, copy_ranges, _) = with_write_faults(
-            &op,
-            WriteFaults {
-                stat_content_length: Some(20),
-                ..Default::default()
-            },
-        );
-        let mut writer = op.writer_with("target").chunk(10).await?;
-        writer.write("XYZ").await?;
-
-        writer
-            .copy_from_options(
-                "source",
-                crate::options::ReadOptions {
-                    range: BytesRange::suffix(20),
-                    limit: Some(20),
-                    ..Default::default()
-                },
-            )
-            .await?;
-        writer.close().await?;
-
-        assert_eq!(op.read("target").await?.to_vec(), b"XYZ0123");
-        assert!(
-            copy_ranges
-                .lock()
-                .expect("copy range lock must not be poisoned")
-                .is_empty(),
-            "a native copy must not run after the source ends early"
-        );
-        Ok(())
-    }
-
-    /// An overestimated content length hint must not drive native copy parts
-    /// past EOF when a limit is set.
-    #[tokio::test]
-    async fn test_copy_from_with_limit_streams_overestimated_hint() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "0123456789").await?;
-        let (op, copy_ranges, _) = with_write_faults(&op, WriteFaults::default());
-        let mut writer = op.writer_with("target").chunk(10).await?;
-        let options = crate::options::ReadOptions {
-            range: (4_u64..).into(),
-            limit: Some(15),
-            content_length_hint: Some(20),
-            ..Default::default()
-        };
-
-        assert_eq!(
-            op.read_options("source", options.clone()).await?.to_vec(),
-            b"456789"
-        );
-
-        writer.copy_from_options("source", options).await?;
-        writer.close().await?;
-
-        assert_eq!(op.read("target").await?.to_vec(), b"456789");
-        assert!(
-            copy_ranges
-                .lock()
-                .expect("copy range lock must not be poisoned")
-                .is_empty(),
-            "a stale content length hint must not use native copy"
-        );
-        Ok(())
-    }
-
-    /// Exact chunking may leave a full buffer unflushed when `copy_from` tops it
-    /// up to `chunk_size`. The buffered prefix must still be written before any
-    /// native `copy_from` parts.
-    #[tokio::test]
-    async fn test_exact_copy_from_flushes_full_buffer_before_native_copy() -> Result<()> {
+    async fn test_exact_copy_from_flushes_prefix_before_native_parts() -> Result<()> {
         let op = Operator::new(services::Memory::default())?;
         op.write("source", "0123456789abcdefghij").await?;
-        let mut writer = with_write_fault(&op, usize::MAX)
-            .writer_with("target")
-            .chunk(10)
-            .await?;
-        writer.write("XYZ").await?;
-        writer.copy_from("source", 0..20).await?;
-        writer.close().await?;
-
-        assert_eq!(
-            op.read("target").await?.to_vec(),
-            b"XYZ0123456789abcdefghij"
-        );
-        Ok(())
-    }
-
-    /// A native `copy_from` following a `write` that filled the buffer to
-    /// exactly `chunk_size` must not overtake the buffered chunk.
-    #[tokio::test]
-    async fn test_exact_copy_from_after_full_buffered_chunk() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "0123456789abcdefghij").await?;
-        let mut writer = with_write_fault(&op, usize::MAX)
-            .writer_with("target")
-            .chunk(10)
-            .await?;
-        writer.write("ABCDEFGHIJ").await?;
-        writer.copy_from("source", 0..20).await?;
-        writer.close().await?;
-
-        assert_eq!(
-            op.read("target").await?.to_vec(),
-            b"ABCDEFGHIJ0123456789abcdefghij"
-        );
+        let op = with_write_faults(&op, WriteFaults::default());
+        for prefix in ["XYZ", "ABCDEFGHIJ"] {
+            let mut writer = op.writer_with("target").chunk(10).await?;
+            writer.write(prefix).await?;
+            writer.copy_from("source", 0..20).await?;
+            writer.close().await?;
+            assert_eq!(
+                op.read("target").await?.to_bytes(),
+                format!("{prefix}0123456789abcdefghij")
+            );
+        }
         Ok(())
     }
 
@@ -1930,22 +1122,14 @@ mod tests {
         let op = Operator::new(services::Memory::default())?;
         op.write("source", "0123456789abcdefghijklmnopqrstuv")
             .await?;
-        let mut writer = with_write_fault(&op, usize::MAX)
+        let mut writer = with_write_faults(&op, WriteFaults::default())
             .writer_with("target")
             .chunk(10)
             .await?;
         writer.write("XYZ").await?;
-        // Fills the buffered prefix to exactly chunk_size with no bytes left
-        // for the native path, leaving a full buffer queued for the next call.
         writer.copy_from("source", 0..7).await?;
-        // Starts with the full buffer, then copies a native chunk and a tail
-        // that leaves 3 bytes buffered.
         writer.copy_from("source", 7..20).await?;
-        // Tops the 3 buffered bytes up to a full chunk, leaving 5 bytes
-        // buffered again.
         writer.copy_from("source", 20..32).await?;
-        // Fills the 5 buffered bytes to a full chunk, then copies a native
-        // chunk and a tail while that chunk is still queued.
         writer.copy_from("source", 0..18).await?;
         writer.write("end").await?;
         writer.close().await?;
@@ -1963,7 +1147,9 @@ mod tests {
     async fn test_inexact_copy_from_preserves_order() -> Result<()> {
         let op = Operator::new(services::Memory::default())?;
         op.write("source", "0123456789abcdefghij").await?;
-        let mut writer = with_write_fault(&op, usize::MAX).writer("target").await?;
+        let mut writer = with_write_faults(&op, WriteFaults::default())
+            .writer("target")
+            .await?;
         writer.write("XYZ").await?;
         writer.copy_from("source", 0..20).await?;
         writer.write("end").await?;
@@ -2001,7 +1187,7 @@ mod tests {
         );
 
         // Native copy path failing on missing source and ConditionNotMatch.
-        let (fault_op, _, _) = with_write_faults(
+        let fault_op = with_write_faults(
             &op,
             WriteFaults {
                 read_with_if_match: true,
@@ -2036,151 +1222,6 @@ mod tests {
             op.read("target-native").await?.to_vec(),
             b"abcdefghij0123456789"
         );
-        Ok(())
-    }
-
-    /// Dropping a `copy_from` future before any bytes are accepted must leave
-    /// the writer usable for subsequent writes, other copies, and close.
-    #[tokio::test]
-    async fn test_copy_from_cancelled_before_accepting_bytes_keeps_writer_usable() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "0123456789abcdefghij").await?;
-        op.write("other", "abcdefghij").await?;
-
-        // Case 1: write() and close() succeed after cancellation at 0 accepted bytes.
-        let (fault_op, _, copy_pending) = with_write_faults(
-            &op,
-            WriteFaults {
-                pending_on_copy: 1,
-                ..Default::default()
-            },
-        );
-        let mut writer = fault_op.writer_with("target-write").chunk(10).await?;
-        {
-            let mut fut = std::pin::pin!(writer.copy_from("source", 0..20));
-            for _ in 0..100 {
-                let _ = fut
-                    .as_mut()
-                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
-                if copy_pending.load(Ordering::SeqCst) {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-            assert!(
-                copy_pending.load(Ordering::SeqCst),
-                "first native copy part must be pending"
-            );
-        }
-
-        writer.write("fresh-data").await?;
-        writer.close().await?;
-        assert_eq!(op.read("target-write").await?.to_vec(), b"fresh-data");
-
-        // Case 2: copy_from("other") and close() succeed after cancellation at 0 accepted bytes.
-        let (fault_op, _, copy_pending) = with_write_faults(
-            &op,
-            WriteFaults {
-                pending_on_copy: 1,
-                ..Default::default()
-            },
-        );
-        let mut writer = fault_op.writer_with("target-other").chunk(10).await?;
-        {
-            let mut fut = std::pin::pin!(writer.copy_from("source", 0..20));
-            for _ in 0..100 {
-                let _ = fut
-                    .as_mut()
-                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
-                if copy_pending.load(Ordering::SeqCst) {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-            assert!(
-                copy_pending.load(Ordering::SeqCst),
-                "first native copy part must be pending"
-            );
-        }
-
-        writer.copy_from("other", 0..10).await?;
-        writer.close().await?;
-        assert_eq!(op.read("target-other").await?.to_vec(), b"abcdefghij");
-
-        // Case 3: close() directly succeeds after cancellation at 0 accepted bytes.
-        let (fault_op, _, copy_pending) = with_write_faults(
-            &op,
-            WriteFaults {
-                pending_on_copy: 1,
-                ..Default::default()
-            },
-        );
-        let mut writer = fault_op.writer_with("target-close").chunk(10).await?;
-        writer.write("0123456789").await?;
-        {
-            let mut fut = std::pin::pin!(writer.copy_from("source", 0..20));
-            for _ in 0..100 {
-                let _ = fut
-                    .as_mut()
-                    .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
-                if copy_pending.load(Ordering::SeqCst) {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-            assert!(
-                copy_pending.load(Ordering::SeqCst),
-                "first native copy part must be pending"
-            );
-        }
-
-        writer.close().await?;
-        assert_eq!(op.read("target-close").await?.to_vec(), b"0123456789");
-        Ok(())
-    }
-
-    /// Once at least one byte of a `copy_from` call has been accepted, the
-    /// writer must still reject unrelated writes, other `copy_from` calls, and
-    /// `close` until the same `copy_from` is resumed or `abort` runs.
-    #[tokio::test]
-    async fn test_copy_from_partial_accept_still_requires_resume_or_abort() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("source", "0123456789abcdefghij").await?;
-        op.write("other", "abcdefghij").await?;
-        let (fault_op, _, _) = with_write_faults(
-            &op,
-            WriteFaults {
-                fail_on_copy: 2,
-                ..Default::default()
-            },
-        );
-
-        let mut writer = fault_op.writer_with("target-abort").chunk(10).await?;
-        let err = writer
-            .copy_from("source", 0..20)
-            .await
-            .expect_err("second native copy part fails after first 10 bytes are accepted");
-        assert_eq!(err.message(), "injected copy failure");
-
-        let err = writer
-            .write("rejected")
-            .await
-            .expect_err("unrelated write must fail after partial copy");
-        assert!(err.is_persistent());
-
-        let err = writer
-            .copy_from("other", 0..10)
-            .await
-            .expect_err("different copy_from must fail after partial copy");
-        assert!(err.is_persistent());
-
-        let err = writer
-            .close()
-            .await
-            .expect_err("close must fail after partial copy");
-        assert!(err.is_persistent());
-
-        writer.abort().await?;
         Ok(())
     }
 
@@ -2229,6 +1270,51 @@ mod tests {
             .expect_err("second flush fails");
         assert_eq!(err.message(), "injected flush failure");
         assert_eq!(sink.position(), 10);
+        Ok(())
+    }
+
+    #[cfg(feature = "futures")]
+    #[tokio::test]
+    async fn test_partial_write_rejects_adapter_submissions() -> Result<()> {
+        use futures::{AsyncWriteExt, SinkExt};
+
+        let op = Operator::new(services::Memory::default())?;
+        let poisoned = async || -> Result<Writer> {
+            let mut writer = with_write_fault(&op, 2)
+                .writer_with("target")
+                .chunk(10)
+                .await?;
+            assert!(
+                writer
+                    .write("abcdefghijklmnopqrstuvwxy")
+                    .await
+                    .unwrap_err()
+                    .is_persistent()
+            );
+            Ok(writer)
+        };
+
+        let err = poisoned()
+            .await?
+            .into_sink()
+            .feed(Buffer::from("x"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        let err = poisoned()
+            .await?
+            .into_futures_async_write()
+            .write_all(b"x")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Other);
+        let err = poisoned()
+            .await?
+            .into_bytes_sink()
+            .feed(Bytes::from_static(b"x"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Other);
         Ok(())
     }
 

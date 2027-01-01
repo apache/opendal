@@ -1209,10 +1209,6 @@ impl<R, I: MetricsIntercept> MetricsReader<R, I> {
 }
 
 impl<R: oio::Read, I: MetricsIntercept> oio::Read for MetricsReader<R, I> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.inner.check_range(range)
-    }
-
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let labels = self.labels.clone();
         let start = Instant::now();
@@ -1394,7 +1390,7 @@ impl<R: oio::Write, I: MetricsIntercept> oio::Write for MetricsWrapper<R, I> {
 
     async fn write_source(
         &mut self,
-        reader: opendal_core::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         let size = range.end - range.start;
@@ -2424,12 +2420,7 @@ mod tests {
         let mock = MockInterceptor::default();
         let labels = MetricLabels::new(test_info(), Operation::Copy.into_static());
         mock.observe(labels.clone(), MetricValue::OperationExecuting(1));
-        let mut copier = MetricsWrapper::new(
-            oio::OneShotCopier::completed(),
-            mock.clone(),
-            labels,
-            past_instant(),
-        );
+        let mut copier = MetricsWrapper::new((), mock.clone(), labels, past_instant());
 
         assert_eq!(oio::Copy::next(&mut copier).await.unwrap(), None);
         oio::Copy::close(&mut copier).await.unwrap();

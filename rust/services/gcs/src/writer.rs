@@ -32,7 +32,7 @@ use super::core::parse_error;
 use opendal_core::raw::*;
 use opendal_core::*;
 
-pub type GcsWriters = TwoWays<oio::MultipartWriter<GcsWriter>, GcsResumableWriter>;
+pub type GcsWriters = TwoWays<oio::MultipartWriter<GcsWriter>, ResumableWriter>;
 
 const MAX_OBJECT_SIZE: u64 = 5 * 1024_u64.pow(4);
 const RESUMABLE_CHUNK_SIZE: usize = 8 * 1024 * 1024;
@@ -204,7 +204,7 @@ impl oio::MultipartWrite for GcsWriter {
     }
 }
 
-pub struct GcsResumableWriter {
+pub struct ResumableWriter {
     core: Arc<GcsCore>,
     ctx: OperationContext,
     path: String,
@@ -257,7 +257,7 @@ fn session_error(error: Error) -> Error {
     }
 }
 
-impl GcsResumableWriter {
+impl ResumableWriter {
     fn check_checkpoint(crc32c: Option<&WriteCrc32c>) -> Result<()> {
         if matches!(crc32c, Some(WriteCrc32c::Computed(_))) {
             return Err(Error::new(
@@ -332,7 +332,7 @@ impl GcsResumableWriter {
         };
         let (session_uri, offset) = if let Some(token) = op.resume_token() {
             Self::check_checkpoint(crc32c.as_ref())?;
-            let (uri, offset) = oio::gcs_write_resume_state(token)?;
+            let (uri, offset) = oio::session_write_resume_state(token)?;
             Self::validate_session(&core.endpoint, uri, offset)?;
             (Some(uri.to_owned()), offset)
         } else {
@@ -563,14 +563,14 @@ impl GcsResumableWriter {
     }
 }
 
-impl oio::Write for GcsResumableWriter {
+impl oio::Write for ResumableWriter {
     fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         Self::check_checkpoint(self.crc32c.as_ref())?;
         let Some(uri) = &self.session_uri else {
             return Ok(None);
         };
         Self::validate_session(&self.core.endpoint, uri, self.offset)?;
-        Ok(Some(oio::gcs_write_resume_token(uri, self.offset)))
+        Ok(Some(oio::session_write_resume_token(uri, self.offset)))
     }
 
     async fn write(&mut self, body: Buffer) -> Result<()> {
@@ -1131,7 +1131,7 @@ mod tests {
         let transport = MockResumableTransport::default();
         let n = RESUMABLE_CHUNK_SIZE;
         transport.state.lock().unwrap().uploaded = vec![7; 3 * n];
-        let token = oio::gcs_write_resume_token(SESSION_URI, n as u64);
+        let token = oio::session_write_resume_token(SESSION_URI, n as u64);
         let mut options = options::WriteOptions::default();
         options.if_not_exists = true;
         options.resume_token = Some(token.clone());
@@ -1167,9 +1167,7 @@ mod tests {
                 .body(Buffer::new())
                 .unwrap();
             assert_eq!(
-                GcsResumableWriter::persisted_offset(&resp)
-                    .unwrap_err()
-                    .kind(),
+                ResumableWriter::persisted_offset(&resp).unwrap_err().kind(),
                 ErrorKind::Unexpected
             );
         }
@@ -1178,7 +1176,7 @@ mod tests {
             .header(RANGE, "bytes=0-3")
             .body(Buffer::new())
             .unwrap();
-        assert!(GcsResumableWriter::persisted_offset(&resp).is_err());
+        assert!(ResumableWriter::persisted_offset(&resp).is_err());
     }
 
     #[tokio::test]
@@ -1342,7 +1340,7 @@ mod tests {
             ChecksumAlgo::Crc32c,
             [0; 4],
         )));
-        let token = oio::gcs_write_resume_token(SESSION_URI, 0);
+        let token = oio::session_write_resume_token(SESSION_URI, 0);
         options.resume_token = Some(token.clone());
         let mut writer = test_writer_with(transport, options);
         writer.write(Buffer::from("hello")).await.unwrap();

@@ -96,6 +96,10 @@ input. `concurrent` does not change the SFTP pipeline depth.
 FTP streams the input in order over one data connection and ignores
 `concurrent`. A retry continues from the next unsent byte.
 
+HDFS Native streams the input in order to the open HDFS file writer and ignores
+`concurrent`. A temporary source error resumes from the next unsent byte; a
+failure after opening the destination can leave a partial file.
+
 WebHDFS with `atomic_write_dir` streams each `chunk` to its own temporary file,
 up to `concurrent` at once, and then combines them. Without `atomic_write_dir`,
 it uses one upload and ignores `chunk` and `concurrent`.
@@ -150,20 +154,17 @@ and [`Capability::write_multi_max_size`][crate::Capability::write_multi_max_size
 before overriding the service default. Choose a size that also keeps your
 largest expected object within the service's part count limit.
 
-With `chunk` unset, a large input buffer can become a single part. When a part
-consistently takes longer than `TimeoutLayer`'s I/O deadline, each retry can
-time out. Estimate the transfer time for a candidate `chunk` by dividing its
-size by the upload rate per active part at your intended concurrency. Leave
-headroom in the deadline for request latency and slower transfers. For example,
-at 1 MiB/s per part, the 8 MiB chunks below take about 8 seconds to transfer,
-leaving about 2 seconds in the layer's default 10-second I/O timeout.
+With `chunk` unset, a large input buffer can become a single part. Estimate
+its transfer time by dividing its size by the upload rate per active part at
+your intended concurrency. At 1 MiB/s per part, an 8 MiB chunk takes about
+8 seconds to transfer. If you set a request timeout on the HTTP transport,
+allow extra time for request latency and slower transfers.
 
-If the service's part limits require a larger chunk than the deadline allows,
-set a longer deadline with
-`with_operation_timeout(opendal::layers::TimeoutOperation::Write, duration)` on
-`opendal::layers::TimeoutLayer` (feature `layers-timeout`). The override applies
-separately to each part upload and each write, close, or abort call on the
-write body.
+`opendal::layers::TimeoutLayer` (feature `layers-timeout`) bounds each async
+writer method separately. A `write` can wait for a free slot, and `close` can
+wait for several outstanding parts and the final commit. Concurrent parts
+have no independent deadline from the layer. To give these calls more time,
+use `with_operation_timeout(opendal::layers::TimeoutOperation::Write, duration)`.
 
 ## One-shot and adapter APIs
 

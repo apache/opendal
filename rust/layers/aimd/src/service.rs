@@ -164,10 +164,6 @@ pub(crate) struct Observed<T> {
 }
 
 impl<T: oio::Read> oio::Read for Observed<T> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.inner.check_range(range)
-    }
-
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let result = self.inner.open(range).await;
         self.bucket.observe(&result);
@@ -216,7 +212,7 @@ impl<T: oio::Write> oio::Write for Observed<T> {
 
     async fn write_source(
         &mut self,
-        reader: opendal_core::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         let result = self.inner.write_source(reader, range).await;

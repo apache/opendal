@@ -1,5 +1,126 @@
 # Unreleased
 
+## Update raw I/O adapters in Rust 0.61
+
+- Replace the GCS-specific `raw::oio` checkpoint helpers with
+  `session_write_resume_token` and `session_write_resume_state`.
+  Use a nonempty session identifier.
+  The serialized session variant and field names changed. Finish outstanding
+  GCS uploads before upgrading or restart them if an old checkpoint fails to deserialize.
+- Use a local buffer or pool in place of `FlexBuf` and `PooledBuf`. Implement
+  `oio::Copy` directly in place of `BlockCopy` and `BlockCopier`.
+  Use `()` for a completed copy with unknown metadata in place of
+  `OneShotCopier::completed()`.
+- Keep the underlying reader if you need it after constructing a
+  `PositionReader` or `StreamReader`. Neither exposes `into_inner()` anymore.
+  Wrap `Bytes` in `Buffer` to use it as a `ReadStream`.
+  Build an `oio::Entry` with its final path instead of calling `set_path()`.
+- Implement `WriteDyn::write_source_dyn` directly or implement `Write`
+  to use its default. Multipart writers that support native copy must
+  override `MultipartWrite::check_copy_part` alongside `copy_part`.
+  The default check returns `Unsupported` before starting an upload.
+- Handle positional write errors at `write` as well as `close`. Discard
+  writers after successful close or abort. A partial batch delete now
+  returns temporary errors to the caller. Retry the failed operation on
+  the same deleter or configure `RetryLayer`.
+
+## Migrate signing errors and metadata checksums in Rust 0.61
+
+- Rust 0.61 removes `opendal_core::raw::with_request_signing_failure`.
+  Use `opendal_reqsign::new_request_sign_error` for signing failures.
+  `opendal-reqsign` now maps `ReqsignErrorKind::PermissionDenied` to
+  `ErrorKind::Unexpected` and preserves retryability. Recursive and glob
+  listings still propagate these failures.
+- Rust 0.61 removes `opendal_core::raw::metadata_with_checksum`. To add a
+  missing checksum, call `Metadata::into_builder()`, set the checksum with
+  `MetadataBuilder::checksum`, then call `build()`. The builder panics if
+  the compact metadata block exceeds `u16::MAX` bytes, including when
+  `CacheLayer` inherits a checksum.
+
+## Pass concrete options to the Rust 0.61 operator
+
+Pass `CopyOptions` to `Operator::copy_options` and `Operator::copier_options`,
+`RenameOptions` to `rename_options`, and `RestoreOptions` to `restore_options`.
+Call `.into()` explicitly if you use a custom options type. Replace
+`Operator::from_inner(service)` with
+`Operator::from_parts(OperationContext::default(), service)`.
+
+## Build raw operation arguments in Rust 0.61
+
+For `OpList`, `OpRead`, `OpStat`, and `OpRestore`, replace `From` and `.into()`
+with `Op*::from_options(&capability, options)?`. For `ReaderOptions`, use
+`OpRead::from_reader_options(&capability, options)?`. These constructors
+validate capabilities and return `ConfigInvalid` when options exceed the
+compact storage limit.
+
+Set the following fields before constructing raw arguments.
+
+- Set `ListOptions::limit` to `None` in place of `OpList::without_limit`.
+- `CopyOptions::replace_metadata` replaces `OpCopy::with_replace_metadata`.
+- `RenameOptions::if_not_exists` replaces `OpRename::with_if_not_exists`.
+- `ListOptions::glob` replaces `OpList::with_glob`.
+- `WriteOptions::content_language` replaces `OpWrite::with_content_language`.
+- `DeleteOptions::version` replaces the hidden `OpDelete::into_version`.
+
+Replace the hidden `OpWrite::into_content_type` and `OpCompose::into_content_type` with `OpWrite::with_content_type` and `OpCompose::with_content_type`. Both return `Result<Self>` and report `ErrorKind::ConfigInvalid` if the compact block exceeds `u16::MAX` bytes. `MimeGuessLayer` propagates this error on writes and compositions.
+
+## Move per-request deadlines to the HTTP transport in Rust 0.61
+
+Remove `Execute::timeout()` from custom executors and wrappers. Executors
+schedule tasks and can still provide timers through `Execute::sleep`.
+
+`TimeoutLayer` now uses only `apply_service`. It bounds each asynchronous service
+or I/O body method, including the time `close` spends waiting for outstanding
+parts. It no longer sets a separate deadline for each background write or copy
+task. For per-request deadlines, including individual part uploads and copies,
+configure your `HttpTransport` (for example, the reqwest `timeout` option).
+
+## Abort partial writer copies in Rust 0.61
+
+`Writer::copy_from` and `Writer::copy_from_options` now follow `Writer::write`.
+If the call fails or is cancelled after the writer accepts any bytes, including
+buffered bytes, call `abort()` and restart with a new writer. Repeating the
+same call no longer resumes the copy. The writer remains usable if it accepted
+no bytes from that call. Copies with a read limit always stream through the client.
+
+The internal `OpRead::same_read` comparison used for resumption was removed.
+It was crate-private and requires no downstream code change.
+
+## Simplify the raw read checksum hint in Rust 0.61
+
+Rust 0.61 removes four `raw::OpRead` methods from 0.60. Use `checksum()` in
+place of `checksum_for_range()` and `with_checksum(true)` in place of
+`with_checksum_for_zero_offset()` or `with_required_checksum_for_zero_offset()`.
+The hint applies to every range. Configure strict verification on `ChecksumLayer`
+instead of checking `requires_checksum_for_zero_offset()` in a service or layer.
+
+`CacheLayer` reuses fresh metadata within its TTL even when it lacks a checksum.
+A strict whole-object read then returns `Unsupported`.
+
+## Provide a Reqsign crypto provider for GHAC v2 in Rust 0.61
+
+`opendal-service-ghac` now computes the cache service v2 version SHA-256 digest
+through the configured Reqsign `CryptoProvider` instead of a direct `sha2`
+dependency. When cache service v2 is active (`ACTIONS_CACHE_SERVICE_V2` set on
+non-GHES hosts), `Operator::new` returns `ErrorKind::ConfigInvalid` even for
+read-only callers unless a Reqsign `CryptoProvider` is available:
+
+- With default `opendal` features and `services-ghac` enabled on `opendal`,
+  `reqsign-default-crypto` supplies the provider automatically because
+  `services-ghac` activates `opendal-reqsign`.
+- With `opendal` using `--no-default-features --features services-ghac`, enable
+  `reqsign-default-crypto` alongside `services-ghac` (or enable
+  `opendal-reqsign/default-crypto`, or call
+  `opendal_reqsign::reqsign_core::crypto::install_default` before building the
+  operator).
+- If you depend directly on `opendal-service-ghac`, including alongside default
+  `opendal` without a signing service enabled on the facade, `opendal`'s
+  `reqsign-default-crypto` feature only forwards `opendal-reqsign?/default-crypto`
+  when `opendal` activates `opendal-reqsign`. Enable `services-ghac` and
+  `reqsign-default-crypto` on `opendal`, enable `opendal-reqsign/default-crypto`
+  directly, or call `opendal_reqsign::reqsign_core::crypto::install_default`
+  before building the operator.
+
 ## Remove emulated `copy` and `rename` from `services-postgresql` in Rust 0.61
 
 `opendal-service-postgresql` no longer advertises `copy`, `rename`, or `rename_with_if_not_exists` and returns `ErrorKind::Unsupported` for both operations. PostgreSQL does not provide native storage copy or rename primitives; emulating them with SQL transactions, isolation-level overrides, and post-failure probes falls outside OpenDAL's service adapter boundary. Callers that need to copy or move objects on PostgreSQL should read and write explicitly or manage SQL transactions directly.
@@ -215,18 +336,15 @@ Applications using `Operator` need no changes. `opendal-core` no longer depends
 on `uuid`. If your service generates UUIDs, depend on `uuid` directly with
 the `v4` feature. Enable `js` for browser Wasm targets.
 
-Implement `fn new_block_id(&self) -> String` on both `raw::oio::BlockWrite`
-and `raw::oio::BlockCopy`. Generate a fresh, nonempty ID for each block that
-is unique across concurrent uploads and process restarts. The adapters keep
+Implement `fn new_block_id(&self) -> String` on `raw::oio::BlockWrite`.
+Generate a fresh, nonempty ID for each block that
+is unique across concurrent uploads and process restarts. `BlockWriter` keeps
 that ID for retries. Replace the `Uuid` and `Vec<Uuid>` arguments as follows
 (using async implementation signatures).
 
 ```text
 // BlockWrite
 async fn write_block(&self, block_id: &str, size: u64, body: Buffer) -> Result<()>
-// BlockCopy
-async fn copy_block(&self, block_id: &str, range: BytesRange) -> Result<()>
-// Both traits
 async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata>
 async fn abort_block(&self, blocks: &[(String, u64)]) -> Result<()>
 ```
@@ -271,9 +389,35 @@ Use `while let Some(item) = stream.next().await? { ... }`. For the previous
 `Option<Result<T>>` order, call `StreamExt::next(&mut stream)` explicitly
 with the `futures` feature enabled.
 
+`BufferStream` now yields a permanent read error once and then terminates.
+Handle the error when it occurs. Subsequent calls to `BufferStream::next`
+return `Ok(None)`, including after a `ChecksumMismatch`.
+
 HTTP transports now implement `HttpBodyStream::poll_next` for their body
 streams. `HttpBody::new`, `map_inner`, and `into_stream` use this trait.
 Use `HttpBody::empty()` or `HttpBody::from_buffer(buf)` for fixed bodies.
+
+## Stream suffix reads in Rust 0.61
+
+Without a `content_length_hint`, OpenDAL streams a suffix even when you set
+`chunk`. Supply the full object length to split the suffix into forward
+ranges. Handle errors from opening the suffix when consuming the stream
+or async reader.
+
+For suffix seeks outside the current buffer or relative to the end, supply
+`content_length_hint` if the service provides neither read metadata nor
+`stat`. These seeks now return `std::io::ErrorKind::Unsupported` when the
+length is unavailable.
+
+When a file grows, create a new `Reader` to read through the new end with
+`chunk` enabled. Open-ended chunked reads use the cached length for the
+entire read.
+
+Custom readers should remove `raw::oio::Read::check_range` and
+`raw::oio::ReadDyn::check_range_dyn` implementations. Routing layers should
+call `OpRead::check_range` with the target capability in `open` and `read`.
+Remove calls to `OpStat::is_suffix_length_lookup` and validate each stat
+against the target's stat capabilities.
 
 ## Stream writes from Rust readers
 
@@ -289,11 +433,13 @@ SFTP accepts `(reader, start..end)` and streams sequential ranges when you set `
 
 FTP accepts `(reader, start..end)` and streams the range in order to a temporary file, then renames it to the destination.
 
+HDFS Native accepts `(reader, start..end)` and streams the range in order to the open HDFS file. Opening the destination creates or truncates it, and a failure after opening can leave a partial file.
+
 WebHDFS accepts `(reader, start..end)`. With `atomic_write_dir`, it streams the range to temporary files, one per chunk, before it replaces the target. Without it, the range goes directly to the target, and a failure can leave a partial file.
 
-`RouteLayer` uses the selected destination’s part sizes and total upload limit for reader input. Custom routing layers must call `OpWrite::route_source` with the target capability before forwarding the write. Dropping a write future can leave an unfinished multipart upload.
+Dropping a write future can leave an unfinished multipart upload.
 
-Custom HTTP transports must implement single-hop `fetch_stream` for pull writes. Custom raw writers and wrapping layers must implement or forward `write_source` (`write_source_dyn` for direct dynamic implementations). The defaults return `Unsupported`. Browser streaming and prebuilt reqwest clients with opaque redirect policies are unsupported.
+Custom HTTP transports must implement single-hop `fetch_stream` for pull writes. Custom raw writers and wrapping layers must implement or forward `write_source` (`write_source_dyn` for direct dynamic implementations). The typed `Write::write_source` default returns `Unsupported`. Raw source methods take `Arc<dyn oio::ReadDyn>` and an absolute range. Wrap the reader to intercept replays and call `oio::Read::open` on every attempt, checking the exact length through EOF. Browser streaming and prebuilt reqwest clients with opaque redirect policies are unsupported.
 
 ## Forward list checkpoints in custom services and layers
 
@@ -578,9 +724,22 @@ are private, so there are no positional constructor arguments to update).
 
 ## Unused raw types removed
 
-`opendal::raw` no longer exports `RpDelete`, `RpList`, `RpWrite`, `RpCopy`, and
-`FourWays`. No OpenDAL API uses them. Remove any imports of these types. If you
-use `FourWays`, copy the enum into your crate or nest `TwoWays`.
+`opendal::raw` no longer exports `RpDelete`, `RpList`, `RpWrite`, `RpCopy`,
+`ThreeWays`, or `FourWays`. Replace the enums with a local enum or nested
+`TwoWays`.
+
+- Remove `Operation::Info` match arms. `Operation` no longer implements
+  `Default`. Choose the operation explicitly.
+- Replace `build_abs_path`, `build_rooted_abs_path`, and `build_rel_path` with
+  `build_absolute_path`, `build_rooted_absolute_path`, and `build_relative_path`.
+- Use `jiff::SignedDuration` and `std::time::Duration::try_from` in place of
+  `raw::SignedDuration` and `signed_duration_to_duration`. For strings, use
+  `signed_to_duration`.
+- Use `parse_header_to_str(headers, CACHE_CONTROL)` in place of `parse_cache_control`.
+- Replace `RelatedPart::from_request` with `RelatedPart::new()`, `header`, and
+  `content`. Build HTTP responses directly instead of calling `RelatedPart::into_response`.
+- `BytesContentRange` no longer implements Serde's `Serialize` or `Deserialize`.
+  Use `to_header()?` and `parse::<BytesContentRange>()?` for HTTP header values.
 
 ## Handle errors from `raw::BytesContentRange::to_header`
 

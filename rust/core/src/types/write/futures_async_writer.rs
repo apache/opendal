@@ -24,11 +24,49 @@ use std::task::Poll;
 use std::task::ready;
 
 use super::buffer_sink::BufferSink;
+use bytes::{Bytes, BytesMut};
 #[cfg(feature = "futures")]
 use futures_io::AsyncWrite;
 
 use crate::raw::*;
 use crate::*;
+
+struct FlexBuf {
+    buf: BytesMut,
+    frozen: Option<Bytes>,
+}
+
+impl FlexBuf {
+    const CAPACITY: usize = 256 * 1024;
+
+    fn new() -> Self {
+        Self {
+            buf: BytesMut::with_capacity(Self::CAPACITY),
+            frozen: None,
+        }
+    }
+
+    fn put(&mut self, bytes: &[u8]) -> usize {
+        if self.frozen.is_some() {
+            return 0;
+        }
+        let n = (Self::CAPACITY - self.buf.len()).min(bytes.len());
+        self.buf.extend_from_slice(&bytes[..n]);
+        n
+    }
+
+    fn freeze(&mut self) -> Option<Bytes> {
+        if !self.buf.is_empty() {
+            self.frozen = Some(self.buf.split().freeze());
+        }
+        self.frozen.clone()
+    }
+
+    fn clear(&mut self) {
+        self.frozen = None;
+        self.buf.reserve(Self::CAPACITY);
+    }
+}
 
 /// Adapts a [`Writer`] to [`AsyncWrite`].
 ///
@@ -45,7 +83,7 @@ use crate::*;
 #[cfg_attr(not(feature = "futures"), doc(hidden))]
 pub struct FuturesAsyncWriter {
     sink: BufferSink,
-    buf: oio::FlexBuf,
+    buf: FlexBuf,
 }
 
 impl fmt::Debug for FuturesAsyncWriter {
@@ -60,7 +98,7 @@ impl FuturesAsyncWriter {
     pub(crate) fn new(w: WriteState) -> Self {
         FuturesAsyncWriter {
             sink: BufferSink::new(w),
-            buf: oio::FlexBuf::new(256 * 1024),
+            buf: FlexBuf::new(),
         }
     }
 
@@ -105,13 +143,12 @@ impl FuturesAsyncWriter {
     // Keep the frozen bytes until the sink accepts them, including across
     // pending writes and retryable failures.
     fn poll_send_buffer(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.buf.freeze();
-        if let Some(bs) = self.buf.get() {
+        if let Some(bs) = self.buf.freeze() {
             ready!(self.sink.poll_flush(cx)).map_err(format_std_io_error)?;
             self.sink
                 .start_send(Buffer::from(bs))
                 .map_err(format_std_io_error)?;
-            self.buf.clean();
+            self.buf.clear();
         }
         Poll::Ready(Ok(()))
     }

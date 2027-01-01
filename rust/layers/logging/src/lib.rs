@@ -686,10 +686,6 @@ impl<R: oio::ReadStream, I: LoggingInterceptor> oio::ReadStream for LoggingReade
 }
 
 impl<R: oio::Read, I: LoggingInterceptor> oio::Read for LoggingReader<R, I> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.inner.check_range(range)
-    }
-
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         match self.inner.open(range).await {
             Ok((rp, stream)) => Ok((
@@ -799,7 +795,7 @@ impl<I: LoggingInterceptor> oio::Write for LoggingWriter<I> {
 
     async fn write_source(
         &mut self,
-        reader: opendal_core::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         let size = range.end - range.start;

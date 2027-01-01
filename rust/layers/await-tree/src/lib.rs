@@ -178,10 +178,6 @@ impl Execute for AwaitTreeExecutor {
         self.inner.try_execute(Self::instrument_task(f))
     }
 
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        self.inner.timeout()
-    }
-
     fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
         self.inner.sleep(duration)
     }
@@ -321,10 +317,6 @@ impl<R: oio::ReadStream> oio::ReadStream for AwaitTreeWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for AwaitTreeWrapper<R> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.inner.check_range(range)
-    }
-
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let (rp, stream) = self
             .inner
@@ -359,7 +351,7 @@ impl<R: oio::Write> oio::Write for AwaitTreeWrapper<R> {
 
     async fn write_source(
         &mut self,
-        reader: opendal_core::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         self.inner

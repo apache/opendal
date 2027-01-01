@@ -25,6 +25,7 @@ use asyncband::once::OnceCell;
 use bytes::Bytes;
 use bytes::BytesMut;
 use futures_core::Stream;
+use opendal_core::raw::oio::{Read as _, ReadStream};
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -141,11 +142,17 @@ impl oio::ReadStream for HdfsNativeReadStream {
     }
 }
 
+enum LazyWriterState {
+    Unopened,
+    Open(Box<HdfsNativeWriter>),
+    Failed,
+}
+
 pub struct HdfsNativeLazyWriter {
     core: Arc<HdfsNativeCore>,
     path: String,
     args: OpWrite,
-    inner: Option<HdfsNativeWriter>,
+    state: LazyWriterState,
 }
 
 impl HdfsNativeLazyWriter {
@@ -154,17 +161,31 @@ impl HdfsNativeLazyWriter {
             core,
             path: path.to_string(),
             args,
-            inner: None,
+            state: LazyWriterState::Unopened,
         }
     }
 
     async fn inner(&mut self) -> Result<&mut HdfsNativeWriter> {
-        if self.inner.is_none() {
-            let (f, initial_size) = self.core.hdfs_write(&self.path, &self.args).await?;
-            self.inner = Some(HdfsNativeWriter::new(f, initial_size));
+        if matches!(self.state, LazyWriterState::Unopened) {
+            // Transition to Failed before awaiting NameNode RPC so cancellation or
+            // an error never lets a follow-up call reopen or commit a partial file.
+            self.state = LazyWriterState::Failed;
+            let (f, initial_size) = self
+                .core
+                .hdfs_write(&self.path, &self.args)
+                .await
+                .map_err(Error::set_permanent)?;
+            self.state = LazyWriterState::Open(Box::new(HdfsNativeWriter::new(f, initial_size)));
         }
 
-        Ok(self.inner.as_mut().expect("writer must be initialized"))
+        match &mut self.state {
+            LazyWriterState::Open(writer) => Ok(writer),
+            LazyWriterState::Failed => Err(Error::new(
+                ErrorKind::Unexpected,
+                "hdfs-native writer has failed",
+            )),
+            LazyWriterState::Unopened => unreachable!("initialized above"),
+        }
     }
 }
 
@@ -173,17 +194,113 @@ impl oio::Write for HdfsNativeLazyWriter {
         self.inner().await?.write(bs).await
     }
 
+    async fn write_source(
+        &mut self,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        if self.args.append() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "hdfs-native does not support streaming append writes",
+            ));
+        }
+        if range.start > range.end {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "inverted write source range",
+            ));
+        }
+        match &mut self.state {
+            LazyWriterState::Open(writer) => return writer.write_source(reader, range).await,
+            LazyWriterState::Failed => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "hdfs-native writer has failed",
+                ));
+            }
+            LazyWriterState::Unopened => {}
+        }
+        if range.is_empty() {
+            return Ok(());
+        }
+
+        let mut stream = match reader.open(range.clone().into()).await {
+            Ok((_, stream)) => stream,
+            Err(err) => {
+                if !err.is_temporary() {
+                    self.state = LazyWriterState::Failed;
+                }
+                return Err(err);
+            }
+        };
+        let first = match stream.read().await {
+            Ok(first) => first,
+            Err(err) => {
+                if !err.is_temporary() {
+                    self.state = LazyWriterState::Failed;
+                }
+                return Err(err);
+            }
+        };
+        let expected = range.end - range.start;
+        if first.is_empty() {
+            self.state = LazyWriterState::Failed;
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "write source ended early",
+            ));
+        }
+        if first.len() as u64 > expected {
+            self.state = LazyWriterState::Failed;
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "write source exceeded range",
+            ));
+        }
+        let eof_verified = if first.len() as u64 == expected {
+            match stream.read().await {
+                Ok(extra) if extra.is_empty() => true,
+                Ok(_) => {
+                    self.state = LazyWriterState::Failed;
+                    return Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "write source exceeded range",
+                    ));
+                }
+                Err(err) => {
+                    if !err.is_temporary() {
+                        self.state = LazyWriterState::Failed;
+                    }
+                    return Err(err);
+                }
+            }
+        } else {
+            false
+        };
+
+        let writer = self.inner().await?;
+        if eof_verified {
+            writer.write_verified_chunk(first).await
+        } else {
+            writer.write_source_stream(range, first, stream).await
+        }
+    }
+
     async fn close(&mut self) -> Result<Metadata> {
         self.inner().await?.close().await
     }
 
     async fn abort(&mut self) -> Result<()> {
-        match &mut self.inner {
-            Some(w) => w.abort().await,
-            None => Err(Error::new(
-                ErrorKind::Unsupported,
-                "HdfsNativeWriter doesn't support abort",
-            )),
+        match &mut self.state {
+            LazyWriterState::Open(w) => w.abort().await,
+            LazyWriterState::Unopened | LazyWriterState::Failed => {
+                self.state = LazyWriterState::Failed;
+                Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "HdfsNativeWriter doesn't support abort",
+                ))
+            }
         }
     }
 }

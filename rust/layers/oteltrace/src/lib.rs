@@ -160,10 +160,6 @@ impl Execute for OtelTraceExecutor {
             .try_execute(Box::pin(task.with_current_context()))
     }
 
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        self.inner.timeout()
-    }
-
     fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
         self.inner.sleep(duration)
     }
@@ -375,10 +371,6 @@ impl<R: oio::ReadStream> oio::ReadStream for OtelTraceWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for OtelTraceWrapper<R> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.inner.check_range(range)
-    }
-
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let cx = self.child_context("reader.open", range);
         let (rp, stream) = self.inner.open(range).with_context(cx.clone()).await?;
@@ -405,7 +397,7 @@ impl<R: oio::Write> oio::Write for OtelTraceWrapper<R> {
 
     async fn write_source(
         &mut self,
-        reader: opendal_core::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         self.inner

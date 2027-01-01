@@ -179,7 +179,7 @@ struct FixtureReader {
 impl FixtureReader {
     fn response(&self, method: ReadMethod, range: BytesRange) -> Result<(RpRead, Buffer)> {
         let fixture = &self.fixture;
-        let hint = self.args.checksum_for_range(range);
+        let hint = self.args.checksum();
         fixture.requests.lock().unwrap().push((method, range, hint));
         let checksum = fixture
             .checksum
@@ -301,31 +301,26 @@ async fn suffix_read_detects_corruption_with_an_explicit_hint() -> Result<()> {
 }
 
 #[tokio::test]
-async fn suffix_stream_withholds_corrupt_final_chunk_with_an_unsolicited_checksum() -> Result<()> {
-    let fixture = Fixture {
-        hint_required: false,
-        ..Fixture::opt_in(CORRUPT)
-    };
+async fn suffix_stream_requests_a_checksum_and_withholds_the_corrupt_final_chunk() -> Result<()> {
+    let fixture = Fixture::opt_in(CORRUPT);
     let op = fixture.operator()?.layer(ChecksumLayer::new());
     let range = BytesRange::suffix(12);
     let mut stream = op.reader("object").await?.into_stream(range).await?;
     assert_eq!(stream.next().await?.unwrap().to_bytes(), "1234");
-    assert_eq!(fixture.requests(), [(ReadMethod::Open, range, false)]);
+    assert_eq!(fixture.requests(), [(ReadMethod::Open, range, true)]);
     assert_mismatch(stream.next().await.unwrap_err());
     Ok(())
 }
 
 #[tokio::test]
 async fn suffix_with_whole_object_coverage_requires_a_checksum_in_strict_mode() -> Result<()> {
-    let fixture = Fixture {
-        ..Fixture::new(GOOD)
-    };
+    let fixture = Fixture::new(GOOD);
     let op = fixture
         .operator()?
         .layer(ChecksumLayer::new().with_require_read(true));
     let range = BytesRange::suffix(12);
     let result = op.read_with("object").range(range).await;
-    assert_eq!(fixture.requests(), [(ReadMethod::Open, range, false)]);
+    assert_eq!(fixture.requests(), [(ReadMethod::Open, range, true)]);
     assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
     Ok(())
 }
@@ -341,17 +336,9 @@ async fn suffix_with_partial_or_unknown_coverage_is_exempt_in_strict_mode() -> R
             .operator()?
             .layer(ChecksumLayer::new().with_require_read(true));
         let range = BytesRange::suffix(size);
-        for hint in [false, true] {
-            let buffer = op.read_with("object").range(range).checksum(hint).await?;
-            assert_eq!(buffer.to_bytes(), expected);
-        }
-        assert_eq!(
-            fixture.requests(),
-            [
-                (ReadMethod::Open, range, false),
-                (ReadMethod::Open, range, true),
-            ]
-        );
+        let buffer = op.read_with("object").range(range).await?;
+        assert_eq!(buffer.to_bytes(), expected);
+        assert_eq!(fixture.requests(), [(ReadMethod::Open, range, true)]);
     }
     Ok(())
 }
@@ -385,8 +372,14 @@ async fn final_chunk_is_withheld_and_mismatch_stays_latched() -> Result<()> {
     let reader = op.reader("object").await?;
     let mut stream = reader.into_stream(0..9).await?;
     assert_eq!(stream.next().await?.unwrap().to_bytes(), "1234");
+    assert_mismatch(stream.next().await.unwrap_err());
+    assert!(stream.next().await?.is_none());
+
+    let reader = op.service().read(op.context(), "object", OpRead::new())?;
+    let (_, mut verifier) = reader.open_dyn((0..9).into()).await?;
+    assert_eq!(verifier.read_dyn().await?.to_bytes(), "1234");
     for _ in 0..2 {
-        assert_mismatch(stream.next().await.unwrap_err());
+        assert_mismatch(verifier.read_dyn().await.unwrap_err());
     }
     Ok(())
 }
@@ -406,15 +399,15 @@ async fn buffered_reads_verify_single_whole_range_but_not_partial_chunks() -> Re
         [
             (ReadMethod::Buffered, BytesRange::new(0, Some(9)), true),
             (ReadMethod::Buffered, BytesRange::new(0, Some(3)), true),
-            (ReadMethod::Buffered, BytesRange::new(3, Some(3)), false),
-            (ReadMethod::Buffered, BytesRange::new(6, Some(3)), false),
+            (ReadMethod::Buffered, BytesRange::new(3, Some(3)), true),
+            (ReadMethod::Buffered, BytesRange::new(6, Some(3)), true),
         ]
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn verification_requests_checksums_for_zero_offset_reads() -> Result<()> {
+async fn verification_requests_checksums_for_all_ranges_unless_disabled() -> Result<()> {
     let unsupported = Fixture::new(GOOD);
     let op = unsupported.operator()?.layer(ChecksumLayer::new());
     assert_eq!(op.read("object").await?.to_bytes(), GOOD);
@@ -436,21 +429,7 @@ async fn verification_requests_checksums_for_zero_offset_reads() -> Result<()> {
 
     let supported = Fixture::opt_in(CORRUPT);
     let op = supported.operator()?.layer(ChecksumLayer::new());
-    assert_eq!(
-        op.read_with("object")
-            .range(BytesRange::suffix(3))
-            .await?
-            .to_bytes(),
-        "78X"
-    );
-    assert_eq!(
-        op.read_with("object")
-            .range(2..5)
-            .checksum(true)
-            .await?
-            .to_bytes(),
-        "345"
-    );
+    assert_eq!(op.read_with("object").range(2..5).await?.to_bytes(), "345");
 
     let op = supported.operator()?.layer(
         ChecksumLayer::new()
@@ -465,7 +444,6 @@ async fn verification_requests_checksums_for_zero_offset_reads() -> Result<()> {
     assert_eq!(
         supported.requests(),
         [
-            (ReadMethod::Open, BytesRange::suffix(3), false),
             (ReadMethod::Open, BytesRange::new(2, Some(3)), true),
             (ReadMethod::Open, BytesRange::default(), false),
             (ReadMethod::Open, BytesRange::default(), true),
@@ -587,7 +565,7 @@ async fn checks_reported_length_and_finalizes_at_eof_without_a_positive_length()
 }
 
 #[tokio::test]
-async fn retries_resume_without_automatic_hint_and_verify_one_logical_stream() -> Result<()> {
+async fn retries_preserve_the_hint_and_verify_one_logical_stream() -> Result<()> {
     for payload in [GOOD, CORRUPT] {
         let fixture = Fixture {
             interrupt: true,
@@ -611,7 +589,7 @@ async fn retries_resume_without_automatic_hint_and_verify_one_logical_stream() -
             fixture.requests(),
             [
                 (ReadMethod::Open, BytesRange::default(), true),
-                (ReadMethod::Open, BytesRange::new(4, Some(5)), false),
+                (ReadMethod::Open, BytesRange::new(4, Some(5)), true),
             ]
         );
     }

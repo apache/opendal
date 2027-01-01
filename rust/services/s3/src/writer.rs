@@ -22,7 +22,6 @@ use std::sync::atomic::Ordering;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use bytes::Buf;
 use constants::X_AMZ_OBJECT_SIZE;
 use constants::X_AMZ_VERSION_ID;
 use crc_fast::CrcAlgorithm;
@@ -384,7 +383,7 @@ impl oio::MultipartWrite for S3Writer {
 
     async fn write_once_source(
         &self,
-        reader: Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<Metadata> {
         let req = self.core.s3_put_object_request(
@@ -402,7 +401,7 @@ impl oio::MultipartWrite for S3Writer {
         &self,
         upload_id: &str,
         part_number: usize,
-        reader: Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<oio::MultipartPart> {
         let part_number = part_number + 1;
@@ -464,10 +463,7 @@ impl oio::MultipartWrite for S3Writer {
             StatusCode::OK => {
                 let bs = resp.into_body();
 
-                let result: InitiateMultipartUploadResult = quick_xml::de::from_reader(bs.reader())
-                    .map_err(|e| {
-                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
-                    })?;
+                let result: InitiateMultipartUploadResult = deserialize_xml(&bs)?;
 
                 Ok(result.upload_id)
             }
@@ -552,10 +548,7 @@ impl oio::MultipartWrite for S3Writer {
         let resp = self.core.send_iam(&self.ctx, req).await?;
         match resp.status() {
             StatusCode::OK => {
-                let result: CopyObjectResult =
-                    quick_xml::de::from_reader(resp.body().clone().reader()).map_err(|e| {
-                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
-                    })?;
+                let result: CopyObjectResult = deserialize_xml(resp.body())?;
 
                 // S3 may return 200 OK with an <Error> body for UploadPartCopy.
                 if result.etag.is_empty() {
@@ -632,10 +625,7 @@ impl oio::MultipartWrite for S3Writer {
             StatusCode::OK => {
                 // still check if there is any error because S3 might return error for status code 200
                 // https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html#API_CompleteMultipartUpload_Example_4
-                let ret: CompleteMultipartUploadResult =
-                    quick_xml::de::from_reader(resp.body().clone().reader()).map_err(|e| {
-                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
-                    })?;
+                let ret: CompleteMultipartUploadResult = deserialize_xml(resp.body())?;
                 if !ret.code.is_empty() || ret.etag.is_empty() {
                     let err = parse_error(
                         self.error_context(ServiceOperation("CompleteMultipartUpload")),

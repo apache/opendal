@@ -22,6 +22,7 @@ use std::sync::atomic::Ordering;
 use http::StatusCode;
 use uuid::Uuid;
 
+use super::block_copy::{BlockCopier, BlockCopy};
 use super::core::AzblobCore;
 use super::core::ErrorContext;
 use super::core::constants::AZBLOB_COPY_MAX_BLOCK_SIZE;
@@ -30,11 +31,10 @@ use super::core::constants::X_MS_VERSION_ID;
 use super::core::parse_block_id;
 use super::core::parse_error;
 use super::writer::AzblobWriter;
-use opendal_core::raw::oio::BlockCopy;
 use opendal_core::raw::*;
 use opendal_core::*;
 
-pub type AzblobCopiers = TwoWays<oio::OneShotCopier, oio::BlockCopier<AzblobCopier>>;
+pub type AzblobCopiers = TwoWays<oio::OneShotCopier, BlockCopier<AzblobCopier>>;
 
 pub fn new_azblob_copier(
     core: Arc<AzblobCore>,
@@ -93,7 +93,7 @@ pub fn new_azblob_copier(
 
     let block_size = chunk.clamp(AZBLOB_COPY_MIN_BLOCK_SIZE, AZBLOB_COPY_MAX_BLOCK_SIZE) as u64;
 
-    Ok(TwoWays::Two(oio::BlockCopier::new(
+    Ok(TwoWays::Two(BlockCopier::new(
         ctx.executor().clone(),
         copier,
         source_content_length_hint,
@@ -111,7 +111,7 @@ pub struct AzblobCopier {
     args: OpCopy,
 }
 
-impl oio::BlockCopy for AzblobCopier {
+impl BlockCopy for AzblobCopier {
     fn new_block_id(&self) -> String {
         Uuid::new_v4().to_string()
     }
@@ -119,7 +119,7 @@ impl oio::BlockCopy for AzblobCopier {
     async fn source_metadata(&self) -> Result<Metadata> {
         let mut options = options::StatOptions::default();
         options.version = self.args.source_version().map(str::to_owned);
-        let args = options.into();
+        let args = OpStat::from_options(&self.core.capability, options)?;
 
         let resp = self
             .core

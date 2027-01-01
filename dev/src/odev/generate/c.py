@@ -187,9 +187,9 @@ def swift_options(name, options):
         elif name == "ReaderOptions" and key == "chunk":
             doc = swift_reader_doc(
                 field.doc,
-                "Open-ended and suffix ranges have the same length lookup rules as\n"
-                "[`ReadOptions::chunk`]. OpenDAL can also plan these ranges from the\n"
-                "complete length observed by an earlier read from this reader.",
+                "Open-ended and suffix ranges follow [`ReadOptions::chunk`]. For an\n"
+                "open-ended range, OpenDAL can also use the complete length observed\n"
+                "by an earlier read from this reader.",
                 "A positive `chunk` makes `blockingReader` stat the file to learn its length\n"
                 "unless you supply `contentLengthHint`. The stat includes the version and\n"
                 "conditions and requires their corresponding stat capabilities.",

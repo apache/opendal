@@ -44,7 +44,7 @@ EXCLUDE_URL = Lint(
 
 LINTS = [NON_SIGNING, PROVIDER_FREE, NATIVE, EXCLUDE_URL]
 
-SIGNING = "services-s3,services-azblob,services-gcs,services-upyun"
+SIGNING = "services-s3,services-azblob,services-gcs,services-ghac,services-upyun"
 # Dropbox uses url directly and hf-xet pulls it in transitively.
 HTTP = ",".join(
     f"services-{name}"

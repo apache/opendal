@@ -212,10 +212,6 @@ impl Execute for FastraceExecutor {
         self.inner.try_execute(Box::pin(f.in_span(span)))
     }
 
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        self.inner.timeout()
-    }
-
     fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
         self.inner.sleep(duration)
     }
@@ -388,10 +384,6 @@ impl<R: oio::ReadStream> oio::ReadStream for FastraceWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for FastraceWrapper<R> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.inner.check_range(range)
-    }
-
     fn open(
         &self,
         range: BytesRange,
@@ -433,7 +425,7 @@ impl<R: oio::Write> oio::Write for FastraceWrapper<R> {
 
     fn write_source(
         &mut self,
-        reader: opendal_core::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> impl Future<Output = Result<()>> + MaybeSend {
         let span = Span::enter_with_parent(Operation::Write.into_static(), &self.span);

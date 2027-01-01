@@ -25,6 +25,21 @@ request when `recursive(true)` is set. Deleting a non-empty directory without
 this option returns an error. Deleting `/` targets the configured root. If the
 configured root is the HDFS filesystem root, HDFS keeps it intact.
 
+## Streaming writes
+
+Pass `(reader, start..end)` as [`opendal_core::WriteInput`] to
+`Operator::write` or `Operator::write_with`. For non-empty ranges, HDFS Native
+opens the source and reads the first chunk before creating or overwriting the
+destination file, then streams the exact range in order to the HDFS block
+writer. Empty ranges skip opening the source and still create or truncate the
+destination on `close()`. If the source fails with a temporary error after the
+destination file is opened, `RetryLayer` reopens the source at the next unsent
+byte. Keep the source unchanged until the write finishes.
+
+HDFS Native writes directly to the destination path without staging and does
+not support `abort`. A failure after opening the destination can leave an
+unclosed or partial file.
+
 ## Configuration
 
 Use [`crate::HdfsNativeConfig`] for serializable configuration and this builder's

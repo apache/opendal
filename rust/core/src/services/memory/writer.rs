@@ -50,7 +50,7 @@ impl oio::Write for MemoryWriter {
         // Keep the buffer so that a failed conditional insert can be retried.
         let content = self.buf.clone().collect();
 
-        let mut metadata = if self.path.is_empty() || self.path.ends_with('/') {
+        let mut metadata = if self.path.ends_with('/') {
             MetadataBuilder::dir()
         } else {
             MetadataBuilder::file(content.len() as u64)

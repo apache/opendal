@@ -187,10 +187,6 @@ impl Execute for QueuedExecutor {
             .map_err(|_| Error::new(ErrorKind::RateLimited, "executor queue is full"))
     }
 
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        Some(Box::pin(future::pending()))
-    }
-
     fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
         (duration == Duration::from_secs(3))
             .then(|| Box::pin(future::ready(())) as BoxedStaticFuture<()>)
@@ -253,14 +249,6 @@ fn executor_preserves_scheduling_rejection_and_timers() {
     assert!(executed.as_mut().poll(&mut cx).is_ready());
     assert!(submitted.as_mut().poll(&mut cx).is_ready());
 
-    assert!(
-        executor
-            .timeout()
-            .unwrap()
-            .as_mut()
-            .poll(&mut cx)
-            .is_pending()
-    );
     assert!(executor.sleep(Duration::from_secs(2)).is_none());
     let mut sleep = executor.sleep(Duration::from_secs(3)).unwrap();
     assert!(sleep.as_mut().poll(&mut cx).is_ready());

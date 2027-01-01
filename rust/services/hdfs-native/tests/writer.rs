@@ -16,13 +16,52 @@
 // under the License.
 
 use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::Arc;
 
-use opendal_core::ErrorKind;
-use opendal_core::Operator;
+use opendal_core::options::WriteOptions;
+use opendal_core::raw::oio::ReadStream;
+use opendal_core::raw::{OpWrite, RpRead, oio};
+use opendal_core::{Buffer, BytesRange, Error, ErrorKind, Operator, Result};
 use opendal_service_hdfs_native::HdfsNative;
 
-#[tokio::test]
-async fn abort_unused_writer_does_not_connect() {
+struct Source<R>(fn() -> R);
+
+impl<R: ReadStream + 'static> oio::StreamRead for Source<R> {
+    async fn open(&self, _: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+        Ok((RpRead::default(), Box::new((self.0)())))
+    }
+}
+
+fn source<R: ReadStream + 'static>(open: fn() -> R) -> Arc<dyn oio::ReadDyn> {
+    Arc::new(oio::StreamReader::new(Source(open)))
+}
+
+struct FixedChunks(Vec<Buffer>);
+
+impl ReadStream for FixedChunks {
+    async fn read(&mut self) -> Result<Buffer> {
+        if self.0.is_empty() {
+            Ok(Buffer::new())
+        } else {
+            Ok(self.0.remove(0))
+        }
+    }
+}
+
+struct FailOnEof(Option<Buffer>);
+
+impl ReadStream for FailOnEof {
+    async fn read(&mut self) -> Result<Buffer> {
+        if let Some(bs) = self.0.take() {
+            Ok(bs)
+        } else {
+            Err(Error::new(ErrorKind::Unexpected, "eof verification failed"))
+        }
+    }
+}
+
+fn unreachable_operator() -> Operator {
     // Bind and drop a listener so any connection attempt is refused locally
     // instead of reaching a real HDFS cluster.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -30,7 +69,7 @@ async fn abort_unused_writer_does_not_connect() {
     drop(listener);
 
     // Keep a failed connection attempt short so this test fails fast if
-    // abort starts initializing the writer again.
+    // any operation starts initializing the writer unexpectedly.
     let options = HashMap::from([
         (
             "dfs.client.failover.max.attempts".to_string(),
@@ -42,17 +81,120 @@ async fn abort_unused_writer_does_not_connect() {
         ),
     ]);
 
-    let op = Operator::new(
+    Operator::new(
         HdfsNative::default()
             .name_node(&endpoint)
             .root("/tmp/opendal")
             .options(options),
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[tokio::test]
+async fn abort_unused_writer_does_not_connect() {
+    let op = unreachable_operator();
     let mut writer = op.writer("new-dir/nested/file.txt").await.unwrap();
 
     let err = writer.abort().await.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Unsupported);
+    // Aborting an unused writer also poisons it so a later close does not connect.
+    let err = writer.close().await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unexpected);
+}
+
+#[tokio::test]
+async fn write_source_validation_and_missing_source_do_not_connect() {
+    let op = unreachable_operator();
+
+    let mem = Operator::new(opendal_core::services::Memory::default()).unwrap();
+    mem.write("input", "abcdef").await.unwrap();
+    let reader = mem.reader("input").await.unwrap();
+
+    // Exercise HdfsNativeLazyWriter::write_source directly for append and inverted range.
+    let mut append_opts = WriteOptions::default();
+    append_opts.append = true;
+    let (append_args, _) = OpWrite::from_options(&op.info().capability(), append_opts).unwrap();
+    let mut append_writer = op
+        .base_service()
+        .write_dyn(op.base_context(), "dest", append_args)
+        .unwrap();
+    let err = append_writer
+        .write_source_dyn(Arc::new(()), 0..6)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+
+    let mut raw_writer = op
+        .base_service()
+        .write_dyn(op.base_context(), "dest", OpWrite::new())
+        .unwrap();
+    let err = raw_writer
+        .write_source_dyn(Arc::new(()), Range { start: 4, end: 2 })
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+    // Out-of-bounds source range fails before opening the HDFS destination.
+    let err = op.write("dest", (reader, 10..20)).await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+
+    // Missing source file fails with NotFound before opening the HDFS destination.
+    let missing_reader = mem.reader("missing").await.unwrap();
+    let err = op.write("dest", (missing_reader, 0..4)).await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::NotFound);
+
+    // Single-chunk oversized, empty-EOF, and trailing-EOF-error sources fail and poison
+    // before touching HDFS.
+    let short_reader = source(|| FixedChunks(vec![]));
+    let mut w = op
+        .base_service()
+        .write_dyn(op.base_context(), "dest", OpWrite::new())
+        .unwrap();
+    assert_eq!(
+        w.write_source_dyn(short_reader, 0..4)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Unexpected
+    );
+    assert_eq!(
+        w.close_dyn().await.unwrap_err().kind(),
+        ErrorKind::Unexpected
+    );
+
+    let overlong_reader = source(|| FixedChunks(vec![Buffer::from("abcd"), Buffer::from("extra")]));
+    let mut w = op
+        .base_service()
+        .write_dyn(op.base_context(), "dest", OpWrite::new())
+        .unwrap();
+    assert_eq!(
+        w.write_source_dyn(overlong_reader, 0..4)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Unexpected
+    );
+    assert_eq!(
+        w.close_dyn().await.unwrap_err().kind(),
+        ErrorKind::Unexpected
+    );
+
+    let eof_err_reader = source(|| FailOnEof(Some(Buffer::from("abcd"))));
+    let mut w = op
+        .base_service()
+        .write_dyn(op.base_context(), "dest", OpWrite::new())
+        .unwrap();
+    assert_eq!(
+        w.write_source_dyn(eof_err_reader, 0..4)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Unexpected
+    );
+    assert_eq!(
+        w.close_dyn().await.unwrap_err().kind(),
+        ErrorKind::Unexpected
+    );
 }
 
 fn fixture_operator() -> Operator {

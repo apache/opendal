@@ -22,7 +22,6 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use bytes::Buf;
 use http::HeaderValue;
 use http::StatusCode;
 use log::debug;
@@ -47,9 +46,9 @@ use crate::copier::new_s3_copier;
 use crate::core::parse_error;
 use crate::core::*;
 use crate::deleter::S3Deleter;
+use crate::lister::S3Lister;
 use crate::lister::S3ListerV1;
 use crate::lister::S3ListerV2;
-use crate::lister::S3Listers;
 use crate::lister::S3ObjectVersionsLister;
 use crate::reader::*;
 use crate::writer::S3Writer;
@@ -1306,7 +1305,7 @@ pub struct S3Backend {
 impl Service for S3Backend {
     type Reader = oio::StreamReader<S3Reader>;
     type Writer = S3Writers;
-    type Lister = S3Listers;
+    type Lister = oio::PageLister<S3Lister>;
     type Deleter = oio::BatchDeleter<S3Deleter>;
     type Copier = S3Copiers;
     type Composer = ();
@@ -1401,38 +1400,23 @@ impl Service for S3Backend {
         let start = args
             .start_after()
             .map(|key| build_absolute_path(&self.core.root, key));
-        let capability = self.core.capability;
-        if args.versions() || args.deleted() {
+        let (lister, initial) = if args.versions() || args.deleted() {
             let initial = start
                 .map(|key| format!("{}:{key}", key.len()))
                 .unwrap_or_default();
             let inner = S3ObjectVersionsLister::new(self.core.clone(), ctx.clone(), path, &args);
-            Ok(ThreeWays::Three(oio::PageLister::from_options(
-                inner,
-                initial,
-                &capability,
-                &args,
-            )?))
+            (S3Lister::Versions(inner), initial)
         } else if self.core.disable_list_objects_v2 {
             let inner = S3ListerV1::new(self.core.clone(), ctx.clone(), path, &args);
-            Ok(ThreeWays::One(oio::PageLister::from_options(
-                inner,
-                start.unwrap_or_default(),
-                &capability,
-                &args,
-            )?))
+            (S3Lister::V1(inner), start.unwrap_or_default())
         } else {
             // First-page checkpoints must distinguish start-after from the
             // opaque continuation tokens returned by ListObjectsV2.
             let initial = start.map(|key| format!("start:{key}")).unwrap_or_default();
             let inner = S3ListerV2::new(self.core.clone(), ctx.clone(), path, &args);
-            Ok(ThreeWays::Two(oio::PageLister::from_options(
-                inner,
-                initial,
-                &capability,
-                &args,
-            )?))
-        }
+            (S3Lister::V2(inner), initial)
+        };
+        oio::PageLister::from_options(lister, initial, &self.core.capability, &args)
     }
 
     fn copy(
@@ -1499,9 +1483,7 @@ impl Service for S3Backend {
         }
 
         let output: ListObjectVersionsOutput =
-            quick_xml::de::from_reader(resp.into_body().reader())
-                .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))
-                .map_err(Error::set_temporary)?;
+            deserialize_xml(resp.body()).map_err(Error::set_temporary)?;
         let abs_path = build_absolute_path(&self.core.root, path);
 
         if output
@@ -1828,11 +1810,7 @@ mod tests {
         );
 
         let (ctx, service) = op.into_parts();
-        let reader = service.read(
-            &ctx,
-            "object",
-            OpRead::new().with_checksum_for_zero_offset(),
-        )?;
+        let reader = service.read(&ctx, "object", OpRead::new().with_checksum(true))?;
         for (range, expected, has_checksum) in [(0..9, "123456789", true), (2..5, "345", false)] {
             let (response, buffer) = reader.read_dyn(range.into()).await?;
             assert_eq!(buffer.to_bytes(), expected);
@@ -1868,7 +1846,7 @@ mod tests {
                 (Method::GET, true),
                 (Method::GET, true),
                 (Method::GET, true),
-                (Method::GET, false),
+                (Method::GET, true),
                 (Method::HEAD, false),
             ]
         );
@@ -5245,7 +5223,7 @@ mod tests {
 
         let mut options = options::StatOptions::default();
         options.version = Some("a+b/c=d%25&e".to_owned());
-        let op: OpStat = options.into();
+        let op = OpStat::from_options(&backend.capability(), options).unwrap();
         let args = OpPresign::new(op, Duration::from_secs(3600));
         let ctx = OperationContext::new();
         let presigned = backend
@@ -5273,7 +5251,7 @@ mod tests {
 
         let mut options = options::ReadOptions::default();
         options.version = Some("a+b/c=d%25&e".to_owned());
-        let (_, op, _) = options.into();
+        let (_, op, _) = OpRead::from_options(&backend.capability(), options).unwrap();
         let args = OpPresign::new(
             PresignOperation::Read(BytesRange::default(), op),
             Duration::from_secs(3600),

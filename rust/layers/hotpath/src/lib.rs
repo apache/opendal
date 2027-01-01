@@ -214,10 +214,6 @@ impl<R: oio::ReadStream> oio::ReadStream for HotpathWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for HotpathWrapper<R> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.inner.check_range(range)
-    }
-
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let (rp, stream) = hotpath::measure_async(LABEL_READ, self.inner.open(range)).await?;
         Ok((
@@ -242,7 +238,7 @@ impl<R: oio::Write> oio::Write for HotpathWrapper<R> {
 
     async fn write_source(
         &mut self,
-        reader: opendal_core::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         hotpath::measure_async(LABEL_WRITER_WRITE, self.inner.write_source(reader, range)).await

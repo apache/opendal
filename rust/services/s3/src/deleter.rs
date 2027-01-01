@@ -18,7 +18,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use bytes::Buf;
 use http::StatusCode;
 
 use crate::core::parse_error;
@@ -132,8 +131,7 @@ impl S3Deleter {
 
         let bs = resp.into_body();
 
-        let result: DeleteObjectsResult = quick_xml::de::from_reader(bs.reader())
-            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))?;
+        let result: DeleteObjectsResult = deserialize_xml(&bs)?;
 
         let mut errors = result.error;
         let mut batched_result = BatchDeleteResult {

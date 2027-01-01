@@ -921,20 +921,8 @@ pub struct DeleteObjectsRequestObject {
 #[derive(Default, Debug, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct DeleteObjectsResult {
-    pub deleted: Vec<DeleteObjectsResultDeleted>,
     #[serde(alias = "Error")]
     pub errors: Vec<DeleteObjectsResultError>,
-}
-
-#[derive(Default, Debug, Deserialize)]
-#[serde(default, rename_all = "PascalCase")]
-pub struct DeleteObjectsResultDeleted {
-    pub key: String,
-    #[serde(alias = "VersionID")]
-    pub version_id: Option<String>,
-    pub delete_marker: bool,
-    #[serde(alias = "DeleteMarkerVersionID")]
-    pub delete_marker_version_id: Option<String>,
 }
 
 #[derive(Default, Debug, Deserialize)]

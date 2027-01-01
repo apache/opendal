@@ -18,8 +18,7 @@
 use std::mem;
 use std::ops::Deref;
 use std::ops::DerefMut;
-
-use bytes::Bytes;
+use std::sync::Arc;
 
 use crate::raw::*;
 use crate::*;
@@ -37,12 +36,6 @@ pub type Reader = Box<dyn ReadDyn>;
 /// This trait is for service and layer implementations. Use [`ReadDyn`] for
 /// type erasure.
 pub trait Read: Unpin + Send + Sync {
-    /// Validate a range before a caller resolves or splits it into forward reads.
-    /// Wrappers that delegate to another reader forward its range validation.
-    fn check_range(&self, _range: BytesRange) -> Result<()> {
-        Ok(())
-    }
-
     /// Open a stream of the available bytes within the given range.
     ///
     /// Accepts bounded and open-ended forward ranges, as well as suffix
@@ -87,9 +80,6 @@ impl Read for () {
 /// It boxes returned futures to support `Box<dyn ReadDyn>`, adding one allocation
 /// per call at the type-erasure boundary.
 pub trait ReadDyn: Unpin + Send + Sync {
-    /// The dyn version of [`Read::check_range`].
-    fn check_range_dyn(&self, range: BytesRange) -> Result<()>;
-
     /// The dyn version of [`Read::open`].
     fn open_dyn(
         &self,
@@ -101,10 +91,6 @@ pub trait ReadDyn: Unpin + Send + Sync {
 }
 
 impl<T: Read + ?Sized> ReadDyn for T {
-    fn check_range_dyn(&self, range: BytesRange) -> Result<()> {
-        self.check_range(range)
-    }
-
     fn open_dyn(
         &self,
         range: BytesRange,
@@ -118,10 +104,16 @@ impl<T: Read + ?Sized> ReadDyn for T {
 }
 
 impl<T: ReadDyn + ?Sized> Read for Box<T> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.deref().check_range_dyn(range)
+    async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn ReadStreamDyn>)> {
+        self.deref().open_dyn(range).await
     }
 
+    async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
+        self.deref().read_dyn(range).await
+    }
+}
+
+impl<T: ReadDyn + ?Sized> Read for Arc<T> {
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn ReadStreamDyn>)> {
         self.deref().open_dyn(range).await
     }
@@ -163,12 +155,6 @@ impl ReadStream for () {
             ErrorKind::Unsupported,
             "output reader doesn't support read",
         ))
-    }
-}
-
-impl ReadStream for Bytes {
-    async fn read(&mut self) -> Result<Buffer> {
-        Ok(Buffer::from(self.split_off(0)))
     }
 }
 

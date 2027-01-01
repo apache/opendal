@@ -291,34 +291,6 @@ impl Service for MockService {
     }
 }
 
-struct MockReader {
-    observed_range: Arc<Mutex<Option<BytesRange>>>,
-}
-
-impl oio::Read for MockReader {
-    async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-        *self.observed_range.lock().expect("mutex must not poison") = Some(range);
-        Ok((
-            RpRead::new({
-                let metadata = MetadataBuilder::file(0);
-                metadata.build()
-            }),
-            Box::new(Buffer::new()),
-        ))
-    }
-
-    async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
-        *self.observed_range.lock().expect("mutex must not poison") = Some(range);
-        Ok((
-            RpRead::new({
-                let metadata = MetadataBuilder::file(0);
-                metadata.build()
-            }),
-            Buffer::new(),
-        ))
-    }
-}
-
 #[test]
 fn suffix_read_capability() {
     let read = Capability::new().with_read(true);
@@ -476,37 +448,6 @@ async fn simulate_recursive_list_with_start_after() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn simulate_reader_uses_content_length_hint_for_suffix() -> Result<()> {
-    let observed_range = Arc::new(Mutex::new(None));
-    let (_, args, _) = options::ReadOptions {
-        content_length_hint: Some(42),
-        ..Default::default()
-    }
-    .into();
-    let reader = SuffixReader {
-        ctx: OperationContext::new(),
-        srv: Arc::new(MockService {
-            capability: Capability::default(),
-            ..Default::default()
-        }),
-        path: "test".to_string(),
-        args,
-        inner: Box::new(MockReader {
-            observed_range: observed_range.clone(),
-        }),
-    };
-
-    oio::Read::read(&reader, BytesRange::suffix(10)).await?;
-
-    assert_eq!(
-        *observed_range.lock().expect("mutex must not poison"),
-        Some(BytesRange::new(32, Some(10)))
-    );
-
-    Ok(())
-}
-
 /// Recursively list a two-directory tree in which `a/` fails once.
 ///
 /// Returns the files yielded, how many errors surfaced, and every path
@@ -517,7 +458,8 @@ async fn list_tree_with_one_fault(state: Arc<TreeState>) -> (Vec<String>, u32, V
         tree: Some(state.clone()),
     }) as Servicer;
 
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister =
+        ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new()).unwrap();
 
     // Drain it the way RetryLayer does: a temporary error is retried by
     // calling `next()` again on the same lister.
@@ -568,7 +510,8 @@ async fn servicer_flat_lister_preserves_a_directory_when_cancelled() {
         capability: Capability::new().with_list(true),
         tree: Some(state),
     }) as Servicer;
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister =
+        ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new()).unwrap();
 
     let mut next = Box::pin(oio::List::next(&mut lister));
     poll_fn(|cx| {
@@ -612,7 +555,8 @@ async fn servicer_flat_lister_preserves_an_active_directory_when_cancelled() {
         capability: Capability::new().with_list(true),
         tree: Some(state),
     }) as Servicer;
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister =
+        ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new()).unwrap();
 
     let mut paths = Vec::new();
     while paths.last().map(String::as_str) != Some("a/sub/file2") {
@@ -755,7 +699,8 @@ async fn servicer_flat_lister_reports_a_directory_that_keeps_failing() {
         tree: Some(state.clone()),
     }) as Servicer;
 
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister =
+        ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new()).unwrap();
 
     // Walk until the fault, then stop: a caller that does not retry must
     // see the error instead of a short, successful listing.
@@ -790,7 +735,7 @@ async fn servicer_flat_lister_yields_an_empty_subdirectory() -> Result<()> {
             ..Default::default()
         })),
     }) as Servicer;
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new())?;
 
     let mut paths = Vec::new();
     while let Some(entry) = oio::List::next(&mut lister).await? {
@@ -822,7 +767,7 @@ async fn servicer_flat_lister_does_not_duplicate_empty_subdirectory_self_entry()
             ..Default::default()
         })),
     }) as Servicer;
-    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
+    let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new())?;
 
     let mut paths = Vec::new();
     while let Some(entry) = oio::List::next(&mut lister).await? {
@@ -846,83 +791,13 @@ async fn servicer_flat_lister_keeps_an_empty_top_level_prefix_empty() -> Result<
             })),
         }) as Servicer;
         let mut lister =
-            ServicerFlatLister::new(OperationContext::new(), srv, prefix, OpList::new());
+            ServicerFlatLister::new(OperationContext::new(), srv, prefix, OpList::new())?;
 
         assert!(
             oio::List::next(&mut lister).await?.is_none(),
             "the top-level prefix {prefix} must not be yielded"
         );
     }
-    Ok(())
-}
-
-/// A caller-supplied path at or above the 64 KiB compact metadata block
-/// limit must not panic in `ServicerFlatLister::new` before reaching the
-/// underlying service.
-#[tokio::test]
-async fn servicer_flat_lister_handles_oversized_caller_path() -> Result<()> {
-    let oversized_dir = format!("{}/", "a".repeat(u16::MAX as usize));
-    let oversized_prefix = format!("{oversized_dir}child");
-
-    // Empty listing for both an oversized directory and an oversized prefix
-    // must complete cleanly without panicking.
-    for path in [&oversized_dir, &oversized_prefix] {
-        let state = Arc::new(TreeState::default());
-        let srv = Arc::new(MockService {
-            capability: Capability::new().with_list(true),
-            tree: Some(state.clone()),
-        }) as Servicer;
-        let op = Operator::assemble(srv, OperationContext::new(), Fallbacks::default(), vec![]);
-
-        let entries = op.list_with(path).recursive(true).await?;
-        assert!(entries.is_empty());
-        assert_eq!(
-            state
-                .listed
-                .lock()
-                .expect("mutex must not poison")
-                .as_slice(),
-            std::slice::from_ref(&oversized_dir)
-        );
-    }
-
-    // A backend error for the oversized directory must propagate cleanly.
-    let state = Arc::new(TreeState {
-        fail_first_list_on: Some(oversized_dir.clone()),
-        ..Default::default()
-    });
-    let srv = Arc::new(MockService {
-        capability: Capability::new().with_list(true),
-        tree: Some(state),
-    }) as Servicer;
-    let mut lister =
-        ServicerFlatLister::new(OperationContext::new(), srv, &oversized_dir, OpList::new());
-    let err = oio::List::next(&mut lister)
-        .await
-        .expect_err("backend listing error must propagate");
-    assert_eq!(err.kind(), ErrorKind::Unexpected);
-
-    // Even if a backend returns entries under an oversized directory path,
-    // materializing the top-level directory must return an error instead of
-    // panicking.
-    let state = Arc::new(TreeState {
-        tree: HashMap::from([(
-            oversized_dir.clone(),
-            vec![("child.txt".to_string(), false)],
-        )]),
-        ..Default::default()
-    });
-    let srv = Arc::new(MockService {
-        capability: Capability::new().with_list(true),
-        tree: Some(state),
-    }) as Servicer;
-    let mut lister =
-        ServicerFlatLister::new(OperationContext::new(), srv, &oversized_dir, OpList::new());
-    let err = oio::List::next(&mut lister)
-        .await
-        .expect_err("oversized directory entry must fail cleanly");
-    assert_eq!(err.kind(), ErrorKind::Unexpected);
-
     Ok(())
 }
 
@@ -1120,41 +995,23 @@ async fn simulate_root_delete_propagates_child_listing_failure() -> Result<()> {
 
 #[tokio::test]
 async fn simulate_root_delete_only_removes_explicit_object_markers() -> Result<()> {
-    for (coexist, versioned, direct) in [
-        (false, true, true),
-        (true, false, true),
-        (true, true, true),
-        (false, true, false),
-        (true, false, false),
-        (true, true, false),
-    ] {
+    for (coexist, versioned) in [(false, true), (true, false), (true, true)] {
         let state = Arc::new(TreeState {
             hints: Hints::new().with_file_and_dir_coexist(coexist),
-            tree: HashMap::from([
-                (
-                    "/".into(),
-                    if direct {
-                        vec![
-                            ("implicit/file".into(), false),
-                            ("explicit/".into(), true),
-                            ("explicit/file".into(), false),
-                        ]
-                    } else {
-                        vec![("implicit/".into(), true), ("explicit/".into(), true)]
-                    },
-                ),
-                ("implicit/".into(), vec![("implicit/file".into(), false)]),
-                (
-                    "explicit/".into(),
-                    vec![("explicit/".into(), true), ("explicit/file".into(), false)],
-                ),
-            ]),
+            tree: HashMap::from([(
+                "/".into(),
+                vec![
+                    ("implicit/file".into(), false),
+                    ("explicit/".into(), true),
+                    ("explicit/file".into(), false),
+                ],
+            )]),
             ..Default::default()
         });
         let srv = Arc::new(MockService {
             capability: Capability::new()
                 .with_list(true)
-                .with_list_with_recursive(direct)
+                .with_list_with_recursive(true)
                 .with_delete(true)
                 .with_delete_with_version(versioned),
             tree: Some(state.clone()),
@@ -1498,6 +1355,14 @@ async fn simulate_reader_revalidates_suffix_when_object_size_changes() -> Result
     let (rp, buf) = reader.read_dyn(BytesRange::suffix(4)).await?;
     assert_eq!(rp.metadata().unwrap().content_length(), 6);
     assert_eq!(buf.to_bytes(), &b"2345"[..]);
+
+    // The original offset is still valid, but only two bytes remain in 8..12.
+    let data = bytes::Bytes::from_static(b"0123456789");
+    let sim = wrap(SizeChangingService::servicer([12], [data.clone(), data]));
+    let reader = sim.read_dyn(&ctx, "f", OpRead::new())?;
+    let (rp, buf) = reader.read_dyn(BytesRange::suffix(4)).await?;
+    assert_eq!(rp.metadata().unwrap().content_length(), 10);
+    assert_eq!(buf.to_bytes(), &b"6789"[..]);
 
     // 4. suffix >= stat_len growth (stat=8, actual=12, Suffix(100)) returns full 12 bytes.
     let sim = wrap(SizeChangingService::servicer(
@@ -2032,20 +1897,18 @@ async fn simulated_listing_and_deletion_distinguish_permission_denials() -> Resu
         assert_eq!(paths, ["ok/file"]);
         assert_eq!(calls.load(Ordering::SeqCst), expected_polls);
 
-        let sign_denied = |message: &str| {
-            with_request_signing_failure(Error::new(ErrorKind::PermissionDenied, message))
-                .with_operation("credential refresh")
+        let signing_error = |message: &str| {
+            Error::new(ErrorKind::Unexpected, message).with_operation("credential refresh")
         };
         for glob in [None, Some("**/file")] {
-            let (op, calls, _) = operator(sign_denied, true);
+            let (op, calls, _) = operator(signing_error, true);
             let list = op.list_with("/");
             let result = match glob {
                 Some(pattern) => list.glob(pattern).await,
                 None => list.recursive(true).await,
             };
-            let error = result.expect_err("listing must propagate signer permission denial");
-            assert_eq!(error.kind(), ErrorKind::PermissionDenied);
-            assert!(error.is_request_signing_failure());
+            let error = result.expect_err("listing must propagate signing failures");
+            assert_eq!(error.kind(), ErrorKind::Unexpected);
             assert!(error.is_permanent(), "{error}");
             assert!(error.to_string().contains("credential refresh"), "{error}");
             assert_eq!(calls.load(Ordering::SeqCst), expected_polls);
@@ -2219,13 +2082,18 @@ async fn assert_suffix_read(
     #[cfg(feature = "futures")]
     let future = match reader.into_futures_async_read(range).await {
         Ok(mut reader) => reader.read_to_end_buffer().await.map_err(|err| {
-            Error::new(
-                ErrorKind::Unexpected,
-                "failed to read suffix asynchronously",
-            )
-            .set_source(err)
+            *err.into_inner()
+                .expect("I/O error must wrap the read error")
+                .downcast::<Error>()
+                .expect("expected an OpenDAL error")
         }),
-        Err(error) => Err(error),
+        Err(error) => {
+            assert!(
+                !op.info().capability().read_with_suffix(),
+                "an advertised suffix must open lazily"
+            );
+            Err(error)
+        }
     };
     for (entry, result) in [
         ("Operator", read),
@@ -2279,44 +2147,41 @@ async fn native_suffix_and_known_length_do_not_need_stat() -> Result<()> {
 
 #[cfg(feature = "futures")]
 #[tokio::test]
-async fn native_suffix_reader_without_metadata_supports_relative_seeks() -> Result<()> {
-    use futures::{AsyncReadExt, AsyncSeekExt};
+async fn native_suffix_seek_without_read_metadata_needs_stat_only_outside_the_buffer() -> Result<()>
+{
+    use futures::AsyncSeekExt;
     use std::io::SeekFrom;
 
-    let (op, srv) = suffix_operator(
-        Capability::new()
-            .with_read(true)
-            .with_read_with_suffix(true),
-        Fallbacks::default(),
-    );
-    let mut reader = op
-        .reader_with("f")
-        .chunk(2)
-        .await?
-        .into_futures_async_read(BytesRange::suffix(12))
-        .await?;
-    let mut byte = [0; 1];
-    reader.read_exact(&mut byte).await.unwrap();
-    assert_eq!(&byte, b"A");
-    assert_eq!(reader.seek(SeekFrom::Current(1)).await.unwrap(), 2);
-    reader.read_exact(&mut byte).await.unwrap();
-    assert_eq!(&byte, b"C");
-    assert_eq!(reader.seek(SeekFrom::End(-2)).await.unwrap(), 2);
-    assert_eq!(reader.read_to_end_buffer().await.unwrap().to_bytes(), "CD");
-    assert_eq!(reader.seek(SeekFrom::Start(0)).await.unwrap(), 0);
-    assert_eq!(
-        reader.read_to_end_buffer().await.unwrap().to_bytes(),
-        "ABCD"
-    );
-    assert!(srv.stat_versions.lock().unwrap().is_empty());
-    assert_eq!(
-        *srv.opened_ranges.lock().unwrap(),
-        [
-            BytesRange::suffix(12),
-            BytesRange::suffix(2),
-            BytesRange::suffix(4)
-        ]
-    );
+    for stat in [false, true] {
+        let (op, srv) = suffix_operator(
+            Capability::new()
+                .with_read(true)
+                .with_read_with_suffix(true)
+                .with_stat(stat),
+            Fallbacks::default(),
+        );
+        let mut reader = op
+            .reader("f")
+            .await?
+            .into_futures_async_read(BytesRange::suffix(12))
+            .await?;
+        assert_eq!(reader.read_buffer(1).await.unwrap().to_bytes(), "A");
+        assert_eq!(reader.stream_position().await.unwrap(), 1);
+        assert_eq!(reader.seek(SeekFrom::Current(1)).await.unwrap(), 2);
+        assert!(srv.stat_versions.lock().unwrap().is_empty());
+
+        let seek = reader.seek(SeekFrom::Start(0)).await;
+        if stat {
+            assert_eq!(seek.unwrap(), 0);
+            assert_eq!(reader.seek(SeekFrom::End(-2)).await.unwrap(), 2);
+            assert_eq!(*srv.stat_versions.lock().unwrap(), [None]);
+        } else {
+            assert_eq!(seek.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+            assert_eq!(reader.stream_position().await.unwrap(), 2);
+            assert!(srv.stat_versions.lock().unwrap().is_empty());
+        }
+        assert_eq!(reader.read_to_end_buffer().await.unwrap().to_bytes(), "CD");
+    }
     Ok(())
 }
 
@@ -2357,49 +2222,30 @@ async fn disabled_suffix_read_fails_before_open_or_stat() -> Result<()> {
 }
 
 #[tokio::test]
-async fn simulated_suffix_requires_a_length_for_the_requested_version() -> Result<()> {
-    for versioned_stat in [false, true] {
-        let capability = Capability::new()
-            .with_read(true)
-            .with_read_with_version(true)
-            .with_stat(true)
-            .with_stat_with_version(versioned_stat);
-        let (op, srv) = suffix_operator(capability, Fallbacks::default());
-        let options = options::ReadOptions {
-            range: BytesRange::suffix(3),
-            version: Some("v1".into()),
-            chunk: Some(2),
-            ..Default::default()
-        };
-        let expected = if versioned_stat {
-            Ok(b"789".as_slice())
-        } else {
-            Err(ErrorKind::Unsupported)
-        };
-        assert_suffix_read(&op, options.clone(), expected).await?;
-        let (ctx, service) = op.into_parts();
-        let (range, args, _) = OpRead::from_options(&service.capability(), options)?;
-        let reader = service.read(&ctx, "f", args)?;
-        let result = reader.read_dyn(range).await;
-        let stat_versions = srv.stat_versions.lock().unwrap();
-        if versioned_stat {
-            assert_eq!(result?.1.to_bytes(), "789");
-            assert_eq!(
-                *stat_versions,
-                [
-                    Some("v1".into()),
-                    Some("v1".into()),
-                    #[cfg(feature = "futures")]
-                    Some("v1".into()),
-                    Some("v1".into())
-                ]
-            );
-        } else {
-            assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
-            assert!(stat_versions.is_empty());
-            assert!(srv.opened_ranges.lock().unwrap().is_empty());
-        }
-    }
+async fn simulated_suffix_requires_stat_for_the_requested_version() -> Result<()> {
+    let capability = Capability::new()
+        .with_read(true)
+        .with_read_with_version(true)
+        .with_stat(true);
+    let options = options::ReadOptions {
+        range: BytesRange::suffix(3),
+        version: Some("v1".into()),
+        ..Default::default()
+    };
+
+    let (op, srv) = suffix_operator(
+        capability.with_stat_with_version(true),
+        Fallbacks::default(),
+    );
+    let data = op.read_options("f", options.clone()).await?;
+    assert_eq!(data.to_bytes(), "789");
+    assert_eq!(*srv.stat_versions.lock().unwrap(), [Some("v1".into())]);
+
+    let (op, srv) = suffix_operator(capability, Fallbacks::default());
+    let err = op.read_options("f", options).await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    assert!(srv.stat_versions.lock().unwrap().is_empty());
+    assert!(srv.opened_ranges.lock().unwrap().is_empty());
     Ok(())
 }
 
@@ -2691,116 +2537,19 @@ async fn simulate_delete_recursive_capability_and_version_handling() -> Result<(
 
 #[tokio::test]
 async fn recursive_list_capability_and_check_match_simulation() -> Result<()> {
-    struct FlatOnlyService;
-
-    impl Debug for FlatOnlyService {
-        fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-            f.debug_struct("FlatOnlyService").finish()
-        }
-    }
-
-    struct VecLister(std::vec::IntoIter<oio::Entry>);
-
-    impl oio::List for VecLister {
-        async fn next(&mut self) -> Result<Option<oio::Entry>> {
-            Ok(self.0.next())
-        }
-    }
-
-    impl Service for FlatOnlyService {
-        type Reader = ();
-        type Writer = ();
-        type Lister = VecLister;
-        type Deleter = ();
-        type Copier = ();
-        type Composer = ();
-
-        fn info(&self) -> ServiceInfo {
-            ServiceInfo::with_scheme("flat-only")
-        }
-
-        fn capability(&self) -> Capability {
-            Capability::new()
-                .with_list(true)
-                .with_list_with_recursive(false)
-        }
-
-        fn hints(&self) -> Hints {
-            Hints::new()
-        }
-
-        async fn create_dir(
-            &self,
-            ctx: &OperationContext,
-            path: &str,
-            args: OpCreateDir,
-        ) -> Result<RpCreateDir> {
-            Service::create_dir(&(), ctx, path, args).await
-        }
-
-        async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
-            Service::stat(&(), ctx, path, args).await
-        }
-
-        fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-            Service::read(&(), ctx, path, args)
-        }
-
-        fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-            Service::write(&(), ctx, path, args)
-        }
-
-        fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-            Service::delete(&(), ctx)
-        }
-
-        // Intentionally ignores OpList::recursive(), like services such as ftp/sftp.
-        fn list(&self, _: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
-            let entries = match path {
-                "dir/" => vec![
-                    oio::Entry::new("dir/a.txt", MetadataBuilder::file(0).build()),
-                    oio::Entry::new("dir/sub/", MetadataBuilder::dir().build()),
-                ],
-                "dir/sub/" => vec![oio::Entry::new(
-                    "dir/sub/b.txt",
-                    MetadataBuilder::file(0).build(),
-                )],
-                _ => Vec::new(),
-            };
-            Ok(VecLister(entries.into_iter()))
-        }
-
-        fn copy(
-            &self,
-            ctx: &OperationContext,
-            from: &str,
-            to: &str,
-            args: OpCopy,
-        ) -> Result<Self::Copier> {
-            Service::copy(&(), ctx, from, to, args)
-        }
-
-        async fn rename(
-            &self,
-            ctx: &OperationContext,
-            from: &str,
-            to: &str,
-            args: OpRename,
-        ) -> Result<RpRename> {
-            Service::rename(&(), ctx, from, to, args).await
-        }
-
-        async fn presign(
-            &self,
-            ctx: &OperationContext,
-            path: &str,
-            args: OpPresign,
-        ) -> Result<RpPresign> {
-            Service::presign(&(), ctx, path, args).await
-        }
-    }
-
-    let srv = Arc::new(FlatOnlyService) as Servicer;
+    let srv = Arc::new(MockService {
+        capability: Capability::new().with_list(true),
+        tree: Some(Arc::new(TreeState {
+            tree: HashMap::from([
+                (
+                    "dir/".into(),
+                    vec![("dir/a.txt".into(), false), ("dir/sub/".into(), true)],
+                ),
+                ("dir/sub/".into(), vec![("dir/sub/b.txt".into(), false)]),
+            ]),
+            ..Default::default()
+        })),
+    }) as Servicer;
 
     // Without fallbacks, list_with_recursive is false and recursive listing fails
     // with Unsupported instead of silently returning only the first level.

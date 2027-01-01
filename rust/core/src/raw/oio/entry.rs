@@ -73,18 +73,6 @@ impl Entry {
         }
     }
 
-    /// Set path for entry.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the resulting compact metadata block exceeds `u16::MAX` bytes.
-    pub fn set_path(&mut self, path: &str) -> &mut Self {
-        let mut builder = self.meta.clone().into_builder();
-        builder.path(path);
-        self.meta = builder.build();
-        self
-    }
-
     /// Get the path of entry.
     pub fn path(&self) -> &str {
         self.meta

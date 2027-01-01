@@ -196,9 +196,10 @@ let op = op.layer(
 );
 ```
 
-Transport timeouts bound HTTP phases. `TimeoutLayer` applies at OpenDAL's
-operation and I/O boundaries. Configure both when the application needs bounds
-at both levels.
+Configure deadlines for individual requests on the HTTP transport, including
+requests that upload or copy a single part. `TimeoutLayer` bounds each async
+service or I/O body method. For example, a writer's `close` deadline covers
+the wait for all outstanding parts and the final commit.
 
 ## Size the connection pool
 

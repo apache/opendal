@@ -19,8 +19,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use opendal_core::raw::oio::ReadStream;
-use opendal_core::raw::{OpWrite, map_upload_stream};
-use opendal_core::{Buffer, Error, ErrorKind, HttpBody, Operator, Result};
+use opendal_core::raw::{OpWrite, RpRead, oio};
+use opendal_core::{Buffer, BytesRange, Error, ErrorKind, Operator, Result};
 use opendal_service_ftp::Ftp;
 
 fn fixture_operator() -> Option<Operator> {
@@ -49,9 +49,26 @@ async fn source(content: Vec<u8>) -> Operator {
     op
 }
 
+struct InterruptedSource(Arc<AtomicBool>);
+
+impl oio::StreamRead for InterruptedSource {
+    async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+        let data = Buffer::from("_abcdef_");
+        let body = data.slice(range.to_content_range(data.len())?);
+        Ok((
+            RpRead::default(),
+            Box::new(FailOnce {
+                body,
+                sent: false,
+                failed: self.0.clone(),
+            }),
+        ))
+    }
+}
+
 /// Yields one byte, then fails with a temporary error the first time.
 struct FailOnce {
-    body: HttpBody,
+    body: Buffer,
     sent: bool,
     failed: Arc<AtomicBool>,
 }
@@ -106,19 +123,7 @@ async fn interrupted_source_resumes_without_repeating_bytes() {
     op.write(&path, "old").await.unwrap();
 
     let failed = Arc::new(AtomicBool::new(false));
-    let flag = failed.clone();
-    let reader = map_upload_stream(
-        source(b"_abcdef_".to_vec())
-            .await
-            .reader("input")
-            .await
-            .unwrap(),
-        move |body| FailOnce {
-            body,
-            sent: false,
-            failed: flag.clone(),
-        },
-    );
+    let reader = Arc::new(oio::StreamReader::new(InterruptedSource(failed.clone())));
     let mut writer = op
         .base_service()
         .write_dyn(op.base_context(), &path, OpWrite::new())

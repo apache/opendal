@@ -25,6 +25,7 @@ use bytes::BufMut;
 
 use crate::raw::ConcurrentTasks;
 use crate::raw::RpRead;
+use crate::raw::oio;
 use crate::raw::oio::Read as _;
 use crate::types::BytesRange;
 use crate::*;
@@ -38,9 +39,8 @@ use crate::*;
 ///
 /// `Reader` implements `Clone` so you can clone it and store in place where ever you want.
 ///
-/// Chunked open-ended reads can plan from the metadata observed by an earlier
-/// read. A nonempty plan can extend when a completed chunk reports a longer
-/// object. A range starting at the planned end can return EOF without a request.
+/// Chunked open-ended reads use the cached object length when available.
+/// Create a new reader to pick up changes to the object length.
 ///
 /// ## Direct
 ///
@@ -104,7 +104,45 @@ use crate::*;
 #[derive(Clone)]
 pub struct Reader {
     ctx: Arc<ReadContext>,
-    pub(crate) upload_map: Option<Arc<dyn Fn(HttpBody) -> HttpBody + Send + Sync>>,
+}
+
+// Reopen through BufferStream so replays use the source's chunk plan and
+// update the metadata shared with the caller's reader.
+struct WriteSource(Arc<ReadContext>);
+
+impl oio::Read for WriteSource {
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+        let stream = BufferStream::create(self.0.clone(), range, None).await?;
+        Ok((
+            RpRead::default(),
+            Box::new(SourceStream(std::sync::Mutex::new(stream))),
+        ))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    async fn open(&self, _: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "streaming writes require a native target",
+        ))
+    }
+
+    async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
+        let (rp, mut stream) = self.open(range).await?;
+        Ok((rp, stream.read_all_dyn().await?))
+    }
+}
+
+// BufferStream can hold Send-only futures. Exclusive access avoids locking.
+#[cfg(not(target_arch = "wasm32"))]
+struct SourceStream(std::sync::Mutex<BufferStream>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl oio::ReadStream for SourceStream {
+    async fn read(&mut self) -> Result<Buffer> {
+        Ok(self.0.get_mut().unwrap().next().await?.unwrap_or_default())
+    }
 }
 
 /// [`Reader::fetch_with`] returns this future.
@@ -175,10 +213,11 @@ impl Reader {
     /// We don't want to expose those details to users so keep this function
     /// in crate only.
     pub(crate) fn new(ctx: ReadContext) -> Self {
-        Reader {
-            ctx: Arc::new(ctx),
-            upload_map: None,
-        }
+        Reader { ctx: Arc::new(ctx) }
+    }
+
+    pub(crate) fn into_write_source(self) -> Arc<dyn oio::ReadDyn> {
+        Arc::new(WriteSource(self.ctx))
     }
 
     /// Get complete object metadata observed by this reader.
@@ -586,10 +625,10 @@ impl Reader {
     /// the end without resolving the length, and subsequent reads return EOF. Explicit bounded
     /// ranges continue to reject seeks beyond their logical end.
     ///
-    /// When a native suffix read has no complete object length, this adapter
-    /// streams the suffix directly. A seek that needs the suffix length can
-    /// drain the response to determine it. If that seek fails or is cancelled,
-    /// the next read can reopen the suffix and resume at the same logical position.
+    /// Without a content length hint, this adapter streams the suffix directly.
+    /// Seeking outside the buffered bytes or relative to the end requires the
+    /// object length. The adapter uses observed read metadata or calls `stat`.
+    /// If neither is available, the seek returns [`std::io::ErrorKind::Unsupported`].
     ///
     /// # Notes
     ///
@@ -951,7 +990,7 @@ mod tests {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
         let path = "test_file";
 
-        let content = gen_random_bytes();
+        let content = (0..=u8::MAX).cycle().take(4099).collect::<Vec<_>>();
         op.write(path, content.clone())
             .await
             .expect("write must succeed");
@@ -988,7 +1027,7 @@ mod tests {
         let op = op.with_context(ctx);
         let path = "test_file";
 
-        let content = gen_random_bytes();
+        let content = (0..=u8::MAX).cycle().take(4099).collect::<Vec<_>>();
         op.write(path, content.clone())
             .await
             .expect("write must succeed");

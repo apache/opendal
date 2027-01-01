@@ -214,10 +214,6 @@ impl Execute for TracingExecutor {
             .try_execute(Box::pin(f.instrument(Span::current())))
     }
 
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        self.inner.timeout()
-    }
-
     fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
         self.inner.sleep(duration)
     }
@@ -373,10 +369,6 @@ impl<R: oio::ReadStream> oio::ReadStream for TracingWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for TracingWrapper<R> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.inner.check_range(range)
-    }
-
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let span = span!(parent: &self.span, Level::DEBUG, "reader.open", range = %range);
         let (rp, stream) = self.inner.open(range).instrument(span.clone()).await?;
@@ -403,7 +395,7 @@ impl<R: oio::Write> oio::Write for TracingWrapper<R> {
 
     async fn write_source(
         &mut self,
-        reader: opendal_core::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         self.inner

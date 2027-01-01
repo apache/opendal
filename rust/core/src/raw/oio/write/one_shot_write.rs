@@ -16,6 +16,7 @@
 // under the License.
 
 use std::future::Future;
+use std::sync::Arc;
 
 use crate::raw::*;
 use crate::*;
@@ -34,7 +35,7 @@ pub trait OneShotWrite: Send + Sync + Unpin + 'static {
     /// Send a replayable source in a single request.
     fn write_once_source(
         &self,
-        _reader: crate::Reader,
+        _reader: Arc<dyn oio::ReadDyn>,
         _range: std::ops::Range<u64>,
     ) -> impl Future<Output = Result<Metadata>> + MaybeSend {
         async {
@@ -46,31 +47,48 @@ pub trait OneShotWrite: Send + Sync + Unpin + 'static {
     }
 }
 
+enum State {
+    Open(Option<OneShotInput>),
+    Done,
+}
+
+enum OneShotInput {
+    Buffer(Buffer),
+    Source(Arc<dyn oio::ReadDyn>, std::ops::Range<u64>),
+}
+
 /// OneShotWrite is used to implement [`oio::Write`] based on one shot.
 pub struct OneShotWriter<W: OneShotWrite> {
     inner: W,
-    input: Option<crate::WriteInputInner>,
+    state: State,
 }
 
 impl<W: OneShotWrite> OneShotWriter<W> {
     /// Create a new one shot writer.
     pub fn new(inner: W) -> Self {
-        Self { inner, input: None }
+        Self {
+            inner,
+            state: State::Open(None),
+        }
     }
 }
 
 impl<W: OneShotWrite> oio::Write for OneShotWriter<W> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
-        match &self.input {
-            Some(_) => Err(Error::new(
+        match self.state {
+            State::Done => Err(Error::new(
+                ErrorKind::Unexpected,
+                "one-shot writer is finished",
+            )),
+            State::Open(Some(_)) => Err(Error::new(
                 ErrorKind::Unsupported,
                 "OneShotWriter doesn't support multiple writes to the same upload. Streaming \
                  multiple buffers requires Capability::write_can_multi. Pass the complete payload \
                  as a single buffer to Operator::write or Writer::write, or set \
                  writer_with(...).chunk(size) to fit the complete payload when its size is known.",
             )),
-            None => {
-                self.input = Some(crate::WriteInputInner::Buffer(bs));
+            State::Open(None) => {
+                self.state = State::Open(Some(OneShotInput::Buffer(bs)));
                 Ok(())
             }
         }
@@ -78,30 +96,49 @@ impl<W: OneShotWrite> oio::Write for OneShotWriter<W> {
 
     async fn write_source(
         &mut self,
-        reader: crate::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
-        if self.input.is_some() {
-            return Err(Error::new(
+        match self.state {
+            State::Done => Err(Error::new(
+                ErrorKind::Unexpected,
+                "one-shot writer is finished",
+            )),
+            State::Open(Some(_)) => Err(Error::new(
                 ErrorKind::Unsupported,
                 "one-shot writer already has input",
-            ));
-        }
-        self.input = Some(crate::WriteInputInner::Source(reader, range));
-        Ok(())
-    }
-    async fn close(&mut self) -> Result<Metadata> {
-        match self.input.clone() {
-            Some(crate::WriteInputInner::Buffer(bs)) => self.inner.write_once(bs).await,
-            Some(crate::WriteInputInner::Source(reader, range)) => {
-                self.inner.write_once_source(reader, range).await
+            )),
+            State::Open(None) => {
+                self.state = State::Open(Some(OneShotInput::Source(reader, range)));
+                Ok(())
             }
-            None => self.inner.write_once(Buffer::new()).await,
         }
     }
 
+    async fn close(&mut self) -> Result<Metadata> {
+        let metadata = match &self.state {
+            State::Open(Some(OneShotInput::Buffer(bs))) => {
+                self.inner.write_once(bs.clone()).await?
+            }
+            State::Open(Some(OneShotInput::Source(reader, range))) => {
+                self.inner
+                    .write_once_source(reader.clone(), range.clone())
+                    .await?
+            }
+            State::Open(None) => self.inner.write_once(Buffer::new()).await?,
+            State::Done => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "one-shot writer is finished",
+                ));
+            }
+        };
+        self.state = State::Done;
+        Ok(metadata)
+    }
+
     async fn abort(&mut self) -> Result<()> {
-        self.input = None;
+        self.state = State::Done;
         Ok(())
     }
 }
@@ -110,6 +147,35 @@ impl<W: OneShotWrite> oio::Write for OneShotWriter<W> {
 mod tests {
     use super::*;
     use crate::raw::oio::Write;
+
+    #[tokio::test]
+    async fn finish_prevents_another_write_once() -> Result<()> {
+        struct Record;
+        impl OneShotWrite for Record {
+            async fn write_once(&self, bs: Buffer) -> Result<Metadata> {
+                Ok(MetadataBuilder::file(bs.len() as u64).build())
+            }
+        }
+
+        for abort in [true, false] {
+            let mut writer = OneShotWriter::new(Record);
+            writer.write(Buffer::from("abc")).await?;
+            if abort {
+                writer.abort().await?;
+            } else {
+                assert_eq!(writer.close().await?.content_length(), 3);
+            }
+            assert_eq!(
+                writer.close().await.unwrap_err().kind(),
+                ErrorKind::Unexpected
+            );
+            assert_eq!(
+                writer.write(Buffer::new()).await.unwrap_err().kind(),
+                ErrorKind::Unexpected
+            );
+        }
+        Ok(())
+    }
 
     struct TestWriter;
 

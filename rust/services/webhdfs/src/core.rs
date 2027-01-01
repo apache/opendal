@@ -16,6 +16,7 @@
 // under the License.
 
 use std::fmt::Debug;
+use std::io;
 
 use asyncband::once::OnceCell;
 use bytes::Buf;
@@ -90,7 +91,9 @@ impl WebhdfsCore {
     }
 
     /// Ask where to upload the file and build the request for its data.
-    async fn webhdfs_create_request(
+    ///
+    /// The NameNode only picks a DataNode here, so this step is safe to repeat.
+    pub async fn webhdfs_create_request(
         &self,
         ctx: &OperationContext,
         path: &str,
@@ -161,37 +164,6 @@ impl WebhdfsCore {
             .webhdfs_create_request(ctx, path, size, args, body)
             .await?;
         ctx.http_transport().send(req).await
-    }
-
-    /// Create a file from one source range without buffering it.
-    pub async fn webhdfs_create_object_source(
-        &self,
-        ctx: &OperationContext,
-        path: &str,
-        args: &OpWrite,
-        reader: Reader,
-        range: std::ops::Range<u64>,
-    ) -> Result<Response<Buffer>> {
-        let size = range
-            .end
-            .checked_sub(range.start)
-            .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "inverted upload range"))?;
-        let req = self
-            .webhdfs_create_request(ctx, path, Some(size), args, Buffer::new())
-            .await?;
-        send_write_source(
-            ctx.http_transport(),
-            reader,
-            range,
-            req.uri().clone(),
-            |uri, _| {
-                // The upload URL carries all credentials, so none are added here.
-                let mut req = req.clone();
-                *req.uri_mut() = uri;
-                async move { Ok(req) }
-            },
-        )
-        .await
     }
 
     pub async fn webhdfs_rename_object(
@@ -529,7 +501,7 @@ fn classify_forbidden_error(
     }
 }
 
-/// Whether the NameNode refused the request before changing anything.
+/// Whether the NameNode rejected the request.
 ///
 /// Other errors can follow a lost reply: HttpFS and routers report their own failures
 /// as a `RemoteException` too, for example `SocketException` or `StandbyException`.
@@ -554,6 +526,22 @@ pub(crate) fn is_refused(resp: &Response<Buffer>) -> bool {
         "RemoteException" => error.message.contains("Name node is in safe mode"),
         _ => false,
     }
+}
+
+/// Whether connecting to the server was refused, so that it never saw the request.
+///
+/// Other transport errors, such as a reset or a timeout, can follow a received request.
+pub(crate) fn is_connection_refused(err: &Error) -> bool {
+    let mut source = std::error::Error::source(err);
+    while let Some(err) = source {
+        if let Some(err) = err.downcast_ref::<io::Error>()
+            && err.kind() == io::ErrorKind::ConnectionRefused
+        {
+            return true;
+        }
+        source = err.source();
+    }
+    false
 }
 
 /// Parse an error response using its service request context.

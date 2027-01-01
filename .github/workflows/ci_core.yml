@@ -96,6 +96,75 @@ jobs:
         working-directory: rust
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+  bindings_scope:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ubuntu-slim
+    permissions:
+      contents: read
+    outputs:
+      run_bindings: ${{ steps.scope.outputs.run_bindings }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check whether core public API files changed
+        id: scope
+        shell: bash
+        run: |
+          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+            echo "run_bindings=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only --no-renames HEAD^1 HEAD | grep -Eq '^(rust/core/src/(types/|raw/|layers/|lib\.rs$)|rust/core/Cargo\.toml$|rust/opendal/(src/|Cargo\.toml$)|rust/blocking/(src/|Cargo\.toml$)|\.github/workflows/ci_core\.yml$)'; then
+            echo "run_bindings=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_bindings=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  check_bindings:
+    needs: [bindings_scope]
+    if: needs.bindings_scope.outputs.run_bindings == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Setup Rust toolchain
+        uses: ./.github/actions/setup
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Add wasm target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Check Rust-backed bindings compile against core
+        shell: bash
+        run: |
+          for binding in c cpp dotnet haskell java moonbit nodejs; do
+            echo "::group::cargo check bindings/$binding"
+            if [ -f "bindings/$binding/Cargo.lock" ]; then
+              cargo check --locked --manifest-path "bindings/$binding/Cargo.toml"
+            else
+              cargo check --manifest-path "bindings/$binding/Cargo.toml"
+            fi
+            echo "::endgroup::"
+          done
+          echo "::group::cargo check bindings/python (abi3)"
+          cargo check --manifest-path bindings/python/Cargo.toml --features abi3
+          echo "::endgroup::"
+          echo "::group::cargo check bindings/web (wasm32)"
+          cargo check --locked --manifest-path bindings/web/Cargo.toml --target wasm32-unknown-unknown
+          echo "::endgroup::"
+
   check_msrv:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest

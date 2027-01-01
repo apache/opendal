@@ -84,7 +84,7 @@ impl FsLazyWriter {
             let direct_buffer = writer.direct_io.map(|alignment| DirectWriteBuffer {
                 offset_align: alignment.offset_align,
                 tail: Bytes::new(),
-                tail_flushed: false,
+                tail_started: false,
             });
             self.inner = Some(FsLazyState::Position {
                 writer: oio::PositionWriter::new(
@@ -114,8 +114,7 @@ impl oio::Write for FsLazyWriter {
                 #[cfg(target_os = "linux")]
                 direct_buffer,
             } => {
-                // Reject writes before DirectWriteBuffer or PositionWriter can
-                // buffer them if a prior sync permanently failed.
+                // Check earlier sync failures before accepting any more bytes.
                 if let Err(err) = file.drain_pending_sync().await {
                     return Err(
                         cleanup_staged_file_on_permanent_error(temp_path.as_deref(), err).await,
@@ -130,7 +129,11 @@ impl oio::Write for FsLazyWriter {
         }
     }
 
-    async fn write_source(&mut self, reader: Reader, range: Range<u64>) -> Result<()> {
+    async fn write_source(
+        &mut self,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: Range<u64>,
+    ) -> Result<()> {
         if range.start > range.end {
             return Err(Error::new(
                 ErrorKind::ConfigInvalid,
@@ -183,9 +186,9 @@ impl oio::Write for FsLazyWriter {
                 {
                     // PositionWriter waits for all write tasks before closing with the
                     // logical byte count, while write_all_at pads the aligned tail.
+                    direct.tail_started = true;
                     writer.write(direct.tail.clone().into()).await?;
                     direct.tail = Bytes::new();
-                    direct.tail_flushed = true;
                 }
                 writer.close().await
             }
@@ -206,7 +209,7 @@ impl oio::Write for FsLazyWriter {
                     #[cfg(target_os = "linux")]
                     if let Some(direct) = direct_buffer {
                         direct.tail = Bytes::new();
-                        direct.tail_flushed = false;
+                        direct.tail_started = false;
                     }
                 }
             }
@@ -219,11 +222,9 @@ impl oio::Write for FsLazyWriter {
 struct DirectWriteBuffer {
     offset_align: usize,
     tail: Bytes,
-    /// Set once an unaligned tail has been submitted to `PositionWriter` during
-    /// `close()`, leaving `PositionWriter`'s logical offset unaligned for
-    /// `O_DIRECT`. Retrying `close()` remains valid, while subsequent writes
-    /// cannot safely resume aligned direct I/O.
-    tail_flushed: bool,
+    /// A cancelled close can leave a padded write in flight. Retain the tail
+    /// for replay at the same offset and reject new writes once flushing starts.
+    tail_started: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -233,10 +234,10 @@ impl DirectWriteBuffer {
         writer: &mut oio::PositionWriter<FsWriter<Arc<PositionFile>>>,
         bs: Buffer,
     ) -> Result<()> {
-        if self.tail_flushed {
+        if self.tail_started {
             return Err(Error::new(
                 ErrorKind::Unexpected,
-                "direct_io writer cannot accept writes after flushing an unaligned tail during close",
+                "direct_io writer cannot accept writes after starting an unaligned tail during close",
             ));
         }
         if bs.is_empty() {
@@ -1258,7 +1259,7 @@ mod tests {
             root: root.clone(),
             atomic_write_dir: Some(staging.clone()),
             direct_io: false,
-            buf_pool: oio::PooledBuf::new(1),
+            buf_pool: crate::pooled_buf::PooledBuf::new(1),
         });
 
         let writer = FsWriter::create(&core, "file", &OpWrite::default())
@@ -1300,7 +1301,7 @@ mod tests {
             root: root.clone(),
             atomic_write_dir: Some(staging.clone()),
             direct_io: false,
-            buf_pool: oio::PooledBuf::new(1),
+            buf_pool: crate::pooled_buf::PooledBuf::new(1),
         });
 
         let expected = HashMap::from([("key".to_string(), "value".to_string())]);
@@ -1431,7 +1432,7 @@ mod tests {
             root: root.to_path_buf(),
             atomic_write_dir: atomic_write_dir.map(Path::to_path_buf),
             direct_io: false,
-            buf_pool: oio::PooledBuf::new(1),
+            buf_pool: crate::pooled_buf::PooledBuf::new(1),
         })
     }
 
@@ -1943,6 +1944,7 @@ mod tests {
             .if_not_exists(true)
             .await?;
         assert_eq!(meta.content_length(), 10);
+        assert_eq!(reader.metadata().unwrap().content_length(), 14);
         assert_eq!(
             std::fs::read(root.path().join("file")).unwrap(),
             b"abcdefghij"
@@ -1976,19 +1978,84 @@ mod tests {
         use opendal_layer_retry::{RetryEvent, RetryLayer};
         use std::sync::atomic::AtomicUsize;
 
-        struct FailSecondRead {
-            inner: HttpBody,
-            reads: Arc<AtomicUsize>,
-        }
+        #[derive(Clone, Debug, Default)]
+        struct FailSecondRead(Arc<AtomicUsize>);
 
-        impl oio::ReadStream for FailSecondRead {
-            async fn read(&mut self) -> Result<Buffer> {
-                if self.reads.fetch_add(1, Ordering::Relaxed) == 1 {
+        impl oio::StreamRead for FailSecondRead {
+            async fn open(
+                &self,
+                range: BytesRange,
+            ) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+                if self.0.fetch_add(1, Ordering::Relaxed) == 1 {
                     return Err(
                         Error::new(ErrorKind::Unexpected, "source interrupted").set_temporary()
                     );
                 }
-                oio::ReadStream::read(&mut self.inner).await
+                let data = Buffer::from("_abcdef");
+                let chunk = data.slice(range.to_content_range(data.len())?);
+                Ok((RpRead::default(), Box::new(chunk)))
+            }
+        }
+
+        impl Service for FailSecondRead {
+            type Reader = oio::StreamReader<Self>;
+            type Writer = ();
+            type Lister = ();
+            type Deleter = ();
+            type Copier = ();
+            type Composer = ();
+
+            fn info(&self) -> ServiceInfo {
+                ServiceInfo::with_scheme("source")
+            }
+            fn capability(&self) -> Capability {
+                Capability::new().with_read(true)
+            }
+            fn hints(&self) -> Hints {
+                Hints::new()
+            }
+            fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
+                Ok(oio::StreamReader::new(self.clone()))
+            }
+            async fn create_dir(
+                &self,
+                _: &OperationContext,
+                _: &str,
+                _: OpCreateDir,
+            ) -> Result<RpCreateDir> {
+                unreachable!()
+            }
+            async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {
+                unreachable!()
+            }
+            fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> Result<()> {
+                unreachable!()
+            }
+            fn delete(&self, _: &OperationContext) -> Result<()> {
+                unreachable!()
+            }
+            fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<()> {
+                unreachable!()
+            }
+            fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<()> {
+                unreachable!()
+            }
+            async fn rename(
+                &self,
+                _: &OperationContext,
+                _: &str,
+                _: &str,
+                _: OpRename,
+            ) -> Result<RpRename> {
+                unreachable!()
+            }
+            async fn presign(
+                &self,
+                _: &OperationContext,
+                _: &str,
+                _: OpPresign,
+            ) -> Result<RpPresign> {
+                unreachable!()
             }
         }
 
@@ -2009,14 +2076,9 @@ mod tests {
                     observed.fetch_add(1, Ordering::Relaxed);
                 }),
         );
-        let source = Operator::new(services::Memory::default())?;
-        source.write("input", "_abcdef").await?;
+        let source =
+            Operator::from_parts(OperationContext::new(), Arc::new(FailSecondRead::default()));
         let reader = source.reader_with("input").chunk(3).await?;
-        let reads = Arc::new(AtomicUsize::new(0));
-        let reader = map_upload_stream(reader, move |inner| FailSecondRead {
-            inner,
-            reads: reads.clone(),
-        });
 
         let meta = op.write("out", (reader, 1..7)).await?;
         assert_eq!(retries.load(Ordering::Relaxed), 1);
@@ -2124,8 +2186,7 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(&atomic).unwrap();
 
-        // 1. Non-direct FsLazyWriter with an empty PositionWriter cache must
-        // reject subsequent writes instead of silently caching them.
+        // 1. Non-direct writes must report a permanent sync failure.
         let core = test_core(&root, None);
         let mut lazy = FsLazyWriter::new(
             core,
@@ -2234,7 +2295,7 @@ mod tests {
                     direct_buffer: Some(DirectWriteBuffer {
                         offset_align: 4096,
                         tail: Bytes::new(),
-                        tail_flushed: false,
+                        tail_started: false,
                     }),
                 }),
             };
@@ -2286,7 +2347,7 @@ mod tests {
             root: root.clone(),
             atomic_write_dir: None,
             direct_io: true,
-            buf_pool: oio::PooledBuf::new(1),
+            buf_pool: crate::pooled_buf::PooledBuf::new(1),
         });
         let mut lazy = FsLazyWriter::new(
             core,
@@ -2307,8 +2368,7 @@ mod tests {
             FsLazyState::Append(_) => unreachable!(),
         };
 
-        // 1. Cancel close() right after flushing the 5-byte unaligned tail into
-        // PositionWriter while an in-flight set_len holds write_all_at.
+        // Cancel close while set_len blocks the unaligned tail write.
         let set_len_started = Arc::new(tokio::sync::Notify::new());
         let set_len_release = Arc::new(std::sync::Barrier::new(2));
         {
@@ -2328,9 +2388,7 @@ mod tests {
         {
             let close_fut = oio::Write::close(&mut lazy);
             tokio::pin!(close_fut);
-            // Poll once: direct.tail is synchronously submitted to
-            // PositionWriter (setting tail_flushed = true) before
-            // PositionWriter::close blocks on write_all_at -> wait_pending_set_len.
+            // The first poll starts the tail write and waits for set_len.
             let poll =
                 std::future::poll_fn(|cx| std::task::Poll::Ready(close_fut.as_mut().poll(cx)))
                     .await;
@@ -2352,13 +2410,26 @@ mod tests {
             assert!(!err.is_temporary());
         }
 
-        // Retrying close() must succeed and publish the exact 5-byte payload.
-        let meta = oio::Write::close(&mut lazy).await.unwrap();
-        assert_eq!(meta.content_length(), 5);
+        // Cancel the retry after truncation but before sync_all so the tail
+        // has advanced the logical offset and the writer is still open.
+        {
+            let _guard = direct_file.sync_state.lock().await;
+            let mut close = Box::pin(oio::Write::close(&mut lazy));
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    assert!(poll_once(&mut close).is_pending());
+                    if direct_file.file.metadata().unwrap().len() == 5 {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        }
         assert_eq!(std::fs::read(root.join("direct_real")).unwrap(), b"hello");
 
-        // 2. Simulate cancellation during a successful sync_all after the
-        // unaligned tail has already advanced PositionWriter's offset to 5.
+        // Simulate cancellation during a successful sync_all.
         let sync_started = Arc::new(tokio::sync::Notify::new());
         let sync_release = Arc::new(std::sync::Barrier::new(2));
         {
@@ -2377,7 +2448,7 @@ mod tests {
         }
         sync_release.wait();
 
-        // Writes remain permanently rejected while retrying close() still works.
+        // Draining the cancelled sync must not reopen the writer for new data.
         let err = oio::Write::write(&mut lazy, Buffer::from("after-sync"))
             .await
             .unwrap_err();
@@ -2390,6 +2461,8 @@ mod tests {
         let meta = oio::Write::close(&mut lazy).await.unwrap();
         assert_eq!(meta.content_length(), 5);
         assert_eq!(std::fs::read(root.join("direct_real")).unwrap(), b"hello");
+        let err = oio::Write::close(&mut lazy).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
     }
 
     #[cfg(target_os = "linux")]
@@ -2416,7 +2489,7 @@ mod tests {
             root: root.clone(),
             atomic_write_dir: None,
             direct_io: true,
-            buf_pool: oio::PooledBuf::new(1),
+            buf_pool: crate::pooled_buf::PooledBuf::new(1),
         });
         let mut lazy = FsLazyWriter::new(
             core,
@@ -2478,7 +2551,7 @@ mod tests {
             }
         });
 
-        // Retry close() on runtime B: PositionWriter re-submits the 5-byte tail
+        // Retry close() on runtime B: FsLazyWriter re-submits the 5-byte tail
         // on runtime B, then set_len(5) must wait until runtime A's detached
         // padded write finishes so it cannot re-extend the file after truncation.
         let (close_b_parked_tx, close_b_parked_rx) = std::sync::mpsc::channel();
@@ -2581,18 +2654,14 @@ mod tests {
             OpWrite::default(),
         );
 
-        rt_a.block_on(async {
-            oio::Write::write(&mut lazy, Buffer::from("hello"))
-                .await
-                .unwrap();
-        });
+        rt_a.block_on(lazy.open()).unwrap();
 
         let position_file = match lazy.inner.as_ref().unwrap() {
             FsLazyState::Position { file, .. } => file.clone(),
             FsLazyState::Append(_) => unreachable!(),
         };
 
-        // 1. Occupy runtime A's only blocking worker before submitting close().
+        // 1. Occupy runtime A's only blocking worker before submitting the write.
         let (blocker_started_tx, blocker_started_rx) = std::sync::mpsc::channel();
         let (blocker_release_tx, blocker_release_rx) = std::sync::mpsc::channel();
         let mut blocker_release = ReleaseOnDrop(Some(blocker_release_tx));
@@ -2602,19 +2671,19 @@ mod tests {
         });
         blocker_started_rx.recv().unwrap();
 
-        // Poll close() on runtime A until its positional write holds a
+        // Poll write() on runtime A until it holds a
         // write_lock read permit and is queued behind the blocker, then cancel.
         rt_a.block_on(async {
-            let close_fut = oio::Write::close(&mut lazy);
-            tokio::pin!(close_fut);
+            let write_fut = oio::Write::write(&mut lazy, Buffer::from("hello"));
+            tokio::pin!(write_fut);
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             loop {
                 let poll =
-                    std::future::poll_fn(|cx| std::task::Poll::Ready(close_fut.as_mut().poll(cx)))
+                    std::future::poll_fn(|cx| std::task::Poll::Ready(write_fut.as_mut().poll(cx)))
                         .await;
                 assert!(
                     poll.is_pending(),
-                    "close on runtime A must wait while blocking worker is busy"
+                    "write on runtime A must wait while blocking worker is busy"
                 );
                 if position_file.write_lock.try_write().is_err() {
                     break;
@@ -2627,15 +2696,17 @@ mod tests {
             }
         });
 
-        // 2. Retry close() on runtime B: sync_all must wait for runtime A's
+        // 2. Retry write() and close() on runtime B: sync_all must wait for runtime A's
         // detached write before completing close().
         let (close_b_parked_tx, close_b_parked_rx) = std::sync::mpsc::channel();
         let close_b_finished = Arc::new(AtomicBool::new(false));
-        let close_b_thread = {
-            let finished = close_b_finished.clone();
-            let position_file = position_file.clone();
-            std::thread::spawn(move || {
-                rt_b.block_on(async move {
+        let close_b_thread =
+            {
+                let finished = close_b_finished.clone();
+                let position_file = position_file.clone();
+                std::thread::spawn(move || {
+                    rt_b.block_on(async move {
+                    oio::Write::write(&mut lazy, Buffer::from("hello")).await.unwrap();
                     let close_fut = oio::Write::close(&mut lazy);
                     tokio::pin!(close_fut);
                     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -2665,8 +2736,8 @@ mod tests {
                     finished.store(true, Ordering::Release);
                     meta
                 })
-            })
-        };
+                })
+            };
 
         close_b_parked_rx.recv().unwrap();
         assert!(!close_b_finished.load(Ordering::Acquire));

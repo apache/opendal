@@ -116,7 +116,7 @@ impl CompleteService {
             } else {
                 get_parent(path)
             };
-            let lister = ServicerFlatLister::new(ctx.clone(), srv.clone(), directory, args);
+            let lister = ServicerFlatLister::new(ctx.clone(), srv.clone(), directory, args)?;
             return Ok(if directory == path {
                 Box::new(lister)
             } else {
@@ -134,7 +134,7 @@ impl CompleteService {
 }
 
 impl Service for CompleteService {
-    type Reader = CompleteReader<oio::Reader>;
+    type Reader = CompleteReader<TwoWays<oio::Reader, SuffixReader>>;
     type Writer = CompleteWriter;
     type Lister = CompleteLister;
     type Deleter = CompleteDeleter;
@@ -169,18 +169,22 @@ impl Service for CompleteService {
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
         let capability = self.inner.capability();
-        // A length hint can resolve a suffix even when the service has no stat.
-        if self.fallbacks.suffix_read() && capability.read() && !capability.read_with_suffix() {
-            let reader = self.inner.read(ctx, path, args.clone())?;
-            return Ok(CompleteReader::new(Box::new(SuffixReader {
+        let reader = if self.fallbacks.suffix_read()
+            && capability.read()
+            && capability.stat()
+            && !capability.read_with_suffix()
+        {
+            TwoWays::Two(SuffixReader {
                 ctx: ctx.clone(),
                 srv: self.inner.clone(),
                 path: path.to_string(),
-                args,
-                inner: reader,
-            })));
-        }
-        Ok(CompleteReader::new(self.inner.read(ctx, path, args)?))
+                version: args.version().map(str::to_owned),
+                inner: self.inner.read(ctx, path, args)?,
+            })
+        } else {
+            TwoWays::One(self.inner.read(ctx, path, args)?)
+        };
+        Ok(CompleteReader::new(reader))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
@@ -249,12 +253,14 @@ impl Service for CompleteService {
             let mut lister = self.inner.list(
                 ctx,
                 path,
-                options::ListOptions {
-                    recursive: capability.list_with_recursive(),
-                    limit: Some(1),
-                    ..Default::default()
-                }
-                .into(),
+                OpList::from_options(
+                    &capability,
+                    options::ListOptions {
+                        recursive: capability.list_with_recursive(),
+                        limit: Some(1),
+                        ..Default::default()
+                    },
+                )?,
             )?;
 
             return if lister.next().await?.is_some() {
@@ -375,11 +381,13 @@ impl CompleteDeleter {
             let mut lister = self.srv.list(
                 &self.ctx,
                 path,
-                options::ListOptions {
-                    recursive: true,
-                    ..Default::default()
-                }
-                .into(),
+                OpList::from_options(
+                    &cap,
+                    options::ListOptions {
+                        recursive: true,
+                        ..Default::default()
+                    },
+                )?,
             )?;
             while let Some(entry) = lister.next().await? {
                 if is_delete_target(path, entry.path()) {
@@ -392,18 +400,13 @@ impl CompleteDeleter {
             } else {
                 get_parent(path)
             };
-            let traversal = FlatTraversal::Delete {
-                target: path,
-                // Only a self entry proves a marker exists on stores with independent object names.
-                explicit_markers: self.srv.hints().file_and_dir_coexist()
-                    || cap.delete_with_version(),
-            };
+            let traversal = FlatTraversal::Delete { target: path };
             let mut lister = ServicerFlatLister::new(
                 self.ctx.clone(),
                 self.srv.clone(),
                 directory,
                 OpList::new(),
-            );
+            )?;
             while let Some(entry) = lister.next_entry(traversal).await? {
                 if is_delete_target(path, entry.path()) {
                     targets.push(entry.into_parts().0);
@@ -575,11 +578,14 @@ impl oio::List for CompleteLister {
         };
 
         let path = entry.path().to_string();
-        let op = options::StatOptions {
-            version: entry.metadata().version().map(str::to_owned),
-            ..Default::default()
-        }
-        .into();
+        let op = OpStat::from_options(
+            &self.srv.capability(),
+            options::StatOptions {
+                version: entry.metadata().version().map(str::to_owned),
+                ..Default::default()
+            },
+        )
+        .inspect_err(|_| self.pending = None)?;
 
         let stat_metadata = match self.srv.stat(&self.ctx, &path, op).await {
             Ok(rp) => Some(rp.into_metadata()),
@@ -611,34 +617,14 @@ struct SuffixReader {
     ctx: OperationContext,
     srv: Servicer,
     path: String,
-    args: OpRead,
+    version: Option<String>,
     inner: oio::Reader,
 }
 
 impl SuffixReader {
     async fn stat_content_length(&self) -> Result<u64> {
-        self.check_stat_for_suffix()?;
-        let args = options::StatOptions {
-            version: self.args.version().map(str::to_owned),
-            ..Default::default()
-        }
-        .into();
-
-        stat_read_length(&self.ctx, &self.srv, &self.path, args).await
-    }
-
-    fn check_stat_for_suffix(&self) -> Result<()> {
         let capability = self.srv.capability();
-        if !capability.stat() {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "suffix read simulation requires stat or a content length hint",
-            )
-            .with_operation(Operation::Read)
-            .with_context("service", self.srv.info().scheme())
-            .with_context("path", &self.path));
-        }
-        if self.args.version().is_some() && !capability.stat_with_version() {
+        if self.version.is_some() && !capability.stat_with_version() {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "suffix read simulation needs stat for the requested version",
@@ -647,7 +633,14 @@ impl SuffixReader {
             .with_context("service", self.srv.info().scheme())
             .with_context("path", &self.path));
         }
-        Ok(())
+        let args = OpStat::from_options(
+            &capability,
+            options::StatOptions {
+                version: self.version.clone(),
+                ..Default::default()
+            },
+        )?;
+        stat_read_length(&self.ctx, &self.srv, &self.path, args).await
     }
 
     fn suffix_to_range(content_length: u64, size: u64) -> BytesRange {
@@ -668,23 +661,12 @@ impl SuffixReader {
         .with_context("actual_size", actual_size.to_string())
     }
 
-    async fn read_suffix<T, F>(
-        &self,
-        size: u64,
-        read_range: impl Fn(BytesRange) -> F,
-    ) -> Result<(RpRead, T)>
-    where
-        F: std::future::Future<Output = Result<(RpRead, T)>>,
-    {
-        if let Some(hint) = self.args.content_length_hint() {
-            return read_range(Self::suffix_to_range(hint, size)).await;
-        }
-
+    async fn open_suffix(&self, size: u64) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let mut expected_len = self.stat_content_length().await?;
         let mut retried = false;
         loop {
             let resolved = Self::suffix_to_range(expected_len, size);
-            match read_range(resolved).await {
+            match self.inner.open_dyn(resolved).await {
                 Ok((rp, body)) => {
                     if let Some(actual_len) = rp
                         .metadata()
@@ -717,34 +699,26 @@ impl SuffixReader {
     }
 }
 
-impl oio::Read for SuffixReader {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        if matches!(range, BytesRange::Suffix { size } if size > 0) {
-            if self.args.content_length_hint().is_none() {
-                self.check_stat_for_suffix()?;
-            }
-            return Ok(());
-        }
-        self.inner.check_range(range)
-    }
-
+impl oio::Read for TwoWays<oio::Reader, SuffixReader> {
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-        match range {
-            BytesRange::Suffix { size } => {
-                self.read_suffix(size, |resolved| self.inner.open(resolved))
-                    .await
-            }
-            _ => self.inner.open(range).await,
+        match self {
+            Self::One(reader) => reader.open(range).await,
+            Self::Two(reader) => match range {
+                BytesRange::Suffix { size } => reader.open_suffix(size).await,
+                _ => reader.inner.open(range).await,
+            },
         }
     }
 
     async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
-        match range {
-            BytesRange::Suffix { size } => {
-                self.read_suffix(size, |resolved| self.inner.read(resolved))
-                    .await
+        match self {
+            Self::One(reader) => reader.read(range).await,
+            Self::Two(_) if range.is_suffix() => {
+                // Revalidate the length before a bounded read can reject a shortened response.
+                let (rp, mut stream) = self.open(range).await?;
+                Ok((rp, stream.read_all_dyn().await?))
             }
-            _ => self.inner.read(range).await,
+            Self::Two(reader) => reader.inner.read(range).await,
         }
     }
 }
@@ -760,10 +734,6 @@ impl<R> CompleteReader<R> {
 }
 
 impl<R: oio::Read> oio::Read for CompleteReader<R> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.inner.check_range(range)
-    }
-
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let (rp, stream) = self.inner.open(range).await?;
         let require_start = !range.is_suffix() && range.size().is_some_and(|size| size > 0);
@@ -863,51 +833,10 @@ pub(crate) fn check_complete(size: Option<u64>, actual: u64) -> Result<()> {
     }
 }
 
-/// State of a [`CompleteWriter`].
-///
-/// The writer lives in the state because each phase decides what to do with it:
-/// `Open` and `Written` keep it for the next write, `Failed` keeps it so the
-/// caller can still abort, and `Closed` holds none.
-///
-/// A failure stays recorded until the writer is closed or aborted, so a later
-/// successful operation does not clear it.
-enum State {
-    /// The writer has not accepted data yet.
-    Open(oio::Writer),
-    /// The writer accepted data and must be closed or aborted.
-    Written(oio::Writer),
-    /// The writer is closed or aborted and accepts no more data.
-    Closed,
-    /// A write, copy, or close failed. The writer is kept so the caller can
-    /// still abort it.
-    Failed(oio::Writer),
-}
-
-impl State {
-    /// Record that the writer accepted data.
-    fn written(self) -> State {
-        match self {
-            State::Open(writer) | State::Written(writer) => State::Written(writer),
-            State::Failed(writer) => State::Failed(writer),
-            State::Closed => State::Closed,
-        }
-    }
-
-    /// Record that a write, copy, or close failed.
-    fn failed(self) -> State {
-        match self {
-            State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
-                State::Failed(writer)
-            }
-            State::Closed => State::Closed,
-        }
-    }
-}
-
 struct CompleteWriter {
     append: bool,
     size: u64,
-    state: State,
+    inner: Option<oio::Writer>,
 }
 
 impl CompleteWriter {
@@ -915,7 +844,7 @@ impl CompleteWriter {
         CompleteWriter {
             append,
             size,
-            state: State::Open(inner),
+            inner: Some(inner),
         }
     }
 
@@ -962,164 +891,64 @@ impl CompleteWriter {
         Ok(builder.build())
     }
 
-    /// Move the state out so an operation can record its outcome on it.
-    ///
-    /// The writer moves to the next state through this call. `State::Closed`
-    /// fills the slot during the move, and no await point is crossed here.
-    fn take_state(&mut self) -> State {
-        std::mem::replace(&mut self.state, State::Closed)
+    fn writer(&mut self) -> Result<&mut oio::Writer> {
+        self.inner
+            .as_mut()
+            .ok_or_else(|| Error::new(ErrorKind::Unexpected, "writer has been closed or aborted"))
     }
 }
 
 impl oio::Write for CompleteWriter {
     fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
-        match &self.state {
-            State::Open(w) | State::Written(w) | State::Failed(w) => w.resume_token(),
-            State::Closed => Ok(None),
+        match &self.inner {
+            Some(writer) => writer.resume_token(),
+            None => Ok(None),
         }
     }
 
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         let len = bs.len() as u64;
-
-        // The writer stays in the state while the write runs, so a canceled
-        // write never loses it.
-        let result = match &mut self.state {
-            State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
-                writer.write(bs).await
-            }
-            State::Closed => {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "writer has been closed or aborted",
-                ));
-            }
-        };
-
-        let state = self.take_state();
-        self.state = if result.is_ok() {
-            state.written()
-        } else {
-            state.failed()
-        };
-        result?;
+        self.writer()?.write(bs).await?;
         self.size += len;
-
         Ok(())
     }
 
     async fn write_source(
         &mut self,
-        reader: crate::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         let len = range.end - range.start;
-
-        // The writer stays in the state while the write runs, so a canceled
-        // write never loses it.
-        let result = match &mut self.state {
-            State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
-                writer.write_source(reader, range).await
-            }
-            State::Closed => {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "writer has been closed or aborted",
-                ));
-            }
-        };
-
-        let state = self.take_state();
-        self.state = if result.is_ok() {
-            state.written()
-        } else {
-            state.failed()
-        };
-        result?;
+        self.writer()?.write_source(reader, range).await?;
         self.size += len;
-
         Ok(())
     }
 
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
-        // The writer stays in the state while the copy runs, so a canceled copy
-        // never loses it.
-        let writer = match &mut self.state {
-            State::Open(writer) | State::Written(writer) | State::Failed(writer) => writer,
-            State::Closed => {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "writer has been closed or aborted",
-                ));
-            }
-        };
+        let writer = self.writer()?;
         let size = range.size().ok_or_else(|| {
             Error::new(
                 ErrorKind::Unexpected,
                 "native writer copy requires a bounded range",
             )
         })?;
-        let result = writer.copy_from(path, args, range).await;
-
-        let state = self.take_state();
-        self.state = if result.is_ok() {
-            state.written()
-        } else {
-            state.failed()
-        };
-        result?;
+        writer.copy_from(path, args, range).await?;
         self.size += size;
-
         Ok(())
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        // The writer stays in the state while closing, so a failed close can be
-        // retried.
-        let result = match &mut self.state {
-            State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
-                writer.close().await
-            }
-            State::Closed => {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "writer has been closed or aborted",
-                ));
-            }
-        };
-        let result = result.and_then(|metadata| self.check_close(metadata));
-
-        // Keep the writer when closing failed: `RetryLayer` closes it again.
-        let state = self.take_state();
-        self.state = if result.is_ok() {
-            State::Closed
-        } else {
-            state.failed()
-        };
-        result
+        // RetryLayer can retry a failed close while the writer is still present.
+        let metadata = self.writer()?.close().await?;
+        let metadata = self.check_close(metadata)?;
+        self.inner = None;
+        Ok(metadata)
     }
 
     async fn abort(&mut self) -> Result<()> {
-        let result = match &mut self.state {
-            State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
-                writer.abort().await
-            }
-            State::Closed => {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "writer has been closed or aborted",
-                ));
-            }
-        };
-
-        // Keep the writer when aborting failed, so `abort` can be retried.
-        let state = self.take_state();
-        self.state = if result.is_ok() {
-            State::Closed
-        } else {
-            state.failed()
-        };
-        result
+        self.writer()?.abort().await?;
+        self.inner = None;
+        Ok(())
     }
 }
 
@@ -1235,8 +1064,6 @@ mod tests {
 
     struct MockWriter {
         metadata: Metadata,
-        /// Number of `write` calls that fail before one succeeds.
-        write_failures: usize,
         /// Number of `close` calls that fail before one succeeds.
         close_failures: usize,
     }
@@ -1245,7 +1072,6 @@ mod tests {
         fn new(metadata: Metadata) -> Self {
             Self {
                 metadata,
-                write_failures: 0,
                 close_failures: 0,
             }
         }
@@ -1253,10 +1079,6 @@ mod tests {
 
     impl oio::Write for MockWriter {
         async fn write(&mut self, _: Buffer) -> Result<()> {
-            if self.write_failures > 0 {
-                self.write_failures -= 1;
-                return Err(Error::new(ErrorKind::Unexpected, "mock write failed"));
-            }
             Ok(())
         }
 
@@ -1417,7 +1239,6 @@ mod tests {
             .await
             .expect_err("copy_from should fail");
         assert_eq!(err.kind(), ErrorKind::Unsupported);
-        assert!(matches!(writer.state, State::Failed(_)));
 
         writer.abort().await.unwrap();
         assert!(writer.close().await.is_err());
@@ -1450,30 +1271,11 @@ mod tests {
 
         let err = writer.close().await.expect_err("first close must fail");
         assert_eq!(err.kind(), ErrorKind::Unexpected);
-        assert!(matches!(writer.state, State::Failed(_)));
 
         // The failed close keeps the writer, so a retry can still close it.
         let metadata = writer.close().await?;
         assert!(metadata.is_file());
         assert_eq!(metadata.content_length(), 3);
-        assert!(writer.close().await.is_err());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_writer_records_failure_until_closed_or_aborted() -> Result<()> {
-        let mut inner = MockWriter::new(MetadataBuilder::unknown().build());
-        inner.write_failures = 1;
-        let mut writer = CompleteWriter::new(Box::new(inner), false, 0);
-
-        assert!(writer.write(Buffer::from("abc")).await.is_err());
-        assert!(matches!(writer.state, State::Failed(_)));
-
-        // A later successful write does not clear the recorded failure.
-        writer.write(Buffer::from("abc")).await?;
-        assert!(matches!(writer.state, State::Failed(_)));
-
-        writer.abort().await?;
         assert!(writer.close().await.is_err());
         Ok(())
     }

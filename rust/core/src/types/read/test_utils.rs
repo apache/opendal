@@ -341,6 +341,33 @@ impl oio::ReadStream for MockReadStream {
     }
 }
 
+pub(crate) fn new_read_context(
+    ctx: OperationContext,
+    srv: Servicer,
+    path: &str,
+    options: OpReader,
+) -> Result<ReadContext> {
+    new_read_context_with_args(ctx, srv, path, OpRead::new(), options)
+}
+
+pub(crate) fn new_read_context_with_args(
+    ctx: OperationContext,
+    srv: Servicer,
+    path: &str,
+    args: OpRead,
+    options: OpReader,
+) -> Result<ReadContext> {
+    let reader = srv.read(&ctx, path, args.clone())?;
+    Ok(ReadContext::new(
+        ctx,
+        srv,
+        path.to_string(),
+        args,
+        options,
+        reader,
+    ))
+}
+
 /// Create a `ReadContext` backed by fixed bytes and a fault injector.
 pub(crate) fn new_mock_read_context(
     data: &'static [u8],
@@ -348,13 +375,8 @@ pub(crate) fn new_mock_read_context(
     options: OpReader,
 ) -> ReadContext {
     let ctx = OperationContext::new().with_executor(crate::types::execute::test_executor());
-    let args = OpRead::new();
     let srv = Arc::new(MockReadService::new(data, fault));
-    let reader = srv
-        .read(&ctx, "test", args.clone())
-        .expect("mock read must succeed");
-
-    ReadContext::new(ctx, srv, "test".to_string(), args, options, reader)
+    new_read_context(ctx, srv, "test", options).expect("mock read must succeed")
 }
 
 fn slice(data: &Bytes, range: BytesRange) -> Bytes {

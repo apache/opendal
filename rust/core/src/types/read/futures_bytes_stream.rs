@@ -98,24 +98,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-
-    fn new_read_context(
-        ctx: OperationContext,
-        srv: Servicer,
-        path: &str,
-        options: crate::raw::OpReader,
-    ) -> crate::Result<ReadContext> {
-        let args = crate::raw::OpRead::new();
-        let reader = srv.read(&ctx, path, args.clone())?;
-        Ok(ReadContext::new(
-            ctx,
-            srv,
-            path.to_string(),
-            args,
-            options,
-            reader,
-        ))
-    }
+    use crate::types::read::test_utils::new_read_context;
 
     #[tokio::test]
     async fn test_futures_bytes_stream() -> Result<()> {

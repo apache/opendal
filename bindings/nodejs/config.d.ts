@@ -115,7 +115,7 @@ export interface TimeoutLayerConfig {
   name: 'timeout'
   /** Set the default timeout for control operations such as `stat` and `rename`. In milliseconds. */
   timeout?: number
-  /** Set the default timeout for I/O body methods and concurrent I/O tasks. In milliseconds. */
+  /** Set the default timeout for each asynchronous I/O body method. In milliseconds. */
   ioTimeout?: number
 }
 

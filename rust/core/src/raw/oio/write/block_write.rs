@@ -100,7 +100,7 @@ pub trait BlockWrite: Send + Sync + Unpin + 'static {
     fn write_block_source(
         &self,
         _block_id: &str,
-        _reader: crate::Reader,
+        _reader: Arc<dyn oio::ReadDyn>,
         _range: std::ops::Range<u64>,
     ) -> impl Future<Output = Result<()>> + MaybeSend {
         async {
@@ -122,18 +122,22 @@ pub trait BlockWrite: Send + Sync + Unpin + 'static {
     -> impl Future<Output = Result<()>> + MaybeSend;
 }
 
+#[derive(Clone)]
+enum BlockInput {
+    Buffer(Buffer),
+    Source(Arc<dyn oio::ReadDyn>, std::ops::Range<u64>),
+}
+
 struct WriteInput<W: BlockWrite> {
     w: Arc<W>,
-    executor: Executor,
     block_id: String,
-    input: crate::WriteInputInner,
+    input: BlockInput,
 }
 
 /// BlockWriter will implement [`oio::Write`] based on block
 /// uploads.
 pub struct BlockWriter<W: BlockWrite> {
     w: Arc<W>,
-    executor: Executor,
 
     /// Blocks scheduled for upload, in submission order.
     ///
@@ -160,33 +164,23 @@ impl<W: BlockWrite> BlockWriter<W> {
 
         Self {
             w: Arc::new(inner),
-            executor: executor.clone(),
             blocks: Vec::new(),
             confirmed: 0,
             state: State::Open(None),
 
             tasks: ConcurrentTasks::new(executor, concurrent, 0, |input| {
                 Box::pin(async move {
-                    let fut = async {
-                        match input.input.clone() {
-                            crate::WriteInputInner::Buffer(bytes) => {
-                                let size = bytes.len() as u64;
-                                input.w.write_block(&input.block_id, size, bytes).await
-                            }
-                            crate::WriteInputInner::Source(reader, range) => {
-                                input
-                                    .w
-                                    .write_block_source(&input.block_id, reader, range)
-                                    .await
-                            }
+                    let result = match input.input.clone() {
+                        BlockInput::Buffer(bytes) => {
+                            let size = bytes.len() as u64;
+                            input.w.write_block(&input.block_id, size, bytes).await
                         }
-                    };
-                    let result = match input.executor.timeout() {
-                        None => fut.await,
-                        Some(timeout) => race_timeout(fut, timeout).await.unwrap_or_else(|| {
-                            Err(Error::new(ErrorKind::Unexpected, "write block timeout")
-                                .set_temporary())
-                        }),
+                        BlockInput::Source(reader, range) => {
+                            input
+                                .w
+                                .write_block_source(&input.block_id, reader, range)
+                                .await
+                        }
                     };
                     (input, result)
                 })
@@ -226,10 +220,10 @@ impl<W: BlockWrite> BlockWriter<W> {
         }
     }
 
-    async fn schedule(&mut self, input: crate::WriteInputInner) -> Result<()> {
+    async fn schedule(&mut self, input: BlockInput) -> Result<()> {
         let size = match &input {
-            crate::WriteInputInner::Buffer(bytes) => bytes.len() as u64,
-            crate::WriteInputInner::Source(_, range) => range.end - range.start,
+            BlockInput::Buffer(bytes) => bytes.len() as u64,
+            BlockInput::Source(_, range) => range.end - range.start,
         };
         // Inline execution can fail after dispatch. Retain the ID for retry or abort.
         // Concurrent execution can fail collecting an earlier task before dispatch.
@@ -244,7 +238,6 @@ impl<W: BlockWrite> BlockWriter<W> {
         self.tasks
             .execute(WriteInput {
                 w: self.w.clone(),
-                executor: self.executor.clone(),
                 block_id: block_id.clone(),
                 input,
             })
@@ -280,8 +273,7 @@ impl<W: BlockWrite> oio::Write for BlockWriter<W> {
             ));
         };
         if let Some(bytes) = cache {
-            self.schedule(crate::WriteInputInner::Buffer(bytes.clone()))
-                .await?;
+            self.schedule(BlockInput::Buffer(bytes.clone())).await?;
             self.confirm_completed();
         }
         self.state = State::Open(Some(bs));
@@ -290,7 +282,7 @@ impl<W: BlockWrite> oio::Write for BlockWriter<W> {
 
     async fn write_source(
         &mut self,
-        reader: crate::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         if !self.w.can_write_source() {
@@ -320,8 +312,7 @@ impl<W: BlockWrite> oio::Write for BlockWriter<W> {
                 "inverted write source range",
             ));
         }
-        self.schedule(crate::WriteInputInner::Source(reader, range))
-            .await?;
+        self.schedule(BlockInput::Source(reader, range)).await?;
         self.confirm_completed();
         Ok(())
     }
@@ -342,8 +333,7 @@ impl<W: BlockWrite> oio::Write for BlockWriter<W> {
             }
             State::Open(cache) => {
                 if let Some(bytes) = cache {
-                    self.schedule(crate::WriteInputInner::Buffer(bytes.clone()))
-                        .await?;
+                    self.schedule(BlockInput::Buffer(bytes.clone())).await?;
                 }
                 self.state = State::Closing;
             }
@@ -391,7 +381,7 @@ mod tests {
 
     use super::*;
     use crate::raw::oio::Write;
-    use crate::{Operator, Reader, services};
+    use crate::{Operator, services};
 
     struct TestWrite {
         length: u64,
@@ -914,14 +904,15 @@ mod tests {
         async fn write_block_source(
             &self,
             block_id: &str,
-            reader: Reader,
+            reader: Arc<dyn oio::ReadDyn>,
             range: std::ops::Range<u64>,
         ) -> Result<()> {
-            let content = reader.read(range).await?.to_vec();
+            let (_, content) = oio::Read::read(&reader, range.into()).await?;
             let mut state = self.0.lock().unwrap();
-            state
-                .attempts
-                .push((block_id.to_owned(), String::from_utf8(content).unwrap()));
+            state.attempts.push((
+                block_id.to_owned(),
+                String::from_utf8(content.to_vec()).unwrap(),
+            ));
             if state.failures > 0 {
                 state.failures -= 1;
                 return Err(Error::new(ErrorKind::Unexpected, "retry block").set_temporary());
@@ -940,10 +931,10 @@ mod tests {
         }
     }
 
-    async fn source(content: &'static str) -> Result<Reader> {
+    async fn source(content: &'static str) -> Result<Arc<dyn oio::ReadDyn>> {
         let op = Operator::new(services::Memory::default())?;
         op.write("input", content).await?;
-        op.reader("input").await
+        Ok(op.reader("input").await?.into_write_source())
     }
 
     #[tokio::test]

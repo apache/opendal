@@ -45,7 +45,7 @@ impl Write for Mutation<oio::Writer> {
 
     async fn write_source(
         &mut self,
-        reader: opendal_core::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         let _guard = self.state.begin_write(self.destination).await;

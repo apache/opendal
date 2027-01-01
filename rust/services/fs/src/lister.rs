@@ -993,22 +993,25 @@ mod glob_tests {
             root: root.path().canonicalize().unwrap(),
             atomic_write_dir: None,
             direct_io: false,
-            buf_pool: oio::PooledBuf::new(1),
+            buf_pool: crate::pooled_buf::PooledBuf::new(1),
         });
 
         // Leading literal directory jumps straight to `keep/`.
-        let FsLister::Glob(lister) =
-            FsLister::new(core.clone(), "/", OpList::default().with_glob("keep/*.jpg")).unwrap()
-        else {
+        let mut options = ListOptions::default();
+        options.glob = Some("keep/*.jpg".to_owned());
+        let args = OpList::from_options(&core.capability, options).unwrap();
+        let FsLister::Glob(lister) = FsLister::new(core.clone(), "/", args).unwrap() else {
             panic!("expected GlobLister");
         };
         assert_eq!(lister.next_dir.as_ref().unwrap().path, "keep/");
 
         // Single-level glob never schedules subdirectories for descent.
+        let mut options = ListOptions::default();
+        options.glob = Some("*.jpg".to_owned());
         let mut shallow = GlobLister::new(
             core.clone(),
             "/",
-            OpList::default().with_glob("*.jpg"),
+            OpList::from_options(&core.capability, options).unwrap(),
             GlobPattern::new("*.jpg").unwrap(),
         );
         assert!(shallow.next().await.unwrap().is_none());

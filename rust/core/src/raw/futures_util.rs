@@ -20,7 +20,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
-use std::task::Poll;
 
 use asyncband::mutex::Mutex;
 
@@ -35,20 +34,6 @@ pub type BoxedFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
 /// A pinned future that owns its inputs.
 pub type BoxedStaticFuture<T> = BoxedFuture<'static, T>;
-
-pub(crate) async fn race_timeout<F: Future>(
-    fut: F,
-    mut timeout: BoxedStaticFuture<()>,
-) -> Option<F::Output> {
-    let mut fut = std::pin::pin!(fut);
-    std::future::poll_fn(|cx| {
-        if let Poll::Ready(result) = fut.as_mut().poll(cx) {
-            return Poll::Ready(Some(result));
-        }
-        timeout.as_mut().poll(cx).map(|_| None)
-    })
-    .await
-}
 
 /// MaybeSend is a marker to determine whether a type is `Send` or not.
 /// We use this trait to wrap the `Send` requirement for wasm32 target.
@@ -320,18 +305,6 @@ mod tests {
 
     use super::*;
     use crate::raw::Duration;
-
-    #[tokio::test]
-    async fn ready_work_wins_over_a_ready_timeout() {
-        assert_eq!(
-            race_timeout(async { 42 }, Box::pin(async {})).await,
-            Some(42)
-        );
-        assert_eq!(
-            race_timeout(std::future::pending::<()>(), Box::pin(async {})).await,
-            None
-        );
-    }
 
     #[tokio::test]
     async fn test_concurrent_tasks() {

@@ -53,13 +53,11 @@ enum WritePolicy {
 /// before delivering the final buffer. If the length is unknown, it checks at
 /// EOF. Earlier buffers may already have reached the caller.
 ///
-/// Read verification requests a checksum on unbounded and nonempty bounded
-/// forward reads starting at offset zero.
-/// A prefix read or the first chunk of a chunked read can therefore request a
-/// checksum. The layer keeps the original range and uses the object length from
-/// the response to verify whole-object coverage for bounded forward and suffix
-/// reads. Partial reads and reads with unknown coverage are exempt even when a
-/// checksum is required.
+/// Read verification requests stored checksum metadata on every read with
+/// [`OpRead::with_checksum(true)`](OpRead::with_checksum). The layer preserves
+/// the requested range and uses the object length in the response to determine
+/// whether a bounded forward or suffix read covers the whole object. Partial
+/// reads and reads of unknown coverage are exempt even in strict mode.
 ///
 /// Place this layer outside the retry layer to verify the entire stream across
 /// a resumed read. Outside a cache layer, verification uses the checksum on the response the
@@ -282,12 +280,10 @@ impl Service for ChecksumService {
     }
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let args = if !self.layer.verify_read {
-            args
-        } else if self.layer.require_read {
-            args.with_required_checksum_for_zero_offset()
+        let args = if self.layer.verify_read {
+            args.with_checksum(true)
         } else {
-            args.with_checksum_for_zero_offset()
+            args
         };
         let inner = self.inner.read(ctx, path, args)?;
         Ok(ChecksumReader::new(

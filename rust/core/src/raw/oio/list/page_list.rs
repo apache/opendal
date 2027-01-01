@@ -212,11 +212,13 @@ mod tests {
         assert_eq!(l.resume_token()?.as_deref(), Some("0:empty"));
         assert_eq!(l.next().await?.unwrap().path(), "b");
         assert_eq!(l.resume_token()?.as_deref(), Some("1:next:page"));
-        let args = options::ListOptions {
-            resume_token: Some("2:".to_owned()),
-            ..Default::default()
-        }
-        .into();
+        let args = OpList::from_options(
+            &cap,
+            options::ListOptions {
+                resume_token: Some("2:".to_owned()),
+                ..Default::default()
+            },
+        )?;
         let mut resumed = oio::PageLister::from_options(Pages, String::new(), &cap, &args)?;
         assert_eq!(resumed.next().await?.unwrap().path(), "c");
         assert!(resumed.resume_token()?.is_some());

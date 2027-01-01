@@ -61,14 +61,7 @@ impl oio::BatchDelete for OssDeleter {
     }
 
     async fn delete_batch(&self, batch: Vec<(String, OpDelete)>) -> Result<BatchDeleteResult> {
-        // Sadly, OSS will not return failed keys, so we will build
-        // a set to calculate the failed keys.
-        let mut keys: HashSet<(String, OpDelete)> = batch
-            .iter()
-            .map(|path| (path.0.to_owned(), path.1.clone()))
-            .collect();
-
-        let resp = self.core.oss_delete_objects(&self.ctx, batch).await?;
+        let resp = self.core.oss_delete_objects(&self.ctx, &batch).await?;
 
         let status = resp.status();
 
@@ -91,47 +84,38 @@ impl oio::BatchDelete for OssDeleter {
             ));
         }
 
-        let mut batched_result = BatchDeleteResult {
-            succeeded: Vec::with_capacity(result.deleted.len().min(keys.len())),
-            // `result.deleted.len()` is server-controlled and may exceed `keys.len()`; use
-            // `saturating_sub` (mirroring services/tos) to avoid an unsigned underflow that
-            // wraps to a huge `with_capacity` (release: abort).
-            failed: Vec::with_capacity(keys.len().saturating_sub(result.deleted.len())),
-        };
-
-        for i in result.deleted {
-            let rel = if i.key.starts_with('/') {
-                i.key.strip_prefix(&self.core.root)
+        // OSS reports only successful deletions. Unmatched requests failed.
+        let mut deleted = HashSet::with_capacity(result.deleted.len().min(batch.len()));
+        for entry in &result.deleted {
+            let rel = if entry.key.starts_with('/') {
+                entry.key.strip_prefix(&self.core.root)
             } else {
-                i.key.strip_prefix(&self.core.root[1..])
+                entry.key.strip_prefix(&self.core.root[1..])
             };
             let Some(rel) = rel else {
                 continue;
             };
-            let path = if rel.is_empty() {
-                "/".to_string()
-            } else {
-                rel.to_string()
-            };
-            let op = match i.version_id {
-                Some(version) => OpDelete::new().into_version(&version),
-                None => OpDelete::new(),
-            };
-            let object = (path, op);
-            if keys.remove(&object) {
-                batched_result.succeeded.push(object);
-            }
+            let path = if rel.is_empty() { "/" } else { rel };
+            deleted.insert((path, entry.version_id.as_deref()));
         }
-        // TODO: we should handle those errors with code.
-        for (path, op) in keys {
-            batched_result.failed.push((
-                path,
-                op,
-                Error::new(
-                    ErrorKind::Unexpected,
-                    "oss delete this key failed for reason we don't know",
-                ),
-            ));
+
+        let mut batched_result = BatchDeleteResult {
+            succeeded: Vec::with_capacity(deleted.len().min(batch.len())),
+            failed: Vec::with_capacity(batch.len().saturating_sub(deleted.len())),
+        };
+        for (path, op) in batch {
+            if deleted.contains(&(path.as_str(), op.version())) {
+                batched_result.succeeded.push((path, op));
+            } else {
+                batched_result.failed.push((
+                    path,
+                    op,
+                    Error::new(
+                        ErrorKind::Unexpected,
+                        "oss delete this key failed for reason we don't know",
+                    ),
+                ));
+            }
         }
 
         Ok(batched_result)
@@ -242,6 +226,24 @@ mod tests {
         op.delete("a.txt")
             .await
             .expect("204 No Content should succeed");
+    }
+
+    #[tokio::test]
+    async fn delete_batch_requires_a_match_for_each_version() {
+        let response = r#"<DeleteResult>
+  <Deleted><Key>/prefix/a.txt</Key><VersionId>v1</VersionId></Deleted>
+  <Deleted><Key>prefix/a.txt</Key><VersionId>v3</VersionId></Deleted>
+</DeleteResult>"#;
+        let (op, _) = operator_with_responses("/prefix/", vec![(StatusCode::OK, response)]);
+        let mut deleter = op.deleter().await.unwrap();
+        for version in ["v1", "v2"] {
+            let mut options = options::DeleteOptions::default();
+            options.version = Some(version.to_owned());
+            deleter.delete(("a.txt".to_owned(), options)).await.unwrap();
+        }
+        let err = deleter.close().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.to_string().contains("v2"));
     }
 
     #[tokio::test]

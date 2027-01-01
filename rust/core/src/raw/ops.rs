@@ -30,7 +30,7 @@ use crate::types::metadata::write_user_metadata;
 use crate::{Capability, Error, ErrorKind, Metadata, Result, WriteChecksum, WriteResumeToken};
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[inline]
 fn string_value(values: &CompactValues, field: usize) -> Option<&str> {
@@ -113,7 +113,6 @@ pub struct OpDelete {
 }
 
 const OP_DELETE_RECURSIVE: u8 = 1;
-const OP_DELETE_DEFER_BATCH_FLUSH: u8 = 2;
 
 #[repr(usize)]
 enum DeleteField {
@@ -305,26 +304,8 @@ impl OpDelete {
         Ok(())
     }
 
-    pub(crate) fn defer_batch_flush(&mut self) {
-        self.flags |= OP_DELETE_DEFER_BATCH_FLUSH;
-    }
-
-    pub(crate) fn take_deferred_batch_flush(&mut self) -> bool {
-        let deferred = self.flags & OP_DELETE_DEFER_BATCH_FLUSH != 0;
-        self.flags &= !OP_DELETE_DEFER_BATCH_FLUSH;
-        deferred
-    }
-
     pub(crate) fn into_non_recursive(mut self) -> Self {
         self.flags &= !OP_DELETE_RECURSIVE;
-        self
-    }
-
-    #[doc(hidden)]
-    pub fn into_version(mut self, version: &str) -> Self {
-        self.values = self
-            .values
-            .replace(DeleteField::Version as usize, version.as_bytes());
         self
     }
 }
@@ -446,13 +427,6 @@ impl OpList {
         (self.flags() & OP_LIST_HAS_LIMIT != 0).then_some(self.limit)
     }
 
-    /// Remove the per-request result limit.
-    pub fn without_limit(mut self) -> Self {
-        *self.flags_mut() &= !OP_LIST_HAS_LIMIT;
-        self.limit = 0;
-        self
-    }
-
     /// Return the key after which listing should start.
     #[inline]
     pub fn start_after(&self) -> Option<&str> {
@@ -462,18 +436,6 @@ impl OpList {
     /// Return the opaque checkpoint supplied by the caller.
     pub fn resume_token(&self) -> Option<&str> {
         string_value(self.values(), 2)
-    }
-
-    /// Set the glob pattern for this list operation.
-    ///
-    /// See [`options::ListOptions::glob`] for the pattern contract.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the compact value block, including its index, exceeds `u16::MAX` bytes.
-    pub fn with_glob(mut self, glob: &str) -> Self {
-        self.values = self.values.replace(1, glob.as_bytes());
-        self
     }
 
     /// Return the glob pattern for this list operation.
@@ -534,12 +496,6 @@ impl OpList {
                 value.resume_token.as_deref().map(str::as_bytes),
             ])?,
         })
-    }
-}
-
-impl From<options::ListOptions> for OpList {
-    fn from(value: options::ListOptions) -> Self {
-        Self::encode_options(value).expect("list options fit in compact storage")
     }
 }
 
@@ -724,9 +680,7 @@ impl From<OpDelete> for PresignOperation {
     }
 }
 
-const READ_CHECKSUM_ZERO_OFFSET: u16 = 1;
-const READ_CHECKSUM_REQUIRE_ZERO_OFFSET: u16 = 2;
-const READ_CHECKSUM_EXPLICIT: u16 = 3;
+const READ_CHECKSUM: u16 = 1;
 
 /// Arguments for `read` operation.
 #[derive(Debug, Clone, Default)]
@@ -747,19 +701,12 @@ enum ReadField {
     OverrideContentDisposition,
     Version,
     ContentLengthHint,
-    StatChecksum,
-    SuffixLengthLookup,
 }
 
 impl OpRead {
     /// Create a default `OpRead` which will read whole content of path.
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Return whether both argument sets apply the same source conditions.
-    pub(crate) fn same_read(&self, other: &Self) -> bool {
-        self.values == other.values
     }
 
     /// Validate read `options` against `capability` and freeze them into
@@ -884,7 +831,12 @@ impl OpRead {
         if self.if_match().is_some() && !capability.compose_with_source_if_match() {
             return Err(new_unsupported_error(Operation::Compose, "source_if_match"));
         }
-        if self.if_none_match().is_some() || self.if_version_not_match().is_some() {
+        if self.if_none_match().is_some()
+            || self.if_version_match().is_some()
+            || self.if_version_not_match().is_some()
+            || self.if_modified_since().is_some()
+            || self.if_unmodified_since().is_some()
+        {
             return Err(new_unsupported_error(Operation::Compose, "source_identity"));
         }
 
@@ -1024,54 +976,17 @@ impl OpRead {
         string_value(&self.values, ReadField::Version as usize)
     }
 
-    /// Return whether the caller requested full-file checksum metadata.
+    /// Return whether to request full-file checksum metadata.
     pub fn checksum(&self) -> bool {
-        self.values.flags() == READ_CHECKSUM_EXPLICIT
-    }
-
-    /// Return whether to request full-file checksum metadata for this range.
-    ///
-    /// Services that can supply stored checksums use this method
-    /// when opening each range, including when resuming a read.
-    pub fn checksum_for_range(&self, range: BytesRange) -> bool {
-        match self.values.flags() {
-            READ_CHECKSUM_EXPLICIT => true,
-            READ_CHECKSUM_ZERO_OFFSET | READ_CHECKSUM_REQUIRE_ZERO_OFFSET => {
-                matches!(range, BytesRange::Range { offset: 0, size } if size != Some(0))
-            }
-            _ => false,
-        }
+        self.values.flags() & READ_CHECKSUM != 0
     }
 
     /// Set or clear the hint to request full-file checksum metadata.
     pub fn with_checksum(mut self, checksum: bool) -> Self {
         self.values = self
             .values
-            .with_flags(if checksum { READ_CHECKSUM_EXPLICIT } else { 0 });
+            .with_flags(if checksum { READ_CHECKSUM } else { 0 });
         self
-    }
-
-    /// Request full-file checksum metadata on nonempty forward reads at offset zero.
-    /// An existing caller hint keeps its original scope.
-    pub fn with_checksum_for_zero_offset(mut self) -> Self {
-        if self.values.flags() == 0 {
-            self.values = self.values.with_flags(READ_CHECKSUM_ZERO_OFFSET);
-        }
-        self
-    }
-
-    /// Request a checksum at offset zero for a layer that requires verification.
-    /// An existing caller hint keeps its range scope.
-    pub fn with_required_checksum_for_zero_offset(mut self) -> Self {
-        if !self.checksum() {
-            self.values = self.values.with_flags(READ_CHECKSUM_REQUIRE_ZERO_OFFSET);
-        }
-        self
-    }
-
-    /// Return whether a verifying layer requires a digest on whole-object reads.
-    pub fn requires_checksum_for_zero_offset(&self) -> bool {
-        self.values.flags() == READ_CHECKSUM_REQUIRE_ZERO_OFFSET
     }
 
     pub(crate) fn content_length_hint(&self) -> Option<u64> {
@@ -1198,18 +1113,6 @@ impl OpReader {
     }
 }
 
-impl From<options::ReadOptions> for (BytesRange, OpRead, OpReader) {
-    fn from(value: options::ReadOptions) -> Self {
-        OpRead::encode_read_options(value).expect("read options fit in compact storage")
-    }
-}
-
-impl From<options::ReaderOptions> for (OpRead, OpReader) {
-    fn from(value: options::ReaderOptions) -> Self {
-        OpRead::encode_reader_options(value).expect("reader options fit in compact storage")
-    }
-}
-
 /// Arguments for `stat` operation.
 #[derive(Debug, Clone, Default)]
 pub struct OpStat {
@@ -1300,32 +1203,14 @@ impl OpStat {
 
     /// Return whether to request full-file checksum metadata.
     pub fn checksum(&self) -> bool {
-        self.values.flags() == READ_CHECKSUM_EXPLICIT
-            || self.values.get(ReadField::StatChecksum as usize).is_some()
+        self.values.flags() & READ_CHECKSUM != 0
     }
 
     pub(crate) fn from_read(value: &OpRead) -> Self {
-        // `OpStat` shares the `ReadField` layout and ignores content-length
-        // hints and range-scoped checksum requests.
+        // `OpStat` shares the `ReadField` layout and checksum flag with `OpRead`.
         Self {
             values: value.values.clone(),
         }
-    }
-
-    pub(crate) fn for_suffix_length(value: &OpRead) -> Option<Self> {
-        // Routing layers distinguish a suffix length lookup from a user stat.
-        value.values.can_add_field(0).then(|| Self {
-            values: value
-                .values
-                .replace(ReadField::SuffixLengthLookup as usize, b""),
-        })
-    }
-
-    /// Return whether this stat is a length lookup for a suffix read.
-    pub fn is_suffix_length_lookup(&self) -> bool {
-        self.values
-            .get(ReadField::SuffixLengthLookup as usize)
-            .is_some()
     }
 
     /// Validate stat `options` against `capability` and freeze them into
@@ -1356,14 +1241,6 @@ impl OpStat {
     /// Returns [`ErrorKind::Unsupported`] if any set version or conditional
     /// option is not advertised by `capability`.
     pub fn check(&self, capability: &Capability) -> Result<()> {
-        if self.is_suffix_length_lookup() {
-            if !capability.read_with_suffix() {
-                return Err(new_unsupported_error(Operation::Read, "suffix range"));
-            }
-            if !capability.stat() {
-                return Err(new_unsupported_error(Operation::Stat, ""));
-            }
-        }
         if !capability.stat_with_version() && self.version().is_some() {
             return Err(new_unsupported_error(Operation::Stat, "version"));
         }
@@ -1413,16 +1290,9 @@ impl OpStat {
                     .as_deref()
                     .map(str::as_bytes),
                 value.version.as_deref().map(str::as_bytes),
-                None, // ContentLengthHint is read-only.
-                value.checksum.then_some(b""),
-            ])?,
+            ])?
+            .with_flags(if value.checksum { READ_CHECKSUM } else { 0 }),
         })
-    }
-}
-
-impl From<options::StatOptions> for OpStat {
-    fn from(value: options::StatOptions) -> Self {
-        Self::encode_options(value).expect("stat options fit in compact storage")
     }
 }
 
@@ -1430,19 +1300,8 @@ impl From<options::StatOptions> for OpStat {
 #[derive(Debug, Clone, Default)]
 pub struct OpWrite {
     concurrent: usize,
-    source: Option<Arc<WriteSource>>,
     resume_token: Option<Arc<WriteResumeToken>>,
     values: CompactValues,
-}
-
-// Writer creation is synchronous. Routing layers select the destination before
-// the operator submits the first range through the entire writer stack.
-#[derive(Debug)]
-struct WriteSource {
-    size: u64,
-    options: OpWriter,
-    // Effective request size and total limit for the last selected destination.
-    target: Mutex<(u64, Option<u64>)>,
 }
 
 const OP_WRITE_APPEND: u16 = 1;
@@ -1462,6 +1321,7 @@ enum WriteField {
     UserMetadata,
     Expires,
     Checksum,
+    Source,
 }
 
 impl OpWrite {
@@ -1470,53 +1330,26 @@ impl OpWrite {
         self.resume_token.as_deref()
     }
 
-    pub(crate) fn set_source(&mut self, size: u64, options: OpWriter, target: Capability) {
-        self.source = Some(Arc::new(WriteSource {
-            size,
-            options,
-            target: Mutex::new((size.max(1), None)),
-        }));
-        self.route_source(&target);
-    }
-
-    /// Select the destination for reader input before forwarding a write to a
-    /// different service stack. Nested routes replace the previous selection.
-    /// All clones of this operation share the selection during writer creation.
-    pub fn route_source(&self, target: &Capability) {
-        let Some(source) = self.source.as_deref() else {
-            return;
-        };
-        let chunk = if target.write_can_multi() {
-            source
-                .options
-                .calculate_chunk_size(target)
-                .0
-                .map(|n| n as u64)
-                .unwrap_or(source.size)
-        } else {
-            source.size
-        };
-        *source.target.lock().unwrap() = (chunk.max(1), target.write_total_max_size());
+    pub(crate) fn set_source(&mut self, size: u64, chunk: u64) -> Result<()> {
+        let mut bytes = [0; 16];
+        bytes[..8].copy_from_slice(&size.to_le_bytes());
+        bytes[8..].copy_from_slice(&chunk.to_le_bytes());
+        self.values = self
+            .values
+            .try_replace(WriteField::Source as usize, &bytes)
+            .map_err(|err| err.with_operation(Operation::Write))?;
+        Ok(())
     }
 
     /// Returns the total source length and effective request size for a pull write.
     pub fn source(&self) -> Option<(u64, u64)> {
-        let source = self.source.as_deref()?;
-        Some((source.size, source.target.lock().unwrap().0))
-    }
-
-    pub(crate) fn source_chunk(&self) -> Result<u64> {
-        let Some(source) = self.source.as_deref() else {
-            unreachable!("reader input")
-        };
-        let (chunk, limit) = *source.target.lock().unwrap();
-        if limit.is_some_and(|max| source.size > max) {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "reader input exceeds destination write size limit",
-            ));
-        }
-        Ok(chunk)
+        self.values.get(WriteField::Source as usize).map(|bytes| {
+            let (size, chunk) = bytes.split_at(8);
+            (
+                u64::from_le_bytes(size.try_into().expect("encoded source size")),
+                u64::from_le_bytes(chunk.try_into().expect("encoded chunk size")),
+            )
+        })
     }
 
     /// Create a new `OpWrite`.
@@ -1624,7 +1457,6 @@ impl OpWrite {
             .map_err(|err| err.with_operation(Operation::Write))?;
         let args = Self {
             concurrent: options.concurrent.max(1),
-            source: None,
             resume_token: options.resume_token.map(Arc::new),
             values: CompactValues::try_encode_with(&lengths, |field, output| match field {
                 field if field == WriteField::UserMetadata as usize => {
@@ -1827,7 +1659,7 @@ impl OpWrite {
     /// Get the concurrent.
     #[inline]
     pub fn concurrent(&self) -> usize {
-        self.concurrent
+        self.concurrent.max(1)
     }
 
     /// Get If-Match from option
@@ -1892,23 +1724,17 @@ impl OpWrite {
         })
     }
 
-    /// Set the Content-Language value.
+    /// Set the Content-Type value.
     ///
-    /// # Panics
-    /// Panics when the compact value block, including its index, exceeds `u16::MAX` bytes.
-    pub fn with_content_language(mut self, v: &str) -> Self {
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::ConfigInvalid`] if the resulting compact block exceeds `u16::MAX` bytes.
+    pub fn with_content_type(mut self, value: &str) -> Result<Self> {
         self.values = self
             .values
-            .replace(WriteField::ContentLanguage as usize, v.as_bytes());
-        self
-    }
-
-    #[doc(hidden)]
-    pub fn into_content_type(mut self, value: &str) -> Self {
-        self.values = self
-            .values
-            .replace(WriteField::ContentType as usize, value.as_bytes());
-        self
+            .try_replace(WriteField::ContentType as usize, value.as_bytes())
+            .map_err(|err| err.with_operation(Operation::Write))?;
+        Ok(self)
     }
 }
 
@@ -2201,12 +2027,17 @@ impl OpCompose {
             || self.if_version_not_match().is_some()
     }
 
-    #[doc(hidden)]
-    pub fn into_content_type(mut self, value: &str) -> Self {
+    /// Set the Content-Type value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::ConfigInvalid`] if the resulting compact block exceeds `u16::MAX` bytes.
+    pub fn with_content_type(mut self, value: &str) -> Result<Self> {
         self.values = self
             .values
-            .replace(ComposeField::ContentType as usize, value.as_bytes());
-        self
+            .try_replace(ComposeField::ContentType as usize, value.as_bytes())
+            .map_err(|err| err.with_operation(Operation::Compose))?;
+        Ok(self)
     }
 }
 
@@ -2311,15 +2142,18 @@ impl OpCopy {
             .map(user_metadata_encoded_len)
             .transpose()
             .map_err(|err| err.with_operation(Operation::Copy))?;
+        let mut flags = 0;
+        if options.if_not_exists {
+            flags |= OP_COPY_IF_NOT_EXISTS;
+        }
+        if options.replace_metadata {
+            flags |= OP_COPY_REPLACE_METADATA;
+        }
         let args = Self {
             concurrent: options.concurrent.max(1),
             chunk: options.chunk.filter(|&chunk| chunk != 0),
             source_content_length_hint: options.source_content_length_hint,
-            flags: if options.if_not_exists {
-                OP_COPY_IF_NOT_EXISTS
-            } else {
-                0
-            },
+            flags,
             values: CompactValues::try_encode_with(&lengths, |field, output| match field {
                 field if field == CopyField::UserMetadata as usize => {
                     write_user_metadata(
@@ -2332,8 +2166,7 @@ impl OpCopy {
                 }
             })
             .map_err(|err| err.with_operation(Operation::Copy))?,
-        }
-        .with_replace_metadata(options.replace_metadata);
+        };
         args.check(capability)?;
         Ok(args)
     }
@@ -2471,18 +2304,6 @@ impl OpCopy {
         self.flags & OP_COPY_REPLACE_METADATA != 0
     }
 
-    /// Set whether to replace the destination's whole metadata set.
-    ///
-    /// Call [`Self::check`] before dispatching modified arguments.
-    pub fn with_replace_metadata(mut self, replace_metadata: bool) -> Self {
-        if replace_metadata {
-            self.flags |= OP_COPY_REPLACE_METADATA;
-        } else {
-            self.flags &= !OP_COPY_REPLACE_METADATA;
-        }
-        self
-    }
-
     /// Get the replacement destination Content-Type.
     #[inline]
     pub fn content_type(&self) -> Option<&str> {
@@ -2551,21 +2372,6 @@ impl OpRename {
     /// Create a new `OpRename`.
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Set whether the rename should fail when the destination already exists.
-    ///
-    /// If `true`, the rename succeeds only when the destination does not exist.
-    /// If `false`, the rename uses OpenDAL's default overwrite behavior.
-    ///
-    /// ## Service Implementation
-    ///
-    /// Check [`crate::Capability::rename_with_if_not_exists`] before setting this to
-    /// `true`. A service might return `ErrorKind::Unsupported` if it cannot
-    /// enforce the condition.
-    pub fn with_if_not_exists(mut self, if_not_exists: bool) -> Self {
-        self.if_not_exists = if_not_exists;
-        self
     }
 
     /// Return whether the rename should fail when the destination already exists.
@@ -2716,12 +2522,6 @@ impl OpRestore {
     }
 }
 
-impl From<options::RestoreOptions> for OpRestore {
-    fn from(value: options::RestoreOptions) -> Self {
-        Self::encode_options(value).expect("restore options fit in compact storage")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2743,12 +2543,43 @@ mod tests {
     fn compact_operation_layouts() {
         assert_eq!(size_of::<OpRead>(), 16);
         assert_eq!(size_of::<OpStat>(), 16);
-        assert_eq!(size_of::<OpWrite>(), 40);
+        assert_eq!(size_of::<OpWrite>(), 32);
         assert_eq!(size_of::<OpCompose>(), 32);
         assert_eq!(size_of::<OpDelete>(), 24);
         assert_eq!(size_of::<OpCopy>(), 64);
         assert_eq!(size_of::<OpList>(), 32);
         assert_eq!(size_of::<OpRestore>(), 24);
+    }
+
+    #[test]
+    fn default_write_concurrency_is_one() {
+        assert_eq!(OpWrite::new().concurrent(), 1);
+    }
+
+    #[test]
+    fn compose_source_rejects_read_only_conditions() {
+        let capability = Capability::new()
+            .with_read_with_if_version_match(true)
+            .with_read_with_if_modified_since(true)
+            .with_read_with_if_unmodified_since(true);
+        for options in [
+            options::ReadOptions {
+                if_version_match: Some("v1".to_owned()),
+                ..Default::default()
+            },
+            options::ReadOptions {
+                if_modified_since: Some(Timestamp::UNIX_EPOCH),
+                ..Default::default()
+            },
+            options::ReadOptions {
+                if_unmodified_since: Some(Timestamp::UNIX_EPOCH),
+                ..Default::default()
+            },
+        ] {
+            let (_, read, _) = OpRead::from_options(&capability, options).unwrap();
+            let err = read.check_compose_source(&capability).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        }
     }
 
     #[test]
@@ -2792,7 +2623,7 @@ mod tests {
             override_content_disposition: Some("attachment".to_owned()),
             ..Default::default()
         };
-        let (_, args, reader) = options.into();
+        let (_, args, reader) = OpRead::encode_read_options(options).unwrap();
 
         assert_eq!(reader.chunk(), None);
         assert_eq!(args.version(), Some("version"));
@@ -2811,44 +2642,32 @@ mod tests {
 
         let stat = OpStat::from_read(&args);
         assert!(stat.checksum());
-        let suffix = OpStat::for_suffix_length(&args).unwrap();
-        assert!(suffix.is_suffix_length_lookup());
-        assert!(suffix.checksum());
-        assert_eq!(suffix.version(), Some("version"));
+        assert_eq!(stat.version(), Some("version"));
         assert_eq!(stat.if_modified_since(), Some(modified));
         assert_eq!(stat.override_cache_control(), Some("no-cache"));
 
         let cleared = args.clone().with_checksum(false);
         assert!(!cleared.checksum());
         assert!(!OpStat::from_read(&cleared).checksum());
-        assert!(cleared.with_checksum(true).same_read(&args));
+        assert_eq!(cleared.with_checksum(true).values, args.values);
     }
 
     #[test]
-    fn checksum_hints_fit_a_full_read_block() {
+    fn checksum_hint_fits_a_full_read_block() {
         let cap = Capability::default();
         let mut options = options::ReadOptions {
             override_content_type: Some("x".repeat(65_531)),
             ..Default::default()
         };
         let (_, read, _) = OpRead::from_options(&cap, options.clone()).unwrap();
-        let required = read
-            .clone()
-            .with_required_checksum_for_zero_offset()
-            .with_checksum_for_zero_offset();
-        assert!(required.requires_checksum_for_zero_offset());
-        assert!(required.checksum_for_range(BytesRange::default()));
-        assert!(!required.checksum_for_range(BytesRange::new(1, None)));
-        let explicit = required
-            .with_checksum(true)
-            .with_required_checksum_for_zero_offset();
-        assert!(explicit.checksum_for_range(BytesRange::new(1, None)));
+        let explicit = read.clone().with_checksum(true);
+        assert!(explicit.checksum());
         assert!(OpStat::from_read(&explicit).checksum());
         assert_eq!(
             explicit.override_content_type(),
             options.override_content_type.as_deref()
         );
-        assert!(explicit.with_checksum(false).same_read(&read));
+        assert_eq!(explicit.with_checksum(false).values, read.values);
 
         options.override_content_type.as_mut().unwrap().push('x');
         assert_eq!(
@@ -2859,9 +2678,10 @@ mod tests {
 
     #[test]
     fn checksum_hint_keeps_default_raw_options_empty() {
-        let (_, read, _) = options::ReadOptions::default().into();
-        let (reader, _) = options::ReaderOptions::default().into();
-        let stat = OpStat::from(options::StatOptions::default());
+        let cap = Capability::default();
+        let (_, read, _) = OpRead::from_options(&cap, Default::default()).unwrap();
+        let (reader, _) = OpRead::from_reader_options(&cap, Default::default()).unwrap();
+        let stat = OpStat::from_options(&cap, Default::default()).unwrap();
         assert!(read.values.as_encoded().is_none());
         assert!(reader.values.as_encoded().is_none());
         assert!(stat.values.as_encoded().is_none());
@@ -2871,10 +2691,8 @@ mod tests {
         assert!(!read.is_conditional());
         assert!(read.with_checksum(false).values.as_encoded().is_none());
 
-        let automatic = reader.with_checksum_for_zero_offset();
-        assert!(!OpStat::from_read(&automatic).checksum());
-        assert!(!automatic.checksum_for_range(BytesRange::new(0, Some(0))));
-        assert!(automatic.with_checksum(false).values.as_encoded().is_none());
+        assert!(!OpStat::from_read(&reader).checksum());
+        assert!(OpStat::from_read(&reader.with_checksum(true)).checksum());
     }
 
     #[test]
@@ -2927,10 +2745,32 @@ mod tests {
         assert!(args.is_conditional());
         assert_eq!(args.content_language(), Some("en-US"));
         assert_eq!(OpWrite::default().content_language(), None);
-        let changed = args.clone().with_content_language("fr-CA, en");
+        let (changed, _) = OpWrite::from_options(
+            &Capability::new().with_write_with_expires(true),
+            options::WriteOptions {
+                content_language: Some("fr-CA, en".to_owned()),
+                expires: Some(expires),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(changed.content_language(), Some("fr-CA, en"));
         assert_eq!(changed.expires(), Some(expires));
         assert_eq!(args.content_language(), Some("en-US"));
+    }
+
+    #[test]
+    fn write_and_compose_content_type_check_compact_size() {
+        let oversized = "x".repeat(64 * 1024);
+        let write = OpWrite::new().with_content_type("text/plain").unwrap();
+        assert_eq!(write.content_type(), Some("text/plain"));
+        let err = write.with_content_type(&oversized).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        let compose = OpCompose::new().with_content_type("text/html").unwrap();
+        assert_eq!(compose.content_type(), Some("text/html"));
+        let err = compose.with_content_type(&oversized).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
     }
 
     #[test]
@@ -3410,24 +3250,34 @@ mod tests {
         assert_eq!(copy.content_encoding(), Some("gzip"));
         assert_eq!(copy.cache_control(), Some("no-cache"));
         assert_eq!(copy.user_metadata().unwrap().get("mtime"), Some("42"));
-        assert_eq!(
-            copy.with_replace_metadata(false)
-                .check(&Capability::new())
-                .unwrap_err()
-                .kind(),
-            ErrorKind::ConfigInvalid
-        );
+        let err = OpCopy::from_options(
+            &Capability::new(),
+            options::CopyOptions {
+                content_type: Some("text/plain".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
 
-        let list: OpList = options::ListOptions {
-            limit: Some(100),
-            start_after: Some("marker".to_owned()),
-            resume_token: None,
-            recursive: true,
-            versions: true,
-            deleted: true,
-            glob: Some("**/*.jpg".to_owned()),
-        }
-        .into();
+        let list = OpList::from_options(
+            &Capability::new()
+                .with_list_with_start_after(true)
+                .with_list_with_recursive(true)
+                .with_list_with_versions(true)
+                .with_list_with_deleted(true)
+                .with_list_with_glob(true),
+            options::ListOptions {
+                limit: Some(100),
+                start_after: Some("marker".to_owned()),
+                resume_token: None,
+                recursive: true,
+                versions: true,
+                deleted: true,
+                glob: Some("**/*.jpg".to_owned()),
+            },
+        )
+        .unwrap();
         assert_eq!(list.limit(), Some(100));
         assert_eq!(list.start_after(), Some("marker"));
         assert_eq!(list.glob(), Some("**/*.jpg"));
@@ -3435,17 +3285,33 @@ mod tests {
         assert!(list.versions());
         assert!(list.deleted());
 
-        let mut list = list.with_glob("é/*.txt");
+        let mut list = OpList::from_options(
+            &Capability::new()
+                .with_list_with_glob(true)
+                .with_list_with_start_after(true),
+            options::ListOptions {
+                glob: Some("é/*.txt".to_owned()),
+                start_after: Some("marker".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(list.glob(), Some("é/*.txt"));
         list.clear_glob();
         assert_eq!(list.glob(), None);
         assert_eq!(list.start_after(), Some("marker"));
 
-        let restore: OpRestore = options::RestoreOptions {
-            version: Some("version".to_owned()),
-            if_not_exists: true,
-        }
-        .into();
+        let restore = OpRestore::from_options(
+            &Capability::new()
+                .with_restore(true)
+                .with_restore_with_version(true)
+                .with_restore_with_if_not_exists(true),
+            options::RestoreOptions {
+                version: Some("version".to_owned()),
+                if_not_exists: true,
+            },
+        )
+        .unwrap();
         assert_eq!(restore.version(), Some("version"));
         assert!(restore.if_not_exists());
         assert!(restore.is_conditional());
@@ -3458,8 +3324,8 @@ mod tests {
             .with_read_with_version(true)
             .with_stat_with_version(true)
             .with_compose_with_source_version(true);
-        // Version and the empty checksum flag each have an offset.
-        let version = "v".repeat(u16::MAX as usize - 6);
+        // Only the version needs an offset. The checksum hint uses a flag.
+        let version = "v".repeat(u16::MAX as usize - 4);
         let mut stat_options = options::StatOptions {
             version: Some(version.clone()),
             checksum: true,
@@ -3552,7 +3418,7 @@ mod tests {
         // One field has a 4-byte outer index and one pair has a 6-byte inner index.
         let max_value_len = u16::MAX as usize - key.len() - 10;
         let value = "v".repeat(max_value_len);
-        let (write, _) = OpWrite::from_options(
+        let (mut write, _) = OpWrite::from_options(
             &capability,
             options::WriteOptions {
                 user_metadata: Some(HashMap::from([(key.to_owned(), value.clone())])),
@@ -3564,6 +3430,9 @@ mod tests {
             write.user_metadata().unwrap().get(key),
             Some(value.as_str())
         );
+
+        let err = write.set_source(3, 2).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
 
         // The first value exceeds the outer block limit, the second exceeds the inner limit.
         for value_len in [max_value_len + 1, max_value_len + 5] {
@@ -3658,7 +3527,11 @@ mod tests {
             resume_token: Some("0:private".to_owned()),
             ..Default::default()
         };
-        let args = OpList::from(options.clone());
+        let args = OpList::from_options(
+            &Capability::new().with_list_with_resume_token(true),
+            options.clone(),
+        )
+        .unwrap();
         assert_eq!(args.resume_token(), Some("0:private"));
         for debug in [format!("{options:?}"), format!("{args:?}")] {
             assert!(debug.contains("<redacted>"));

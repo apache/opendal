@@ -810,17 +810,24 @@ mod tests {
         let cap = service.capability();
 
         for args in [
-            OpList::from({
+            OpList::from_options(&MockService.capability(), {
                 let mut options = options::ListOptions::default();
                 options.versions = true;
                 options
-            }),
-            OpList::from({
+            })
+            .unwrap(),
+            OpList::from_options(&MockService.capability(), {
                 let mut options = options::ListOptions::default();
                 options.deleted = true;
                 options
-            }),
-            OpList::new().with_glob("*.txt"),
+            })
+            .unwrap(),
+            OpList::from_options(&MockService.capability(), {
+                let mut options = options::ListOptions::default();
+                options.glob = Some("*.txt".to_owned());
+                options
+            })
+            .unwrap(),
         ] {
             let err = args
                 .check(&cap)

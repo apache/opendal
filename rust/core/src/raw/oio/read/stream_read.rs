@@ -42,11 +42,6 @@ impl<R: StreamRead> StreamReader<R> {
     pub fn new(inner: R) -> Self {
         Self { inner }
     }
-
-    /// Consume the reader and return the inner [`StreamRead`].
-    pub fn into_inner(self) -> R {
-        self.inner
-    }
 }
 
 impl<R: StreamRead> oio::Read for StreamReader<R> {

@@ -17,6 +17,7 @@
 
 use std::future::Future;
 use std::ops::DerefMut;
+use std::sync::Arc;
 
 use crate::raw::*;
 use crate::*;
@@ -40,9 +41,11 @@ pub trait Write: Unpin + Send + Sync {
     fn write(&mut self, bs: Buffer) -> impl Future<Output = Result<()>> + MaybeSend;
 
     /// Accept one complete absolute range. Retries resubmit only this range.
+    /// Use [`oio::Read::open`] for each range or remaining subrange and verify
+    /// its exact length through EOF. Layers can wrap the reader to intercept replays.
     fn write_source(
         &mut self,
-        _reader: crate::Reader,
+        _reader: Arc<dyn oio::ReadDyn>,
         _range: std::ops::Range<u64>,
     ) -> impl Future<Output = Result<()>> + MaybeSend {
         async {
@@ -112,16 +115,9 @@ pub trait WriteDyn: Unpin + Send + Sync {
     /// Object-safe counterpart to [`Write::write_source`].
     fn write_source_dyn(
         &mut self,
-        _reader: crate::Reader,
-        _range: std::ops::Range<u64>,
-    ) -> BoxedFuture<'_, Result<()>> {
-        Box::pin(async {
-            Err(Error::new(
-                ErrorKind::Unsupported,
-                "writer does not support reader input",
-            ))
-        })
-    }
+        reader: Arc<dyn oio::ReadDyn>,
+        range: std::ops::Range<u64>,
+    ) -> BoxedFuture<'_, Result<()>>;
 
     /// The dyn version of [`Write::copy_from`].
     fn copy_from_dyn<'a>(
@@ -148,7 +144,7 @@ impl<T: Write + ?Sized> WriteDyn for T {
     }
     fn write_source_dyn(
         &mut self,
-        reader: crate::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> BoxedFuture<'_, Result<()>> {
         Box::pin(self.write_source(reader, range))
@@ -182,7 +178,7 @@ impl<T: WriteDyn + ?Sized> Write for Box<T> {
     }
     async fn write_source(
         &mut self,
-        reader: crate::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         self.deref_mut().write_source_dyn(reader, range).await

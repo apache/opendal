@@ -17,7 +17,6 @@
 
 use opendal_core::Error;
 use opendal_core::ErrorKind;
-use opendal_core::raw::with_request_signing_failure;
 
 /// Wrap a credential loading failure as a temporary error.
 pub fn new_request_credential_error(err: anyhow::Error) -> Error {
@@ -32,6 +31,8 @@ pub fn new_request_credential_error(err: anyhow::Error) -> Error {
 
 /// Wrap a signing failure, mapping Reqsign's error kind and preserving its retryability.
 ///
+/// A signing permission denial returns [`ErrorKind::Unexpected`] because the
+/// storage service has not checked access to the requested path.
 /// A missing crypto provider returns [`ErrorKind::ConfigInvalid`] with setup guidance.
 pub fn new_request_sign_error(err: anyhow::Error) -> Error {
     let message = "signing http request";
@@ -42,11 +43,10 @@ pub fn new_request_sign_error(err: anyhow::Error) -> Error {
             ReqsignErrorKind::ConfigInvalid | ReqsignErrorKind::RequestInvalid => {
                 ErrorKind::ConfigInvalid
             }
-            ReqsignErrorKind::PermissionDenied => ErrorKind::PermissionDenied,
             ReqsignErrorKind::RateLimited => ErrorKind::RateLimited,
-            ReqsignErrorKind::CredentialInvalid | ReqsignErrorKind::Unexpected => {
-                ErrorKind::Unexpected
-            }
+            ReqsignErrorKind::PermissionDenied
+            | ReqsignErrorKind::CredentialInvalid
+            | ReqsignErrorKind::Unexpected => ErrorKind::Unexpected,
         };
 
         new_crypto_provider_missing_error(source)
@@ -56,9 +56,7 @@ pub fn new_request_sign_error(err: anyhow::Error) -> Error {
         Error::new(ErrorKind::Unexpected, message)
     };
 
-    with_request_signing_failure(error)
-        .with_operation("reqsign::Sign")
-        .set_source(err)
+    error.with_operation("reqsign::Sign").set_source(err)
 }
 
 /// Return an [`ErrorKind::ConfigInvalid`] error when a reqsign failure is caused
@@ -97,10 +95,7 @@ mod tests {
         for (kind, expected) in [
             (ReqsignErrorKind::ConfigInvalid, ErrorKind::ConfigInvalid),
             (ReqsignErrorKind::RequestInvalid, ErrorKind::ConfigInvalid),
-            (
-                ReqsignErrorKind::PermissionDenied,
-                ErrorKind::PermissionDenied,
-            ),
+            (ReqsignErrorKind::PermissionDenied, ErrorKind::Unexpected),
             (ReqsignErrorKind::RateLimited, ErrorKind::RateLimited),
             (ReqsignErrorKind::CredentialInvalid, ErrorKind::Unexpected),
             (ReqsignErrorKind::Unexpected, ErrorKind::Unexpected),

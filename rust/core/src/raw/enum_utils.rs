@@ -40,6 +40,7 @@
 
 use crate::raw::*;
 use crate::*;
+use std::sync::Arc;
 
 /// TwoWays is used to implement traits that based on two ways.
 ///
@@ -77,7 +78,7 @@ impl<ONE: oio::Write, TWO: oio::Write> oio::Write for TwoWays<ONE, TWO> {
 
     async fn write_source(
         &mut self,
-        reader: crate::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         match self {
@@ -143,96 +144,6 @@ impl<ONE: oio::List, TWO: oio::List> oio::List for TwoWays<ONE, TWO> {
         match self {
             Self::One(v) => v.next().await,
             Self::Two(v) => v.next().await,
-        }
-    }
-}
-
-/// ThreeWays is used to implement traits that based on three ways.
-///
-/// Users can wrap three different trait types together.
-pub enum ThreeWays<ONE, TWO, THREE> {
-    /// The first type for the [`ThreeWays`].
-    One(ONE),
-    /// The second type for the [`ThreeWays`].
-    Two(TWO),
-    /// The third type for the [`ThreeWays`].
-    Three(THREE),
-}
-
-impl<ONE: oio::ReadStream, TWO: oio::ReadStream, THREE: oio::ReadStream> oio::ReadStream
-    for ThreeWays<ONE, TWO, THREE>
-{
-    async fn read(&mut self) -> Result<Buffer> {
-        match self {
-            ThreeWays::One(v) => v.read().await,
-            ThreeWays::Two(v) => v.read().await,
-            ThreeWays::Three(v) => v.read().await,
-        }
-    }
-}
-
-impl<ONE: oio::Write, TWO: oio::Write, THREE: oio::Write> oio::Write
-    for ThreeWays<ONE, TWO, THREE>
-{
-    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
-        match self {
-            Self::One(v) => v.resume_token(),
-            Self::Two(v) => v.resume_token(),
-            Self::Three(v) => v.resume_token(),
-        }
-    }
-
-    async fn write(&mut self, bs: Buffer) -> Result<()> {
-        match self {
-            Self::One(v) => v.write(bs).await,
-            Self::Two(v) => v.write(bs).await,
-            Self::Three(v) => v.write(bs).await,
-        }
-    }
-
-    async fn write_source(
-        &mut self,
-        reader: crate::Reader,
-        range: std::ops::Range<u64>,
-    ) -> Result<()> {
-        match self {
-            Self::One(v) => v.write_source(reader, range).await,
-            Self::Two(v) => v.write_source(reader, range).await,
-            Self::Three(v) => v.write_source(reader, range).await,
-        }
-    }
-
-    async fn close(&mut self) -> Result<Metadata> {
-        match self {
-            Self::One(v) => v.close().await,
-            Self::Two(v) => v.close().await,
-            Self::Three(v) => v.close().await,
-        }
-    }
-
-    async fn abort(&mut self) -> Result<()> {
-        match self {
-            Self::One(v) => v.abort().await,
-            Self::Two(v) => v.abort().await,
-            Self::Three(v) => v.abort().await,
-        }
-    }
-}
-
-impl<ONE: oio::List, TWO: oio::List, THREE: oio::List> oio::List for ThreeWays<ONE, TWO, THREE> {
-    fn resume_token(&self) -> Result<Option<String>> {
-        match self {
-            Self::One(v) => v.resume_token(),
-            Self::Two(v) => v.resume_token(),
-            Self::Three(v) => v.resume_token(),
-        }
-    }
-
-    async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        match self {
-            Self::One(v) => v.next().await,
-            Self::Two(v) => v.next().await,
-            Self::Three(v) => v.next().await,
         }
     }
 }

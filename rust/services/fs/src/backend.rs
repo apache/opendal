@@ -181,7 +181,7 @@ impl Builder for FsBuilder {
                 root,
                 atomic_write_dir,
                 direct_io,
-                buf_pool: oio::PooledBuf::new(16).with_initial_capacity(256 * 1024),
+                buf_pool: crate::pooled_buf::PooledBuf::new(16).with_initial_capacity(256 * 1024),
             }),
         })
     }
@@ -419,7 +419,7 @@ mod tests {
         let ctx = OperationContext::new();
 
         let mut writer = Service::write(&fs, &ctx, "parent/file", OpWrite::new())?;
-        let err = writer.write_source(reader.clone(), 0..3).await.unwrap_err();
+        let err = writer.write_source(Arc::new(()), 0..3).await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unsupported);
         assert!(!root.path().join("parent").exists());
 

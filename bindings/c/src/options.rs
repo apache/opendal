@@ -1366,12 +1366,13 @@ impl opendal_read_options {
     /// based on their own needs.
     /// `0` has the same behavior as leaving it unset.
     ///
-    /// A chunked open-ended or nonempty suffix read can stat the file to learn
-    /// its length. The stat carries the requested version and conditions and
-    /// requires their corresponding capabilities. A configured
-    /// `content_length_hint` supplies the length directly. If a native suffix
-    /// read cannot obtain a length, OpenDAL streams the requested suffix in a
-    /// single request.
+    /// A chunked open-ended read can stat the file to learn its length. The
+    /// stat carries the requested version and conditions and requires their
+    /// corresponding capabilities. A `content_length_hint` supplies the length directly.
+    ///
+    /// Without a `content_length_hint`, OpenDAL streams a suffix without splitting
+    /// it into chunks. Native suffix reads need no stat. The suffix fallback
+    /// stats the requested version before opening a forward range.
     ///
     /// @param opts The opendal_read_options to modify, or NULL for a no-op.
     /// @param chunk The value to set.

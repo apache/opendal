@@ -11,6 +11,17 @@ parts. It no longer sets a separate deadline for each background write or copy
 task. For per-request deadlines, including individual part uploads and copies,
 configure your `HttpTransport` (for example, the reqwest `timeout` option).
 
+## Simplify the raw read checksum hint in Rust 0.61
+
+Rust 0.61 removes four `raw::OpRead` methods from 0.60. Use `checksum()` in
+place of `checksum_for_range()` and `with_checksum(true)` in place of
+`with_checksum_for_zero_offset()` or `with_required_checksum_for_zero_offset()`.
+The hint applies to every range. Configure strict verification on `ChecksumLayer`
+instead of checking `requires_checksum_for_zero_offset()` in a service or layer.
+
+`CacheLayer` reuses fresh metadata within its TTL even when it lacks a checksum.
+A strict whole-object read then returns `Unsupported`.
+
 ## Provide a Reqsign crypto provider for GHAC v2 in Rust 0.61
 
 `opendal-service-ghac` now computes the cache service v2 version SHA-256 digest

@@ -21,8 +21,6 @@ Set `with_require_read(true)` to require a supported checksum on whole-object
 reads. `with_verify_read(false)` disables read verification and automatic read
 checksum requests independently of the write policy.
 
-Verification requests a checksum on unbounded and nonempty bounded forward
-reads starting at offset zero.
-This includes prefix reads and the first chunk of a chunked read. The layer
-preserves the requested range. A bounded read is verified only when its own
-response metadata shows that it covers the whole object.
+Verification requests stored checksum metadata on every read and preserves
+the requested range. The layer verifies a bounded or suffix read only when
+the response metadata shows that it covers the whole object.

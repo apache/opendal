@@ -1825,11 +1825,7 @@ mod tests {
         );
 
         let (ctx, service) = op.into_parts();
-        let reader = service.read(
-            &ctx,
-            "object",
-            OpRead::new().with_checksum_for_zero_offset(),
-        )?;
+        let reader = service.read(&ctx, "object", OpRead::new().with_checksum(true))?;
         for (range, expected, has_checksum) in [(0..9, "123456789", true), (2..5, "345", false)] {
             let (response, buffer) = reader.read_dyn(range.into()).await?;
             assert_eq!(buffer.to_bytes(), expected);
@@ -1865,7 +1861,7 @@ mod tests {
                 (Method::GET, true),
                 (Method::GET, true),
                 (Method::GET, true),
-                (Method::GET, false),
+                (Method::GET, true),
                 (Method::HEAD, false),
             ]
         );

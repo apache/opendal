@@ -1280,7 +1280,7 @@ impl Service for PartialBatchDeleteService {
 
 #[tokio::test]
 async fn batch_deleter_partial_flush_failure_evicts_committed_entries() {
-    // Case 1: earlier key `"a"` succeeds while triggering key `"b"` fails permanently.
+    // Case 1: adding `"c"` flushes the batch. `"a"` succeeds and `"b"` fails permanently.
     let cache = memory_cache().await;
     let op = Operator::new(PartialBatchDeleteBuilder {
         fail_path: "b".to_string(),
@@ -1293,16 +1293,17 @@ async fn batch_deleter_partial_flush_failure_evicts_committed_entries() {
 
     let mut deleter = op.deleter().await.unwrap();
     deleter.delete("a").await.unwrap();
+    deleter.delete("b").await.unwrap();
     // Simulate a concurrent write repopulating `"a"` before the batch flushes.
     op.write("a", "va-refilled").await.unwrap();
     assert!(cache.contains(&unversioned_key("a")));
 
-    let err = deleter.delete("b").await.unwrap_err();
+    let err = deleter.delete("c").await.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::PermissionDenied);
     assert!(!cache.contains(&unversioned_key("a")));
     assert_eq!(op.read("a").await.unwrap_err().kind(), ErrorKind::NotFound);
 
-    // Case 2: earlier key `"a"` fails permanently while triggering key `"b"` succeeds.
+    // Case 2: closing the deleter flushes the batch. `"a"` fails permanently and `"b"` succeeds.
     let cache = memory_cache().await;
     let op = Operator::new(PartialBatchDeleteBuilder {
         fail_path: "a".to_string(),

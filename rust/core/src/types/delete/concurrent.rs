@@ -141,7 +141,7 @@ impl ConcurrentDeleter {
 }
 
 impl oio::Delete for ConcurrentDeleter {
-    async fn delete(&mut self, path: &str, mut args: OpDelete) -> Result<()> {
+    async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
         if self.closing.is_some() {
             self.close().await?;
         }
@@ -157,7 +157,6 @@ impl oio::Delete for ConcurrentDeleter {
         if self.batch_size == 1 || args.recursive() {
             return self.submit_entry(VecDeque::new(), (path.to_owned(), args));
         }
-        args.defer_batch_flush();
         let entry = (path.to_owned(), args);
         if self.pending.len() == self.batch_size - 1 && !self.pending.contains(&entry) {
             let entries = self.pending.drain().collect();

@@ -81,8 +81,5 @@ pub use futures_util::MaybeSend;
 mod enum_utils;
 pub use enum_utils::TwoWays;
 
-pub use crate::types::error::with_request_signing_failure;
-pub use crate::types::metadata::metadata_with_checksum;
-
 // Expose as a pub mod to avoid confusing.
 pub mod oio;

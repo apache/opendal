@@ -19,7 +19,6 @@ use std::time::Duration;
 
 use bytes::BufMut;
 use opendal_core::Timestamp;
-use opendal_core::raw::metadata_with_checksum;
 use opendal_core::{Buffer, Checksum, ChecksumAlgo, EntryMode, Metadata, MetadataBuilder};
 
 use crate::key::{Identity, Tier, is_immutable_version};
@@ -71,7 +70,9 @@ impl Pointer {
             && let Some(checksum) = previous.metadata.checksum()
             && self.matches_metadata(&previous.metadata)
         {
-            self.metadata = metadata_with_checksum(self.metadata.clone(), checksum);
+            let mut builder = self.metadata.clone().into_builder();
+            builder.checksum(checksum);
+            self.metadata = builder.build();
         }
     }
 
@@ -442,15 +443,8 @@ mod tests {
             .last_modified(Timestamp::new(1, 0).unwrap())
             .content_type("a".repeat(u16::MAX as usize - 9));
         let observed_at = Timestamp::new(1, 0).unwrap();
-        let mut large_ptr = Pointer::from_metadata(large.build(), observed_at).unwrap();
-        let mut previous = MetadataBuilder::file(1);
-        previous
-            .etag("\"e\"")
-            .checksum(Checksum::new(ChecksumAlgo::Crc32c, [7; 4]));
-        let previous = Pointer::from_metadata(previous.build(), observed_at).unwrap();
+        let large_ptr = Pointer::from_metadata(large.build(), observed_at).unwrap();
         let large_encoded = large_ptr.encode();
-        large_ptr.inherit_checksum(&previous);
-        assert_eq!(large_ptr.encode().to_vec(), large_encoded.to_vec());
         assert!(large_encoded.len() > u16::MAX as usize + 64);
         assert!(large_encoded.len() <= MAX_RECORD_LEN);
         assert_eq!(

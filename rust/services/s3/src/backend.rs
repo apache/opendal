@@ -1176,6 +1176,9 @@ impl S3Builder {
         let s3_can_resume_list = scheme == S3_SCHEME && config.provider.is_none() && !is_s3_express;
         // Garage can ignore versionId on HEAD, GET and DELETE and use the current object.
         let s3_can_target_version = !is_s3_express && config.provider.as_deref() != Some("garage");
+        // RGW 21.2.2 ignores x-amz-copy-source-if-match on UploadPartCopy.
+        let s3_can_copy_from =
+            checksum_algorithm.is_none() && config.provider.as_deref() != Some("ceph-rgw");
         let s3_can_checksum = if is_s3_express {
             scheme == S3_SCHEME && !config.skip_signature
         } else {
@@ -1206,7 +1209,7 @@ impl S3Builder {
             .with_write_can_multi(s3_write_can_multi)
             .with_write_with_resume_token(s3_write_can_multi)
             .with_write_can_append(true)
-            .with_write_can_copy_from(checksum_algorithm.is_none())
+            .with_write_can_copy_from(s3_can_copy_from)
             .with_write_with_if_match(true)
             .with_write_with_if_not_exists(true)
             .with_write_with_user_metadata(true)

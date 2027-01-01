@@ -51,6 +51,6 @@ runs:
         OPENDAL_TEST_CAPABILITY_OVERRIDES=stat_with_version=false,read_with_version=false,delete_with_version=false,list_with_versions=false,list_with_deleted=false,copy_with_source_version=false,restore=false,restore_with_version=false,restore_with_if_not_exists=false,write_can_append=false,copy_with_if_not_exists=false,copy_with_if_match=false
         EOF
         if [ "${TEST_HARNESS:-rust}" = rust ]; then
-          # RGW accepts a conditional delete of a missing object and a stale source ETag on UploadPartCopy https://github.com/apache/opendal/issues/5575
-          echo "OPENDAL_TEST_SKIP=test_delete_with_if_match_missing,test_delete_if_not_changed,test_writer_copy_from_mismatched_if_match_preserves_target" >> "$GITHUB_ENV"
+          # RGW accepts a conditional delete of a missing object https://github.com/apache/opendal/issues/5575
+          echo "OPENDAL_TEST_SKIP=test_delete_with_if_match_missing,test_delete_if_not_changed" >> "$GITHUB_ENV"
         fi

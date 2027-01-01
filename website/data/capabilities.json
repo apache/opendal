@@ -1773,7 +1773,7 @@
         "stat_with_version": "General-purpose S3 buckets except Garage",
         "write": true,
         "write_can_append": true,
-        "write_can_copy_from": "When `checksum_algorithm` is not set",
+        "write_can_copy_from": "When `checksum_algorithm` is not set and `provider` is not `ceph-rgw`",
         "write_can_empty": true,
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
         "write_with_checksum": "General-purpose S3 buckets without a provider, Ceph RGW, Garage, MinIO, RustFS, SeaweedFS, Swift S3 API, or signed non-append CRC32C writes to S3 Express One Zone directory buckets",

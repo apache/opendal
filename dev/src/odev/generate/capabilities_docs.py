@@ -305,6 +305,9 @@ def bool_field(service, path, key, expr):
     if path.as_posix() == "rust/services/s3/src/backend.rs":
         if identifier(expr) == "s3_can_target_version":
             return "General-purpose S3 buckets except Garage" if service == "s3" else STANDARD_S3_BUCKETS
+        if identifier(expr) == "s3_can_copy_from":
+            condition = "When `checksum_algorithm` is not set"
+            return f"{condition} and `provider` is not `ceph-rgw`" if service == "s3" else condition
         if service != "s3" and key in ("write_with_checksum", "list_with_resume_token"):
             return None
         if key == "file_and_dir_coexist":

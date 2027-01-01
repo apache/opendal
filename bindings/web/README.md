@@ -344,3 +344,29 @@ handles and new loads fail. Reload the page before repeating the test.
 After building `dist/workers` as above, run `workerd test bundle/tests/workers.capnp`
 from `bindings/web`. The local test sends two overlapping requests to one isolate
 and checks independent Rust Memory stores, stream cancellation and deletion.
+
+### Browser Worker recovery
+
+Use the browser toolchain above and a fresh `dist/isolated` directory.
+Build the Memory package, then generate the test example's Wasm and glue
+in that directory only. The example runs the real Memory adapter and a
+deliberately panicking Rust future in one Wasm instance. Keep this fixture
+out of application bundles.
+
+```sh
+./bundle/opendal-web build --services memory -o dist/isolated
+cargo build --locked --release --target wasm32-unknown-unknown \
+  -p opendal-wasm-service --example worker_panic
+wasm-bindgen "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/examples/worker_panic.wasm" \
+  --target web --out-name opendal --out-dir dist/isolated/pkg
+pnpm dlx esbuild@0.25.12 bundle/tests/panic-worker.mjs --bundle --format=esm \
+  --alias:@opendal/web=./opendal/dist/index.js --outfile=dist/isolated/pkg/worker.js
+```
+
+The Worker needs its own module bundle because it cannot use the page's
+import map. Serve `bindings/web` as above. From the directory root in
+Chromium, run `await (await import("./bundle/tests/worker-recovery.mjs")).test()`.
+The first Worker writes and reads bytes before Rust panics after a successful
+stat. The test requires an asynchronous Wasm trap. A timeout fails the test.
+It terminates the Worker and verifies that a new Worker can start with an
+empty store and complete another write and read.

@@ -17,6 +17,7 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::sync::PoisonError;
 
 use bytes::Buf;
@@ -24,14 +25,99 @@ use http::StatusCode;
 use uuid::Uuid;
 
 use super::core::parse_error;
-use super::core::{ErrorContext, WebhdfsCore, is_refused};
+use super::core::{ErrorContext, WebhdfsCore, is_connection_refused, is_refused};
 use crate::message::{BooleanResp, FileStatusWrapper};
 use opendal_core::raw::oio;
 use opendal_core::raw::*;
 use opendal_core::*;
 
-pub type WebhdfsWriters =
-    TwoWays<oio::BlockWriter<WebhdfsWriter>, oio::AppendWriter<WebhdfsWriter>>;
+pub type WebhdfsWriters = TwoWays<WebhdfsBlockWriter, oio::AppendWriter<WebhdfsWriter>>;
+
+/// The error of an upload that may still change its file after the writer gave up on it.
+///
+/// A DataNode can handle a `CREATE` after a later one for the same path has finished, and
+/// then replaces the complete file. So the writer rejects every write and close after such
+/// an error, and concurrent blocks check for it before they send their data.
+#[derive(Clone, Default)]
+struct FailedUpload(Arc<OnceLock<Arc<Error>>>);
+
+impl FailedUpload {
+    fn check(&self) -> Result<()> {
+        match self.0.get() {
+            Some(err) => Err(upload_failed(err.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// Keep the first error and return it.
+    fn set(&self, err: Error) -> Error {
+        upload_failed(self.0.get_or_init(|| Arc::new(err)).clone())
+    }
+}
+
+/// Marks the upload as failed if its future is dropped before the outcome is known.
+struct PendingUpload<'a>(Option<&'a FailedUpload>);
+
+impl Drop for PendingUpload<'_> {
+    fn drop(&mut self) {
+        if let Some(failed) = self.0 {
+            failed.set(Error::new(
+                ErrorKind::Unexpected,
+                "the upload was canceled or timed out",
+            ));
+        }
+    }
+}
+
+fn upload_failed(err: Arc<Error>) -> Error {
+    Error::new(
+        err.kind(),
+        "an upload failed and may still change the file, so this writer does not send it again",
+    )
+    .set_source(err)
+}
+
+/// A [`oio::BlockWriter`] that stops for good once an upload has failed.
+pub struct WebhdfsBlockWriter {
+    inner: oio::BlockWriter<WebhdfsWriter>,
+    failed_upload: FailedUpload,
+}
+
+impl WebhdfsBlockWriter {
+    pub fn new(executor: Executor, writer: WebhdfsWriter, concurrent: usize) -> Self {
+        Self {
+            failed_upload: writer.failed_upload.clone(),
+            inner: oio::BlockWriter::new(executor, writer, concurrent),
+        }
+    }
+
+    /// A failed upload outranks any other result, such as a temporary block timeout.
+    fn finish<T>(&self, result: Result<T>) -> Result<T> {
+        self.failed_upload.check().and(result)
+    }
+}
+
+impl oio::Write for WebhdfsBlockWriter {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+        self.inner.resume_token()
+    }
+
+    async fn write(&mut self, bs: Buffer) -> Result<()> {
+        self.failed_upload.check()?;
+        let result = self.inner.write(bs).await;
+        self.finish(result)
+    }
+
+    async fn close(&mut self) -> Result<Metadata> {
+        self.failed_upload.check()?;
+        let result = self.inner.close().await;
+        self.finish(result)
+    }
+
+    async fn abort(&mut self) -> Result<()> {
+        self.inner.abort().await
+    }
+}
 
 /// Commit progress of a multi-block write.
 ///
@@ -60,6 +146,7 @@ pub struct WebhdfsWriter {
     op: OpWrite,
     path: String,
     phase: Mutex<Phase>,
+    failed_upload: FailedUpload,
 }
 
 impl WebhdfsWriter {
@@ -70,6 +157,7 @@ impl WebhdfsWriter {
             op,
             path,
             phase: Mutex::new(Phase::Staged),
+            failed_upload: FailedUpload::default(),
         }
     }
 
@@ -94,6 +182,43 @@ impl WebhdfsWriter {
             Phase::Renaming => format!("{staged}, unless it has already moved to the target"),
         };
         err.with_context("staged_data", hint)
+    }
+
+    /// Create a file with this content.
+    ///
+    /// The error is only temporary if the failed attempt cannot change the file any more:
+    /// it never reached a server, or the server has answered with a rejection by the NameNode.
+    async fn upload(&self, path: &str, size: u64, body: Buffer) -> Result<()> {
+        let req = self
+            .core
+            .webhdfs_create_request(&self.ctx, path, Some(size), &self.op, body)
+            .await?;
+
+        // Another block may have failed in the meantime.
+        self.failed_upload.check()?;
+        let mut pending = PendingUpload(Some(&self.failed_upload));
+        let result = self.ctx.http_transport().send(req).await;
+        pending.0 = None;
+
+        let (err, repeatable) = match result {
+            Ok(resp) => match resp.status() {
+                StatusCode::CREATED | StatusCode::OK => return Ok(()),
+                _ => {
+                    let refused = is_refused(&resp);
+                    let ctx = ErrorContext::new(ServiceOperation("Create"));
+                    (parse_error(ctx, resp), refused)
+                }
+            },
+            Err(err) => {
+                let refused = is_connection_refused(&err);
+                (err, refused)
+            }
+        };
+        Err(if repeatable {
+            err
+        } else {
+            self.failed_upload.set(err)
+        })
     }
 
     async fn commit(&self, staged: &str, sources: Vec<String>) -> Result<Metadata> {
@@ -219,19 +344,8 @@ impl oio::BlockWrite for WebhdfsWriter {
     }
 
     async fn write_once(&self, size: u64, body: Buffer) -> Result<Metadata> {
-        let resp = self
-            .core
-            .webhdfs_create_object(&self.ctx, &self.path, Some(size), &self.op, body)
-            .await?;
-
-        let status = resp.status();
-        match status {
-            StatusCode::CREATED | StatusCode::OK => Ok(MetadataBuilder::unknown().build()),
-            _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("Create")),
-                resp,
-            )),
-        }
+        self.upload(&self.path, size, body).await?;
+        Ok(MetadataBuilder::unknown().build())
     }
 
     async fn write_block(&self, block_id: &str, size: u64, body: Buffer) -> Result<()> {
@@ -241,25 +355,8 @@ impl oio::BlockWrite for WebhdfsWriter {
                 "write multi is not supported when atomic is not set",
             ));
         };
-        let resp = self
-            .core
-            .webhdfs_create_object(
-                &self.ctx,
-                &block_path(atomic_write_dir, block_id)?,
-                Some(size),
-                &self.op,
-                body,
-            )
-            .await?;
-
-        let status = resp.status();
-        match status {
-            StatusCode::CREATED | StatusCode::OK => Ok(()),
-            _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("Create")),
-                resp,
-            )),
-        }
+        self.upload(&block_path(atomic_write_dir, block_id)?, size, body)
+            .await
     }
 
     async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata> {
@@ -385,10 +482,14 @@ impl oio::AppendWrite for WebhdfsWriter {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
+    use std::io;
+    use std::time::Duration;
 
     use asyncband::once::OnceCell;
     use http::{Request, Response};
     use oio::BlockWrite;
+    use opendal_executor_tokio::TokioExecutor;
+    use opendal_layer_retry::RetryLayer;
 
     use super::*;
 
@@ -398,8 +499,16 @@ mod tests {
         Response(Response<Buffer>),
         /// The transport fails, so the caller cannot tell whether the server acted.
         Lost,
+        /// The transport fails with this error.
+        Failed(Error),
         /// The request stays in flight until the caller drops it.
         Pending,
+        /// Arrives once an upload has been answered.
+        AfterUpload(Response<Buffer>),
+    }
+
+    fn lost() -> Error {
+        Error::new(ErrorKind::Unexpected, "reply lost").set_temporary()
     }
 
     impl From<Response<Buffer>> for Reply {
@@ -439,10 +548,9 @@ mod tests {
                 .pop_front()
                 .expect("unexpected request in SequenceTransport");
             let resp = match resp {
-                Reply::Response(resp) => resp,
-                Reply::Lost => {
-                    return Err(Error::new(ErrorKind::Unexpected, "reply lost").set_temporary());
-                }
+                Reply::Response(resp) | Reply::AfterUpload(resp) => resp,
+                Reply::Lost => return Err(lost()),
+                Reply::Failed(err) => return Err(err),
                 Reply::Pending => std::future::pending().await,
             };
             let (parts, body) = resp.into_parts();
@@ -879,6 +987,298 @@ mod tests {
             sent(&requests),
             ["CONCAT", "MKDIRS", "DELETE", "DELETE", "DELETE"]
         );
+        Ok(())
+    }
+
+    /// Answers the NameNode requests with success and scripts the uploads to the DataNode.
+    struct UploadTransport {
+        locations: Mutex<VecDeque<Reply>>,
+        uploads: Mutex<VecDeque<Reply>>,
+        /// Every request as `op path`, with uploads as `UPLOAD path`.
+        requests: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl HttpTransport for UploadTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let path = req.uri().path().trim_start_matches("/webhdfs/v1/");
+            let (op, scripted) = if req.uri().host() == Some("datanode") {
+                ("UPLOAD", self.uploads.lock().unwrap().pop_front())
+            } else {
+                let query = req.uri().query().unwrap();
+                let op = query.split('&').next().unwrap().trim_start_matches("op=");
+                let scripted = match op {
+                    "CREATE" => self.locations.lock().unwrap().pop_front(),
+                    _ => None,
+                };
+                (op, scripted)
+            };
+            let record = |v| self.requests.lock().unwrap().push(v);
+            record(format!("{op} {path}"));
+            if op == "UPLOAD" {
+                let data = String::from_utf8(req.body().to_vec()).unwrap();
+                record(format!("DATA {data}"));
+            }
+            let location = format!(r#"{{"Location":"http://datanode/webhdfs/v1/{path}"}}"#);
+            let resp = match scripted {
+                Some(Reply::Response(resp)) => resp,
+                Some(Reply::Failed(err)) => return Err(err),
+                Some(Reply::Lost) => return Err(lost()),
+                Some(Reply::Pending) => std::future::pending().await,
+                Some(Reply::AfterUpload(resp)) => {
+                    while requests_of(&self.requests, "UPLOAD").is_empty() {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    resp
+                }
+                None if op == "CREATE" => Response::new(Buffer::from(location)),
+                None => Response::new(Buffer::from(r#"{"boolean":true}"#)),
+            };
+            let (parts, body) = resp.into_parts();
+            Ok(Response::from_parts(parts, HttpBody::from_buffer(body)))
+        }
+    }
+
+    /// How the data reaches HDFS: straight to the target, or staged by one or two tasks.
+    const LAYOUTS: [(bool, usize); 3] = [(false, 1), (true, 1), (true, 2)];
+
+    /// A writer with retries that holds `data`, and the requests it sends. Two blocks if staged.
+    async fn upload_writer(
+        (staged, concurrent): (bool, usize),
+        locations: Vec<Reply>,
+        uploads: Vec<Reply>,
+    ) -> Result<(Writer, Arc<Mutex<Vec<String>>>)> {
+        let executor = Executor::with(TokioExecutor::default());
+        let (op, requests) = upload_operator(staged, locations, uploads, executor)?;
+        let op = op.layer(RetryLayer::new().with_min_delay(Duration::from_millis(1)));
+        let writer = op.writer_with("dest").concurrent(concurrent);
+        let writer = if staged { writer.chunk(4) } else { writer };
+        Ok((writer.await?, requests))
+    }
+
+    fn upload_operator(
+        staged: bool,
+        locations: Vec<Reply>,
+        uploads: Vec<Reply>,
+        executor: Executor,
+    ) -> Result<(Operator, Arc<Mutex<Vec<String>>>)> {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let transport = UploadTransport {
+            locations: Mutex::new(locations.into()),
+            uploads: Mutex::new(uploads.into()),
+            requests: requests.clone(),
+        };
+        let mut builder = crate::Webhdfs::default().endpoint("http://namenode");
+        if staged {
+            builder = builder.atomic_write_dir("tmp/");
+        }
+        let ctx = OperationContext::new()
+            .with_http_transport(HttpTransporter::new(transport))
+            .with_executor(executor);
+        Ok((Operator::new(builder)?.with_context(ctx), requests))
+    }
+
+    async fn write_all(writer: &mut Writer) -> Result<Metadata> {
+        writer.write("data").await?;
+        writer.close().await
+    }
+
+    async fn write_two_blocks(writer: &mut Writer) -> Result<Metadata> {
+        writer.write("dataDATA").await?;
+        writer.close().await
+    }
+
+    fn requests_of(requests: &Arc<Mutex<Vec<String>>>, op: &str) -> Vec<String> {
+        let prefix = format!("{op} ");
+        let requests = requests.lock().unwrap();
+        let paths = requests.iter().filter_map(|v| v.strip_prefix(&prefix));
+        paths.map(str::to_string).collect()
+    }
+
+    /// Neither a path nor its data went to a DataNode twice, and nothing was committed.
+    fn assert_sent_once(requests: &Arc<Mutex<Vec<String>>>) {
+        for op in ["UPLOAD", "DATA"] {
+            let sent = requests_of(requests, op);
+            let mut unique = sent.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(unique.len(), sent.len(), "{sent:?}");
+            assert!(!sent.is_empty());
+        }
+        assert!(requests_of(requests, "CONCAT").is_empty());
+        assert!(!requests_of(requests, "DELETE").contains(&"dest".to_string()));
+    }
+
+    #[tokio::test]
+    async fn upload_with_unknown_outcome_is_final() -> Result<()> {
+        let failures: [fn() -> Reply; 5] = [
+            || Reply::Lost,
+            // A gateway status does not tell whether the DataNode got the request.
+            || reply(StatusCode::SERVICE_UNAVAILABLE, ""),
+            || reply(StatusCode::GATEWAY_TIMEOUT, ""),
+            || {
+                reply(
+                    StatusCode::FORBIDDEN,
+                    r#"{"RemoteException":{"exception":"StandbyException","javaClassName":"org.apache.hadoop.ipc.StandbyException","message":"Operation category WRITE is not supported in state standby"}}"#,
+                )
+            },
+            // HttpFS lost its own connection to the NameNode.
+            || {
+                reply(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    r#"{"RemoteException":{"exception":"SocketException","javaClassName":"java.net.SocketException","message":"Connection reset"}}"#,
+                )
+            },
+        ];
+        for layout in LAYOUTS {
+            for failure in failures {
+                let (mut writer, requests) = upload_writer(layout, vec![], vec![failure()]).await?;
+                let first = if layout.0 {
+                    write_two_blocks(&mut writer).await.unwrap_err()
+                } else {
+                    write_all(&mut writer).await.unwrap_err()
+                };
+                assert!(!first.is_temporary(), "{first}");
+
+                let second = writer.close().await.unwrap_err();
+                assert!(!second.is_temporary(), "{second}");
+                assert_eq!(second.to_string(), first.to_string());
+                assert_sent_once(&requests);
+
+                // Abort still removes what the failed upload may have left behind.
+                writer.abort().await?;
+                if layout.0 {
+                    let deleted = requests_of(&requests, "DELETE");
+                    for staged in requests_of(&requests, "UPLOAD") {
+                        assert!(deleted.contains(&staged), "{staged} {deleted:?}");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn canceled_upload_is_not_sent_again() -> Result<()> {
+        // Concurrent uploads run in their own tasks, which survive a dropped future.
+        for layout in [(false, 1), (true, 1)] {
+            let (mut writer, requests) =
+                upload_writer(layout, vec![], vec![Reply::Pending]).await?;
+            let write = async {
+                if layout.0 {
+                    write_two_blocks(&mut writer).await
+                } else {
+                    write_all(&mut writer).await
+                }
+            };
+            let result = tokio::time::timeout(Duration::from_millis(50), write).await;
+            assert!(result.is_err());
+
+            let first = writer.close().await.unwrap_err();
+            assert!(!first.is_temporary(), "{first}");
+            assert!(first.to_string().contains("canceled"), "{first}");
+            let second = writer.close().await.unwrap_err();
+            assert_eq!(second.to_string(), first.to_string());
+            assert_sent_once(&requests);
+        }
+        Ok(())
+    }
+
+    /// Ends every task of a writer after 50 ms, like the I/O timeout of `TimeoutLayer`.
+    struct TimeoutExecutor(TokioExecutor);
+
+    impl Execute for TimeoutExecutor {
+        fn execute(&self, f: BoxedStaticFuture<()>) {
+            self.0.execute(f)
+        }
+
+        fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
+            self.0.sleep(Duration::from_millis(50))
+        }
+    }
+
+    #[tokio::test]
+    async fn timed_out_block_is_not_temporary() -> Result<()> {
+        for concurrent in [1, 2] {
+            let executor = Executor::with(TimeoutExecutor(TokioExecutor::default()));
+            let (op, requests) = upload_operator(true, vec![], vec![Reply::Pending], executor)?;
+            let writer = op.writer_with("dest").concurrent(concurrent).chunk(4);
+            let mut writer = writer.await?;
+
+            let first = write_two_blocks(&mut writer).await.unwrap_err();
+            assert!(!first.is_temporary(), "{first}");
+            let second = writer.close().await.unwrap_err();
+            assert_eq!(second.to_string(), first.to_string());
+            assert_sent_once(&requests);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_upload_outranks_other_errors() -> Result<()> {
+        // The first block is rejected after the upload of the second one got lost.
+        let rejected = Response::builder().status(StatusCode::BAD_REQUEST);
+        let rejected = Reply::AfterUpload(rejected.body(Buffer::new()).unwrap());
+        let (mut writer, requests) =
+            upload_writer((true, 2), vec![rejected], vec![Reply::Lost]).await?;
+
+        let first = write_two_blocks(&mut writer).await.unwrap_err();
+        let second = writer.close().await.unwrap_err();
+        assert_eq!(second.to_string(), first.to_string());
+        assert_sent_once(&requests);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn no_upload_starts_after_another_one_failed() {
+        let location = Response::new(Buffer::from(r#"{"Location":"http://datanode/"}"#));
+        let (writer, requests) = writer_with_responses("dest", vec![location]);
+        writer.failed_upload.set(lost());
+        let block = writer.new_block_id();
+        let data = Buffer::from("a");
+        let err = writer.write_block(&block, 1, data).await.unwrap_err();
+        assert!(!err.is_temporary(), "{err}");
+        assert_eq!(sent(&requests), ["CREATE"]);
+    }
+
+    #[tokio::test]
+    async fn upload_that_cannot_arrive_later_is_retried() -> Result<()> {
+        let refused_connection = || {
+            let err = io::Error::from(io::ErrorKind::ConnectionRefused);
+            let err = anyhow::Error::new(err).context("tcp connect error");
+            let err = Error::new(ErrorKind::Unexpected, "send http request").set_source(err);
+            Reply::Failed(err.set_temporary())
+        };
+        for layout in LAYOUTS {
+            for (locations, uploads) in [
+                // The NameNode only names a DataNode, so any failure is safe to repeat.
+                (vec![Reply::Lost], vec![]),
+                (vec![reply(StatusCode::SERVICE_UNAVAILABLE, "")], vec![]),
+                (vec![], vec![safe_mode()]),
+                (
+                    vec![],
+                    vec![reply(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        r#"{"RemoteException":{"message":"Cannot create file/dest. Name node is in safe mode.","exception":"RemoteException","javaClassName":"org.apache.hadoop.ipc.RemoteException"}}"#,
+                    )],
+                ),
+                (vec![], vec![refused_connection()]),
+            ] {
+                let failed_uploads = uploads.len();
+                let (mut writer, requests) = upload_writer(layout, locations, uploads).await?;
+                let blocks = if layout.0 {
+                    write_two_blocks(&mut writer).await?;
+                    2
+                } else {
+                    write_all(&mut writer).await?;
+                    1
+                };
+                assert_eq!(requests_of(&requests, "CREATE").len(), blocks + 1);
+                assert_eq!(
+                    requests_of(&requests, "UPLOAD").len(),
+                    blocks + failed_uploads
+                );
+            }
+        }
         Ok(())
     }
 }

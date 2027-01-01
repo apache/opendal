@@ -112,10 +112,6 @@ pub struct Reader {
 struct WriteSource(Arc<ReadContext>);
 
 impl oio::Read for WriteSource {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.0.check_range(range)
-    }
-
     #[cfg(not(target_arch = "wasm32"))]
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let stream = BufferStream::create(self.0.clone(), range, None).await?;
@@ -630,10 +626,10 @@ impl Reader {
     /// the end without resolving the length, and subsequent reads return EOF. Explicit bounded
     /// ranges continue to reject seeks beyond their logical end.
     ///
-    /// When a native suffix read has no complete object length, this adapter
-    /// streams the suffix directly. A seek that needs the suffix length can
-    /// drain the response to determine it. If that seek fails or is cancelled,
-    /// the next read can reopen the suffix and resume at the same logical position.
+    /// Without a content length hint, this adapter streams the suffix directly.
+    /// A seek that needs the suffix length can drain the response to determine
+    /// it. If that seek fails or is cancelled, the next read can reopen the
+    /// suffix and resume at the same logical position.
     ///
     /// # Notes
     ///

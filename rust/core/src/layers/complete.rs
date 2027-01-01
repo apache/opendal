@@ -718,16 +718,6 @@ impl SuffixReader {
 }
 
 impl oio::Read for SuffixReader {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        if matches!(range, BytesRange::Suffix { size } if size > 0) {
-            if self.args.content_length_hint().is_none() {
-                self.check_stat_for_suffix()?;
-            }
-            return Ok(());
-        }
-        self.inner.check_range(range)
-    }
-
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         match range {
             BytesRange::Suffix { size } => {
@@ -760,10 +750,6 @@ impl<R> CompleteReader<R> {
 }
 
 impl<R: oio::Read> oio::Read for CompleteReader<R> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.inner.check_range(range)
-    }
-
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let (rp, stream) = self.inner.open(range).await?;
         let require_start = !range.is_suffix() && range.size().is_some_and(|size| size > 0);

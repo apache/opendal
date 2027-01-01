@@ -331,6 +331,19 @@ HTTP transports now implement `HttpBodyStream::poll_next` for their body
 streams. `HttpBody::new`, `map_inner`, and `into_stream` use this trait.
 Use `HttpBody::empty()` or `HttpBody::from_buffer(buf)` for fixed bodies.
 
+## Stream suffix reads in Rust 0.61
+
+Without a `content_length_hint`, OpenDAL streams a suffix even when you set
+`chunk`. Supply the full object length to split the suffix into forward
+ranges. Handle errors from opening the suffix when consuming the stream
+or async reader.
+
+Custom readers should remove `raw::oio::Read::check_range` and
+`raw::oio::ReadDyn::check_range_dyn` implementations. Routing layers should
+call `OpRead::check_range` with the target capability in `open` and `read`.
+Remove calls to `OpStat::is_suffix_length_lookup` and validate each stat
+against the target's stat capabilities.
+
 ## Stream writes from Rust readers
 
 Operator write methods now accept `impl Into<WriteInput>`. Existing `Into<Buffer>` arguments still work. Code naming the underlying `FutureWrite` argument tuple must replace `(WriteOptions, Buffer)` with `(WriteOptions, WriteInput)`. Incremental writers still accept buffers.

@@ -384,10 +384,6 @@ impl<R: oio::ReadStream> oio::ReadStream for FastraceWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for FastraceWrapper<R> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.inner.check_range(range)
-    }
-
     fn open(
         &self,
         range: BytesRange,

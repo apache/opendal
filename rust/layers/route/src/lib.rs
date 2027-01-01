@@ -349,22 +349,19 @@ struct RouteReader {
 }
 
 impl oio::Read for RouteReader {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
+    async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         self.args
             .check_range(&self.capability, range)
             .map_err(|err| err.with_context("service", self.scheme))?;
-        self.inner.check_range_dyn(range)
-    }
-
-    async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-        self.check_range(range)?;
         self.inner
             .open_dyn(self.args.resolve_range_with_hint(range))
             .await
     }
 
     async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
-        self.check_range(range)?;
+        self.args
+            .check_range(&self.capability, range)
+            .map_err(|err| err.with_context("service", self.scheme))?;
         self.inner
             .read_dyn(self.args.resolve_range_with_hint(range))
             .await
@@ -856,8 +853,9 @@ mod tests {
         }
 
         async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {
+            assert!(self.capability.stat());
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(RpStat::new(MetadataBuilder::file(0).build()))
+            Ok(RpStat::new(MetadataBuilder::file(10).build()))
         }
 
         fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
@@ -991,30 +989,40 @@ mod tests {
         ] {
             assert!(op.read_with("blocked/file").range(empty).await?.is_empty());
         }
-        let err = op
-            .read_with("blocked/file")
-            .range(range)
-            .limit(0)
-            .await
-            .unwrap_err();
+        assert!(
+            op.read_with("blocked/file")
+                .range(range)
+                .limit(0)
+                .await?
+                .is_empty()
+        );
+
+        let raw = op
+            .service()
+            .read(op.context(), "blocked/file", OpRead::new())?;
+        let err = raw.read_dyn(range).await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unsupported);
 
         for path in ["blocked/file", "native/file"] {
             let read = op.read_with(path).range(range).chunk(2).await;
             let reader = op.reader_with(path).chunk(2).await?;
             let stream = reader.read(range).await;
-            let futures = reader.into_futures_async_read(range).await;
-            if path.starts_with("blocked/") {
+            let mut futures = reader.into_futures_async_read(range).await?;
+            let buffered = futures.read_to_end_buffer().await;
+            if path == "blocked/file" {
                 assert_eq!(read.unwrap_err().kind(), ErrorKind::Unsupported);
                 assert_eq!(stream.unwrap_err().kind(), ErrorKind::Unsupported);
-                assert_eq!(futures.unwrap_err().kind(), ErrorKind::Unsupported);
+                let err = buffered
+                    .unwrap_err()
+                    .into_inner()
+                    .unwrap()
+                    .downcast::<Error>()
+                    .unwrap();
+                assert_eq!(err.kind(), ErrorKind::Unsupported);
             } else {
                 assert_eq!(read?.to_bytes(), "6789");
                 assert_eq!(stream?.to_bytes(), "6789");
-                assert_eq!(
-                    futures?.read_to_end_buffer().await.unwrap().to_bytes(),
-                    "6789"
-                );
+                assert_eq!(buffered.unwrap().to_bytes(), "6789");
             }
         }
         use std::sync::atomic::Ordering::SeqCst;
@@ -1025,18 +1033,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn routed_copy_from_checks_suffix_before_stat() -> Result<()> {
-        let (blocked, calls) =
-            build_cap_operator("blocked", Capability::new().with_read(true).with_stat(true));
+    async fn routed_copy_from_resolves_suffix_before_dispatching_a_forward_read() -> Result<()> {
+        let (source, calls) =
+            build_cap_operator("source", Capability::new().with_read(true).with_stat(true));
         let op = build_memory_operator()?
-            .layer(RouteLayer::builder().route("blocked/**", blocked).build()?);
+            .layer(RouteLayer::builder().route("source/**", source).build()?);
         let mut writer = op.writer("target").await?;
-        let result = writer
-            .copy_from("blocked/file", BytesRange::suffix(4))
-            .await;
-        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
-        assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
-        writer.abort().await?;
+        writer
+            .copy_from("source/file", BytesRange::suffix(4))
+            .await?;
+        writer.close().await?;
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(op.read("target").await?.to_bytes(), "6789");
         Ok(())
     }
 

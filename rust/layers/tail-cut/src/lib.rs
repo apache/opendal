@@ -596,10 +596,6 @@ impl<R: oio::ReadStream> oio::ReadStream for TailCutWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for TailCutWrapper<R> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.inner.check_range(range)
-    }
-
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let (rp, stream) = self
             .state

@@ -18,7 +18,6 @@
 use std::ops::Range;
 use std::sync::OnceLock;
 
-use crate::raw::oio::Read as _;
 use crate::raw::*;
 use crate::*;
 
@@ -117,17 +116,8 @@ impl ReadContext {
             self.args
                 .check_range(&self.srv.capability(), range)
                 .map_err(|err| err.with_context("service", self.srv.info().scheme()))?;
-            self.reader.check_range(range)?;
         }
         Ok(())
-    }
-
-    async fn stat_content_length(&self, op_stat: OpStat) -> Result<u64> {
-        op_stat
-            .check(&self.srv.capability())
-            .map_err(|err| err.with_context("service", self.srv.info().scheme()))?;
-
-        stat_read_length(&self.ctx, &self.srv, self.path(), op_stat).await
     }
 
     pub(crate) async fn content_length(&self) -> Result<u64> {
@@ -139,93 +129,10 @@ impl ReadContext {
             return Ok(v);
         }
 
-        self.stat_content_length(OpStat::from_read(self.args()))
-            .await
-    }
-
-    pub(crate) async fn suffix_content_length(&self) -> Result<Option<u64>> {
-        if let Some(metadata) = self.metadata().filter(|metadata| metadata.is_file()) {
-            return Ok(Some(metadata.content_length()));
-        }
-
-        // A reader can stream a suffix directly when a stat cannot supply its length.
-        let Some(args) = OpStat::for_suffix_length(self.args()) else {
-            return Ok(None);
-        };
-        match self.stat_content_length(args).await {
-            Ok(length) => Ok(Some(length)),
-            Err(err) if err.kind() == ErrorKind::Unsupported => Ok(None),
-            Err(err) => Err(err),
-        }
-    }
-
-    /// Open the first range of a suffix read resolved ahead of time, revalidating
-    /// the object size against `RpRead` metadata or re-stating once on
-    /// `RangeNotSatisfied`.
-    pub(crate) async fn open_revalidated_suffix(
-        &self,
-        reval: &mut SuffixRevalidation,
-        plan_first: impl Fn(Range<u64>) -> Option<BytesRange>,
-    ) -> Result<Option<RevalidatedSuffixOpen>> {
-        let mut retried = false;
-        loop {
-            let full_range = reval.resolved_range();
-            let Some(first_range) = plan_first(full_range.clone()) else {
-                return Ok(None);
-            };
-            match self.reader.open(first_range).await {
-                Ok((rp, reader)) => {
-                    if let Some(actual_len) = rp
-                        .metadata()
-                        .filter(|m| m.is_file())
-                        .map(Metadata::content_length)
-                        && actual_len != reval.expected_len
-                    {
-                        drop(reader);
-                        let expected_len = reval.expected_len;
-                        reval.expected_len = actual_len;
-                        if !retried {
-                            retried = true;
-                            continue;
-                        }
-                        return Err(Error::new(
-                            ErrorKind::Conflict,
-                            "object size changed while resolving suffix read",
-                        )
-                        .set_temporary()
-                        .with_operation(Operation::Read)
-                        .with_context("service", self.srv.info().scheme())
-                        .with_context("path", &self.path)
-                        .with_context("expected_size", expected_len.to_string())
-                        .with_context("actual_size", actual_len.to_string()));
-                    }
-                    return Ok(Some(RevalidatedSuffixOpen {
-                        full_range,
-                        first_range,
-                        rp,
-                        reader,
-                    }));
-                }
-                Err(err) if err.kind() == ErrorKind::RangeNotSatisfied && !retried => {
-                    let Some(args) = OpStat::for_suffix_length(self.args()) else {
-                        return Err(err);
-                    };
-                    let new_len = match self.stat_content_length(args).await {
-                        Ok(length) => length,
-                        Err(stat_error) if stat_error.kind() == ErrorKind::Unsupported => {
-                            return Err(err);
-                        }
-                        Err(stat_error) => return Err(stat_error),
-                    };
-                    if new_len == reval.expected_len {
-                        return Err(err);
-                    }
-                    retried = true;
-                    reval.expected_len = new_len;
-                }
-                Err(err) => return Err(err),
-            }
-        }
+        let args = OpStat::from_read(self.args());
+        args.check(&self.srv.capability())
+            .map_err(|err| err.with_context("service", self.srv.info().scheme()))?;
+        stat_read_length(&self.ctx, &self.srv, self.path(), args).await
     }
 
     /// Parse the range into an absolute bounded range.
@@ -286,35 +193,6 @@ pub(crate) async fn stat_read_length(
         );
     }
     Ok(metadata.content_length())
-}
-
-/// State required to revalidate a suffix range that was resolved via `stat`
-/// before opening the first read request.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SuffixRevalidation {
-    suffix_size: u64,
-    expected_len: u64,
-}
-
-impl SuffixRevalidation {
-    pub(crate) fn new(suffix_size: u64, expected_len: u64) -> Self {
-        Self {
-            suffix_size,
-            expected_len,
-        }
-    }
-
-    pub(crate) fn resolved_range(&self) -> Range<u64> {
-        let start = self.expected_len.saturating_sub(self.suffix_size);
-        start..self.expected_len
-    }
-}
-
-pub(crate) struct RevalidatedSuffixOpen {
-    pub(crate) full_range: Range<u64>,
-    pub(crate) first_range: BytesRange,
-    pub(crate) rp: RpRead,
-    pub(crate) reader: Box<dyn oio::ReadStreamDyn>,
 }
 
 #[cfg(test)]

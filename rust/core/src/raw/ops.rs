@@ -715,7 +715,6 @@ enum ReadField {
     Version,
     ContentLengthHint,
     StatChecksum,
-    SuffixLengthLookup,
 }
 
 impl OpRead {
@@ -1241,23 +1240,6 @@ impl OpStat {
         }
     }
 
-    pub(crate) fn for_suffix_length(value: &OpRead) -> Option<Self> {
-        // Routing layers distinguish a suffix length lookup from a user stat.
-        Some(Self {
-            values: value
-                .values
-                .try_replace(ReadField::SuffixLengthLookup as usize, b"")
-                .ok()?,
-        })
-    }
-
-    /// Return whether this stat is a length lookup for a suffix read.
-    pub fn is_suffix_length_lookup(&self) -> bool {
-        self.values
-            .get(ReadField::SuffixLengthLookup as usize)
-            .is_some()
-    }
-
     /// Validate stat `options` against `capability` and freeze them into
     /// service-ready arguments.
     ///
@@ -1286,14 +1268,6 @@ impl OpStat {
     /// Returns [`ErrorKind::Unsupported`] if any set version or conditional
     /// option is not advertised by `capability`.
     pub fn check(&self, capability: &Capability) -> Result<()> {
-        if self.is_suffix_length_lookup() {
-            if !capability.read_with_suffix() {
-                return Err(new_unsupported_error(Operation::Read, "suffix range"));
-            }
-            if !capability.stat() {
-                return Err(new_unsupported_error(Operation::Stat, ""));
-            }
-        }
         if !capability.stat_with_version() && self.version().is_some() {
             return Err(new_unsupported_error(Operation::Stat, "version"));
         }
@@ -2702,10 +2676,7 @@ mod tests {
 
         let stat = OpStat::from_read(&args);
         assert!(stat.checksum());
-        let suffix = OpStat::for_suffix_length(&args).unwrap();
-        assert!(suffix.is_suffix_length_lookup());
-        assert!(suffix.checksum());
-        assert_eq!(suffix.version(), Some("version"));
+        assert_eq!(stat.version(), Some("version"));
         assert_eq!(stat.if_modified_since(), Some(modified));
         assert_eq!(stat.override_cache_control(), Some("no-cache"));
 

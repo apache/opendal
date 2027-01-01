@@ -769,7 +769,6 @@ impl Operator {
         let reader = srv.read(&ctx, &path, args.clone())?;
         let read_context = ReadContext::new(ctx, srv, path, args, opts, reader);
         if limit == Some(0) || range.size() == Some(0) {
-            read_context.check_range(range)?;
             return Ok(Buffer::new());
         }
 

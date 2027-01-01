@@ -228,9 +228,9 @@ RELEASED_OPTIONS = [
             ),
             (
                 (
-                    "Open-ended and suffix ranges have the same length lookup rules as\n"
-                    "[`ReadOptions::chunk`]. OpenDAL can also plan these ranges from the\n"
-                    "complete length observed by an earlier read from this reader."
+                    "Open-ended and suffix ranges follow [`ReadOptions::chunk`]. For an\n"
+                    "open-ended range, OpenDAL can also use the complete length observed\n"
+                    "by an earlier read from this reader."
                 ),
                 (
                     "`opendal_operator_reader_with()` with a positive `chunk` first stats the file\n"

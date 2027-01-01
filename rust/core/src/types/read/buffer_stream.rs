@@ -31,26 +31,13 @@ use crate::raw::oio::ReadStream as _;
 use crate::raw::*;
 use crate::*;
 
-/// The range a [`StreamingReader`] opens over its lifetime.
-#[derive(Clone, Copy)]
-enum PendingRange {
-    /// A caller-provided range, opened as-is.
-    Range(BytesRange),
-    /// A suffix range resolved via `stat`, revalidated on open.
-    Suffix(SuffixRevalidation),
-    /// The range has been opened; later reads drain the open reader.
-    Opened,
-}
-
 /// StreamingReader will stream the content of the file without reading into
 /// memory first.
 ///
 /// StreamingReader is good for small memory footprint and optimized for latency.
 pub struct StreamingReader {
     ctx: Arc<ReadContext>,
-    pending: PendingRange,
-    /// The suffix range after revalidation, reported to `BufferStream`.
-    revalidated_range: Option<Range<u64>>,
+    pending: Option<BytesRange>,
     /// Object length reported by this stream's open of an unresolved suffix.
     suffix_object_length: Option<u64>,
     reader: Option<Box<dyn oio::ReadStreamDyn>>,
@@ -62,26 +49,10 @@ impl StreamingReader {
     fn new(ctx: Arc<ReadContext>, range: BytesRange) -> Self {
         Self {
             ctx,
-            pending: PendingRange::Range(range),
-            revalidated_range: None,
+            pending: Some(range),
             suffix_object_length: None,
             reader: None,
         }
-    }
-
-    #[inline]
-    fn with_suffix_revalidation(ctx: Arc<ReadContext>, reval: SuffixRevalidation) -> Self {
-        Self {
-            ctx,
-            pending: PendingRange::Suffix(reval),
-            revalidated_range: None,
-            suffix_object_length: None,
-            reader: None,
-        }
-    }
-
-    fn take_revalidated_range(&mut self) -> Option<Range<u64>> {
-        self.revalidated_range.take()
     }
 
     /// Open the pending range.
@@ -89,57 +60,24 @@ impl StreamingReader {
     /// The reader advances only after `open` succeeds, so a failed or
     /// cancelled open retries the same range instead of skipping it.
     async fn open(&mut self) -> Result<Option<Box<dyn oio::ReadStreamDyn>>> {
-        match self.pending {
-            PendingRange::Opened => Ok(None),
-            PendingRange::Range(range) if range.size() == Some(0) => {
-                self.pending = PendingRange::Opened;
-                Ok(None)
-            }
-            PendingRange::Range(range) => {
-                let (rp, reader) = self.ctx.reader().open(range).await?;
-                self.pending = PendingRange::Opened;
-                if range.is_suffix() {
-                    self.suffix_object_length = rp
-                        .metadata()
-                        .filter(|meta| meta.is_file())
-                        .map(Metadata::content_length);
-                }
-                self.ctx.observe_read_response(rp);
-                Ok(Some(reader))
-            }
-            PendingRange::Suffix(mut reval) => {
-                let opened = self
-                    .ctx
-                    .open_revalidated_suffix(&mut reval, |full| {
-                        (full.start < full.end)
-                            .then(|| BytesRange::new(full.start, Some(full.end - full.start)))
-                    })
-                    .await;
-
-                match opened {
-                    Ok(Some(RevalidatedSuffixOpen {
-                        full_range,
-                        rp,
-                        reader,
-                        ..
-                    })) => {
-                        self.pending = PendingRange::Opened;
-                        self.revalidated_range = Some(full_range);
-                        self.ctx.observe_read_response(rp);
-                        Ok(Some(reader))
-                    }
-                    Ok(None) => {
-                        self.pending = PendingRange::Opened;
-                        self.revalidated_range = Some(reval.resolved_range());
-                        Ok(None)
-                    }
-                    Err(err) => {
-                        self.pending = PendingRange::Suffix(reval);
-                        Err(err)
-                    }
-                }
-            }
+        let Some(range) = self.pending else {
+            return Ok(None);
+        };
+        if range.size() == Some(0) {
+            self.pending = None;
+            return Ok(None);
         }
+
+        let (rp, reader) = self.ctx.reader().open(range).await?;
+        self.pending = None;
+        if range.is_suffix() {
+            self.suffix_object_length = rp
+                .metadata()
+                .filter(|meta| meta.is_file())
+                .map(Metadata::content_length);
+        }
+        self.ctx.observe_read_response(rp);
+        Ok(Some(reader))
     }
 
     async fn prepare_metadata(&mut self) -> Result<()> {
@@ -201,7 +139,6 @@ struct ChunkedReadOutput {
 
 #[derive(Clone, Copy)]
 enum RangeRevalidation {
-    Suffix(SuffixRevalidation),
     /// Extend a warmed open-ended plan from its original start offset.
     OpenEnded(u64),
     /// Schedule these additional bytes after the original plan.
@@ -301,70 +238,8 @@ impl ChunkedReader {
         self.tasks.is_errored()
     }
 
-    async fn open_revalidated_first_chunk(&mut self, mut reval: SuffixRevalidation) -> Result<()> {
-        let chunk = self.ctx.options().chunk();
-        let opened = self
-            .ctx
-            .open_revalidated_suffix(&mut reval, |full| {
-                let remaining = full.end - full.start;
-                if remaining == 0 {
-                    return None;
-                }
-                let read_size = chunk.map_or(remaining, |c| remaining.min(c as u64));
-                Some(BytesRange::new(full.start, Some(read_size)))
-            })
-            .await;
-
-        match opened {
-            Ok(Some(RevalidatedSuffixOpen {
-                full_range,
-                first_range,
-                rp,
-                reader,
-            })) => {
-                let read_size = first_range
-                    .size()
-                    .expect("revalidated suffix chunk must be bounded");
-                let total = full_range.end - full_range.start;
-                self.offset = full_range.start;
-                self.remaining = Some(total);
-                self.revalidated_range = Some(full_range);
-                self.revalidation = None;
-                self.ctx.observe_read_response(rp);
-                self.opened = Some(OpenedChunk {
-                    input: ChunkedReadInput {
-                        ctx: self.ctx.clone(),
-                        range: first_range,
-                        reader: Some(reader),
-                        observe_length: false,
-                    },
-                    planned: PlannedRange {
-                        range: first_range,
-                        next_offset: self.offset + read_size,
-                        next_remaining: Some(total - read_size),
-                    },
-                });
-                Ok(())
-            }
-            Ok(None) => {
-                let full_range = reval.resolved_range();
-                self.offset = full_range.start;
-                self.remaining = Some(0);
-                self.revalidated_range = Some(full_range);
-                self.revalidation = None;
-                Ok(())
-            }
-            Err(err) => {
-                self.revalidation = Some(RangeRevalidation::Suffix(reval));
-                Err(err)
-            }
-        }
-    }
-
     async fn prepare_metadata(&mut self) -> Result<()> {
-        if let Some(RangeRevalidation::Suffix(reval)) = self.revalidation {
-            self.open_revalidated_first_chunk(reval).await?;
-        } else if self.ctx.metadata().is_none()
+        if self.ctx.metadata().is_none()
             && self.opened.is_none()
             && let Some(planned) = self.plan_next_range()
         {
@@ -432,10 +307,6 @@ impl ChunkedReader {
 
 impl oio::ReadStream for ChunkedReader {
     async fn read(&mut self) -> Result<Buffer> {
-        if let Some(RangeRevalidation::Suffix(reval)) = self.revalidation {
-            self.open_revalidated_first_chunk(reval).await?;
-        }
-
         let observe_length = matches!(self.revalidation, Some(RangeRevalidation::OpenEnded(_)));
         while self.tasks.has_remaining() {
             if self.remaining == Some(0)
@@ -544,7 +415,7 @@ impl BufferStream {
         Self::from_range(ctx, BytesRange::new(offset, size), None, revalidation)
     }
 
-    /// Stream a suffix whose complete object length is unavailable.
+    /// Stream a suffix without resolving it into forward ranges.
     pub(crate) fn stream_suffix(ctx: Arc<ReadContext>, size: u64, limit: Option<u64>) -> Self {
         let range = if size == 0 {
             BytesRange::new(0, Some(0))
@@ -552,15 +423,6 @@ impl BufferStream {
             BytesRange::suffix(size)
         };
         Self::from_range(ctx, range, limit, None)
-    }
-
-    /// Create a new buffer stream for a suffix range resolved via `stat`,
-    /// revalidating the object size on the first read open.
-    pub(crate) fn new_suffix(ctx: Arc<ReadContext>, reval: SuffixRevalidation) -> Self {
-        let resolved = reval.resolved_range();
-        let revalidation =
-            (resolved.end > resolved.start).then_some(RangeRevalidation::Suffix(reval));
-        Self::from_range(ctx, resolved.into(), None, revalidation)
     }
 
     /// Create a stream, resolving the range first if chunk planning needs its size.
@@ -586,28 +448,20 @@ impl BufferStream {
                 "range end overflow: offset + size exceeds u64::MAX",
             ));
         }
+        if let BytesRange::Suffix { size } = range {
+            return Ok(Self::stream_suffix(ctx, size, limit));
+        }
+
         let mut revalidation = None;
         if ctx.options().chunk().is_some() {
-            if let BytesRange::Suffix { size } = range {
-                let Some(expected_len) = ctx.suffix_content_length().await? else {
-                    return Ok(Self::stream_suffix(ctx, size, limit));
-                };
-                let reval = SuffixRevalidation::new(size, expected_len);
-                let resolved = reval.resolved_range();
-                if resolved.end > resolved.start {
-                    revalidation = Some(RangeRevalidation::Suffix(reval));
-                }
-                range = resolved.into();
-            } else {
-                if let BytesRange::Range { offset, size: None } = range
-                    && limit.is_none()
-                    && ctx.args().content_length_hint().is_none()
-                    && ctx.metadata().is_some()
-                {
-                    revalidation = Some(RangeRevalidation::OpenEnded(offset));
-                }
-                range = ctx.parse_into_range(range).await?.into();
+            if let BytesRange::Range { offset, size: None } = range
+                && limit.is_none()
+                && ctx.args().content_length_hint().is_none()
+                && ctx.metadata().is_some()
+            {
+                revalidation = Some(RangeRevalidation::OpenEnded(offset));
             }
+            range = ctx.parse_into_range(range).await?.into();
         }
         Ok(Self::from_range(ctx, range, limit, revalidation))
     }
@@ -626,11 +480,6 @@ impl BufferStream {
         };
         let reader = if ctx.options().chunk().is_some() && !range.is_suffix() {
             TwoWays::Two(ChunkedReader::new(ctx.clone(), range, revalidation))
-        } else if let Some(RangeRevalidation::Suffix(reval)) = revalidation {
-            TwoWays::One(StreamingReader::with_suffix_revalidation(
-                ctx.clone(),
-                reval,
-            ))
         } else {
             TwoWays::One(StreamingReader::new(ctx.clone(), range))
         };
@@ -648,18 +497,16 @@ impl BufferStream {
     }
 
     fn sync_revalidated_range(&mut self, reader: &mut TwoWays<StreamingReader, ChunkedReader>) {
-        let revalidated = match reader {
-            TwoWays::One(v) => {
-                self.suffix_object_length = v.suffix_object_length;
-                v.take_revalidated_range()
+        match reader {
+            TwoWays::One(reader) => self.suffix_object_length = reader.suffix_object_length,
+            TwoWays::Two(reader) => {
+                if let Some(range) = reader.take_revalidated_range() {
+                    if self.exact {
+                        self.size = Some(range.end - range.start);
+                    }
+                    self.revalidated_range = Some(range);
+                }
             }
-            TwoWays::Two(v) => v.take_revalidated_range(),
-        };
-        if let Some(range) = revalidated {
-            if self.exact {
-                self.size = Some(range.end - range.start);
-            }
-            self.revalidated_range = Some(range);
         }
     }
 
@@ -1233,221 +1080,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_buffer_stream_chunk_revalidates_suffix_on_size_change() -> Result<()> {
-        use std::collections::VecDeque;
-        use std::sync::Mutex;
-
-        struct ChangingStreamRead {
-            contents: Arc<Mutex<VecDeque<Bytes>>>,
-            emit_metadata: bool,
-        }
-
-        impl oio::StreamRead for ChangingStreamRead {
-            async fn open(
-                &self,
-                range: BytesRange,
-            ) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-                let data = self
-                    .contents
-                    .lock()
-                    .expect("mutex must not poison")
-                    .pop_front()
-                    .expect("unexpected open call");
-                let content_range = range.to_content_range(data.len())?;
-                let slice = data.slice(content_range);
-                let rp = if self.emit_metadata {
-                    RpRead::new(MetadataBuilder::file(data.len() as u64).build())
-                } else {
-                    RpRead::default()
-                };
-                Ok((
-                    rp,
-                    Box::new(Buffer::from(slice)) as Box<dyn oio::ReadStreamDyn>,
-                ))
-            }
-        }
-
-        #[derive(Debug)]
-        struct ChangingSizeService {
-            stat_lens: Arc<Mutex<VecDeque<u64>>>,
-            contents: Arc<Mutex<VecDeque<Bytes>>>,
-            emit_metadata: bool,
-        }
-
-        impl Service for ChangingSizeService {
-            type Reader = oio::StreamReader<ChangingStreamRead>;
-            type Writer = ();
-            type Lister = ();
-            type Deleter = ();
-            type Copier = ();
-            type Composer = ();
-
-            fn info(&self) -> ServiceInfo {
-                ServiceInfo::with_scheme("mock")
-            }
-
-            fn capability(&self) -> Capability {
-                Capability::new()
-                    .with_stat(true)
-                    .with_read(true)
-                    .with_read_with_suffix(false)
-            }
-
-            fn hints(&self) -> Hints {
-                Hints::new()
-            }
-
-            async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {
-                let len = self
-                    .stat_lens
-                    .lock()
-                    .expect("mutex must not poison")
-                    .pop_front()
-                    .expect("unexpected stat call");
-                Ok(RpStat::new(MetadataBuilder::file(len).build()))
-            }
-
-            fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
-                Ok(oio::StreamReader::new(ChangingStreamRead {
-                    contents: self.contents.clone(),
-                    emit_metadata: self.emit_metadata,
-                }))
-            }
-
-            async fn create_dir(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: OpCreateDir,
-            ) -> Result<RpCreateDir> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            fn copy(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: &str,
-                _: OpCopy,
-            ) -> Result<Self::Copier> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            async fn rename(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: &str,
-                _: OpRename,
-            ) -> Result<RpRename> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            async fn presign(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: OpPresign,
-            ) -> Result<RpPresign> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-        }
-
-        let make_op = |stat_lens: Vec<u64>, contents: Vec<&'static [u8]>, emit_metadata: bool| {
-            let srv = Arc::new(ChangingSizeService {
-                stat_lens: Arc::new(Mutex::new(stat_lens.into())),
-                contents: Arc::new(Mutex::new(
-                    contents.into_iter().map(Bytes::from_static).collect(),
-                )),
-                emit_metadata,
-            }) as Servicer;
-            let ctx = OperationContext::default().with_executor(crate::test_executor());
-            Operator::assemble(srv, ctx, Fallbacks::default(), vec![])
-        };
-
-        // Growth (8 -> 12) with chunk(2) and concurrent(2): Suffix(4) returns b"89AB".
-        let op = make_op(vec![8], vec![b"0123456789AB"; 3], true);
-        let buf = op
-            .read_with("f")
-            .range(BytesRange::suffix(4))
-            .chunk(2)
-            .concurrent(2)
-            .await?;
-        assert_eq!(buf.to_bytes(), &b"89AB"[..]);
-
-        // Growth (8 -> 12) with Suffix(100) and chunk(4): returns full 12 bytes.
-        let op = make_op(vec![8], vec![b"0123456789AB"; 4], true);
-        let buf = op
-            .read_with("f")
-            .range(BytesRange::suffix(100))
-            .chunk(4)
-            .await?;
-        assert_eq!(buf.to_bytes(), &b"0123456789AB"[..]);
-
-        // Shrink (12 -> 6) with chunk(2): RangeNotSatisfied re-stats and returns b"2345".
-        let op = make_op(vec![12, 6], vec![b"012345"; 3], true);
-        let buf = op
-            .read_with("f")
-            .range(BytesRange::suffix(4))
-            .chunk(2)
-            .await?;
-        assert_eq!(buf.to_bytes(), &b"2345"[..]);
-
-        // Shrink to empty (8 -> 0) with chunk(2): returns empty without check_complete error.
-        let op = make_op(vec![8, 0], vec![b""], true);
-        let buf = op
-            .read_with("f")
-            .range(BytesRange::suffix(4))
-            .chunk(2)
-            .await?;
-        assert!(buf.is_empty());
-
-        // Repeated growth (8 -> 12 -> 16) with chunk(2) fails with temporary Conflict + context.
-        let op = make_op(vec![8], vec![b"0123456789AB", b"0123456789ABCDEF"], true);
-        let err = op
-            .read_with("f")
-            .range(BytesRange::suffix(4))
-            .chunk(2)
-            .await
-            .expect_err("repeated growth must fail");
-        assert_eq!(err.kind(), ErrorKind::Conflict);
-        assert!(err.is_temporary());
-        let msg = err.to_string();
-        assert!(msg.contains("path: f"), "missing path in {msg}");
-        assert!(
-            msg.contains("expected_size: 12"),
-            "missing expected_size in {msg}"
-        );
-        assert!(
-            msg.contains("actual_size: 16"),
-            "missing actual_size in {msg}"
-        );
-
-        // RpRead::default() (no metadata) with chunk(2) does not false-error.
-        let op = make_op(vec![8], vec![b"01234567"; 2], false);
-        let buf = op
-            .read_with("f")
-            .range(BytesRange::suffix(4))
-            .chunk(2)
-            .await?;
-        assert_eq!(buf.to_bytes(), &b"4567"[..]);
-
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn test_buffer_stream_terminates_after_truncated_eof_error() -> Result<()> {
         let make_stream = || async {
             let fault = Arc::new(ReadFault::new());
@@ -1699,45 +1331,6 @@ mod tests {
         })
         .await
         .expect("test timed out")
-    }
-
-    #[tokio::test]
-    async fn streaming_suffix_checks_the_reader_before_opening() -> Result<()> {
-        struct ForwardOnlyReader;
-
-        impl oio::Read for ForwardOnlyReader {
-            fn check_range(&self, range: BytesRange) -> Result<()> {
-                assert_eq!(range, BytesRange::suffix(4));
-                Err(Error::new(ErrorKind::Unsupported, "target rejects suffix"))
-            }
-
-            async fn open(&self, _: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-                panic!("range validation must precede open");
-            }
-
-            async fn read(&self, _: BytesRange) -> Result<(RpRead, Buffer)> {
-                panic!("range validation must precede read");
-            }
-        }
-
-        let op = Operator::new(services::Memory::default())?;
-        assert!(op.info().capability().read_with_suffix());
-        let ctx = Arc::new(ReadContext::new(
-            op.context().clone(),
-            op.service().clone(),
-            "file".to_string(),
-            OpRead::new(),
-            OpReader::new(),
-            Box::new(ForwardOnlyReader),
-        ));
-
-        let result = BufferStream::create(ctx, BytesRange::suffix(4), None).await;
-        let error = result
-            .err()
-            .expect("target validation should reject this stream");
-        assert_eq!(error.kind(), ErrorKind::Unsupported);
-        assert_eq!(error.message(), "target rejects suffix");
-        Ok(())
     }
 
     #[tokio::test]

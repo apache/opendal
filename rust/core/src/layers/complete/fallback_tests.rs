@@ -2219,13 +2219,18 @@ async fn assert_suffix_read(
     #[cfg(feature = "futures")]
     let future = match reader.into_futures_async_read(range).await {
         Ok(mut reader) => reader.read_to_end_buffer().await.map_err(|err| {
-            Error::new(
-                ErrorKind::Unexpected,
-                "failed to read suffix asynchronously",
-            )
-            .set_source(err)
+            *err.into_inner()
+                .expect("I/O error must wrap the read error")
+                .downcast::<Error>()
+                .expect("expected an OpenDAL error")
         }),
-        Err(error) => Err(error),
+        Err(error) => {
+            assert!(
+                !op.info().capability().read_with_suffix(),
+                "an advertised suffix must open lazily"
+            );
+            Err(error)
+        }
     };
     for (entry, result) in [
         ("Operator", read),

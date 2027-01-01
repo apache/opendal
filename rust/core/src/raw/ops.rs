@@ -113,7 +113,6 @@ pub struct OpDelete {
 }
 
 const OP_DELETE_RECURSIVE: u8 = 1;
-const OP_DELETE_DEFER_BATCH_FLUSH: u8 = 2;
 
 #[repr(usize)]
 enum DeleteField {
@@ -303,16 +302,6 @@ impl OpDelete {
             .with_context("path", path));
         }
         Ok(())
-    }
-
-    pub(crate) fn defer_batch_flush(&mut self) {
-        self.flags |= OP_DELETE_DEFER_BATCH_FLUSH;
-    }
-
-    pub(crate) fn take_deferred_batch_flush(&mut self) -> bool {
-        let deferred = self.flags & OP_DELETE_DEFER_BATCH_FLUSH != 0;
-        self.flags &= !OP_DELETE_DEFER_BATCH_FLUSH;
-        deferred
     }
 
     pub(crate) fn into_non_recursive(mut self) -> Self {

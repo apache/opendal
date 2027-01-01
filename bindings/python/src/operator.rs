@@ -3138,7 +3138,7 @@ impl AsyncOperator {
             chunk,
         };
         future_into_py(py, async move {
-            this.copy_options(&source, &target, opts)
+            this.copy_options(&source, &target, opts.into())
                 .await
                 .map_err(format_pyerr)?;
             Ok(None::<()>)
@@ -3299,7 +3299,7 @@ impl AsyncOperator {
         let target = target.to_string_lossy().to_string();
         let opts = RenameOptions { if_not_exists };
         future_into_py(py, async move {
-            this.rename_options(&source, &target, opts)
+            this.rename_options(&source, &target, opts.into())
                 .await
                 .map_err(format_pyerr)?;
             Ok(None::<()>)
@@ -3523,7 +3523,7 @@ impl AsyncOperator {
             if_not_exists,
         };
         future_into_py(py, async move {
-            this.restore_options(&path, opts)
+            this.restore_options(&path, opts.into())
                 .await
                 .map_err(format_pyerr)?;
             Ok(None::<()>)

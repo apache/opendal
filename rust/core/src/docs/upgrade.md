@@ -1,5 +1,29 @@
 # Unreleased
 
+## Provide a Reqsign crypto provider for GHAC v2 in Rust 0.61
+
+`opendal-service-ghac` now computes the cache service v2 version SHA-256 digest
+through the configured Reqsign `CryptoProvider` instead of a direct `sha2`
+dependency. When cache service v2 is active (`ACTIONS_CACHE_SERVICE_V2` set on
+non-GHES hosts), `Operator::new` returns `ErrorKind::ConfigInvalid` even for
+read-only callers unless a Reqsign `CryptoProvider` is available:
+
+- With default `opendal` features and `services-ghac` enabled on `opendal`,
+  `reqsign-default-crypto` supplies the provider automatically because
+  `services-ghac` activates `opendal-reqsign`.
+- With `opendal` using `--no-default-features --features services-ghac`, enable
+  `reqsign-default-crypto` alongside `services-ghac` (or enable
+  `opendal-reqsign/default-crypto`, or call
+  `opendal_reqsign::reqsign_core::crypto::install_default` before building the
+  operator).
+- If you depend directly on `opendal-service-ghac`, including alongside default
+  `opendal` without a signing service enabled on the facade, `opendal`'s
+  `reqsign-default-crypto` feature only forwards `opendal-reqsign?/default-crypto`
+  when `opendal` activates `opendal-reqsign`. Enable `services-ghac` and
+  `reqsign-default-crypto` on `opendal`, enable `opendal-reqsign/default-crypto`
+  directly, or call `opendal_reqsign::reqsign_core::crypto::install_default`
+  before building the operator.
+
 ## Remove emulated `copy` and `rename` from `services-postgresql` in Rust 0.61
 
 `opendal-service-postgresql` no longer advertises `copy`, `rename`, or `rename_with_if_not_exists` and returns `ErrorKind::Unsupported` for both operations. PostgreSQL does not provide native storage copy or rename primitives; emulating them with SQL transactions, isolation-level overrides, and post-failure probes falls outside OpenDAL's service adapter boundary. Callers that need to copy or move objects on PostgreSQL should read and write explicitly or manage SQL transactions directly.

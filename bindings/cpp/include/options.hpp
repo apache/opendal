@@ -616,6 +616,28 @@ struct ReaderOptions {
   /// Serial reads collect each result before starting the next read. Higher
   /// values can increase memory use.
   std::size_t prefetch{0};
+  /// Read only when the file has this exact version.
+  ///
+  /// The condition succeeds when the file exists and its version equals this
+  /// value. A file with a different version returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_version_match`, or, unless
+  /// `content_length_hint` is set,
+  /// `opendal::Capability::stat_with_if_version_match`.
+  std::optional<std::string> if_version_match{};
+  /// Read only when the file does not have this version.
+  ///
+  /// The condition succeeds when the file exists with a different version. A
+  /// file whose version equals this value returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_version_not_match`, or, unless
+  /// `content_length_hint` is set,
+  /// `opendal::Capability::stat_with_if_version_not_match`.
+  std::optional<std::string> if_version_not_match{};
 };
 
 /**

@@ -661,6 +661,8 @@ impl Operator {
                 stat_opts.version = opts.version.clone();
                 stat_opts.if_match = opts.if_match.clone();
                 stat_opts.if_none_match = opts.if_none_match.clone();
+                stat_opts.if_version_match = opts.if_version_match.clone();
+                stat_opts.if_version_not_match = opts.if_version_not_match.clone();
                 stat_opts.if_modified_since = opts.if_modified_since;
                 stat_opts.if_unmodified_since = opts.if_unmodified_since;
                 let meta = self.0.stat_options(path, stat_opts)?;

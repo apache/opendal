@@ -136,6 +136,8 @@ pub mod ffi {
         concurrent: usize,
         chunk: OptionalUsize,
         prefetch: usize,
+        if_version_match: OptionalString,
+        if_version_not_match: OptionalString,
     }
 
     struct FfiWriteOptions {
@@ -409,9 +411,9 @@ impl TryFrom<ffi::FfiReaderOptions> for opendal::options::ReaderOptions {
         options.concurrent = opts.concurrent;
         options.chunk = optional_usize(opts.chunk);
         options.prefetch = opts.prefetch;
+        options.if_version_match = optional_string(opts.if_version_match);
+        options.if_version_not_match = optional_string(opts.if_version_not_match);
         // Not exposed in C++ yet:
-        // - `if_version_match`
-        // - `if_version_not_match`
         // - `checksum`
         Ok(options)
     }

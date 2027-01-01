@@ -201,6 +201,8 @@ ffi::options::FfiReaderOptions ToFfiOptions(const ReaderOptions &options) {
       options.concurrent,
       ToFfiOptionalUsize(options.chunk),
       options.prefetch,
+      ToFfiOptionalString(options.if_version_match),
+      ToFfiOptionalString(options.if_version_not_match),
   };
 }
 

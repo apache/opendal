@@ -78,6 +78,8 @@ static_assert(offsetof(opendal_write_user_metadata_pair, value) == 8, "value mov
 
 ASSERT_SIGNATURE(opendal_write_options_new, struct opendal_write_options* (*)(void));
 ASSERT_SIGNATURE(opendal_write_options_free, void (*)(struct opendal_write_options*));
+ASSERT_SIGNATURE(opendal_write_options_set_checksum,
+    struct opendal_error* (*)(struct opendal_write_options*, const char*, const uint8_t*, uintptr_t));
 ASSERT_SIGNATURE(opendal_write_options_set_append, void (*)(struct opendal_write_options*, bool));
 ASSERT_SIGNATURE(opendal_write_options_set_cache_control,
     void (*)(struct opendal_write_options*, const char*));
@@ -439,6 +441,27 @@ TEST_F(OpendalWriteOptionsMemoryTest, IfNotChangedCopiesAndClearsMetadata)
     opendal_write_options_set_if_not_changed(opts, nullptr);
     EXPECT_EQ(write_with("file", opts), "ok");
     EXPECT_EQ(writer("file", opts), "create ok, write ok, write ok, close ok");
+    opendal_write_options_free(opts);
+}
+
+TEST_F(OpendalWriteOptionsMemoryTest, ValidatesAndClearsChecksums)
+{
+    auto* opts = opendal_write_options_new();
+    uint8_t digest[] = { 0, 1, 0, 2 };
+    EXPECT_EQ(result(opendal_write_options_set_checksum(nullptr, "any", nullptr, 0)), "ok");
+    EXPECT_EQ(result(opendal_write_options_set_checksum(opts, "crc32c", digest, sizeof(digest))), "ok");
+    EXPECT_EQ(write_with("file", opts), error(OPENDAL_UNSUPPORTED));
+    EXPECT_EQ(writer("file", opts), "create " + error(OPENDAL_UNSUPPORTED));
+
+    for (auto name : { "any", "fast", "unknown", "md5" }) {
+        EXPECT_EQ(result(opendal_write_options_set_checksum(opts, name, digest, sizeof(digest))), error(OPENDAL_CONFIG_INVALID));
+    }
+    EXPECT_EQ(result(opendal_write_options_set_checksum(opts, "crc32c", nullptr, 4)), error(OPENDAL_CONFIG_INVALID));
+    EXPECT_EQ(result(opendal_write_options_set_checksum(opts, nullptr, digest, 4)), error(OPENDAL_CONFIG_INVALID));
+    EXPECT_EQ(result(opendal_write_options_set_checksum(opts, "crc32c", digest, 0)), error(OPENDAL_CONFIG_INVALID));
+    EXPECT_EQ(write_with("file", opts), error(OPENDAL_UNSUPPORTED));
+    EXPECT_EQ(result(opendal_write_options_set_checksum(opts, nullptr, nullptr, 0)), "ok");
+    EXPECT_EQ(write_with("file", opts), "ok");
     opendal_write_options_free(opts);
 }
 

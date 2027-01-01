@@ -1594,7 +1594,18 @@ func newOpendalReaderOptions(ffi *bindings, o *readerOptions) (*opendalReaderOpt
 	return cOpts, nil
 }
 
-// WithWriteFn is a functional option for write operations.
+// WriteChecksum requests native write verification. Algorithm is "any" or
+// one of crc32c, crc64nvme, crc64ecma, md5, sha1, sha256.
+// A nil Digest lets the service compute the checksum. Supply raw bytes
+// with a named algorithm to require a match before commit.
+type WriteChecksum struct {
+	Algorithm string
+	Digest    []byte
+}
+
+// WriteOptions configures [Operator.WriteWith], [Operator.WriterWith] and [Operator.PresignWriteWith].
+//
+// A nil string pointer omits the option. An empty string is an explicit value.
 //
 // Each condition checks the file currently stored at the write path, and
 // the service evaluates it atomically with the write's visible commit:
@@ -1602,10 +1613,10 @@ func newOpendalReaderOptions(ffi *bindings, o *readerOptions) (*opendalReaderOpt
 //   - A false condition fails the write with
 //     an `*Error` whose `Code()` is `CodeConditionNotMatch` and leaves the previously
 //     visible file unchanged.
-//     `Operator.Writer` does not access storage, so depending on the service, a
+//     `Operator.WriterWith` does not access storage, so depending on the service, a
 //     check against the stored file fails `Writer.Write` or `Writer.Close` on the
-//     returned `Writer`. Combining `WriteWithIfNotChanged` with a
-//     conflicting `WriteWithIfMatch` or `WriteWithIfVersionMatch` fails before the writer
+//     returned `Writer`. Combining `WriteOptions.IfNotChanged` with a
+//     conflicting `WriteOptions.IfMatch` or `WriteOptions.IfVersionMatch` fails before the writer
 //     exists, without accessing storage.
 //   - A condition the service does not advertise through its capability fails
 //     the write with an `*Error` whose `Code()` is `CodeUnsupported`; OpenDAL never
@@ -1616,437 +1627,321 @@ func newOpendalReaderOptions(ffi *bindings, o *readerOptions) (*opendalReaderOpt
 //
 // See the conditional operation specification
 // for the complete cross-operation contract.
-type WithWriteFn func(*writeOptions)
+type WriteOptions struct {
+	// Sets append mode for this operation.
+	//
+	// # Capability
+	//
+	// Check `Capability.WriteCanAppend` before using this option.
+	//
+	// # Behavior
+	//
+	//   - By default, write operations overwrite existing files
+	//   - When append is set to true:
+	//   - New data will be appended to the end of existing file
+	//   - If file doesn't exist, it will be created
+	//   - If not supported, will return an error
+	//
+	// This operation allows adding data to existing files instead of overwriting them.
+	Append bool
 
-// WriteWithAppend sets the append option.
-//
-// Sets append mode for this operation.
-//
-// # Capability
-//
-// Check `Capability.WriteCanAppend` before using this option.
-//
-// # Behavior
-//
-//   - By default, write operations overwrite existing files
-//   - When append is set to true:
-//   - New data will be appended to the end of existing file
-//   - If file doesn't exist, it will be created
-//   - If not supported, will return an error
-//
-// This operation allows adding data to existing files instead of overwriting them.
-func WriteWithAppend(append bool) WithWriteFn {
-	return func(o *writeOptions) {
-		o.append = append
-	}
-}
+	// Sets Cache-Control header for this write operation.
+	//
+	// # Behavior
+	//
+	//   - If supported, sets Cache-Control as system metadata on the target file
+	//   - The value should follow HTTP Cache-Control header format
+	//   - If not supported, the value will be ignored
+	//
+	// This operation allows controlling caching behavior for the written content.
+	//
+	// # Use Cases
+	//
+	//   - Setting browser cache duration
+	//   - Configuring CDN behavior
+	//   - Optimizing content delivery
+	//   - Managing cache invalidation
+	//
+	// # References
+	//
+	//   - [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)
+	//   - [RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)
+	CacheControl *string
 
-// WriteWithCacheControl sets the cache_control option.
-//
-// Sets Cache-Control header for this write operation.
-//
-// # Behavior
-//
-//   - If supported, sets Cache-Control as system metadata on the target file
-//   - The value should follow HTTP Cache-Control header format
-//   - If not supported, the value will be ignored
-//
-// This operation allows controlling caching behavior for the written content.
-//
-// # Use Cases
-//
-//   - Setting browser cache duration
-//   - Configuring CDN behavior
-//   - Optimizing content delivery
-//   - Managing cache invalidation
-//
-// # References
-//
-//   - [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)
-//   - [RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func WriteWithCacheControl(cacheControl string) WithWriteFn {
-	return func(o *writeOptions) {
-		o.cacheControl = &cacheControl
-	}
-}
+	// Sets `Content-Type` header for this write operation.
+	//
+	// # Behavior
+	//
+	//   - If supported, sets Content-Type as system metadata on the target file
+	//   - The value should follow MIME type format (e.g. "text/plain", "image/jpeg")
+	//   - If not supported, the value will be ignored
+	//
+	// This operation allows specifying the media type of the content being written.
+	ContentType *string
 
-// WriteWithContentType sets the content_type option.
-//
-// Sets `Content-Type` header for this write operation.
-//
-// # Behavior
-//
-//   - If supported, sets Content-Type as system metadata on the target file
-//   - The value should follow MIME type format (e.g. "text/plain", "image/jpeg")
-//   - If not supported, the value will be ignored
-//
-// This operation allows specifying the media type of the content being written.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func WriteWithContentType(contentType string) WithWriteFn {
-	return func(o *writeOptions) {
-		o.contentType = &contentType
-	}
-}
+	// Sets Content-Disposition header for this write request.
+	//
+	// # Behavior
+	//
+	//   - If supported, sets Content-Disposition as system metadata on the target file
+	//   - The value should follow HTTP Content-Disposition header format
+	//   - Common values include:
+	//   - `inline` - Content displayed within browser
+	//   - `attachment` - Content downloaded as file
+	//   - `attachment; filename="example.jpg"` - Downloaded with specified filename
+	//   - If not supported, the value will be ignored
+	//
+	// This operation allows controlling how the content should be displayed or downloaded.
+	ContentDisposition *string
 
-// WriteWithContentDisposition sets the content_disposition option.
-//
-// Sets Content-Disposition header for this write request.
-//
-// # Behavior
-//
-//   - If supported, sets Content-Disposition as system metadata on the target file
-//   - The value should follow HTTP Content-Disposition header format
-//   - Common values include:
-//   - `inline` - Content displayed within browser
-//   - `attachment` - Content downloaded as file
-//   - `attachment; filename="example.jpg"` - Downloaded with specified filename
-//   - If not supported, the value will be ignored
-//
-// This operation allows controlling how the content should be displayed or downloaded.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func WriteWithContentDisposition(contentDisposition string) WithWriteFn {
-	return func(o *writeOptions) {
-		o.contentDisposition = &contentDisposition
-	}
-}
+	// Sets Content-Encoding header for this write request.
+	//
+	// # Behavior
+	//
+	//   - If supported, sets Content-Encoding as system metadata on the target file
+	//   - The value should follow HTTP Content-Encoding header format
+	//   - Common values include:
+	//   - `gzip` - Content encoded using gzip compression
+	//   - `deflate` - Content encoded using deflate compression
+	//   - `br` - Content encoded using Brotli compression
+	//   - `identity` - No encoding applied (default value)
+	//   - If not supported, the value will be ignored
+	//
+	// This operation allows specifying the encoding applied to the content being written.
+	ContentEncoding *string
 
-// WriteWithContentEncoding sets the content_encoding option.
-//
-// Sets Content-Encoding header for this write request.
-//
-// # Behavior
-//
-//   - If supported, sets Content-Encoding as system metadata on the target file
-//   - The value should follow HTTP Content-Encoding header format
-//   - Common values include:
-//   - `gzip` - Content encoded using gzip compression
-//   - `deflate` - Content encoded using deflate compression
-//   - `br` - Content encoded using Brotli compression
-//   - `identity` - No encoding applied (default value)
-//   - If not supported, the value will be ignored
-//
-// This operation allows specifying the encoding applied to the content being written.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func WriteWithContentEncoding(contentEncoding string) WithWriteFn {
-	return func(o *writeOptions) {
-		o.contentEncoding = &contentEncoding
-	}
-}
+	// Write only when the file at the write path has this exact ETag.
+	//
+	// The condition succeeds when the file exists and its ETag equals this
+	// value. A file with a different ETag, or a missing file, fails the
+	// write with an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete
+	// ETag values are portable; a wildcard such as `"*"` has no portable
+	// meaning here.
+	//
+	// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+	// service does not advertise `Capability.WriteWithIfMatch`.
+	IfMatch *string
 
-// WriteWithIfMatch sets the if_match option.
-//
-// Write only when the file at the write path has this exact ETag.
-//
-// The condition succeeds when the file exists and its ETag equals this
-// value. A file with a different ETag, or a missing file, fails the
-// write with an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete
-// ETag values are portable; a wildcard such as `"*"` has no portable
-// meaning here.
-//
-// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
-// service does not advertise `Capability.WriteWithIfMatch`.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func WriteWithIfMatch(ifMatch string) WithWriteFn {
-	return func(o *writeOptions) {
-		o.ifMatch = &ifMatch
-	}
-}
+	// Write only when the file at the write path does not have this ETag.
+	//
+	// With a concrete ETag value, the condition succeeds when the file has
+	// a different ETag or does not exist; the write then replaces or
+	// creates the file. A file whose ETag equals this value fails the write
+	// with an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete ETag
+	// values are portable; a wildcard such as `"*"` has no portable meaning
+	// here.
+	//
+	// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+	// service does not advertise
+	// `Capability.WriteWithIfNoneMatch`. Some services, such
+	// as `s3`, support `WriteOptions.IfNotExists` but not `WriteOptions.IfNoneMatch`; use
+	// `WriteOptions.IfNotExists` when you only need to guard against
+	// an existing file.
+	IfNoneMatch *string
 
-// WriteWithIfNoneMatch sets the if_none_match option.
-//
-// Write only when the file at the write path does not have this ETag.
-//
-// With a concrete ETag value, the condition succeeds when the file has
-// a different ETag or does not exist; the write then replaces or
-// creates the file. A file whose ETag equals this value fails the write
-// with an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete ETag
-// values are portable; a wildcard such as `"*"` has no portable meaning
-// here.
-//
-// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
-// service does not advertise
-// `Capability.WriteWithIfNoneMatch`. Some services, such
-// as `s3`, support `WriteWithIfNotExists` but not `WriteWithIfNoneMatch`; use
-// `WriteWithIfNotExists` when you only need to guard against
-// an existing file.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func WriteWithIfNoneMatch(ifNoneMatch string) WithWriteFn {
-	return func(o *writeOptions) {
-		o.ifNoneMatch = &ifNoneMatch
-	}
-}
+	// Write only when no file exists at the write path.
+	//
+	// The condition succeeds when the path is empty, so the write creates
+	// the file. An existing file fails the write with
+	// an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+	//
+	// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+	// service does not advertise
+	// `Capability.WriteWithIfNotExists`.
+	IfNotExists bool
 
-// WriteWithIfNotExists sets the if_not_exists option.
-//
-// Write only when no file exists at the write path.
-//
-// The condition succeeds when the path is empty, so the write creates
-// the file. An existing file fails the write with
-// an `*Error` whose `Code()` is `CodeConditionNotMatch`.
-//
-// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
-// service does not advertise
-// `Capability.WriteWithIfNotExists`.
-func WriteWithIfNotExists(ifNotExists bool) WithWriteFn {
-	return func(o *writeOptions) {
-		o.ifNotExists = ifNotExists
-	}
-}
+	// Sets concurrent write operations for this writer.
+	//
+	// # Behavior
+	//
+	//   - By default, OpenDAL writes files sequentially
+	//   - `0` has the same behavior as `1`
+	//   - When concurrent is greater than `1`:
+	//   - Multiple write operations can execute in parallel
+	//   - Write operations return immediately without waiting if tasks space are available
+	//   - Close operation ensures all writes complete in order
+	//   - Memory usage increases with concurrency level
+	//   - If not supported, falls back to sequential writes
+	//
+	// `Operator.WriteWith` without `WriteOptions.Chunk` passes the whole buffer to the service
+	// writer as one write. A service that splits the buffer internally, such as
+	// `fs` with `direct_io` on Linux, can write the parts concurrently.
+	//
+	// This feature significantly improves performance when:
+	//   - Writing large files
+	//   - Network latency is high
+	//   - Storage service supports concurrent uploads like multipart uploads
+	//
+	// # Performance Impact
+	//
+	// Setting appropriate concurrency can:
+	//   - Increase write throughput
+	//   - Reduce total write time
+	//   - Better utilize available bandwidth
+	//   - Trade memory for performance
+	//
+	// A value of 0 leaves it unset.
+	Concurrent uint
 
-// WriteWithConcurrent sets the concurrent option.
-//
-// Sets concurrent write operations for this writer.
-//
-// # Behavior
-//
-//   - By default, OpenDAL writes files sequentially
-//   - `0` has the same behavior as `1`
-//   - When concurrent is greater than `1`:
-//   - Multiple write operations can execute in parallel
-//   - Write operations return immediately without waiting if tasks space are available
-//   - Close operation ensures all writes complete in order
-//   - Memory usage increases with concurrency level
-//   - If not supported, falls back to sequential writes
-//
-// `Operator.Write` without `WriteWithChunk` passes the whole buffer to the service
-// writer as one write. A service that splits the buffer internally, such as
-// `fs` with `direct_io` on Linux, can write the parts concurrently.
-//
-// This feature significantly improves performance when:
-//   - Writing large files
-//   - Network latency is high
-//   - Storage service supports concurrent uploads like multipart uploads
-//
-// # Performance Impact
-//
-// Setting appropriate concurrency can:
-//   - Increase write throughput
-//   - Reduce total write time
-//   - Better utilize available bandwidth
-//   - Trade memory for performance
-//
-// A value of 0 leaves it unset.
-func WriteWithConcurrent(concurrent uint) WithWriteFn {
-	return func(o *writeOptions) {
-		o.concurrent = concurrent
-	}
-}
+	// Sets chunk size for buffered writes.
+	//
+	// # Capability
+	//
+	// Check `Capability.WriteMultiMinSize` and `Capability.WriteMultiMaxSize` for size limits.
+	//
+	// # Behavior
+	//
+	//   - By default, OpenDAL buffers data until it reaches the service's
+	//     `Capability.WriteMultiMinSize` and then writes everything
+	//     buffered at once; a service without that minimum receives each write
+	//     as it arrives
+	//   - `0` has the same behavior as leaving it unset
+	//   - When chunk size is set:
+	//   - Data will be buffered until reaching chunk size
+	//   - Each chunk reaches the service writer as one write; a service may
+	//     add requests, such as the ones that start and complete an S3
+	//     multipart upload
+	//   - Last chunk may be smaller than chunk size
+	//   - Important considerations:
+	//   - Some services require minimum chunk sizes, so OpenDAL raises a chunk
+	//     size below `Capability.WriteMultiMinSize` to that minimum
+	//     and lowers one above `Capability.WriteMultiMaxSize` to
+	//     that maximum
+	//   - Smaller chunks increase API calls and costs
+	//   - Larger chunks increase memory usage, but improve performance and reduce costs
+	//
+	// # Performance Impact
+	//
+	// Setting appropriate chunk size can:
+	//   - Reduce number of API calls
+	//   - Improve overall throughput
+	//   - Lower operation costs
+	//   - Better utilize network bandwidth
+	//
+	// A value of 0 leaves it unset.
+	Chunk uint
 
-// WriteWithChunk sets the chunk option.
-//
-// Sets chunk size for buffered writes.
-//
-// # Capability
-//
-// Check `Capability.WriteMultiMinSize` and `Capability.WriteMultiMaxSize` for size limits.
-//
-// # Behavior
-//
-//   - By default, OpenDAL buffers data until it reaches the service's
-//     `Capability.WriteMultiMinSize` and then writes everything
-//     buffered at once; a service without that minimum receives each write
-//     as it arrives
-//   - `0` has the same behavior as leaving it unset
-//   - When chunk size is set:
-//   - Data will be buffered until reaching chunk size
-//   - Each chunk reaches the service writer as one write; a service may
-//     add requests, such as the ones that start and complete an S3
-//     multipart upload
-//   - Last chunk may be smaller than chunk size
-//   - Important considerations:
-//   - Some services require minimum chunk sizes, so OpenDAL raises a chunk
-//     size below `Capability.WriteMultiMinSize` to that minimum
-//     and lowers one above `Capability.WriteMultiMaxSize` to
-//     that maximum
-//   - Smaller chunks increase API calls and costs
-//   - Larger chunks increase memory usage, but improve performance and reduce costs
-//
-// # Performance Impact
-//
-// Setting appropriate chunk size can:
-//   - Reduce number of API calls
-//   - Improve overall throughput
-//   - Lower operation costs
-//   - Better utilize network bandwidth
-//
-// A value of 0 leaves it unset.
-func WriteWithChunk(chunk uint) WithWriteFn {
-	return func(o *writeOptions) {
-		o.chunk = chunk
-	}
-}
+	// Sets user metadata for this write request.
+	//
+	// # Capability
+	//
+	// A nonempty map requires `Capability.WriteWithUserMetadata`.
+	// The write returns an `*Error` whose `Code()` is `CodeUnsupported` when the operator lacks
+	// this capability.
+	//
+	// Keys and values are strings. Services may limit their sizes or restrict
+	// which characters keys can contain. Some services, such as `s3`, return
+	// keys in lowercase.
+	//
+	// When the service exposes user metadata, `Metadata.UserMetadata` on the
+	// result of a later `Operator.Stat` returns it.
+	//
+	// A nil or empty map leaves metadata unset for this operation.
+	UserMetadata map[string]string
 
-// WriteWithUserMetadata sets the user_metadata option.
-//
-// Sets user metadata for this write request.
-//
-// # Capability
-//
-// A nonempty map requires `Capability.WriteWithUserMetadata`.
-// The write returns an `*Error` whose `Code()` is `CodeUnsupported` when the operator lacks
-// this capability.
-//
-// Keys and values are strings. Services may limit their sizes or restrict
-// which characters keys can contain. Some services, such as `s3`, return
-// keys in lowercase.
-//
-// When the service exposes user metadata, `Metadata.UserMetadata` on the
-// result of a later `Operator.Stat` returns it.
-//
-// A nil or empty map leaves metadata unset for this operation. It overrides any
-// earlier value of this option.
-func WriteWithUserMetadata(userMetadata map[string]string) WithWriteFn {
-	return func(o *writeOptions) {
-		o.userMetadata = userMetadata
-	}
-}
+	// Sets Content-Language system metadata on the object being written.
+	//
+	// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+	// Use `Metadata.ContentLanguage` on the result of a later `Operator.Stat`
+	// to retrieve the stored value.
+	// Services can ignore this best-effort option.
+	ContentLanguage *string
 
-// WriteWithContentLanguage sets the content_language option.
-//
-// Sets Content-Language system metadata on the object being written.
-//
-// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
-// Use `Metadata.ContentLanguage` on the result of a later `Operator.Stat`
-// to retrieve the stored value.
-// Services can ignore this best-effort option.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func WriteWithContentLanguage(contentLanguage string) WithWriteFn {
-	return func(o *writeOptions) {
-		o.contentLanguage = &contentLanguage
-	}
-}
+	// Write only when the file at the write path has this exact version.
+	//
+	// The condition succeeds when the file exists and its version equals
+	// this value. A file with a different version, or a missing file, fails
+	// the write with an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+	//
+	// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+	// service does not advertise
+	// `Capability.WriteWithIfVersionMatch`.
+	IfVersionMatch *string
 
-// WriteWithIfVersionMatch sets the if_version_match option.
-//
-// Write only when the file at the write path has this exact version.
-//
-// The condition succeeds when the file exists and its version equals
-// this value. A file with a different version, or a missing file, fails
-// the write with an `*Error` whose `Code()` is `CodeConditionNotMatch`.
-//
-// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
-// service does not advertise
-// `Capability.WriteWithIfVersionMatch`.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func WriteWithIfVersionMatch(ifVersionMatch string) WithWriteFn {
-	return func(o *writeOptions) {
-		o.ifVersionMatch = &ifVersionMatch
-	}
-}
+	// Write only when the file at the write path does not have this
+	// version.
+	//
+	// The condition succeeds when the file exists with a different version.
+	// A file whose version equals this value fails the write with
+	// an `*Error` whose `Code()` is `CodeConditionNotMatch`. When no file exists at the
+	// write path, no portable behavior is defined.
+	//
+	// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+	// service does not advertise
+	// `Capability.WriteWithIfVersionNotMatch`.
+	IfVersionNotMatch *string
 
-// WriteWithIfVersionNotMatch sets the if_version_not_match option.
-//
-// Write only when the file at the write path does not have this
-// version.
-//
-// The condition succeeds when the file exists with a different version.
-// A file whose version equals this value fails the write with
-// an `*Error` whose `Code()` is `CodeConditionNotMatch`. When no file exists at the
-// write path, no portable behavior is defined.
-//
-// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
-// service does not advertise
-// `Capability.WriteWithIfVersionNotMatch`.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func WriteWithIfVersionNotMatch(ifVersionNotMatch string) WithWriteFn {
-	return func(o *writeOptions) {
-		o.ifVersionNotMatch = &ifVersionNotMatch
-	}
-}
+	// Sets how long the new file lives after the write commits.
+	//
+	// A supplied duration overrides the service's default TTL. When unset,
+	// the service uses its usual expiration policy. Services round positive
+	// durations up to their supported precision.
+	//
+	// Returns an `*Error` whose `Code()` is `CodeUnsupported` when the service does not
+	// advertise `Capability.WriteWithExpires`. With that capability,
+	// a zero duration returns an `*Error` whose `Code()` is `CodeConfigInvalid` before the
+	// writer opens. Durations outside the service's supported range return
+	// the same error during the write.
+	//
+	// Go passes the duration in nanoseconds, including zero. A negative duration fails
+	// the operation with an `*Error` whose `Code()` is `CodeConfigInvalid`.
+	Expires *time.Duration
 
-// WriteWithExpires sets the expires option.
-//
-// Sets how long the new file lives after the write commits.
-//
-// A supplied duration overrides the service's default TTL. When unset,
-// the service uses its usual expiration policy. Services round positive
-// durations up to their supported precision.
-//
-// Returns an `*Error` whose `Code()` is `CodeUnsupported` when the service does not
-// advertise `Capability.WriteWithExpires`. With that capability,
-// a zero duration returns an `*Error` whose `Code()` is `CodeConfigInvalid` before the
-// writer opens. Durations outside the service's supported range return
-// the same error during the write.
-//
-// Go passes the duration in nanoseconds, including zero. A negative duration fails
-// the operation with an `*Error` whose `Code()` is `CodeConfigInvalid`.
-func WriteWithExpires(expires time.Duration) WithWriteFn {
-	return func(o *writeOptions) {
-		o.expires = &expires
-	}
-}
+	// Write only when the file at the write path still has the identity
+	// recorded in this metadata.
+	//
+	// Pass metadata previously returned by OpenDAL for the same path.
+	// OpenDAL derives a version match when the service supports version
+	// conditions and the metadata contains a version. Otherwise it uses a
+	// non-weak ETag if present. A changed or missing file fails the write
+	// with an `*Error` whose `Code()` is `CodeConditionNotMatch`, as does combining this
+	// option with a conflicting `WriteOptions.IfMatch` or `WriteOptions.IfVersionMatch` value.
+	//
+	// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+	// service does not support the derived primitive condition, and
+	// an `*Error` whose `Code()` is `CodeConfigInvalid` when the metadata contains neither
+	// a version nor a non-weak ETag.
+	//
+	// A nil value leaves the condition unset.
+	IfNotChanged *Metadata
 
-// WriteWithIfNotChanged sets the if_not_changed option.
-//
-// Write only when the file at the write path still has the identity
-// recorded in this metadata.
-//
-// Pass metadata previously returned by OpenDAL for the same path.
-// OpenDAL derives a version match when the service supports version
-// conditions and the metadata contains a version. Otherwise it uses a
-// non-weak ETag if present. A changed or missing file fails the write
-// with an `*Error` whose `Code()` is `CodeConditionNotMatch`, as does combining this
-// option with a conflicting `WriteWithIfMatch` or `WriteWithIfVersionMatch` value.
-//
-// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
-// service does not support the derived primitive condition, and
-// an `*Error` whose `Code()` is `CodeConfigInvalid` when the metadata contains neither
-// a version nor a non-weak ETag.
-//
-// Pass nil to clear an earlier condition set by this option.
-func WriteWithIfNotChanged(metadata *Metadata) WithWriteFn {
-	return func(o *writeOptions) {
-		o.ifNotChanged = metadata
-	}
-}
-
-type writeOptions struct {
-	append             bool
-	cacheControl       *string
-	contentType        *string
-	contentDisposition *string
-	contentEncoding    *string
-	ifMatch            *string
-	ifNoneMatch        *string
-	ifNotExists        bool
-	concurrent         uint
-	chunk              uint
-	userMetadata       map[string]string
-	contentLanguage    *string
-	ifVersionMatch     *string
-	ifVersionNotMatch  *string
-	expires            *time.Duration
-	ifNotChanged       *Metadata
-}
-
-func parseWriteOptions(opts ...WithWriteFn) *writeOptions {
-	o := &writeOptions{}
-	for _, opt := range opts {
-		if opt == nil {
-			continue
-		}
-		opt(o)
-	}
-	return o
+	// Request native checksum verification for this write.
+	//
+	// The name `"any"` allows verification
+	// at the part or block level. An algorithm name and
+	// an expected digest require full-file verification before
+	// commit. The write result's checksum carries a verified
+	// full-file checksum when the service produces one.
+	//
+	// Returns an `*Error` whose `Code()` is `CodeUnsupported` before I/O if the service
+	// lacks `Capability.WriteWithChecksum` or cannot fulfill the
+	// requested intent, algorithm, or write mode. Append always rejects
+	// named algorithms and expected digests. An expected digest of the wrong length returns
+	// an `*Error` whose `Code()` is `CodeConfigInvalid`.
+	//
+	// A checksum rejection before commit leaves previously committed data
+	// intact, including earlier successful append blocks. A rejected
+	// whole-file creation leaves the key absent. OpenDAL returns
+	// an `*Error` whose `Code()` is `CodeChecksumMismatch` for a recognized pre-commit
+	// checksum rejection. If OpenDAL cannot identify the rejection in the
+	// service response, it propagates the service error, which may be
+	// an `*Error` whose `Code()` is `CodeUnexpected`.
+	//
+	// Failure to confirm a required checksum after commit returns
+	// an `*Error` whose `Code()` is `CodeUnexpected` and new data may already
+	// be visible. The error alone leaves the commit status unknown.
+	//
+	// See the checksum specification.
+	Checksum *WriteChecksum
 }
 
 // newOpendalWriteOptions builds the C options from o. On error it frees
 // them. On success, the caller frees the handle, which owns copies of its inputs.
-func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOptions, error) {
+func newOpendalWriteOptions(ffi *bindings, o *WriteOptions) (*opendalWriteOptions, error) {
 	cOpts := ffi.cWriteOptionsNew()
-	ffi.cWriteOptionsSetAppend(cOpts, o.append)
-	if o.cacheControl != nil {
-		ptr, err := BytePtrFromString(*o.cacheControl)
+	ffi.cWriteOptionsSetAppend(cOpts, o.Append)
+	if o.CacheControl != nil {
+		ptr, err := BytePtrFromString(*o.CacheControl)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
 			return nil, err
@@ -2054,8 +1949,8 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 		ffi.cWriteOptionsSetCacheControl(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.contentType != nil {
-		ptr, err := BytePtrFromString(*o.contentType)
+	if o.ContentType != nil {
+		ptr, err := BytePtrFromString(*o.ContentType)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
 			return nil, err
@@ -2063,8 +1958,8 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 		ffi.cWriteOptionsSetContentType(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.contentDisposition != nil {
-		ptr, err := BytePtrFromString(*o.contentDisposition)
+	if o.ContentDisposition != nil {
+		ptr, err := BytePtrFromString(*o.ContentDisposition)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
 			return nil, err
@@ -2072,8 +1967,8 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 		ffi.cWriteOptionsSetContentDisposition(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.contentEncoding != nil {
-		ptr, err := BytePtrFromString(*o.contentEncoding)
+	if o.ContentEncoding != nil {
+		ptr, err := BytePtrFromString(*o.ContentEncoding)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
 			return nil, err
@@ -2081,8 +1976,8 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 		ffi.cWriteOptionsSetContentEncoding(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.ifMatch != nil {
-		ptr, err := BytePtrFromString(*o.ifMatch)
+	if o.IfMatch != nil {
+		ptr, err := BytePtrFromString(*o.IfMatch)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
 			return nil, err
@@ -2090,8 +1985,8 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 		ffi.cWriteOptionsSetIfMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.ifNoneMatch != nil {
-		ptr, err := BytePtrFromString(*o.ifNoneMatch)
+	if o.IfNoneMatch != nil {
+		ptr, err := BytePtrFromString(*o.IfNoneMatch)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
 			return nil, err
@@ -2099,16 +1994,16 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 		ffi.cWriteOptionsSetIfNoneMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	ffi.cWriteOptionsSetIfNotExists(cOpts, o.ifNotExists)
-	if o.concurrent != 0 {
-		ffi.cWriteOptionsSetConcurrent(cOpts, o.concurrent)
+	ffi.cWriteOptionsSetIfNotExists(cOpts, o.IfNotExists)
+	if o.Concurrent != 0 {
+		ffi.cWriteOptionsSetConcurrent(cOpts, o.Concurrent)
 	}
-	if o.chunk != 0 {
-		ffi.cWriteOptionsSetChunk(cOpts, o.chunk)
+	if o.Chunk != 0 {
+		ffi.cWriteOptionsSetChunk(cOpts, o.Chunk)
 	}
-	if len(o.userMetadata) > 0 {
-		pairs := make([]opendalWriteUserMetadataPair, 0, len(o.userMetadata))
-		for key, value := range o.userMetadata {
+	if len(o.UserMetadata) > 0 {
+		pairs := make([]opendalWriteUserMetadataPair, 0, len(o.UserMetadata))
+		for key, value := range o.UserMetadata {
 			keyPtr, err := BytePtrFromString(key)
 			if err != nil {
 				ffi.cWriteOptionsFree(cOpts)
@@ -2124,8 +2019,8 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 		ffi.cWriteOptionsSetUserMetadata(cOpts, &pairs[0], uint(len(pairs)))
 		runtime.KeepAlive(pairs)
 	}
-	if o.contentLanguage != nil {
-		ptr, err := BytePtrFromString(*o.contentLanguage)
+	if o.ContentLanguage != nil {
+		ptr, err := BytePtrFromString(*o.ContentLanguage)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
 			return nil, err
@@ -2133,8 +2028,8 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 		ffi.cWriteOptionsSetContentLanguage(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.ifVersionMatch != nil {
-		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+	if o.IfVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.IfVersionMatch)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
 			return nil, err
@@ -2142,8 +2037,8 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 		ffi.cWriteOptionsSetIfVersionMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.ifVersionNotMatch != nil {
-		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+	if o.IfVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.IfVersionNotMatch)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
 			return nil, err
@@ -2151,21 +2046,39 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 		ffi.cWriteOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	if o.expires != nil {
-		if *o.expires < 0 {
+	if o.Expires != nil {
+		if *o.Expires < 0 {
 			ffi.cWriteOptionsFree(cOpts)
 			return nil, &Error{code: CodeConfigInvalid, message: "expires cannot be negative"}
 		}
-		ffi.cWriteOptionsSetExpires(cOpts, uint64(*o.expires))
+		ffi.cWriteOptionsSetExpires(cOpts, uint64(*o.Expires))
 	}
-	if o.ifNotChanged != nil {
-		meta, err := ffi.newConditionMetadata(o.ifNotChanged)
+	if o.IfNotChanged != nil {
+		meta, err := ffi.newConditionMetadata(o.IfNotChanged)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
 			return nil, err
 		}
 		ffi.cWriteOptionsSetIfNotChanged(cOpts, meta)
 		ffi.cMetadataFree(meta)
+	}
+	if checksum := o.Checksum; checksum != nil {
+		name, err := BytePtrFromString(checksum.Algorithm)
+		if err != nil || (checksum.Digest != nil && len(checksum.Digest) == 0) {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, &Error{code: CodeConfigInvalid, message: "invalid checksum algorithm or empty digest"}
+		}
+		var digest *byte
+		if checksum.Digest != nil {
+			digest = &checksum.Digest[0]
+		}
+		result := ffi.cWriteOptionsSetChecksum(cOpts, name, digest, uint(len(checksum.Digest)))
+		runtime.KeepAlive(name)
+		runtime.KeepAlive(checksum)
+		if result != nil {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, parseError(ffi, result)
+		}
 	}
 	return cOpts, nil
 }
@@ -2741,6 +2654,7 @@ type optionsBindings struct {
 	cWriteOptionsSetIfVersionNotMatch         func(*opendalWriteOptions, *byte)
 	cWriteOptionsSetExpires                   func(*opendalWriteOptions, uint64)
 	cWriteOptionsSetIfNotChanged              func(*opendalWriteOptions, *opendalMetadata)
+	cWriteOptionsSetChecksum                  func(*opendalWriteOptions, *byte, *byte, uint) *opendalError
 	cWriteOptionsFree                         func(*opendalWriteOptions)
 	cCopyOptionsNew                           func() *opendalCopyOptions
 	cCopyOptionsSetIfNotExists                func(*opendalCopyOptions, bool)
@@ -2854,6 +2768,7 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_write_options_set_if_version_not_match", &ffi.cWriteOptionsSetIfVersionNotMatch},
 		{"opendal_write_options_set_expires", &ffi.cWriteOptionsSetExpires},
 		{"opendal_write_options_set_if_not_changed", &ffi.cWriteOptionsSetIfNotChanged},
+		{"opendal_write_options_set_checksum", &ffi.cWriteOptionsSetChecksum},
 		{"opendal_write_options_free", &ffi.cWriteOptionsFree},
 		{"opendal_copy_options_new", &ffi.cCopyOptionsNew},
 		{"opendal_copy_options_set_if_not_exists", &ffi.cCopyOptionsSetIfNotExists},

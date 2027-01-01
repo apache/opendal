@@ -29,17 +29,17 @@ func TestBehaviorMemoryHeaders(t *testing.T) {
 	require.NoError(t, err)
 	defer op.Close()
 	for _, header := range []struct {
-		value string
-		set   func(string) opendal.WithWriteFn
-		get   func(*opendal.Metadata) (string, bool)
+		value   string
+		options *opendal.WriteOptions
+		get     func(*opendal.Metadata) (string, bool)
 	}{
-		{"max-age=60", opendal.WriteWithCacheControl, (*opendal.Metadata).CacheControl},
-		{"text/plain", opendal.WriteWithContentType, (*opendal.Metadata).ContentType},
-		{"attachment; filename=hello.txt", opendal.WriteWithContentDisposition, (*opendal.Metadata).ContentDisposition},
-		{"identity", opendal.WriteWithContentEncoding, (*opendal.Metadata).ContentEncoding},
-		{"fr-CA", opendal.WriteWithContentLanguage, (*opendal.Metadata).ContentLanguage},
+		{"max-age=60", &opendal.WriteOptions{CacheControl: new("max-age=60")}, (*opendal.Metadata).CacheControl},
+		{"text/plain", &opendal.WriteOptions{ContentType: new("text/plain")}, (*opendal.Metadata).ContentType},
+		{"attachment; filename=hello.txt", &opendal.WriteOptions{ContentDisposition: new("attachment; filename=hello.txt")}, (*opendal.Metadata).ContentDisposition},
+		{"identity", &opendal.WriteOptions{ContentEncoding: new("identity")}, (*opendal.Metadata).ContentEncoding},
+		{"fr-CA", &opendal.WriteOptions{ContentLanguage: new("fr-CA")}, (*opendal.Metadata).ContentLanguage},
 	} {
-		_, err := op.Write(t.Context(), "file.bin", []byte("hello"), header.set(header.value))
+		_, err := op.WriteWith(t.Context(), "file.bin", []byte("hello"), header.options)
 		require.NoError(t, err)
 		meta, err := op.Stat(t.Context(), "file.bin")
 		require.NoError(t, err)

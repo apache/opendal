@@ -798,10 +798,10 @@ func TestPresignWriteWithOptions(t *testing.T) {
 	}
 
 	op := &Operator{ffi: ffi, inner: opInner}
-	_, err := op.PresignWrite(context.Background(), "file.txt", time.Minute,
-		WriteWithContentType("text/plain"),
-		WriteWithUserMetadata(map[string]string{"foo": "bar"}),
-	)
+	_, err := op.PresignWriteWith(context.Background(), "file.txt", time.Minute, &WriteOptions{
+		ContentType:  new("text/plain"),
+		UserMetadata: map[string]string{"foo": "bar"},
+	})
 	if err != nil {
 		t.Fatalf("PresignWrite with options failed: %v", err)
 	}

@@ -43,6 +43,7 @@ func (s *suite) testsWrite(cap *opendal.Capability) {
 		testWriteWithContentEncoding,
 		testWriteWithContentLanguage,
 		testWriteWithUserMetadata,
+		testWriteWithChecksum,
 		testWriteWithIfMatch,
 		testWriteWithIfNotChanged,
 		testWriteWithIfNoneMatch,
@@ -150,12 +151,12 @@ func testWriterAfterCopy(ctx context.Context, assert *require.Assertions, op *op
 
 	for _, method := range []string{"ReadFrom", "WriteTo"} {
 		for _, buffered := range []bool{false, true} {
-			var options []opendal.WithWriteFn
+			var options *opendal.WriteOptions
 			if buffered {
-				options = append(options, opendal.WriteWithChunk(copyBufferSize*4))
+				options = &opendal.WriteOptions{Chunk: copyBufferSize * 4}
 			}
 			path := fixture.NewFilePath()
-			w, err := op.Writer(ctx, path, options...)
+			w, err := op.WriterWith(ctx, path, options)
 			assert.Nil(err)
 			n, err := w.Write(markers[0])
 			assert.Nil(err)
@@ -233,7 +234,7 @@ func testWriterReadFromBufferOwnership(ctx context.Context, assert *require.Asse
 		fixture.t.Skip("requires multi-write and enough space for the tail")
 	}
 	path := fixture.NewFilePath()
-	w, err := op.Writer(ctx, path, opendal.WriteWithChunk(copyBufferSize*4))
+	w, err := op.WriterWith(ctx, path, &opendal.WriteOptions{Chunk: copyBufferSize * 4})
 	assert.Nil(err)
 	// Use different data in each buffer to detect a writer that keeps the input slice.
 	data := make([]byte, size)
@@ -338,34 +339,44 @@ func testWriteOverwrite(ctx context.Context, assert *require.Assertions, op *ope
 }
 
 func testWriteWithCacheControl(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	checkWriteHeader(ctx, assert, op, fixture, "max-age=60", opendal.WriteWithCacheControl, (*opendal.Metadata).CacheControl)
+	const value = "max-age=60"
+	checkWriteHeader(ctx, assert, op, fixture, value,
+		&opendal.WriteOptions{CacheControl: new(value)}, (*opendal.Metadata).CacheControl)
 }
 
 func testWriteWithContentType(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	checkWriteHeader(ctx, assert, op, fixture, "text/plain", opendal.WriteWithContentType, (*opendal.Metadata).ContentType)
+	const value = "text/plain"
+	checkWriteHeader(ctx, assert, op, fixture, value,
+		&opendal.WriteOptions{ContentType: new(value)}, (*opendal.Metadata).ContentType)
 }
 
 func testWriteWithContentDisposition(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	checkWriteHeader(ctx, assert, op, fixture, "attachment; filename=hello.txt", opendal.WriteWithContentDisposition, (*opendal.Metadata).ContentDisposition)
+	const value = "attachment; filename=hello.txt"
+	checkWriteHeader(ctx, assert, op, fixture, value,
+		&opendal.WriteOptions{ContentDisposition: new(value)}, (*opendal.Metadata).ContentDisposition)
 }
 
 func testWriteWithContentEncoding(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	checkWriteHeader(ctx, assert, op, fixture, "identity", opendal.WriteWithContentEncoding, (*opendal.Metadata).ContentEncoding)
+	const value = "identity"
+	checkWriteHeader(ctx, assert, op, fixture, value,
+		&opendal.WriteOptions{ContentEncoding: new(value)}, (*opendal.Metadata).ContentEncoding)
 }
 
 func testWriteWithContentLanguage(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	checkWriteHeader(ctx, assert, op, fixture, "fr-CA", opendal.WriteWithContentLanguage, (*opendal.Metadata).ContentLanguage)
+	const value = "fr-CA"
+	checkWriteHeader(ctx, assert, op, fixture, value,
+		&opendal.WriteOptions{ContentLanguage: new(value)}, (*opendal.Metadata).ContentLanguage)
 }
 
 func checkWriteHeader(
 	ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture,
-	requested string, set func(string) opendal.WithWriteFn, get func(*opendal.Metadata) (string, bool),
+	requested string, options *opendal.WriteOptions, get func(*opendal.Metadata) (string, bool),
 ) {
 	content := []byte("hello")
-	writeAndRead := func(opts ...opendal.WithWriteFn) *opendal.Metadata {
+	writeAndRead := func(opts *opendal.WriteOptions) *opendal.Metadata {
 		// The requested and control objects have the same parent, extension and bytes.
 		path := fixture.PushPath("write-header-" + uuid.NewString() + ".bin")
-		_, err := op.Write(ctx, path, content, opts...)
+		_, err := op.WriteWith(ctx, path, content, opts)
 		assert.NoError(err)
 		meta, err := op.Stat(ctx, path)
 		assert.NoError(err)
@@ -377,10 +388,10 @@ func checkWriteHeader(
 		return meta
 	}
 
-	value, present := get(writeAndRead(set(requested)))
+	value, present := get(writeAndRead(options))
 	if present && value != requested {
 		// A service can report its own header policy for the object.
-		control, controlPresent := get(writeAndRead())
+		control, controlPresent := get(writeAndRead(nil))
 		assert.True(controlPresent, "stat returned %q with option %q and no header on the control object", value, requested)
 		assert.Equal(control, value, "stat must report the requested header or the service's default")
 	}
@@ -395,19 +406,19 @@ func testWriteWithUserMetadata(ctx context.Context, assert *require.Assertions, 
 	path := fixture.NewFilePath()
 	content := []byte("hello")
 	requested := map[string]string{"language": "go", "project": "opendal"}
-	withMetadata := opendal.WriteWithUserMetadata(requested)
+	withMetadata := &opendal.WriteOptions{UserMetadata: requested}
 	if !cap.WriteWithUserMetadata() {
-		// An empty Go map clears an earlier option even on a service that rejects user metadata.
-		_, err := op.Write(ctx, path, content, withMetadata, opendal.WriteWithUserMetadata(map[string]string{}))
+		// An empty Go map omits user metadata even on a service that rejects user metadata.
+		_, err := op.WriteWith(ctx, path, content, &opendal.WriteOptions{UserMetadata: map[string]string{}})
 		assert.NoError(err)
-		_, err = op.Write(ctx, path, []byte("rejected"), withMetadata)
+		_, err = op.WriteWith(ctx, path, []byte("rejected"), withMetadata)
 		assert.Error(err)
 		assert.Equal(opendal.CodeUnsupported, assertErrorCode(err))
 		actual, err := op.Read(ctx, path)
 		assert.NoError(err)
 		assert.Equal(content, actual)
 	} else {
-		_, err := op.Write(ctx, path, content, withMetadata)
+		_, err := op.WriteWith(ctx, path, content, withMetadata)
 		assert.NoError(err)
 		meta, err := op.Stat(ctx, path)
 		assert.NoError(err)
@@ -415,6 +426,49 @@ func testWriteWithUserMetadata(ctx context.Context, assert *require.Assertions, 
 		assert.Equal(uint64(len(content)), meta.ContentLength())
 		assert.Equal(requested, meta.UserMetadata())
 	}
+}
+
+func testWriteWithChecksum(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
+	if !isCapEnabled(op.Info().GetCapability().WriteWithChecksum, "write_with_checksum") {
+		fixture.t.Skip("requires WriteWithChecksum")
+	}
+
+	path := fixture.NewFilePath()
+	content := []byte("123456789")
+	opts := &opendal.WriteOptions{Checksum: &opendal.WriteChecksum{Algorithm: "crc32c"}}
+	// A service may support only per-part verification or other algorithms.
+	meta, err := op.WriteWith(ctx, path, content, opts)
+	if err != nil {
+		assert.Equal(opendal.CodeUnsupported, assertErrorCode(err))
+		fixture.t.Skip("requires full-file CRC32C")
+	}
+	algorithm, digest, ok := meta.Checksum()
+	assert.True(ok)
+	assert.Equal("crc32c", algorithm)
+	assert.Equal([]byte{0xe3, 0x06, 0x92, 0x83}, digest)
+
+	opts.Checksum.Digest = digest
+	writer, err := op.WriterWith(ctx, path, opts)
+	if err != nil {
+		assert.Equal(opendal.CodeUnsupported, assertErrorCode(err))
+		fixture.t.Skip("requires expected CRC32C")
+	}
+	_, err = writer.Write(content)
+	assert.NoError(err)
+	meta, err = writer.Close(ctx)
+	assert.NoError(err)
+	algorithm, stored, ok := meta.Checksum()
+	assert.True(ok)
+	assert.Equal("crc32c", algorithm)
+	assert.Equal(digest, stored)
+
+	_, err = op.WriteWith(ctx, path, []byte("updated"), opts)
+	assert.Error(err)
+	// Some services reject the digest without a recognizable checksum error.
+	assert.Contains([]opendal.ErrorCode{opendal.CodeChecksumMismatch, opendal.CodeUnexpected}, assertErrorCode(err))
+	got, err := op.Read(ctx, path)
+	assert.NoError(err)
+	assert.Equal(content, got)
 }
 
 func testWriteWithIfMatch(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
@@ -430,7 +484,7 @@ func testWriteWithIfMatch(ctx context.Context, assert *require.Assertions, op *o
 	etag, ok := meta.ETag()
 	assert.True(ok, "etag must exist")
 
-	_, err = op.Write(ctx, path, []byte("world"), opendal.WriteWithIfMatch(etag))
+	_, err = op.WriteWith(ctx, path, []byte("world"), &opendal.WriteOptions{IfMatch: new(etag)})
 	assert.Nil(err)
 	bs, err := op.Read(ctx, path)
 	assert.Nil(err, "read must succeed")
@@ -449,14 +503,14 @@ func testWriteWithIfNotChanged(ctx context.Context, assert *require.Assertions, 
 	assert.NoError(err)
 	meta, err := op.Stat(ctx, path)
 	assert.NoError(err)
-	condition := opendal.WriteWithIfNotChanged(meta)
-	_, err = op.Write(ctx, path, []byte("second"), condition)
+	condition := &opendal.WriteOptions{IfNotChanged: meta}
+	_, err = op.WriteWith(ctx, path, []byte("second"), condition)
 	assert.NoError(err)
-	_, err = op.Write(ctx, path, []byte("stale"), condition)
+	_, err = op.WriteWith(ctx, path, []byte("stale"), condition)
 	assert.Error(err)
 	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 
-	w, err := op.Writer(ctx, path, condition)
+	w, err := op.WriterWith(ctx, path, condition)
 	assert.NoError(err)
 	if _, err = w.Write([]byte("stale")); err == nil {
 		_, err = w.Close(ctx)
@@ -483,7 +537,7 @@ func testWriteWithIfNoneMatch(ctx context.Context, assert *require.Assertions, o
 	etag, ok := meta.ETag()
 	assert.True(ok, "etag must exist")
 
-	_, err = op.Write(ctx, path, []byte("world"), opendal.WriteWithIfNoneMatch(etag))
+	_, err = op.WriteWith(ctx, path, []byte("world"), &opendal.WriteOptions{IfNoneMatch: new(etag)})
 	assert.NotNil(err)
 	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 
@@ -507,7 +561,7 @@ func testWriteWithVersionConditions(ctx context.Context, assert *require.Asserti
 	version, ok := meta.Version()
 	assert.True(ok)
 
-	w, err := op.Writer(ctx, path, opendal.WriteWithIfVersionNotMatch(version))
+	w, err := op.WriterWith(ctx, path, &opendal.WriteOptions{IfVersionNotMatch: new(version)})
 	assert.NoError(err)
 	if _, err = w.Write([]byte("rejected")); err == nil {
 		_, err = w.Close(ctx)
@@ -516,16 +570,16 @@ func testWriteWithVersionConditions(ctx context.Context, assert *require.Asserti
 	}
 	assert.Error(err)
 	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
-	_, err = op.Write(ctx, path, []byte("second"), opendal.WriteWithIfVersionMatch(version))
+	_, err = op.WriteWith(ctx, path, []byte("second"), &opendal.WriteOptions{IfVersionMatch: new(version)})
 	assert.NoError(err)
-	_, err = op.Write(ctx, path, []byte("stale"), opendal.WriteWithIfVersionMatch(version))
+	_, err = op.WriteWith(ctx, path, []byte("stale"), &opendal.WriteOptions{IfVersionMatch: new(version)})
 	assert.Error(err)
 	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 	data, err := op.Read(ctx, path)
 	assert.NoError(err)
 	assert.Equal([]byte("second"), data)
 
-	_, err = op.Write(ctx, path, []byte("third"), opendal.WriteWithIfVersionNotMatch(version))
+	_, err = op.WriteWith(ctx, path, []byte("third"), &opendal.WriteOptions{IfVersionNotMatch: new(version)})
 	assert.NoError(err)
 	data, err = op.Read(ctx, path)
 	assert.NoError(err)
@@ -538,9 +592,9 @@ func testWriteWithIfNotExists(ctx context.Context, assert *require.Assertions, o
 	}
 
 	path := fixture.NewFilePath()
-	_, err := op.Write(ctx, path, []byte("hello"), opendal.WriteWithIfNotExists(true))
+	_, err := op.WriteWith(ctx, path, []byte("hello"), &opendal.WriteOptions{IfNotExists: true})
 	assert.Nil(err)
-	_, err = op.Write(ctx, path, []byte("world"), opendal.WriteWithIfNotExists(true))
+	_, err = op.WriteWith(ctx, path, []byte("world"), &opendal.WriteOptions{IfNotExists: true})
 	assert.NotNil(err)
 	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 
@@ -586,7 +640,7 @@ func testWriteWithChunkAndConcurrent(ctx context.Context, assert *require.Assert
 
 	path := fixture.NewFilePath()
 	content := genFixedBytes(1024 * 1024)
-	_, err := op.Write(ctx, path, content, opendal.WriteWithChunk(256*1024), opendal.WriteWithConcurrent(2))
+	_, err := op.WriteWith(ctx, path, content, &opendal.WriteOptions{Chunk: 256 * 1024, Concurrent: 2})
 	assert.Nil(err)
 
 	bs, err := op.Read(ctx, path)
@@ -601,14 +655,14 @@ func testWriterWithAppend(ctx context.Context, assert *require.Assertions, op *o
 
 	path := fixture.NewFilePath()
 
-	w, err := op.Writer(ctx, path, opendal.WriteWithAppend(true))
+	w, err := op.WriterWith(ctx, path, &opendal.WriteOptions{Append: true})
 	assert.Nil(err)
 	_, err = w.Write([]byte("hello"))
 	assert.Nil(err)
 	_, err = w.Close(ctx)
 	assert.Nil(err)
 
-	w, err = op.Writer(ctx, path, opendal.WriteWithAppend(true))
+	w, err = op.WriterWith(ctx, path, &opendal.WriteOptions{Append: true})
 	assert.Nil(err)
 	_, err = w.Write([]byte(" world"))
 	assert.Nil(err)

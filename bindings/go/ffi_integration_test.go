@@ -245,7 +245,7 @@ func TestLiveCLibraryEndToEndAndNoLibffi(t *testing.T) {
 	}
 
 	payload := []byte("hello purego c abi output parameters")
-	writeMeta, err := op.Write(ctx, "dir/hello.txt", payload, WriteWithContentType("text/plain"))
+	writeMeta, err := op.WriteWith(ctx, "dir/hello.txt", payload, &WriteOptions{ContentType: new("text/plain")})
 	if err != nil {
 		t.Fatalf("Write(dir/hello.txt) failed: %v", err)
 	}
@@ -292,7 +292,7 @@ func TestLiveCLibraryEndToEndAndNoLibffi(t *testing.T) {
 	}
 
 	// 5. Streaming Writer and Reader (Read, Seek, EOF).
-	w, err := op.Writer(ctx, "dir/stream.txt", WriteWithChunk(8))
+	w, err := op.WriterWith(ctx, "dir/stream.txt", &WriteOptions{Chunk: 8})
 	if err != nil {
 		t.Fatalf("Writer(dir/stream.txt) failed: %v", err)
 	}
@@ -501,11 +501,11 @@ func TestLiveCFFIValidationAndInvariants(t *testing.T) {
 		"IsExist":   func() error { _, err := memOp.IsExist(ctx, "\xff"); return err },
 		"WritePath": func() error { _, err := memOp.Write(ctx, "\xff", []byte("x")); return err },
 		"WriteOpt": func() error {
-			_, err := memOp.Write(ctx, "a.txt", []byte("x"), WriteWithContentType("\xff"))
+			_, err := memOp.WriteWith(ctx, "a.txt", []byte("x"), &WriteOptions{ContentType: new("\xff")})
 			return err
 		},
 		"WriteMeta": func() error {
-			_, err := memOp.Write(ctx, "a.txt", []byte("x"), WriteWithUserMetadata(map[string]string{"k": "\xff"}))
+			_, err := memOp.WriteWith(ctx, "a.txt", []byte("x"), &WriteOptions{UserMetadata: map[string]string{"k": "\xff"}})
 			return err
 		},
 		"ListPath":  func() error { _, err := memOp.List(ctx, "\xff"); return err },
@@ -594,8 +594,8 @@ func TestLiveCFFIValidationAndInvariants(t *testing.T) {
 	}
 	defer fsOp.Close()
 
-	if _, err := fsOp.Write(ctx, "empty.txt", nil, nil); err != nil {
-		t.Fatalf("fsOp.Write with nil option: %v", err)
+	if _, err := fsOp.WriteWith(ctx, "empty.txt", nil, nil); err != nil {
+		t.Fatalf("fsOp.WriteWith with nil option: %v", err)
 	}
 	if err := fsOp.CopyWith(ctx, "empty.txt", "empty-copy.txt", &CopyOptions{SourceContentLengthHint: new(uint64(0))}); err != nil {
 		t.Fatalf("fsOp.CopyWith(SourceContentLengthHint = 0): %v", err)

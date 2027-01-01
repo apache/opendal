@@ -17,8 +17,9 @@ A few conventions used throughout:
   (`logs/app/` is a directory, `logs/app` is a file).
 - `Read` returns `[]byte`; `Write` takes `[]byte`.
 - Every operation returns an `error` as its last value — always check it.
-- Many verbs accept functional options (`opendal.ReadWithRange(...)`,
-  `opendal.WriteWithContentType(...)`, …) as trailing arguments.
+- `Read` accepts trailing options such as `opendal.ReadWithRange(...)`.
+  For write options, pass `*opendal.WriteOptions` to `WriteWith`,
+  `WriterWith` or `PresignWriteWith`.
 
 ## Read a whole file
 
@@ -162,15 +163,17 @@ OpenDAL copy method.
 ## Upload concurrently
 
 Use an S3 operator with your bucket, region, and AWS credentials.
-Set `WriteWithChunk` to split a single 32 MiB buffer into four 8 MiB parts.
-`WriteWithConcurrent` limits how many parts can upload in parallel. On S3,
+Set `WriteOptions.Chunk` to split a single 32 MiB buffer into four 8 MiB parts.
+`WriteOptions.Concurrent` limits how many parts can upload in parallel. On S3,
 setting only the concurrency limit sends this buffer in a single PUT.
 
 ```go
 const chunk = 8 * 1024 * 1024
 data := make([]byte, 4*chunk)
-if _, err := op.Write(ctx, "big.bin", data,
-	opendal.WriteWithChunk(chunk), opendal.WriteWithConcurrent(4)); err != nil {
+if _, err := op.WriteWith(ctx, "big.bin", data, &opendal.WriteOptions{
+	Chunk:      chunk,
+	Concurrent: 4,
+}); err != nil {
 	log.Fatal(err)
 }
 ```

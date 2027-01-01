@@ -36,17 +36,21 @@ pub type WebhdfsWriters =
 /// Commit progress of a multi-block write.
 ///
 /// `Concatenating`, `Deleting` and `Renaming` are entered before their request is
-/// sent. A refusal returns to the previous phase, and a confirmed `CONCAT` or `DELETE`
-/// moves to the next one. A confirmed `RENAME` ends the write. After a lost reply or a
-/// dropped `close` future the phase stays, and a later `close` must not go on from there.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// sent. A confirmed `CONCAT` or `DELETE` moves to the next phase, and a confirmed
+/// `RENAME` ends the write. A refused `CONCAT` or `DELETE` returns to the previous
+/// phase. After a lost reply or a dropped `close` future the phase stays, and a later
+/// `close` must not go on from there.
+///
+/// `RenameFailed` is final. Another client may have created a directory at the target
+/// since then, and a second `RENAME` would move the staged file into it and succeed.
+#[derive(Clone)]
 enum Phase {
     Staged,
     Concatenating,
     Concatenated,
     Deleting,
-    Deleted,
     Renaming,
+    RenameFailed(Arc<Error>),
 }
 
 pub struct WebhdfsWriter {
@@ -70,7 +74,10 @@ impl WebhdfsWriter {
     }
 
     fn phase(&self) -> Phase {
-        *self.phase.lock().unwrap_or_else(PoisonError::into_inner)
+        self.phase
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn set_phase(&self, phase: Phase) {
@@ -81,7 +88,7 @@ impl WebhdfsWriter {
     fn with_staged_data(&self, err: Error, staged: &str) -> Error {
         let hint = match self.phase() {
             Phase::Staged | Phase::Concatenating | Phase::Concatenated => return err,
-            Phase::Deleting | Phase::Deleted => {
+            Phase::Deleting | Phase::RenameFailed(_) => {
                 format!("{staged}; an existing target may have been deleted")
             }
             Phase::Renaming => format!("{staged}, unless it has already moved to the target"),
@@ -90,14 +97,18 @@ impl WebhdfsWriter {
     }
 
     async fn commit(&self, staged: &str, sources: Vec<String>) -> Result<Metadata> {
-        if let Phase::Concatenating | Phase::Deleting | Phase::Renaming = self.phase() {
-            return Err(Error::new(
-                ErrorKind::Unexpected,
-                "cannot resume the commit because the outcome of its last request is unknown",
-            ));
+        match self.phase() {
+            Phase::Concatenating | Phase::Deleting | Phase::Renaming => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "cannot resume the commit because the outcome of its last request is unknown",
+                ));
+            }
+            Phase::RenameFailed(err) => return Err(rename_failed(err)),
+            Phase::Staged | Phase::Concatenated => {}
         }
 
-        if self.phase() == Phase::Staged {
+        if let Phase::Staged = self.phase() {
             if !sources.is_empty() {
                 self.set_phase(Phase::Concatenating);
                 let resp = self.core.webhdfs_concat(&self.ctx, staged, sources).await?;
@@ -114,24 +125,21 @@ impl WebhdfsWriter {
             self.set_phase(Phase::Concatenated);
         }
 
-        if self.phase() == Phase::Concatenated {
-            self.create_parent_dir().await?;
+        self.create_parent_dir().await?;
 
-            self.set_phase(Phase::Deleting);
-            let resp = self
-                .core
-                .webhdfs_delete(&self.ctx, &self.path, false)
-                .await?;
-            if resp.status() != StatusCode::OK {
-                if is_refused(&resp) {
-                    self.set_phase(Phase::Concatenated);
-                }
-                return Err(parse_error(
-                    ErrorContext::new(ServiceOperation("Delete")),
-                    resp,
-                ));
+        self.set_phase(Phase::Deleting);
+        let resp = self
+            .core
+            .webhdfs_delete(&self.ctx, &self.path, false)
+            .await?;
+        if resp.status() != StatusCode::OK {
+            if is_refused(&resp) {
+                self.set_phase(Phase::Concatenated);
             }
-            self.set_phase(Phase::Deleted);
+            return Err(parse_error(
+                ErrorContext::new(ServiceOperation("Delete")),
+                resp,
+            ));
         }
 
         self.set_phase(Phase::Renaming);
@@ -140,24 +148,26 @@ impl WebhdfsWriter {
             .webhdfs_rename_object(&self.ctx, staged, &self.path)
             .await?;
         if resp.status() != StatusCode::OK {
-            if is_refused(&resp) {
-                self.set_phase(Phase::Deleted);
-            }
-            return Err(parse_error(
-                ErrorContext::new(ServiceOperation("Rename")),
-                resp,
-            ));
+            let refused = is_refused(&resp);
+            let err = parse_error(ErrorContext::new(ServiceOperation("Rename")), resp);
+            return Err(if refused { self.fail_rename(err) } else { err });
         }
         let resp = serde_json::from_reader::<_, BooleanResp>(resp.into_body().reader())
             .map_err(new_json_deserialize_error)?;
         if !resp.boolean {
-            self.set_phase(Phase::Deleted);
-            return Err(Error::new(
+            return Err(self.fail_rename(Error::new(
                 ErrorKind::Unexpected,
                 "webhdfs rename object failed",
-            ));
+            )));
         }
         Ok(MetadataBuilder::unknown().build())
+    }
+
+    /// Keep the error, so that every later `close` returns it without sending a request.
+    fn fail_rename(&self, err: Error) -> Error {
+        let err = Arc::new(err.set_permanent());
+        self.set_phase(Phase::RenameFailed(err.clone()));
+        rename_failed(err)
     }
 
     /// Ensure the parent directory exists before deleting the target or renaming,
@@ -187,6 +197,14 @@ impl WebhdfsWriter {
             )),
         }
     }
+}
+
+fn rename_failed(err: Arc<Error>) -> Error {
+    Error::new(
+        err.kind(),
+        "the staged file was not renamed to the target, and this writer cannot try again",
+    )
+    .set_source(err)
 }
 
 fn block_path(dir: &str, id: &str) -> Result<String> {
@@ -280,7 +298,7 @@ impl oio::BlockWrite for WebhdfsWriter {
                 "write multi is not supported when atomic is not set",
             ));
         };
-        if let (Phase::Deleting | Phase::Deleted | Phase::Renaming, Some((first, _))) =
+        if let (Phase::Deleting | Phase::Renaming | Phase::RenameFailed(_), Some((first, _))) =
             (self.phase(), blocks.first())
         {
             let err = Error::new(
@@ -695,45 +713,65 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retry_after_confirmed_delete_sends_only_rename() -> Result<()> {
-        let httpfs_safe_mode = reply(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            r#"{"RemoteException":{"message":"Cannot rename /a. Name node is in safe mode.","exception":"RemoteException","javaClassName":"org.apache.hadoop.ipc.RemoteException"}}"#,
-        );
-        for refusal in [safe_mode(), httpfs_safe_mode] {
-            let (writer, requests) =
-                writer_with_responses("dest", vec![done(), done(), refusal, done()]);
-            let blocks = two_blocks(&writer);
-
-            let err = writer.complete_block(&blocks).await.unwrap_err();
-            assert!(err.is_temporary(), "{err}");
-            assert_names_staged_file(&err, &blocks);
-
-            writer.complete_block(&blocks).await?;
-            assert_eq!(sent(&requests), ["CONCAT", "DELETE", "RENAME", "RENAME"]);
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn rejected_rename_reports_and_keeps_the_staged_file() {
-        for rejection in [
-            reply(StatusCode::OK, r#"{"boolean":false}"#),
-            // HttpFS reports NameNode rejections as 500.
-            reply(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                r#"{"RemoteException":{"exception":"DSQuotaExceededException","javaClassName":"org.apache.hadoop.hdfs.protocol.DSQuotaExceededException","message":"quota exceeded"}}"#,
+    async fn failed_rename_is_final_and_keeps_the_staged_file() {
+        for (rejection, kind, reason) in [
+            (
+                reply(StatusCode::OK, r#"{"boolean":false}"#),
+                ErrorKind::Unexpected,
+                "webhdfs rename object failed",
+            ),
+            (
+                safe_mode(),
+                ErrorKind::Unexpected,
+                "Name node is in safe mode",
+            ),
+            // HttpFS reports NameNode rejections as 500 and drops this exception class.
+            (
+                reply(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    r#"{"RemoteException":{"message":"Cannot rename /a. Name node is in safe mode.","exception":"RemoteException","javaClassName":"org.apache.hadoop.ipc.RemoteException"}}"#,
+                ),
+                ErrorKind::Unexpected,
+                "Name node is in safe mode",
+            ),
+            (
+                reply(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    r#"{"RemoteException":{"exception":"DSQuotaExceededException","javaClassName":"org.apache.hadoop.hdfs.protocol.DSQuotaExceededException","message":"quota exceeded"}}"#,
+                ),
+                ErrorKind::Unexpected,
+                "quota exceeded",
+            ),
+            (
+                reply(
+                    StatusCode::FORBIDDEN,
+                    r#"{"RemoteException":{"exception":"AccessControlException","javaClassName":"org.apache.hadoop.security.AccessControlException","message":"Permission denied"}}"#,
+                ),
+                ErrorKind::PermissionDenied,
+                "Permission denied",
             ),
         ] {
-            let (writer, requests) = writer_with_responses("dest", vec![done(), done(), rejection]);
+            // The last reply accepts a second RENAME, as HDFS does when the target has
+            // become a directory. It must stay unused.
+            let (writer, requests) =
+                writer_with_responses("dest", vec![done(), done(), rejection, done()]);
             let blocks = two_blocks(&writer);
 
-            let err = writer.complete_block(&blocks).await.unwrap_err();
-            assert_names_staged_file(&err, &blocks);
+            let first = writer.complete_block(&blocks).await.unwrap_err();
+            assert_eq!(first.kind(), kind);
+            assert!(!first.is_temporary(), "{first}");
+            assert!(first.to_string().contains(reason), "{first}");
+            assert_names_staged_file(&first, &blocks);
+
+            let second = writer.complete_block(&blocks).await.unwrap_err();
+            assert_eq!(second.kind(), kind);
+            assert!(!second.is_temporary(), "{second}");
+            assert_eq!(second.to_string(), first.to_string());
 
             let err = writer.abort_block(&blocks).await.unwrap_err();
             assert_eq!(err.kind(), ErrorKind::Unsupported);
             assert_names_staged_file(&err, &blocks);
+
             assert_eq!(sent(&requests), ["CONCAT", "DELETE", "RENAME"]);
         }
     }

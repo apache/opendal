@@ -48,12 +48,24 @@ where the target file must not be empty, and its last block must be full. Due to
 This issue, identified as [HDFS-6641](https://issues.apache.org/jira/browse/HDFS-6641), has been addressed in later versions of HDFS.
 
 Despite the option's name, a multi-write overwrite is not atomic. Closing the writer deletes the existing file and then
-renames the new file into place. Readers can find no file in between, and if the rename fails, the old file is lost.
+renames the new file into place. Readers can find no file in between, and if the rename fails, the old file is lost. If
+another client creates a directory at the target in between, HDFS moves the new file into that directory and closing the
+writer still succeeds.
 
 Once the deletion may have taken effect, aborting the writer fails instead of removing the staged file from
 `atomic_write_dir`. Errors from closing or aborting the writer name that file in `staged_data`, relative to `root`. A
 canceled or timed-out close cannot report it. If the reply to the rename was lost, the file may already be at the target,
 so check both places before you recover or remove anything.
+
+A rename that HDFS rejects, for example because of safe mode or a quota, is not retried. Until the writer is aborted,
+closing it again returns the same error. To recover the staged file:
+
+1. Resolve the cause: wait until HDFS has left safe mode, or raise the quota.
+2. Check the target. If another client has created a file or directory there, decide what to keep first. Renaming onto a
+   directory moves the staged file into it.
+3. Move the staged file to the target with an HDFS client, for example `hdfs dfs -mv <root>/<staged file> <root>/<target>`.
+   This service does not expose a rename operation. Alternatively, write the data again with a new writer, and delete the
+   staged file only after that write has succeeded.
 
 In summary, OpenDAL WebHDFS is designed for optimal compatibility with HDFS, specifically versions 2.9 and later.
 

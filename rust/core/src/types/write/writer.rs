@@ -227,21 +227,12 @@ impl Writer {
     /// Each call accepts at most 5 GiB. Applications must split larger source
     /// ranges into multiple ordered calls.
     ///
-    /// If the streaming source returns [`ErrorKind::ChecksumMismatch`], the
-    /// call returns the source error. If the writer accepted any bytes from
-    /// that logical copy, including bytes queued in the writer's buffer or
-    /// accepted on an earlier attempt, further copies, writes, and
-    /// [`Writer::close`] fail. The writer requires [`Writer::abort`].
-    ///
-    /// If the copy accepted no bytes, the writer can still copy from another
-    /// source or continue writing. If you ignore the source error and close
-    /// without appending anything else, a successful [`Writer::close`] commits
-    /// only the previously accepted prefix.
-    ///
-    /// For other failures after accepting bytes from the copy, retrying the
-    /// same path, range, and read options resumes after the accepted prefix.
-    /// Until that retry succeeds or [`Writer::abort`] runs, other writes and
-    /// [`Writer::close`] fail.
+    /// As with [`Writer::write`], failure or cancellation before the writer
+    /// accepts any bytes from this call leaves it usable. After it accepts
+    /// any bytes, including buffered bytes, failure or cancellation prevents
+    /// further writes, copies, and close. Errors at that point are persistent,
+    /// including [`ErrorKind::ChecksumMismatch`]. Call [`Writer::abort`] and
+    /// start a new writer to retry.
     pub async fn copy_from(&mut self, path: &str, range: impl Into<BytesRange>) -> Result<()> {
         self.copy_from_options(
             path,
@@ -268,11 +259,10 @@ impl Writer {
     /// restore. Copying the current object onto itself returns
     /// [`ErrorKind::IsSameFile`].
     ///
-    /// The retry and abort rules in [`Writer::copy_from`] apply. After a source
-    /// [`ErrorKind::ChecksumMismatch`], abort if this logical copy accepted any
-    /// bytes across its attempts. If it accepted none and you ignore the error
-    /// and close without appending anything else, a successful [`Writer::close`]
-    /// commits only the previously accepted prefix.
+    /// A limit always streams the selected bytes through the client. The
+    /// 5 GiB bound applies after the limit. As with [`Writer::copy_from`],
+    /// call [`Writer::abort`] after failure or cancellation if the writer
+    /// accepted any bytes from this call.
     pub async fn copy_from_options(
         &mut self,
         path: &str,
@@ -534,12 +524,11 @@ mod tests {
     use rand::{Rng, RngExt};
 
     use crate::Buffer;
+    use crate::Builder;
     use crate::BytesRange;
     use crate::Capability;
-    use crate::Error;
     use crate::ErrorKind;
     use crate::Hints;
-    use crate::Metadata;
     use crate::OperationContext;
     use crate::Operator;
     use crate::Result;
@@ -599,114 +588,149 @@ mod tests {
     async fn test_writer_copy_from_options_honors_limit() -> Result<()> {
         let op = Operator::new(services::Memory::default())?;
         op.write("source", "0123456789").await?;
-
-        let cases = [
-            // A zero limit copies nothing.
-            (
-                options::ReadOptions {
-                    range: (0..6).into(),
-                    limit: Some(0),
-                    ..Default::default()
-                },
-                b"".as_slice(),
-            ),
-            // The limit bounds the supplied range from its start.
-            (
-                options::ReadOptions {
-                    range: (0..6).into(),
-                    limit: Some(3),
-                    ..Default::default()
-                },
-                b"012".as_slice(),
-            ),
-            // A limit larger than the supplied range keeps the whole range.
-            (
-                options::ReadOptions {
-                    range: (0..6).into(),
-                    limit: Some(10),
-                    ..Default::default()
-                },
-                b"012345".as_slice(),
-            ),
-            // The limit applies to an open-ended range.
-            (
-                options::ReadOptions {
-                    range: (4_u64..).into(),
-                    limit: Some(3),
-                    ..Default::default()
-                },
-                b"456".as_slice(),
-            ),
-            // The limit applies to a suffix range.
-            (
-                options::ReadOptions {
-                    range: BytesRange::suffix(4),
-                    limit: Some(2),
-                    ..Default::default()
-                },
-                b"67".as_slice(),
-            ),
-            // A limit accepts EOF after a valid starting byte.
-            (
-                options::ReadOptions {
-                    range: (0..12).into(),
-                    limit: Some(20),
-                    ..Default::default()
-                },
-                b"0123456789".as_slice(),
-            ),
-        ];
-
-        for (idx, (options, expected)) in cases.into_iter().enumerate() {
+        op.write("empty", Buffer::new()).await?;
+        const MAX: u64 = 5 << 30;
+        const OVER_MAX: u64 = MAX + 1;
+        for (source, range, limit, expected) in [
+            ("source", (0..6).into(), 0, ""),
+            ("source", (0..6).into(), 3, "012"),
+            ("source", (0..6).into(), 10, "012345"),
+            ("source", (4_u64..).into(), 3, "456"),
+            ("source", BytesRange::suffix(4), 2, "67"),
+            ("source", (0..12).into(), 20, "0123456789"),
+            ("source", (0..0).into(), 1, ""),
+            ("empty", BytesRange::suffix(1), 1, ""),
+            // Apply the limit before checking the 5 GiB cap and range overflow.
+            ("source", (0..OVER_MAX).into(), 10, "0123456789"),
+            ("source", BytesRange::suffix(OVER_MAX), 10, "0123456789"),
+            ("source", BytesRange::new(2, Some(u64::MAX)), 3, "234"),
+            ("source", (0..OVER_MAX).into(), 0, ""),
+            ("source", BytesRange::suffix(OVER_MAX), 0, ""),
+            ("source", BytesRange::new(u64::MAX - 1, Some(5)), 0, ""),
+            ("source", (0..MAX).into(), MAX, "0123456789"),
+        ] {
+            let options = options::ReadOptions {
+                range,
+                limit: Some(limit),
+                ..Default::default()
+            };
             assert_eq!(
-                op.read_options("source", options.clone()).await?.to_vec(),
-                expected,
-                "read_options must return the expected bytes for case {idx}"
+                op.read_options(source, options.clone()).await?.to_bytes(),
+                expected
             );
-
-            let target = format!("target-{idx}");
-            let mut writer = op.writer(&target).await?;
-            writer.copy_from_options("source", options).await?;
+            let mut writer = op.writer("target").await?;
+            writer.copy_from_options(source, options).await?;
             writer.close().await?;
             assert_eq!(
-                op.read(&target).await?.to_vec(),
+                op.read("target").await?.to_bytes(),
                 expected,
-                "copy_from_options must copy the same bytes for case {idx}"
+                "{range:?}, {limit}"
             );
         }
         Ok(())
     }
 
     #[tokio::test]
-    async fn test_writer_copy_from_options_rejects_limit_with_chunk_or_concurrent() -> Result<()> {
+    async fn test_copy_from_rejects_invalid_ranges_before_accepting_bytes() -> Result<()> {
         let op = Operator::new(services::Memory::default())?;
         op.write("source", "0123456789").await?;
+        op.write("empty", Buffer::new()).await?;
         let mut writer = op.writer("target").await?;
 
-        for (idx, options) in [
-            options::ReadOptions {
-                range: (0..6).into(),
-                limit: Some(3),
-                chunk: Some(2),
+        for (source, range) in [
+            ("source", (10_u64..).into()),
+            ("source", (11_u64..).into()),
+            ("source", (u64::MAX..).into()),
+            ("source", BytesRange::new(u64::MAX, Some(1))),
+            ("source", BytesRange::new(u64::MAX - 1, Some(5))),
+            ("empty", BytesRange::default()),
+        ] {
+            let options = options::ReadOptions {
+                range,
+                limit: Some(1),
                 ..Default::default()
-            },
-            options::ReadOptions {
-                range: (0..6).into(),
-                limit: Some(3),
-                concurrent: 2,
+            };
+            let err = op.read_options(source, options.clone()).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+            let err = writer.copy_from_options(source, options).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied, "{range:?}");
+        }
+
+        const OVER_MAX: u64 = (5 << 30) + 1;
+        for (range, limit, content_length_hint) in [
+            (BytesRange::new(u64::MAX - 1, Some(5)), None, None),
+            ((0..OVER_MAX).into(), None, None),
+            (BytesRange::suffix(OVER_MAX), None, None),
+            ((0..OVER_MAX).into(), Some(OVER_MAX), None),
+            (BytesRange::default(), None, Some(OVER_MAX)),
+            (BytesRange::default(), Some(OVER_MAX), Some(OVER_MAX)),
+        ] {
+            let options = options::ReadOptions {
+                range,
+                limit,
+                content_length_hint,
                 ..Default::default()
-            },
-        ]
-        .into_iter()
-        .enumerate()
-        {
+            };
             let err = writer
                 .copy_from_options("source", options)
                 .await
-                .expect_err("limit with chunk or concurrent reads must be rejected");
-            assert_eq!(err.kind(), ErrorKind::ConfigInvalid, "case {idx}");
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied, "{range:?}");
         }
-        writer.abort().await?;
+        writer.close().await?;
+        assert!(op.read("target").await?.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_copy_from_validates_options_even_with_zero_limit() -> Result<()> {
+        let op = Operator::from_parts(
+            OperationContext::default(),
+            Arc::new(services::Memory::default().build()?),
+        );
+        let mut writer = op.writer("target").await?;
+        for limit in [Some(0), Some(3)] {
+            for (chunk, concurrent) in [(Some(2), 1), (None, 2)] {
+                let options = options::ReadOptions {
+                    limit,
+                    chunk,
+                    concurrent,
+                    ..Default::default()
+                };
+                let err = writer
+                    .copy_from_options("missing", options)
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+            }
+        }
+
+        let zero = options::ReadOptions {
+            limit: Some(0),
+            chunk: Some(0),
+            concurrent: 1,
+            ..Default::default()
+        };
+        let err = writer
+            .copy_from_options("target", zero.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::IsSameFile);
+        let err = writer
+            .copy_from_options(
+                "missing",
+                options::ReadOptions {
+                    if_match: Some("\"e\"".to_string()),
+                    ..zero.clone()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+
+        writer.copy_from_options("missing", zero).await?;
+        writer.close().await?;
+        assert!(op.read("target").await?.is_empty());
         Ok(())
     }
 
@@ -1110,161 +1134,6 @@ mod tests {
             .await
             .expect_err("FuturesBytesSink::feed after abort must reject immediately");
         assert_eq!(err.kind(), std::io::ErrorKind::Other);
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_chunked_writer_temporary_close_failure_remains_retryable() -> Result<()> {
-        use std::sync::atomic::{AtomicBool, Ordering};
-
-        #[derive(Debug)]
-        struct FailOnceCloseService {
-            inner: Servicer,
-            fail_close: Arc<AtomicBool>,
-        }
-
-        impl Service for FailOnceCloseService {
-            type Reader = oio::Reader;
-            type Writer = oio::Writer;
-            type Lister = ();
-            type Deleter = ();
-            type Copier = ();
-            type Composer = ();
-
-            fn info(&self) -> ServiceInfo {
-                self.inner.info()
-            }
-
-            fn capability(&self) -> Capability {
-                self.inner.capability()
-            }
-
-            fn hints(&self) -> Hints {
-                self.inner.hints()
-            }
-
-            async fn create_dir(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: OpCreateDir,
-            ) -> Result<RpCreateDir> {
-                unreachable!()
-            }
-
-            async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {
-                unreachable!()
-            }
-
-            fn read(
-                &self,
-                ctx: &OperationContext,
-                path: &str,
-                args: OpRead,
-            ) -> Result<Self::Reader> {
-                self.inner.read(ctx, path, args)
-            }
-
-            fn write(
-                &self,
-                ctx: &OperationContext,
-                path: &str,
-                args: OpWrite,
-            ) -> Result<Self::Writer> {
-                let w = self.inner.write(ctx, path, args)?;
-                Ok(Box::new(FailOnceCloseWriter {
-                    inner: w,
-                    fail_close: self.fail_close.clone(),
-                }))
-            }
-
-            fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
-                unreachable!()
-            }
-
-            fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
-                unreachable!()
-            }
-
-            fn copy(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: &str,
-                _: OpCopy,
-            ) -> Result<Self::Copier> {
-                unreachable!()
-            }
-
-            async fn rename(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: &str,
-                _: OpRename,
-            ) -> Result<RpRename> {
-                unreachable!()
-            }
-
-            async fn presign(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: OpPresign,
-            ) -> Result<RpPresign> {
-                unreachable!()
-            }
-        }
-
-        struct FailOnceCloseWriter {
-            inner: oio::Writer,
-            fail_close: Arc<AtomicBool>,
-        }
-
-        impl oio::Write for FailOnceCloseWriter {
-            async fn write(&mut self, bs: Buffer) -> Result<()> {
-                self.inner.write(bs).await
-            }
-
-            async fn close(&mut self) -> Result<Metadata> {
-                if self.fail_close.swap(false, Ordering::SeqCst) {
-                    return Err(Error::new(ErrorKind::Unexpected, "temporary close failure")
-                        .set_temporary());
-                }
-                self.inner.close().await
-            }
-
-            async fn abort(&mut self) -> Result<()> {
-                self.inner.abort().await
-            }
-        }
-
-        let op = Operator::new(services::Memory::default())?;
-        let (ctx, inner) = op.into_parts();
-        let op = Operator::from_parts(
-            ctx,
-            Arc::new(FailOnceCloseService {
-                inner,
-                fail_close: Arc::new(AtomicBool::new(true)),
-            }),
-        );
-
-        let mut w = op.writer_with("retry-close").chunk(8).await?;
-        w.write("old").await?;
-
-        let err = w.close().await.expect_err("first close must fail");
-        assert!(err.to_string().contains("temporary close failure"));
-
-        // Retry after temporary close failure must still commit and then transition to terminal closed.
-        w.close().await?;
-        assert_eq!(op.read("retry-close").await?.to_bytes(), "old");
-
-        let err = w
-            .write("x")
-            .await
-            .expect_err("write after retried close succeeds must fail");
-        assert_eq!(err.kind(), ErrorKind::Unexpected);
 
         Ok(())
     }

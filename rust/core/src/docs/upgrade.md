@@ -24,6 +24,19 @@
   returns temporary errors to the caller. Retry the failed operation on
   the same deleter or configure `RetryLayer`.
 
+## Migrate signing errors and metadata checksums in Rust 0.61
+
+- Rust 0.61 removes `opendal_core::raw::with_request_signing_failure`.
+  Use `opendal_reqsign::new_request_sign_error` for signing failures.
+  `opendal-reqsign` now maps `ReqsignErrorKind::PermissionDenied` to
+  `ErrorKind::Unexpected` and preserves retryability. Recursive and glob
+  listings still propagate these failures.
+- Rust 0.61 removes `opendal_core::raw::metadata_with_checksum`. To add a
+  missing checksum, call `Metadata::into_builder()`, set the checksum with
+  `MetadataBuilder::checksum`, then call `build()`. The builder panics if
+  the compact metadata block exceeds `u16::MAX` bytes, including when
+  `CacheLayer` inherits a checksum.
+
 ## Migrate raw operation setters in Rust 0.61
 
 Set these options before calling the corresponding `Op*::from_options(&capability, options)` constructor.
@@ -44,6 +57,17 @@ or I/O body method, including the time `close` spends waiting for outstanding
 parts. It no longer sets a separate deadline for each background write or copy
 task. For per-request deadlines, including individual part uploads and copies,
 configure your `HttpTransport` (for example, the reqwest `timeout` option).
+
+## Abort partial writer copies in Rust 0.61
+
+`Writer::copy_from` and `Writer::copy_from_options` now follow `Writer::write`.
+If the call fails or is cancelled after the writer accepts any bytes, including
+buffered bytes, call `abort()` and restart with a new writer. Repeating the
+same call no longer resumes the copy. The writer remains usable if it accepted
+no bytes from that call. Copies with a read limit always stream through the client.
+
+The internal `OpRead::same_read` comparison used for resumption was removed.
+It was crate-private and requires no downstream code change.
 
 ## Simplify the raw read checksum hint in Rust 0.61
 

@@ -832,10 +832,16 @@ async fn test_compose() {
         .expect("presentation headers are accepted as best-effort options");
 
     let err = op
+        .clone()
+        .layer(crate::layers::ErrorContextLayer)
         .compose(Vec::<String>::new(), "to")
         .await
         .expect_err("empty composition must fail");
     assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    let message = err.to_string();
+    for field in ["service: memory", "to: to", "accepted: 0"] {
+        assert_eq!(message.matches(field).count(), 1, "{message}");
+    }
 
     let err = op
         .compose(["same"], "same")

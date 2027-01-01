@@ -380,18 +380,6 @@ impl Metadata {
     }
 }
 
-/// Add a checksum to metadata when one is absent and it fits in the compact block.
-/// The caller must verify that the checksum describes the object in the metadata.
-pub fn metadata_with_checksum(mut metadata: Metadata, checksum: Checksum) -> Metadata {
-    let field = ValueField::Checksum as usize;
-    if metadata.values.get(field).is_none()
-        && let Ok(values) = metadata.values.try_replace(field, &checksum.encode())
-    {
-        metadata.values = values;
-    }
-    metadata
-}
-
 /// Mutable construction state for [`Metadata`].
 pub struct MetadataBuilder {
     header: MetadataHeader,

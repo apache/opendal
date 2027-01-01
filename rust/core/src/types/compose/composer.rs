@@ -113,19 +113,14 @@ impl Composer {
             .with_context("path", path));
         }
 
-        let with_context = |err: Error| {
-            err.with_operation(Operation::Compose.into_static())
-                .with_context("service", self.scheme)
-                .with_context("from", &path)
-                .with_context("to", &self.to)
-        };
         let args =
-            OpRead::from_compose_source_options(&self.capability, options).map_err(with_context)?;
-        self.composer
-            .compose(&path, args)
-            .await
-            .map_err(with_context)?;
-        Ok(())
+            OpRead::from_compose_source_options(&self.capability, options).map_err(|err| {
+                err.with_operation(Operation::Compose)
+                    .with_context("service", self.scheme)
+                    .with_context("from", &path)
+                    .with_context("to", &self.to)
+            })?;
+        self.composer.compose(&path, args).await
     }
 
     /// Commit all accepted sources and return destination metadata.
@@ -133,11 +128,7 @@ impl Composer {
     /// Closing a composer with no accepted sources returns
     /// [`ErrorKind::ConfigInvalid`].
     pub async fn close(&mut self) -> Result<Metadata> {
-        self.composer.close().await.map_err(|err| {
-            err.with_operation(Operation::Compose.into_static())
-                .with_context("service", self.scheme)
-                .with_context("to", &self.to)
-        })
+        self.composer.close().await
     }
 }
 

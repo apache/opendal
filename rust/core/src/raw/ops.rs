@@ -723,11 +723,6 @@ impl OpRead {
         Self::default()
     }
 
-    /// Return whether both argument sets apply the same source conditions.
-    pub(crate) fn same_read(&self, other: &Self) -> bool {
-        self.values == other.values
-    }
-
     /// Validate read `options` against `capability` and freeze them into
     /// service-ready arguments.
     ///
@@ -2683,7 +2678,7 @@ mod tests {
         let cleared = args.clone().with_checksum(false);
         assert!(!cleared.checksum());
         assert!(!OpStat::from_read(&cleared).checksum());
-        assert!(cleared.with_checksum(true).same_read(&args));
+        assert_eq!(cleared.with_checksum(true).values, args.values);
     }
 
     #[test]
@@ -2701,7 +2696,7 @@ mod tests {
             explicit.override_content_type(),
             options.override_content_type.as_deref()
         );
-        assert!(explicit.with_checksum(false).same_read(&read));
+        assert_eq!(explicit.with_checksum(false).values, read.values);
 
         options.override_content_type.as_mut().unwrap().push('x');
         assert_eq!(

@@ -121,21 +121,16 @@ impl MemoryCore {
         Ok(())
     }
 
-    pub fn delete_recursive(&self, mut key: String, is_root: bool) -> Result<()> {
+    pub fn delete_recursive(&self, mut key: String) -> Result<()> {
         let mut data = self.data.lock().unwrap();
-        if !is_root && !key.ends_with('/') {
+        if !key.is_empty() && !key.ends_with('/') {
             data.remove(&key);
             // Start a separate range at d/ because d-foo sorts between d and d/.
             key.push('/');
         }
         let prefix = key.as_str();
-        let start = if is_root {
-            Bound::Excluded(prefix)
-        } else {
-            Bound::Included(prefix)
-        };
         let keys: Vec<_> = data
-            .range::<str, _>((start, Bound::Unbounded))
+            .range::<str, _>((Bound::Included(prefix), Bound::Unbounded))
             .map(|(key, _)| key)
             .take_while(|key| key.starts_with(prefix))
             .cloned()
@@ -147,84 +142,43 @@ impl MemoryCore {
     }
 
     /// Returns the keys starting with `prefix` in OpenDAL path order.
-    ///
-    /// `root_key` is the stored key for the root directory marker (`"/"`).
-    /// Because the root marker is stored under `root_key` rather than
-    /// `"{root_key}/"`, it sorts before keys whose relative path starts with a
-    /// byte smaller than `'/'` (such as `'-'` or `'.'`). Handle `root_key`
-    /// separately so `"/"` is filtered and ordered by its OpenDAL path.
-    pub fn scan(
-        &self,
-        root_key: &str,
-        prefix: &str,
-        start_after: Option<&str>,
-    ) -> Result<Vec<String>> {
+    pub fn scan(&self, prefix: &str, start_after: Option<&str>) -> Result<Vec<String>> {
         let data = self.data.lock().unwrap();
-
-        let include_root = prefix == root_key
-            && start_after.is_none_or(|marker| "/" > marker)
-            && data.contains_key(root_key);
-
-        let abs_start_after = start_after.map(|marker| format!("{root_key}{marker}"));
-        let lower = match abs_start_after.as_deref() {
+        let lower = match start_after {
             Some(marker) if marker >= prefix => Bound::Excluded(marker),
-            _ if prefix == root_key => Bound::Excluded(root_key),
             _ => Bound::Included(prefix),
         };
-
-        let mut keys: Vec<String> = data
+        Ok(data
             .range::<str, _>((lower, Bound::Unbounded))
             .map(|(key, _)| key)
             .take_while(|key| key.starts_with(prefix))
             .cloned()
-            .collect();
-
-        if include_root {
-            let pos = keys
-                .partition_point(|key| key.strip_prefix(root_key).unwrap_or(key.as_str()) < "/");
-            keys.insert(pos, root_key.to_string());
-        }
-
-        Ok(keys)
+            .collect())
     }
 
     /// Returns the non-recursive keys starting with `prefix` in OpenDAL path order,
     /// folding each subdirectory into a single trailing-slash key without scanning
     /// all of its descendants.
-    ///
-    /// `root_key` is handled with the same OpenDAL path ordering as [`Self::scan`].
-    pub fn scan_shallow(
-        &self,
-        root_key: &str,
-        prefix: &str,
-        start_after: Option<&str>,
-    ) -> Result<Vec<String>> {
+    pub fn scan_shallow(&self, prefix: &str, start_after: Option<&str>) -> Result<Vec<String>> {
         // Step through a few consecutive descendants on the active leaf iterator before
         // paying for a top-down B-Tree seek so singleton and tiny directories stay O(1).
         const SUBTREE_SEEK_THRESHOLD: usize = 8;
 
         let data = self.data.lock().unwrap();
 
-        let rel_prefix = &prefix[root_key.len()..];
-        let mut root_pending = prefix == root_key
-            && start_after.is_none_or(|marker| "/" > marker)
-            && data.contains_key(root_key);
-
         let mut jump_buf = String::new();
 
         // Non-recursive lists fold `d/x` and `d/y` into `d/`. If the marker is `d/` or `d/x`,
         // jump straight past the entire `d/` subtree instead of scanning and filtering it.
         let mut range = if let Some(marker) = start_after
-            && let Some(rest) = marker.strip_prefix(rel_prefix)
+            && let Some(rest) = marker.strip_prefix(prefix)
             && let Some(idx) = rest.find('/')
         {
             write_next_after_dir(&mut jump_buf, prefix, &rest[..idx]);
             data.range::<str, _>((Bound::Included(jump_buf.as_str()), Bound::Unbounded))
         } else {
-            let abs_start_after = start_after.map(|marker| format!("{root_key}{marker}"));
-            let lower = match abs_start_after.as_deref() {
+            let lower = match start_after {
                 Some(marker) if marker >= prefix => Bound::Excluded(marker),
-                _ if prefix == root_key => Bound::Excluded(root_key),
                 _ => Bound::Included(prefix),
             };
             data.range::<str, _>((lower, Bound::Unbounded))
@@ -236,18 +190,6 @@ impl MemoryCore {
         while let Some((key, _)) = current {
             if !key.starts_with(prefix) {
                 break;
-            }
-
-            if root_pending && &key[root_key.len()..] >= "/" {
-                keys.push(root_key.to_string());
-                root_pending = false;
-                if key[root_key.len()..].starts_with('/') {
-                    write_next_after_dir(&mut jump_buf, root_key, "");
-                    range = data
-                        .range::<str, _>((Bound::Included(jump_buf.as_str()), Bound::Unbounded));
-                    current = range.next();
-                    continue;
-                }
             }
 
             let suffix = &key[prefix.len()..];
@@ -276,10 +218,6 @@ impl MemoryCore {
                 keys.push(key.clone());
                 current = range.next();
             }
-        }
-
-        if root_pending {
-            keys.push(root_key.to_string());
         }
 
         Ok(keys)

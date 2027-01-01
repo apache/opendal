@@ -37,7 +37,7 @@ impl oio::OneShotDelete for MemoryDeleter {
     async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
         let key = build_absolute_path(&self.root, &path);
         if args.recursive() {
-            self.core.delete_recursive(key, path == "/")
+            self.core.delete_recursive(key)
         } else {
             self.core.delete(&key)
         }
@@ -46,8 +46,6 @@ impl oio::OneShotDelete for MemoryDeleter {
 
 #[cfg(test)]
 mod tests {
-    use crate::raw::oio::Write as _;
-    use crate::raw::{OpWrite, Service as _};
     use crate::*;
 
     fn memory_with_directory_markers(builder: services::Memory) -> Result<Operator> {
@@ -128,11 +126,6 @@ mod tests {
     async fn test_delete_recursive_root() -> Result<()> {
         for root in ["/", "/sub/"] {
             let op = memory_with_directory_markers(services::Memory::default().root(root))?;
-            // Older versions stored a marker for the operator root.
-            let mut writer = op
-                .base_service()
-                .write(op.base_context(), "/", OpWrite::new())?;
-            writer.close().await?;
             op.write("-first", "file").await?;
             op.write("d", "same name").await?;
             op.write("d-foo", "sibling").await?;
@@ -141,8 +134,7 @@ mod tests {
             op.delete_with("/").recursive(true).await?;
             assert!(op.stat("/").await?.is_dir());
             let entries = op.list_with("/").recursive(true).await?;
-            assert_eq!(entries.len(), 1);
-            assert_eq!(entries[0].path(), "/");
+            assert!(entries.is_empty());
         }
         Ok(())
     }

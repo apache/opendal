@@ -705,6 +705,10 @@ fn absent_copy_options() -> ffi::FfiCopyOptions {
         content_disposition: bridge_string(None),
         content_encoding: bridge_string(None),
         cache_control: bridge_string(None),
+        if_none_match: bridge_string(None),
+        if_version_match: bridge_string(None),
+        if_version_not_match: bridge_string(None),
+        if_not_changed: bridge_metadata_condition(false, Some("ignored"), Some("ignored")),
     }
 }
 
@@ -724,9 +728,14 @@ fn test_copy_options_carry_every_field() {
         content_disposition: bridge_string(Some("inline")),
         content_encoding: bridge_string(Some("identity")),
         cache_control: bridge_string(Some("max-age=60")),
+        if_none_match: bridge_string(Some("\"other\"")),
+        if_version_match: bridge_string(Some("destination-v1")),
+        if_version_not_match: bridge_string(Some("destination-v2")),
+        if_not_changed: bridge_metadata_condition(true, Some("snapshot"), Some("W/\"weak\"")),
     };
 
-    // The options that C++ does not expose keep their core defaults.
+    let mut snapshot = MetadataBuilder::unknown();
+    snapshot.version("snapshot").etag("W/\"weak\"");
     let mut expected = CopyOptions::default();
     expected.if_not_exists = true;
     expected.if_match = Some("if_match".to_string());
@@ -744,6 +753,10 @@ fn test_copy_options_carry_every_field() {
     expected.content_disposition = Some("inline".to_string());
     expected.content_encoding = Some("identity".to_string());
     expected.cache_control = Some("max-age=60".to_string());
+    expected.if_none_match = Some("\"other\"".to_string());
+    expected.if_version_match = Some("destination-v1".to_string());
+    expected.if_version_not_match = Some("destination-v2".to_string());
+    expected.if_not_changed = Some(snapshot.build());
     assert_eq!(CopyOptions::from(opts), expected);
 }
 

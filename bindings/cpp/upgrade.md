@@ -141,7 +141,8 @@ OpenDAL headers and libraries.
 `cache_control` after the seventh member, `replace_metadata`, in that order.
 All six default to `std::nullopt`, so existing six- and seven-member C++17
 positional initializers remain warning-free under `-Wmissing-field-initializers`.
-Update structured bindings to name all 13 members or use named member access.
+See [Destination conditions on copy](#destination-conditions-on-copy) for the
+complete member order and structured binding migration.
 The layout changed, so rebuild all C++ objects with matching OpenDAL headers
 and libraries.
 
@@ -154,6 +155,33 @@ Replacement resets omitted fields to service defaults or leaves them unset.
 Leave all six unset to clear copied metadata, including on a same-path copy.
 The five presentation headers are best effort. Use `op.Stat(to)` to verify
 the stored values.
+
+## Destination conditions on copy
+
+Use `CopyOptions::if_not_changed` to publish a staged file only if the
+destination still matches a previous `Stat` result. Save the snapshot
+before preparing the replacement.
+
+```cpp
+opendal::CopyOptions options;
+options.if_not_changed = op.Stat("published");
+op.Write("staging", replacement);
+op.Copy("staging", "published", options);
+```
+
+OpenDAL uses the destination version when available and supported, otherwise
+a strong ETag. A stale snapshot fails with `ConditionNotMatch`. To specify
+a condition directly, use `if_none_match` for an ETag or `if_version_match`
+or `if_version_not_match` for a version. Check the corresponding
+`copy_with_if_*` capability before use. The existing `source_version`
+continues to select the source object.
+
+`CopyOptions` appends `if_none_match`, `if_version_match`,
+`if_version_not_match` and `if_not_changed` after `cache_control` in that
+order. They default to `std::nullopt`, so existing positional
+initializers retain their meaning. Update structured bindings to name all
+17 members or use named member access. Rebuild all C++ objects with matching
+headers and libraries because the `CopyOptions` layout changed.
 
 ## Write checksum verification
 

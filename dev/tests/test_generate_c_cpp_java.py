@@ -685,13 +685,12 @@ def test_cpp_copy_options_layout_and_docs(options, cpp_names):
         "std::optional<std::string> content_disposition{};",
         "std::optional<std::string> content_encoding{};",
         "std::optional<std::string> cache_control{};",
+        "std::optional<std::string> if_none_match{};",
+        "std::optional<std::string> if_version_match{};",
+        "std::optional<std::string> if_version_not_match{};",
+        "std::optional<Metadata> if_not_changed{};",
     ]
-    assert model["unexposed"] == [
-        "if_none_match",
-        "if_version_match",
-        "if_version_not_match",
-        "if_not_changed",
-    ]
+    assert not model["unexposed"]
     docs = {m["name"]: " ".join(m["hpp_doc_lines"]) for m in members}
     assert (
         "It returns `ConfigInvalid` if any metadata option is supplied while this flag is `false`."
@@ -702,9 +701,31 @@ def test_cpp_copy_options_layout_and_docs(options, cpp_names):
         "`opendal::Capability::copy_with_user_metadata`, even for an empty map." in docs["user_metadata"]
     )
 
+    assert "destination file does not have this ETag" in docs["if_none_match"]
+    assert "destination file has this exact version" in docs["if_version_match"]
+    assert "destination file does not have this version" in docs["if_version_not_match"]
+    for name in ("if_none_match", "if_version_match", "if_version_not_match"):
+        assert f"`opendal::Capability::copy_with_{name}`" in docs[name]
+    assert (
+        "Pass metadata previously returned by OpenDAL for the destination path. "
+        "OpenDAL derives a version match when the service supports version "
+        "conditions and the metadata contains a version. Otherwise it uses a "
+        "non-weak ETag if present." in docs["if_not_changed"]
+    )
 
-@pytest.mark.parametrize("name", ["user_metadata", "content_language"])
-def test_cpp_copy_options_reject_missing_metadata(options, cpp_names, name):
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "user_metadata",
+        "content_language",
+        "if_none_match",
+        "if_version_match",
+        "if_version_not_match",
+        "if_not_changed",
+    ],
+)
+def test_cpp_copy_options_reject_missing_fields(options, cpp_names, name):
     spec = next(s for s in cpp.OPTIONS if s.name == "CopyOptions")
     core = options[spec.name]
     core.fields = [f for f in core.fields if f.name != name]
@@ -717,9 +738,13 @@ def test_cpp_copy_options_reject_missing_metadata(options, cpp_names, name):
     [
         ("user_metadata", OptionKind.OPTION_STRING, OptionKind.OPTION_STRING_MAP),
         ("content_language", OptionKind.BOOL, OptionKind.OPTION_STRING),
+        ("if_none_match", OptionKind.BOOL, OptionKind.OPTION_STRING),
+        ("if_version_match", OptionKind.BOOL, OptionKind.OPTION_STRING),
+        ("if_version_not_match", OptionKind.BOOL, OptionKind.OPTION_STRING),
+        ("if_not_changed", OptionKind.OPTION_STRING, OptionKind.OPTION_METADATA),
     ],
 )
-def test_cpp_copy_options_reject_metadata_type_changes(options, cpp_names, name, kind, expected):
+def test_cpp_copy_options_reject_type_changes(options, cpp_names, name, kind, expected):
     spec = next(s for s in cpp.OPTIONS if s.name == "CopyOptions")
     core = options[spec.name]
     next(f for f in core.fields if f.name == name).kind = kind

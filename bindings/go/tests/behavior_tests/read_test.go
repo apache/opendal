@@ -224,7 +224,7 @@ func testReadWithWriteOptions(ctx context.Context, assert *require.Assertions, o
 	content := genFixedBytes(1024 * 1024)
 	offset, length := genOffsetLength(uint(len(content)))
 
-	_, err := op.Write(ctx, path, content, opendal.WriteWithChunk(256*1024), opendal.WriteWithConcurrent(2))
+	_, err := op.WriteWith(ctx, path, content, &opendal.WriteOptions{Chunk: 256 * 1024, Concurrent: 2})
 	assert.Nil(err)
 
 	bs, err := op.Read(ctx, path,

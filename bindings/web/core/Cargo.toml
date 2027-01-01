@@ -22,6 +22,10 @@ name = "opendal-wasm-service"
 publish = false
 version = "0.1.0"
 
+[[example]]
+crate-type = ["cdylib"]
+name = "worker_panic"
+
 [features]
 http = ["dep:opendal-http-transport-web"]
 

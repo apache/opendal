@@ -154,7 +154,7 @@ impl SwiftRequest<'_> {
         }
     }
 
-    async fn sign(&self, request: Request<Buffer>) -> Result<Request<Buffer>> {
+    pub(super) async fn sign(&self, request: Request<Buffer>) -> Result<Request<Buffer>> {
         let (mut parts, body) = request.into_parts();
         let result = match self {
             Self::Anonymous(_) => Ok(()),
@@ -169,6 +169,33 @@ impl SwiftRequest<'_> {
         };
         result.map_err(|err| new_request_sign_error(err.into()))?;
         Ok(Request::from_parts(parts, body))
+    }
+
+    pub(super) async fn send_source(
+        &self,
+        transport: &HttpTransporter,
+        req: Request<Buffer>,
+        reader: Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<Response<Buffer>> {
+        send_write_source(
+            transport,
+            reader,
+            range,
+            req.uri().clone(),
+            |uri, credentials| {
+                let mut req = req.clone();
+                *req.uri_mut() = uri;
+                async move {
+                    if credentials {
+                        self.sign(req).await
+                    } else {
+                        Ok(req)
+                    }
+                }
+            },
+        )
+        .await
     }
 }
 
@@ -198,15 +225,14 @@ impl SwiftCore {
             .map_err(|err| new_request_sign_error(err.into()))?;
         let endpoint = credential
             .endpoint("object-store", "public")
-            .map(|endpoint| endpoint.trim_end_matches('/'))
             .filter(|endpoint| !endpoint.is_empty())
             .ok_or_else(|| {
                 Error::new(
                     ErrorKind::ConfigInvalid,
                     "Keystone service catalog has no public object-store endpoint",
                 )
-            })?
-            .to_string();
+            })?;
+        let endpoint = format_http_endpoint(&parse_http_endpoint(endpoint, None)?);
         Ok(SwiftRequest::CatalogEndpoint {
             endpoint,
             signer,
@@ -320,14 +346,14 @@ impl SwiftCore {
         ctx.http_transport().send(req).await
     }
 
-    pub async fn swift_create_object(
+    pub(super) async fn swift_create_object_request(
         &self,
         ctx: &OperationContext,
         path: &str,
         length: u64,
         args: &OpWrite,
         body: Buffer,
-    ) -> Result<Response<Buffer>> {
+    ) -> Result<(SwiftRequest<'_>, Request<Buffer>)> {
         let p = build_absolute_path(&self.root, path);
         let target = self.swift_request(ctx).await?;
         let url = format!(
@@ -367,8 +393,7 @@ impl SwiftCore {
             .body(body)
             .map_err(new_request_build_error)?;
 
-        let req = target.sign(req).await?;
-        ctx.http_transport().send(req).await
+        Ok((target, req))
     }
 
     pub async fn swift_read(
@@ -518,10 +543,10 @@ impl SwiftCore {
         )
     }
 
-    /// Upload a segment for an SLO multipart upload.
+    /// Build a segment PUT for an SLO multipart upload.
     ///
     /// Reference: <https://docs.openstack.org/swift/latest/overview_large_objects.html>
-    pub async fn swift_put_segment(
+    pub(super) async fn swift_put_segment_request(
         &self,
         ctx: &OperationContext,
         path: &str,
@@ -529,7 +554,7 @@ impl SwiftCore {
         part_number: usize,
         size: u64,
         body: Buffer,
-    ) -> Result<Response<Buffer>> {
+    ) -> Result<(SwiftRequest<'_>, Request<Buffer>)> {
         let segment = self.slo_segment_path(path, upload_id, part_number);
         let target = self.swift_request(ctx).await?;
         let url = format!(
@@ -539,32 +564,29 @@ impl SwiftCore {
             percent_encode_path(&segment)
         );
 
-        let mut req = Request::put(&url);
-        req = req.header(header::CONTENT_LENGTH, size);
-
-        let req = req
+        let req = Request::put(&url)
+            .header(header::CONTENT_LENGTH, size)
             .extension(Operation::Write)
             .extension(ServiceOperation("UploadSegment"))
             .body(body)
             .map_err(new_request_build_error)?;
 
-        let req = target.sign(req).await?;
-        ctx.http_transport().send(req).await
+        Ok((target, req))
     }
 
-    /// Finalize an SLO by uploading the manifest.
+    /// Build and sign the manifest PUT that finalizes an SLO.
     ///
     /// PUT {container}/{path}?multipart-manifest=put with a JSON body listing
     /// each segment's path, etag, and size.
     ///
     /// Reference: <https://docs.openstack.org/swift/latest/overview_large_objects.html>
-    pub async fn swift_put_slo_manifest(
+    pub(super) async fn swift_put_slo_manifest_request(
         &self,
         ctx: &OperationContext,
         path: &str,
         manifest: &[SloManifestEntry],
         args: &OpWrite,
-    ) -> Result<Response<Buffer>> {
+    ) -> Result<Request<Buffer>> {
         let abs = build_absolute_path(&self.root, path);
         let target = self.swift_request(ctx).await?;
         let url = format!(
@@ -607,25 +629,16 @@ impl SwiftCore {
             .body(Buffer::from(bytes::Bytes::from(body)))
             .map_err(new_request_build_error)?;
 
-        let req = target.sign(req).await?;
-        ctx.http_transport().send(req).await
+        target.sign(req).await
     }
 
-    /// Delete an SLO manifest and all its segments.
-    ///
-    /// DELETE {container}/{path}?multipart-manifest=delete removes the manifest
-    /// and all referenced segments in one call.
-    ///
-    /// Reference: <https://docs.openstack.org/swift/latest/overview_large_objects.html>
+    /// Delete staged segments when no manifest PUT could have committed.
     pub async fn swift_delete_slo(
         &self,
         ctx: &OperationContext,
         path: &str,
         upload_id: &str,
     ) -> Result<()> {
-        // List segments under the upload_id prefix and delete them individually.
-        // We can't use multipart-manifest=delete because we haven't created
-        // the manifest yet (abort happens before complete).
         let abs = build_absolute_path(&self.root, path);
         let prefix = format!(".segments/{}{}/", abs.trim_end_matches('/'), upload_id);
 
@@ -693,7 +706,7 @@ impl SwiftCore {
         method: &Method,
         path: &str,
         expire: Duration,
-    ) -> Result<String> {
+    ) -> Result<http::Uri> {
         if self.temp_url_key.is_empty() {
             return Err(Error::new(
                 ErrorKind::ConfigInvalid,
@@ -703,25 +716,11 @@ impl SwiftCore {
 
         let abs = build_absolute_path(&self.root, path);
 
-        // Extract the path portion from the endpoint URL for signing.
-        // The endpoint is like "https://host:port/v1/AUTH_account".
-        // The signing path must be: /v1/AUTH_account/container/object
-        // Find the path by looking for the third '/' (after "https://host").
-        let account_path = endpoint
-            .find("://")
-            .and_then(|scheme_end| {
-                endpoint[scheme_end + 3..]
-                    .find('/')
-                    .map(|i| scheme_end + 3 + i)
-            })
-            .map(|path_start| endpoint[path_start..].trim_end_matches('/'))
-            .unwrap_or("");
-        let signing_path = format!(
-            "{}/{}/{}",
-            account_path,
-            self.container,
-            abs.trim_start_matches('/')
-        );
+        // Swift signs the container path and the unescaped object name.
+        let container = format!("{endpoint}/{}/", self.container)
+            .parse::<http::Uri>()
+            .map_err(new_http_uri_invalid_error)?;
+        let signing_path = format!("{}{}", container.path(), abs.trim_start_matches('/'));
 
         let expires = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -740,14 +739,16 @@ impl SwiftCore {
         let encoded_sig =
             percent_encoding::utf8_percent_encode(&signature, percent_encoding::NON_ALPHANUMERIC);
 
-        Ok(format!(
-            "{}/{}/{}?temp_url_sig={}&temp_url_expires={}",
-            endpoint,
-            self.container,
-            percent_encode_path(&abs),
-            encoded_sig,
-            expires
-        ))
+        http::Uri::builder()
+            .scheme(container.scheme().unwrap().clone())
+            .authority(container.authority().unwrap().clone())
+            .path_and_query(format!(
+                "{}{}?temp_url_sig={encoded_sig}&temp_url_expires={expires}",
+                container.path(),
+                percent_encode_path(&abs),
+            ))
+            .build()
+            .map_err(new_request_build_error)
     }
 }
 
@@ -1102,8 +1103,12 @@ mod tests {
                 Duration::MAX,
             )
             .unwrap();
-        assert!(url.contains(&format!("temp_url_expires={}", u64::MAX)));
-        assert!(url.parse::<http::Uri>().is_ok());
+        assert!(
+            url.query()
+                .unwrap()
+                .contains(&format!("temp_url_expires={}", u64::MAX))
+        );
+        assert_eq!(url.path(), "/v1/AUTH_test/container/dir/file.txt");
     }
 
     #[test]

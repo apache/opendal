@@ -370,11 +370,11 @@ export const USERS_LIST_URL =
 // Curated, icon-backed slice of the 50+ supported services, grouped by family.
 const highlights = [
   "s3", "gcs", "azblob", "oss", "cos", "obs", "b2", "tos",
-  "fs", "hdfs", "goosefs", "lakefs", "dbfs",
+  "fs", "hdfs", "goosefs", "azfile", "webhdfs", "opfs",
   "http", "ftp", "webdav", "sftp",
   "gdrive", "dropbox", "onedrive", "hf", "github", "koofr",
-  "sqlite", "mysql", "postgresql", "mongodb", "surrealdb", "d1",
-  "redis", "etcd", "rocksdb", "memcached", "foundationdb",
+  "mysql", "postgresql",
+  "redis", "memcached",
 ];
 
 export const serviceGroups = Object.entries(categories).map(([id, category]) => ({
@@ -384,8 +384,7 @@ export const serviceGroups = Object.entries(categories).map(([id, category]) => 
     .map((name) => ({ name, icon: `/img/services/${builtins[name].icon}` })),
 }));
 
-// Community projects featured on the landing page, by slug in
-// data/ecosystem/. Feature published projects only; /ecosystem lists the rest.
+// Community projects featured on the landing page, by slug in data/ecosystem/.
 export const ecosystemHighlights = [
   "opendal-java-nio",
   "opendalfs",

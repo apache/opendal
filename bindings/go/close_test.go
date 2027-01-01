@@ -133,7 +133,7 @@ func TestOperatorMethodsFailCleanlyAfterClose(t *testing.T) {
 				},
 				"Write": func(op *Operator) error { _, err := op.Write(bg, "file.txt", []byte("x")); return err },
 				"WriteWithOpts": func(op *Operator) error {
-					_, err := op.Write(bg, "file.txt", []byte("x"), WriteWithContentType("text/plain"))
+					_, err := op.WriteWith(bg, "file.txt", []byte("x"), &WriteOptions{ContentType: new("text/plain")})
 					return err
 				},
 				"Stat":         func(op *Operator) error { _, err := op.Stat(bg, "file.txt"); return err },
@@ -143,7 +143,7 @@ func TestOperatorMethodsFailCleanlyAfterClose(t *testing.T) {
 					return op.Delete(bg, "file.txt", DeleteWithVersion("v"))
 				},
 				"Copy":         func(op *Operator) error { return op.Copy(bg, "a.txt", "b.txt") },
-				"CopyWithOpts": func(op *Operator) error { return op.Copy(bg, "a.txt", "b.txt", CopyWithIfNotExists(true)) },
+				"CopyWith":     func(op *Operator) error { return op.CopyWith(bg, "a.txt", "b.txt", &CopyOptions{IfNotExists: true}) },
 				"List":         func(op *Operator) error { _, err := op.List(bg, "dir/"); return err },
 				"ListWithOpts": func(op *Operator) error { _, err := op.List(bg, "dir/", ListWithRecursive(true)); return err },
 				"Reader":       func(op *Operator) error { _, err := op.Reader(bg, "file.txt"); return err },
@@ -153,12 +153,15 @@ func TestOperatorMethodsFailCleanlyAfterClose(t *testing.T) {
 				},
 				"Writer": func(op *Operator) error { _, err := op.Writer(bg, "file.txt"); return err },
 				"WriterWithOpts": func(op *Operator) error {
-					_, err := op.Writer(bg, "file.txt", WriteWithContentType("text/plain"))
+					_, err := op.WriterWith(bg, "file.txt", &WriteOptions{ContentType: new("text/plain")})
 					return err
 				},
-				"Copier":         func(op *Operator) error { _, err := op.Copier(bg, "a.txt", "b.txt"); return err },
-				"CopierWithOpts": func(op *Operator) error { _, err := op.Copier(bg, "a.txt", "b.txt", CopyWithChunk(1)); return err },
-				"Deleter":        func(op *Operator) error { _, err := op.Deleter(bg); return err },
+				"Copier": func(op *Operator) error { _, err := op.Copier(bg, "a.txt", "b.txt"); return err },
+				"CopierWith": func(op *Operator) error {
+					_, err := op.CopierWith(bg, "a.txt", "b.txt", &CopyOptions{Chunk: 1})
+					return err
+				},
+				"Deleter": func(op *Operator) error { _, err := op.Deleter(bg); return err },
 				"WithDeleter": func(op *Operator) error {
 					return op.WithDeleter(bg, func(*Deleter) error { return nil })
 				},
@@ -169,7 +172,7 @@ func TestOperatorMethodsFailCleanlyAfterClose(t *testing.T) {
 				},
 				"PresignWrite": func(op *Operator) error { _, err := op.PresignWrite(bg, "file.txt", time.Minute); return err },
 				"PresignWriteWithOpts": func(op *Operator) error {
-					_, err := op.PresignWrite(bg, "file.txt", time.Minute, WriteWithContentType("text/plain"))
+					_, err := op.PresignWriteWith(bg, "file.txt", time.Minute, &WriteOptions{ContentType: new("text/plain")})
 					return err
 				},
 				"PresignDelete": func(op *Operator) error { _, err := op.PresignDelete(bg, "file.txt", time.Minute); return err },

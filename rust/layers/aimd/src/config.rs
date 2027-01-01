@@ -33,42 +33,56 @@ pub struct AimdLayerBuilder {
 impl AimdLayerBuilder {
     /// Set the initial requests per second for each budget. Defaults to 2000,
     /// limited to the configured range. An explicit value must be in range.
+    ///
+    /// <!-- @default 2000 -->
     pub fn initial_rate(mut self, initial_rate: f64) -> Self {
         self.initial_rate = Some(initial_rate);
         self
     }
 
     /// Set the minimum requests per second for each budget. Defaults to 1.
+    ///
+    /// <!-- @default 1 -->
     pub fn min_rate(mut self, min_rate: f64) -> Self {
         self.config.min_rate = min_rate;
         self
     }
 
     /// Set the maximum requests per second for each budget. Defaults to 5000.
+    ///
+    /// <!-- @default 5000 -->
     pub fn max_rate(mut self, max_rate: f64) -> Self {
         self.config.max_rate = max_rate;
         self
     }
 
     /// Set the rate multiplier after a throttled window. Defaults to 0.5.
+    ///
+    /// <!-- @default 0.5 -->
     pub fn decrease_factor(mut self, decrease_factor: f64) -> Self {
         self.config.decrease_factor = decrease_factor;
         self
     }
 
     /// Set the requests per second added after an active window without throttling. Defaults to 300.
+    ///
+    /// <!-- @default 300 -->
     pub fn additive_increment(mut self, additive_increment: f64) -> Self {
         self.config.additive_increment = additive_increment;
         self
     }
 
     /// Set the feedback window duration. Defaults to one second.
+    ///
+    /// <!-- @default 1s -->
     pub fn window(mut self, window: Duration) -> Self {
         self.config.window = window;
         self
     }
 
     /// Set the token capacity for each budget. Buckets start full. Defaults to 100.
+    ///
+    /// <!-- @default 100 -->
     pub fn burst(mut self, burst: u32) -> Self {
         self.config.burst = burst;
         self

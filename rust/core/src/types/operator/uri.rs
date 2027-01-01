@@ -20,8 +20,8 @@ use std::fmt;
 
 use http::Uri;
 use percent_encoding::percent_decode_str;
-use url::Url;
 
+use crate::raw::{parse_host_port, valid_scheme};
 use crate::{Error, ErrorKind, Result};
 
 /// Parsed representation of an operator URI with normalized components.
@@ -52,6 +52,10 @@ impl fmt::Debug for OperatorUri {
 
 impl OperatorUri {
     /// Build [`OperatorUri`] from a URI string plus additional options.
+    ///
+    /// Use an ASCII host or its Punycode spelling. Invalid schemes in full
+    /// URIs, malformed hosts and invalid ports return [`ErrorKind::ConfigInvalid`].
+    /// Query parameters use form encoding. Extra options override query values.
     pub fn new(
         base: &str,
         extra_options: impl IntoIterator<Item = (String, String)>,
@@ -61,73 +65,94 @@ impl OperatorUri {
             (key, value)
         });
 
-        // A fixed-size byte comparison lets the compiler fold this check for
-        // literal schemes and drop the URL parser and its IDNA tables on Wasm.
-        if base.as_bytes().windows(3).any(|window| window == b"://") {
-            return Self::parse_url(base, extra_options.collect());
+        // A fixed-size comparison lets the compiler fold this check for literal schemes on Wasm.
+        if !base.as_bytes().windows(3).any(|window| window == b"://") {
+            return Ok(Self {
+                scheme: base.to_ascii_lowercase(),
+                authority: None,
+                name: None,
+                username: None,
+                password: None,
+                root: None,
+                options: extra_options.collect(),
+            });
         }
 
-        let mut options = HashMap::new();
-        options.extend(extra_options);
-        Ok(Self {
-            scheme: base.to_ascii_lowercase(),
-            authority: None,
-            name: None,
-            username: None,
-            password: None,
-            root: None,
-            options,
-        })
+        let mut uri = Self::parse_url(base)?;
+        uri.options.extend(extra_options);
+        Ok(uri)
     }
 
-    fn parse_url(base: &str, extra_options: Vec<(String, String)>) -> Result<Self> {
-        let url = Url::parse(base).map_err(|err| {
-            Error::new(ErrorKind::ConfigInvalid, "failed to parse uri").set_source(err)
-        })?;
-
-        let scheme = url.scheme().to_ascii_lowercase();
-        let mut options = HashMap::new();
-        for (key, value) in url.query_pairs() {
-            options.insert(key.to_ascii_lowercase(), value.into_owned());
+    fn parse_url(base: &str) -> Result<Self> {
+        let invalid = || Error::new(ErrorKind::ConfigInvalid, "failed to parse uri");
+        let (scheme, rest) = base.split_once("://").ok_or_else(invalid)?;
+        if !valid_scheme(scheme) {
+            return Err(invalid());
         }
-        options.extend(extra_options);
-
-        // `Url` reports userinfo in percent-encoded form, so decode it the same
-        // way as `root` and query options.
-        let username = if url.username().is_empty() {
-            None
+        let scheme = scheme.to_ascii_lowercase();
+        let rest = rest.split_once('#').map_or(rest, |(s, _)| s);
+        let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let mut username = None;
+        let mut password = None;
+        let (authority, name) = if authority.is_empty() {
+            (None, None)
         } else {
-            Some(
-                percent_decode_str(url.username())
-                    .decode_utf8_lossy()
-                    .into_owned(),
-            )
-        };
-
-        let password = url
-            .password()
-            .map(|encoded| percent_decode_str(encoded).decode_utf8_lossy().into_owned());
-
-        let authority = url.host_str().filter(|host| !host.is_empty()).map(|host| {
-            if let Some(port) = url.port() {
-                format!("{host}:{port}")
-            } else {
-                host.to_string()
+            let mut host_port = authority;
+            if let Some((userinfo, host)) = authority.rsplit_once('@') {
+                host_port = host;
+                let (user, pass) = userinfo.split_once(':').unwrap_or((userinfo, ""));
+                let decode = |s: &str| {
+                    (!s.is_empty()).then(|| percent_decode_str(s).decode_utf8_lossy().into_owned())
+                };
+                username = decode(user);
+                password = decode(pass);
             }
-        });
-
-        let name = url
-            .host_str()
-            .filter(|host| !host.is_empty())
-            .map(|host| host.to_string());
-
-        let decoded_path = percent_decode_str(url.path()).decode_utf8_lossy();
-        let trimmed = decoded_path.trim_matches('/');
-        let root = if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
+            let (host, port) = parse_host_port(host_port).ok_or_else(invalid)?;
+            // Non-special schemes can use an opaque, case-sensitive name.
+            let host = match scheme.as_str() {
+                "http" | "https" | "ws" | "wss" | "ftp" | "file" => host.to_ascii_lowercase(),
+                _ => host.to_owned(),
+            };
+            let authority = match (scheme.as_str(), port) {
+                (_, None) | ("http", Some(80)) | ("https", Some(443)) => host.clone(),
+                (_, Some(port)) => format!("{host}:{port}"),
+            };
+            (Some(authority), Some(host))
         };
+
+        // Split before decoding so an escaped slash stays in its segment.
+        let has_drive = scheme == "file"
+            && matches!(path.as_bytes(), [drive, b':'] | [drive, b':', b'/', ..] if drive.is_ascii_alphabetic());
+        let mut segments = Vec::new();
+        for segment in path.split('/') {
+            let segment = percent_decode_str(segment).decode_utf8_lossy();
+            match segment.as_ref() {
+                "." => {}
+                ".." => {
+                    if !has_drive || segments.len() > 1 {
+                        segments.pop();
+                    }
+                }
+                _ => segments.push(segment),
+            }
+        }
+        let path = segments.join("/");
+        let trimmed = path.trim_matches('/');
+        let root = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+
+        let mut options = HashMap::new();
+        let decode_form = |s: &str| {
+            percent_decode_str(&s.replace('+', " "))
+                .decode_utf8_lossy()
+                .into_owned()
+        };
+        for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            let mut key = decode_form(key);
+            key.make_ascii_lowercase();
+            options.insert(key, decode_form(value));
+        }
 
         Ok(Self {
             scheme,
@@ -356,13 +381,75 @@ mod tests {
 
     #[test]
     fn parse_uri_normalizes_host_and_port_by_scheme() -> Result<()> {
-        let https = "https://bücher.example:443/".into_operator_uri()?;
+        let https = "https://XN--BCHER-KVA.example:443/".into_operator_uri()?;
         assert_eq!(https.name(), Some("xn--bcher-kva.example"));
         assert_eq!(https.authority(), Some("xn--bcher-kva.example"));
 
-        let s3 = "s3://bücher.example:443/".into_operator_uri()?;
-        assert_eq!(s3.name(), Some("b%C3%BCcher.example"));
-        assert_eq!(s3.authority(), Some("b%C3%BCcher.example:443"));
+        let s3 = "s3://xn--bcher-kva.example:443/".into_operator_uri()?;
+        assert_eq!(s3.name(), Some("xn--bcher-kva.example"));
+        assert_eq!(s3.authority(), Some("xn--bcher-kva.example:443"));
+        Ok(())
+    }
+
+    #[test]
+    fn opaque_authority_preserves_case() -> Result<()> {
+        let uri = "sqlite://Orders.db/kv".into_operator_uri()?;
+        assert_eq!(uri.name(), Some("Orders.db"));
+        assert_eq!(uri.authority(), Some("Orders.db"));
+        Ok(())
+    }
+
+    #[test]
+    fn file_parent_segments_stop_at_drive_root() -> Result<()> {
+        for input in [
+            "file:///D:/../data",
+            "file:///D:/dir/../data",
+            "file:///D:/a%2Fb/%2E./data",
+        ] {
+            assert_eq!(
+                input.into_operator_uri()?.root(),
+                Some("D:/data"),
+                "{input}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_uri_authorities_and_schemes() {
+        for input in [
+            "https://bücher.example",
+            "s3://bücher.example",
+            "s3://b%C3%BCcher.example",
+            "s3://host:",
+            "s3://host:65536",
+            "s3://host:a",
+            "http://[bad]",
+            "s3://user@",
+            "s3://bad host",
+            "1s3://host",
+            "s_3://host",
+        ] {
+            assert_eq!(
+                input.into_operator_uri().unwrap_err().kind(),
+                ErrorKind::ConfigInvalid,
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn uri_decodes_components_after_splitting() -> Result<()> {
+        let uri =
+            "Demo+X://a@b:c+d@[::1]:8080/a/b%2Fc/%2E././d+e///?KEY=first&&k%65y=a+b%2Bc=d#ignored"
+                .into_operator_uri()?;
+        assert_eq!(uri.scheme(), "demo+x");
+        assert_eq!(uri.authority(), Some("[::1]:8080"));
+        assert_eq!(uri.username(), Some("a@b"));
+        assert_eq!(uri.password(), Some("c+d"));
+        assert_eq!(uri.root(), Some("a/d+e"));
+        assert_eq!(uri.options().len(), 1);
+        assert_eq!(uri.option("key"), Some("a b+c=d"));
         Ok(())
     }
 
@@ -446,8 +533,6 @@ mod tests {
 
     #[test]
     fn parse_uri_with_empty_password_keeps_username() {
-        // `Url` normalizes `alice:@example.com` to `alice@example.com`, so an
-        // empty password is reported as `None` instead of `Some("")`.
         let uri = OperatorUri::new(
             "https://alice:@example.com/",
             Vec::<(String, String)>::new(),

@@ -152,7 +152,7 @@ impl GhacBuilder {
             ));
         }
 
-        validate_http_endpoint(&cache_url)?;
+        let uri = parse_http_endpoint(&cache_url, Some(http::uri::Scheme::HTTP))?;
 
         let core = GhacCore {
             info: ServiceInfo::new(GHAC_SCHEME, &root, &version),
@@ -163,7 +163,7 @@ impl GhacBuilder {
                 .with_write_can_multi(true),
             root,
 
-            cache_url,
+            cache_url: format_http_endpoint(&uri),
             catch_token: value_or_env(
                 self.config.runtime_token,
                 ACTIONS_RUNTIME_TOKEN,

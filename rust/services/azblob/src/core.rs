@@ -52,6 +52,18 @@ use opendal_core::*;
 use opendal_reqsign::WeakHttpSendAdapter;
 use opendal_reqsign::new_request_sign_error;
 
+// Checkpoints use UUID text. Azure uses standard Base64 of the 16 raw bytes.
+pub(crate) fn parse_block_id(id: &str) -> Result<Uuid> {
+    Uuid::try_parse(id).map_err(|_| Error::new(ErrorKind::ConfigInvalid, "invalid Azure block ID"))
+}
+
+fn encode_block_ids(blocks: &[(String, u64)]) -> Result<Vec<String>> {
+    blocks
+        .iter()
+        .map(|(id, _)| Ok(BASE64_STANDARD.encode(parse_block_id(id)?.as_bytes())))
+        .collect()
+}
+
 pub mod constants {
     pub const AZBLOB_COPY_MIN_BLOCK_SIZE: usize = 1;
     // Put Block From URL supports blocks up to 4,000 MiB with API version
@@ -785,7 +797,7 @@ impl AzblobCore {
     fn azblob_complete_put_block_list_request(
         &self,
         path: &str,
-        block_ids: Vec<Uuid>,
+        blocks: &[(String, u64)],
         args: &OpWrite,
     ) -> Result<Request<Buffer>> {
         let url = format!("{}?comp=blocklist", self.build_path_url(path));
@@ -830,10 +842,7 @@ impl AzblobCore {
             req = req.header(IF_MATCH, v);
         }
 
-        let ids = block_ids
-            .into_iter()
-            .map(|id| BASE64_STANDARD.encode(id.as_bytes()))
-            .collect();
+        let ids = encode_block_ids(blocks)?;
         // Latest also matches committed blocks. Replaying a stale checkpoint
         // could otherwise replace the completed blob with just its prefix.
         let mut blocks = PutBlockListRequest::default();
@@ -860,10 +869,10 @@ impl AzblobCore {
         &self,
         ctx: &OperationContext,
         path: &str,
-        block_ids: Vec<Uuid>,
+        blocks: &[(String, u64)],
         args: &OpWrite,
     ) -> Result<Response<Buffer>> {
-        let req = self.azblob_complete_put_block_list_request(path, block_ids, args)?;
+        let req = self.azblob_complete_put_block_list_request(path, blocks, args)?;
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
     }
@@ -871,7 +880,7 @@ impl AzblobCore {
     fn azblob_complete_copy_block_list_request(
         &self,
         path: &str,
-        block_ids: Vec<Uuid>,
+        blocks: &[(String, u64)],
         args: &OpCopy,
     ) -> Result<Request<Buffer>> {
         let url = format!("{}?comp=blocklist", self.build_path_url(path));
@@ -888,10 +897,7 @@ impl AzblobCore {
         }
 
         let content = quick_xml::se::to_string(&PutBlockListRequest {
-            latest: block_ids
-                .into_iter()
-                .map(|block_id| BASE64_STANDARD.encode(block_id.as_bytes()))
-                .collect(),
+            latest: encode_block_ids(blocks)?,
             ..Default::default()
         })
         .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
@@ -912,10 +918,10 @@ impl AzblobCore {
         &self,
         ctx: &OperationContext,
         path: &str,
-        block_ids: Vec<Uuid>,
+        blocks: &[(String, u64)],
         args: &OpCopy,
     ) -> Result<Response<Buffer>> {
-        let req = self.azblob_complete_copy_block_list_request(path, block_ids, args)?;
+        let req = self.azblob_complete_copy_block_list_request(path, blocks, args)?;
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
     }
@@ -1368,6 +1374,42 @@ mod tests {
     }
 
     #[test]
+    fn block_queries_and_commit_lists_use_the_same_raw_uuid_bytes() -> Result<()> {
+        let core = test_core();
+        let id = "fbffffff-ffff-4fff-bfff-ffffffffffff";
+        let blocks = [(id.to_owned(), 1)];
+        let uuid = parse_block_id(id)?;
+        let write = OpWrite::default();
+        let copy = OpCopy::default();
+        for request in [
+            core.azblob_put_block_request("dest", uuid, Some(1), &write, Buffer::from("a"))?,
+            core.azblob_put_block_from_url_request(
+                "https://example.com/src",
+                "dest",
+                uuid,
+                BytesRange::new(0, Some(1)),
+            )?,
+        ] {
+            assert_eq!(
+                request.uri().query(),
+                Some("comp=block&blockid=%2B///////T/%2B//////////w%3D%3D")
+            );
+        }
+        for request in [
+            core.azblob_complete_put_block_list_request("dest", &blocks, &write)?,
+            core.azblob_complete_copy_block_list_request("dest", &blocks, &copy)?,
+        ] {
+            let body = request.into_body().to_bytes();
+            assert!(
+                std::str::from_utf8(&body)
+                    .unwrap()
+                    .contains("<Latest>+///////T/+//////////w==</Latest>")
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn test_put_block_from_url_source_is_sensitive_with_query() {
         let core = test_core();
         let source_url = "https://example.invalid/c/source%3Fblob";
@@ -1594,7 +1636,7 @@ mod tests {
             .unwrap();
 
         let req = core
-            .azblob_complete_put_block_list_request("a.txt", vec![Uuid::nil()], &args)
+            .azblob_complete_put_block_list_request("a.txt", &[(Uuid::nil().to_string(), 1)], &args)
             .expect("must build");
 
         assert_eq!(
@@ -1624,7 +1666,7 @@ mod tests {
         .unwrap();
 
         let req = core
-            .azblob_complete_put_block_list_request("a.txt", vec![Uuid::nil()], &args)
+            .azblob_complete_put_block_list_request("a.txt", &[(Uuid::nil().to_string(), 1)], &args)
             .expect("must build");
 
         assert_eq!(
@@ -1795,8 +1837,12 @@ mod tests {
                 .expect("put blob request must build"),
             core.azblob_init_appendable_blob_request("a.txt", &write_args)
                 .expect("init append request must build"),
-            core.azblob_complete_put_block_list_request("a.txt", vec![Uuid::nil()], &write_args)
-                .expect("put block list request must build"),
+            core.azblob_complete_put_block_list_request(
+                "a.txt",
+                &[(Uuid::nil().to_string(), 1)],
+                &write_args,
+            )
+            .expect("put block list request must build"),
         ] {
             let values: Vec<_> = req.headers().get_all(IF_NONE_MATCH).iter().collect();
             assert_eq!(values, vec![&HeaderValue::from_static("*")]);
@@ -1824,8 +1870,12 @@ mod tests {
             )
             .await
             .expect("copy blob request must build"),
-            core.azblob_complete_copy_block_list_request("b.txt", vec![Uuid::nil()], &copy_args)
-                .expect("copy block list request must build"),
+            core.azblob_complete_copy_block_list_request(
+                "b.txt",
+                &[(Uuid::nil().to_string(), 1)],
+                &copy_args,
+            )
+            .expect("copy block list request must build"),
         ] {
             let values: Vec<_> = req.headers().get_all(IF_NONE_MATCH).iter().collect();
             assert_eq!(values, vec![&HeaderValue::from_static("*")]);

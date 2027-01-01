@@ -293,6 +293,9 @@ fn absent_read_options() -> ffi::FfiReadOptions {
         override_content_type: bridge_string(None),
         override_cache_control: bridge_string(None),
         override_content_disposition: bridge_string(None),
+        limit: bridge_u64(None),
+        if_version_match: bridge_string(None),
+        if_version_not_match: bridge_string(None),
     }
 }
 
@@ -311,6 +314,9 @@ fn test_read_options_carry_every_field() {
         override_content_type: bridge_string(Some("override_content_type")),
         override_cache_control: bridge_string(Some("override_cache_control")),
         override_content_disposition: bridge_string(Some("override_content_disposition")),
+        limit: bridge_u64(Some(5)),
+        if_version_match: bridge_string(Some("v1")),
+        if_version_not_match: bridge_string(Some("v2")),
     };
 
     // The options that C++ does not expose keep their core defaults, as on
@@ -328,6 +334,9 @@ fn test_read_options_carry_every_field() {
     expected.override_content_type = Some("override_content_type".to_string());
     expected.override_cache_control = Some("override_cache_control".to_string());
     expected.override_content_disposition = Some("override_content_disposition".to_string());
+    expected.limit = Some(5);
+    expected.if_version_match = Some("v1".to_string());
+    expected.if_version_not_match = Some("v2".to_string());
     assert_eq!(ReadOptions::try_from(opts).unwrap(), expected);
 }
 
@@ -362,12 +371,14 @@ fn test_read_options_keep_explicit_zeros() {
     let opts = ffi::FfiReadOptions {
         content_length_hint: bridge_u64(Some(0)),
         chunk: bridge_usize(Some(0)),
+        limit: bridge_u64(Some(0)),
         ..absent_read_options()
     };
 
     let options = ReadOptions::try_from(opts).unwrap();
     assert_eq!(options.content_length_hint, Some(0));
     assert_eq!(options.chunk, Some(0));
+    assert_eq!(options.limit, Some(0));
 }
 
 #[test]
@@ -377,6 +388,26 @@ fn test_read_options_keep_absent_values_absent() {
         ReadOptions::try_from(absent_read_options()).unwrap(),
         ReadOptions::default()
     );
+}
+
+#[tokio::test]
+async fn test_zero_limit_still_checks_read_version_capabilities() {
+    let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+    for mut opts in [
+        ffi::FfiReadOptions {
+            if_version_match: bridge_string(Some("v1")),
+            ..absent_read_options()
+        },
+        ffi::FfiReadOptions {
+            if_version_not_match: bridge_string(Some("v1")),
+            ..absent_read_options()
+        },
+    ] {
+        opts.limit = bridge_u64(Some(0));
+        let options = ReadOptions::try_from(opts).unwrap();
+        let err = op.read_options("missing", options).await.unwrap_err();
+        assert_eq!(err.kind(), opendal::ErrorKind::Unsupported);
+    }
 }
 
 #[test]
@@ -413,6 +444,8 @@ fn absent_reader_options() -> ffi::FfiReaderOptions {
         concurrent: 0,
         chunk: bridge_usize(None),
         prefetch: 0,
+        if_version_match: bridge_string(None),
+        if_version_not_match: bridge_string(None),
     }
 }
 
@@ -428,6 +461,8 @@ fn test_reader_options_carry_every_field() {
         concurrent: 4,
         chunk: bridge_usize(Some(16)),
         prefetch: 8,
+        if_version_match: bridge_string(Some("v1")),
+        if_version_not_match: bridge_string(Some("v2")),
     };
 
     // The options that C++ does not expose keep their core defaults, as on
@@ -442,6 +477,8 @@ fn test_reader_options_carry_every_field() {
     expected.concurrent = 4;
     expected.chunk = Some(16);
     expected.prefetch = 8;
+    expected.if_version_match = Some("v1".to_string());
+    expected.if_version_not_match = Some("v2".to_string());
     assert_eq!(ReaderOptions::try_from(opts).unwrap(), expected);
 }
 
@@ -523,6 +560,7 @@ fn absent_write_options() -> ffi::FfiWriteOptions {
             algorithm: "ignored".to_string(),
             digest: vec![1],
         },
+        content_language: bridge_string(None),
     }
 }
 
@@ -546,6 +584,7 @@ fn test_write_options_carry_every_field() {
             algorithm: String::new(),
             digest: Vec::new(),
         },
+        content_language: bridge_string(Some("fr-CA, en")),
     };
 
     let mut expected = WriteOptions::default();
@@ -564,21 +603,24 @@ fn test_write_options_carry_every_field() {
     expected.concurrent = 4;
     expected.chunk = Some(16);
     expected.checksum = Some(WriteChecksum::Any);
+    expected.content_language = Some("fr-CA, en".to_string());
     assert_eq!(WriteOptions::try_from(opts).unwrap(), expected);
 }
 
 #[test]
 fn test_write_options_keep_explicit_empty_values() {
-    // An empty map and a zero chunk are set values.
+    // An empty map, a zero chunk and an empty string are set values.
     let opts = ffi::FfiWriteOptions {
         user_metadata: bridge_string_map(Some(&[])),
         chunk: bridge_usize(Some(0)),
+        content_language: bridge_string(Some("")),
         ..absent_write_options()
     };
 
     let options = WriteOptions::try_from(opts).unwrap();
     assert_eq!(options.user_metadata, Some(HashMap::new()));
     assert_eq!(options.chunk, Some(0));
+    assert_eq!(options.content_language.as_deref(), Some(""));
 }
 
 #[test]
@@ -657,6 +699,16 @@ fn absent_copy_options() -> ffi::FfiCopyOptions {
         concurrent: 0,
         chunk: bridge_usize(None),
         replace_metadata: false,
+        user_metadata: bridge_string_map(None),
+        content_type: bridge_string(None),
+        content_language: bridge_string(None),
+        content_disposition: bridge_string(None),
+        content_encoding: bridge_string(None),
+        cache_control: bridge_string(None),
+        if_none_match: bridge_string(None),
+        if_version_match: bridge_string(None),
+        if_version_not_match: bridge_string(None),
+        if_not_changed: bridge_metadata_condition(false, Some("ignored"), Some("ignored")),
     }
 }
 
@@ -670,9 +722,20 @@ fn test_copy_options_carry_every_field() {
         concurrent: 4,
         chunk: bridge_usize(Some(16)),
         replace_metadata: true,
+        user_metadata: bridge_string_map(Some(&[("owner", "cpp"), ("Key", "Value")])),
+        content_type: bridge_string(Some("text/plain")),
+        content_language: bridge_string(Some("fr-CA, en")),
+        content_disposition: bridge_string(Some("inline")),
+        content_encoding: bridge_string(Some("identity")),
+        cache_control: bridge_string(Some("max-age=60")),
+        if_none_match: bridge_string(Some("\"other\"")),
+        if_version_match: bridge_string(Some("destination-v1")),
+        if_version_not_match: bridge_string(Some("destination-v2")),
+        if_not_changed: bridge_metadata_condition(true, Some("snapshot"), Some("W/\"weak\"")),
     };
 
-    // The options that C++ does not expose keep their core defaults.
+    let mut snapshot = MetadataBuilder::unknown();
+    snapshot.version("snapshot").etag("W/\"weak\"");
     let mut expected = CopyOptions::default();
     expected.if_not_exists = true;
     expected.if_match = Some("if_match".to_string());
@@ -681,7 +744,32 @@ fn test_copy_options_carry_every_field() {
     expected.concurrent = 4;
     expected.chunk = Some(16);
     expected.replace_metadata = true;
+    expected.user_metadata = Some(HashMap::from([
+        ("owner".to_string(), "cpp".to_string()),
+        ("Key".to_string(), "Value".to_string()),
+    ]));
+    expected.content_type = Some("text/plain".to_string());
+    expected.content_language = Some("fr-CA, en".to_string());
+    expected.content_disposition = Some("inline".to_string());
+    expected.content_encoding = Some("identity".to_string());
+    expected.cache_control = Some("max-age=60".to_string());
+    expected.if_none_match = Some("\"other\"".to_string());
+    expected.if_version_match = Some("destination-v1".to_string());
+    expected.if_version_not_match = Some("destination-v2".to_string());
+    expected.if_not_changed = Some(snapshot.build());
     assert_eq!(CopyOptions::from(opts), expected);
+}
+
+#[test]
+fn test_copy_options_keep_explicit_empty_user_metadata() {
+    let opts = ffi::FfiCopyOptions {
+        replace_metadata: true,
+        user_metadata: bridge_string_map(Some(&[])),
+        ..absent_copy_options()
+    };
+
+    let options = CopyOptions::from(opts);
+    assert_eq!(options.user_metadata, Some(HashMap::new()));
 }
 
 #[test]

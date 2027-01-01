@@ -23,9 +23,8 @@ const llmsBuilder = require("docusaurus-plugin-llms-builder");
 const { addRustdocLlmSessions } = require("../config/site-helpers");
 const { publicationUrl } = require("../config/publication");
 const { KINDS, loadEcosystem } = require("./ecosystem-docs-plugin");
-const { REGISTRIES } = require("./community-entry");
 const servicesDocs = require("./services-docs-plugin");
-const { writeCatalogs } = require("./llms-catalogs");
+const { communityRelease, writeCatalogs } = require("./llms-catalogs");
 
 const languages = {
   rust: ["Rust", "rust/opendal", "10-core"],
@@ -49,17 +48,15 @@ function communitySections(groups, language, base) {
     .map(([heading, projects]) => {
       const matches = projects.filter((entry) => entry.language === language);
       if (matches.length === 0) return null;
-      const lines = matches.map(({ slug, name, scheme, summary, package: pkg, links }) => {
+      const lines = matches.map((entry) => {
+        const { slug, name, scheme, summary, links } = entry;
         const route = scheme ? `services/${scheme}` : `ecosystem/${slug}`;
-        const release = pkg.published
-          ? `${REGISTRIES[pkg.ecosystem]} \`${pkg.coordinate}\` ${pkg.version}`
-          : `\`${pkg.coordinate}\`, not yet published; build from source`;
-        return `- [${name ?? scheme}](${base}${route}/): Community-maintained. ${summary} Package: ${release}. Repository: ${links.repo}`;
+        return `- [${name ?? scheme}](${base}${route}/): Community-maintained. ${summary} Package: ${communityRelease(entry)}. Repository: ${links.repo}`;
       });
       return [
         `## Community ${heading}`,
         "",
-        "Maintained by the community outside the Apache Software Foundation. Community releases are not Apache OpenDAL releases; check each repository for supported versions.",
+        "Maintained by the community outside the Apache Software Foundation. Community releases are not Apache OpenDAL releases, and the Apache OpenDAL PMC does not maintain, endorse, support, or handle security issues for them.",
         "",
         ...lines,
         "",

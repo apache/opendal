@@ -165,18 +165,18 @@ func testStatFileMetadata(ctx context.Context, assert *require.Assertions, op *o
 	path, content, size := fixture.NewFile()
 	cap := op.Info().GetCapability()
 
-	var writeOpts []opendal.WithWriteFn
+	var writeOpts *opendal.WriteOptions
 	writeWithUserMetadata := isCapEnabled(cap.WriteWithUserMetadata, "write_with_user_metadata")
 	userMetadata := map[string]string{
 		"language": "go",
 		"project":  "opendal",
 	}
 	if writeWithUserMetadata {
-		writeOpts = append(writeOpts, opendal.WriteWithUserMetadata(userMetadata))
+		writeOpts = &opendal.WriteOptions{UserMetadata: userMetadata}
 	}
 
 	before := time.Now().Add(-time.Hour)
-	_, err := op.Write(ctx, path, content, writeOpts...)
+	_, err := op.WriteWith(ctx, path, content, writeOpts)
 	assert.Nil(err, "write with metadata must succeed")
 
 	meta, err := op.Stat(ctx, path)

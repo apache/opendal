@@ -486,6 +486,33 @@ fn classify_forbidden_error(
     }
 }
 
+/// Whether the NameNode refused the request before changing anything.
+///
+/// Other errors can follow a lost reply: HttpFS and routers report their own failures
+/// as a `RemoteException` too, for example `SocketException` or `StandbyException`.
+pub(crate) fn is_refused(resp: &Response<Buffer>) -> bool {
+    // The NameNode refuses with 403, HttpFS with 500.
+    if !matches!(
+        resp.status(),
+        StatusCode::FORBIDDEN | StatusCode::INTERNAL_SERVER_ERROR
+    ) {
+        return false;
+    }
+    let Ok(error) = serde_json::from_slice::<WebHdfsErrorWrapper>(&resp.body().to_bytes()) else {
+        return false;
+    };
+    let error = error.remote_exception;
+    match error.exception.as_str() {
+        "AccessControlException"
+        | "DSQuotaExceededException"
+        | "NSQuotaExceededException"
+        | "SafeModeException" => true,
+        // HttpFS drops the SafeModeException class for CONCAT and RENAME.
+        "RemoteException" => error.message.contains("Name node is in safe mode"),
+        _ => false,
+    }
+}
+
 /// Parse an error response using its service request context.
 pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     let (parts, body) = resp.into_parts();

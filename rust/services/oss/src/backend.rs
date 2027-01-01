@@ -92,11 +92,10 @@ impl OssBuilder {
         self
     }
 
-    /// Set endpoint of this backend.
+    /// Set the OSS endpoint without a base path. Bare hosts use HTTPS.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         if !endpoint.is_empty() {
-            // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
-            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string())
+            self.config.endpoint = Some(endpoint.to_string())
         }
 
         self
@@ -117,7 +116,7 @@ impl OssBuilder {
         self
     }
 
-    /// Set an endpoint for generating presigned urls.
+    /// Set an endpoint without a base path for generating presigned URLs.
     ///
     /// You can offer a public endpoint like <https://oss-cn-beijing.aliyuncs.com> to return a presinged url for
     /// public accessors, along with an internal endpoint like <https://oss-cn-beijing-internal.aliyuncs.com>
@@ -127,8 +126,7 @@ impl OssBuilder {
     /// - if not, we will use endpoint as default.
     pub fn presign_endpoint(mut self, endpoint: &str) -> Self {
         if !endpoint.is_empty() {
-            // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
-            self.config.presign_endpoint = Some(endpoint.trim_end_matches('/').to_string())
+            self.config.presign_endpoint = Some(endpoint.to_string())
         }
 
         self
@@ -183,65 +181,27 @@ impl OssBuilder {
         self
     }
 
-    /// preprocess the endpoint option
-    fn parse_endpoint(
-        &self,
-        endpoint: &Option<String>,
+    fn build_endpoint(
+        uri: &Uri,
         bucket: &str,
         addressing_style: AddressingStyle,
-    ) -> Result<(String, String)> {
-        let (endpoint, host) = match endpoint.clone() {
-            Some(ep) => {
-                validate_http_endpoint(&ep)?;
-                let uri = ep.parse::<Uri>().map_err(|_| {
-                    Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
-                        .with_context("service", OSS_SCHEME)
-                })?;
-                let host = uri.host().ok_or_else(|| {
-                    Error::new(ErrorKind::ConfigInvalid, "endpoint host is empty")
-                        .with_context("service", OSS_SCHEME)
-                })?;
-                let full_host = match addressing_style {
-                    AddressingStyle::Virtual => {
-                        if let Some(port) = uri.port_u16() {
-                            format!("{bucket}.{host}:{port}")
-                        } else {
-                            format!("{bucket}.{host}")
-                        }
-                    }
-                    AddressingStyle::Cname | AddressingStyle::Path => {
-                        if let Some(port) = uri.port_u16() {
-                            format!("{host}:{port}")
-                        } else {
-                            host.to_string()
-                        }
-                    }
-                };
-                let endpoint = match uri.scheme_str() {
-                    Some(scheme_str) => match scheme_str {
-                        "http" | "https" => format!("{scheme_str}://{full_host}"),
-                        _ => {
-                            return Err(Error::new(
-                                ErrorKind::ConfigInvalid,
-                                "endpoint protocol is invalid",
-                            )
-                            .with_context("service", OSS_SCHEME));
-                        }
-                    },
-                    None => format!("https://{full_host}"),
-                };
-                let endpoint = match addressing_style {
-                    AddressingStyle::Path => format!("{}/{}", endpoint, bucket),
-                    AddressingStyle::Cname | AddressingStyle::Virtual => endpoint,
-                };
-                (endpoint, full_host)
+    ) -> Result<String> {
+        if uri.path() != "/" {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "OSS endpoints do not support base paths",
+            )
+            .with_context("service", OSS_SCHEME));
+        }
+        Ok(match addressing_style {
+            AddressingStyle::Virtual => {
+                let scheme = uri.scheme_str().unwrap();
+                let authority = uri.authority().unwrap();
+                format!("{scheme}://{bucket}.{authority}")
             }
-            None => {
-                return Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
-                    .with_context("service", OSS_SCHEME));
-            }
-        };
-        Ok((endpoint, host))
+            AddressingStyle::Path => format!("{}/{bucket}", format_http_endpoint(uri)),
+            AddressingStyle::Cname => format_http_endpoint(uri),
+        })
     }
 
     /// Set server_side_encryption for this backend.
@@ -407,9 +367,14 @@ impl Builder for OssBuilder {
     type Config = OssConfig;
 
     fn build(self) -> Result<impl Service> {
-        if let Some(endpoint) = self.config.sts_endpoint.as_deref() {
-            validate_http_endpoint(endpoint)?;
-        }
+        let sts_endpoint = self
+            .config
+            .sts_endpoint
+            .as_deref()
+            .map(|endpoint| parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTPS)))
+            .transpose()?
+            .as_ref()
+            .map(format_http_endpoint);
         debug!("backend build started: {:?}", self);
 
         #[allow(deprecated)]
@@ -428,22 +393,21 @@ impl Builder for OssBuilder {
         }?;
 
         let addressing_style = AddressingStyle::try_from(&self.config.addressing_style)?;
-        let (endpoint, host) =
-            self.parse_endpoint(&self.config.endpoint, bucket, addressing_style)?;
+        let endpoint = self.config.endpoint.as_deref().ok_or_else(|| {
+            Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
+                .with_context("service", OSS_SCHEME)
+        })?;
+        let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTPS))?;
+        let endpoint = Self::build_endpoint(&uri, bucket, addressing_style)?;
         debug!("backend use bucket {}, endpoint: {}", bucket, endpoint);
 
         // Scope write receipt verification to native OSS regional endpoints.
-        let endpoint_host = match addressing_style {
-            AddressingStyle::Virtual => host
-                .strip_prefix(bucket)
-                .and_then(|host| host.strip_prefix('.')),
-            AddressingStyle::Path => Some(host.as_str()),
-            AddressingStyle::Cname => None,
-        };
         let oss_can_checksum = !skip_signature
-            && endpoint.starts_with("https://")
-            && endpoint_host
-                .map(|host| host.strip_suffix(":443").unwrap_or(host))
+            && !matches!(addressing_style, AddressingStyle::Cname)
+            && uri.scheme() == Some(&http::uri::Scheme::HTTPS)
+            && uri.port_u16().unwrap_or(443) == 443
+            && uri
+                .host()
                 .and_then(|host| host.strip_prefix("oss-"))
                 .and_then(|host| host.strip_suffix(".aliyuncs.com"))
                 .is_some_and(|region| {
@@ -453,13 +417,13 @@ impl Builder for OssBuilder {
                             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
                 });
 
-        let presign_endpoint = if self.config.presign_endpoint.is_some() {
-            self.parse_endpoint(
-                &self.config.presign_endpoint,
+        let presign_endpoint = if let Some(endpoint) = self.config.presign_endpoint.as_deref() {
+            let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTPS))?;
+            Self::build_endpoint(
+                &uri,
                 bucket,
                 (&self.config.presign_addressing_style).try_into()?,
             )?
-            .0
         } else {
             endpoint.clone()
         };
@@ -514,7 +478,7 @@ impl Builder for OssBuilder {
         if let Some(v) = self.config.oidc_token_file.as_deref() {
             oidc = oidc.with_oidc_token_file(v);
         }
-        if let Some(v) = self.config.sts_endpoint.as_deref() {
+        if let Some(v) = sts_endpoint.as_deref() {
             oidc = oidc.with_sts_endpoint(v);
         }
         if let Some(v) = self.config.role_session_name.as_deref() {
@@ -574,7 +538,7 @@ impl Builder for OssBuilder {
             if let Some(v) = self.config.external_id.as_deref() {
                 assume_role = assume_role.with_external_id(v);
             }
-            if let Some(v) = self.config.sts_endpoint.as_deref() {
+            if let Some(v) = sts_endpoint {
                 assume_role = assume_role.with_sts_endpoint(v);
             }
 
@@ -1621,6 +1585,7 @@ mod tests {
         for operator in [
             builder().endpoint(NATIVE).presign_endpoint(CUSTOM),
             builder().endpoint(NATIVE).addressing_style("path"),
+            builder().endpoint("HTTPS://OSS-CN-HANGZHOU.ALIYUNCS.COM:443/"),
         ] {
             assert!(operator.build().unwrap().capability().write_with_checksum());
         }
@@ -1629,6 +1594,7 @@ mod tests {
             builder().endpoint(NATIVE).addressing_style("cname"),
             builder().endpoint(NATIVE).skip_signature(),
             builder().endpoint("http://oss-cn-hangzhou.aliyuncs.com"),
+            builder().endpoint("https://oss-cn-hangzhou.aliyuncs.com:8443"),
             builder().endpoint("https://oss-cn-hangzhou.aliyuncs.com.example.org"),
         ] {
             assert!(!operator.build().unwrap().capability().write_with_checksum());
@@ -1732,6 +1698,24 @@ mod tests {
             .oss_put_object_request("empty.txt", Some(0), &OpWrite::new(), Buffer::new(), false)
             .unwrap();
         assert_eq!(empty_put_req.headers()[http::header::CONTENT_LENGTH], "0");
+    }
+
+    #[test]
+    fn build_rejects_base_paths_for_requests_and_presigning() {
+        let builder = || {
+            OssBuilder::default()
+                .bucket("bucket")
+                .endpoint("https://oss.example")
+        };
+        for builder in [
+            builder().endpoint("https://oss.example/base"),
+            builder().presign_endpoint("https://public.example/base"),
+        ] {
+            assert_eq!(
+                builder.build().unwrap_err().kind(),
+                ErrorKind::ConfigInvalid
+            );
+        }
     }
 
     #[test]

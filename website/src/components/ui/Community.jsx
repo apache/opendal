@@ -62,17 +62,12 @@ export function plainSummary(text) {
   return text.replaceAll("`", "");
 }
 
-// The package coordinate plus its latest version, or an explicit unreleased
-// marker so no surface implies an installable version that does not exist.
+// The published package coordinate plus its latest version.
 export function PackageLabel({ pkg }) {
   return (
     <span className={styles.package}>
       <code className={styles.packageCoordinate}>{pkg.coordinate}</code>
-      {pkg.published ? (
-        <span className={styles.packageVersion}>{pkg.version}</span>
-      ) : (
-        <span className={styles.packageUnreleased}>Unreleased</span>
-      )}
+      <span className={styles.packageVersion}>{pkg.version ?? "All releases yanked"}</span>
     </span>
   );
 }

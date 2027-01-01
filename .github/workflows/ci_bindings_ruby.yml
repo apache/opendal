@@ -26,7 +26,7 @@ on:
       - main
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "dev/src/generate/**"
+      - "dev/src/odev/generate/**"
       - "bindings/ruby/**"
       - ".github/actions/setup/**"
       - ".github/workflows/ci_bindings_ruby.yml"
@@ -73,10 +73,12 @@ jobs:
         working-directory: "bindings/ruby"
         run: cargo clippy -- -D warnings
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: github.event_name != 'pull_request' && !inputs.skip_regeneration
       - name: Regenerate code from core
         if: github.event_name != 'pull_request' && !inputs.skip_regeneration
         run: |
-          cargo run --manifest-path=dev/Cargo.toml -- generate -l ruby
+          uv run --locked --project dev odev generate -l ruby
           cargo fmt --manifest-path bindings/ruby/Cargo.toml --all
 
       - name: Check diff

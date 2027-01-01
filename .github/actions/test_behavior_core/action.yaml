@@ -66,8 +66,8 @@ runs:
           "${RUST_TEST_THREADS:-}" "${RUST_BACKTRACE:-}" "${RUST_LOG:-}" >"$RUNNER_TEMP/opendal-rust-env"
 
         index=0
-        IFS=',' read -r -a setups <<<"$TEST_SETUPS"
-        for setup in "${setups[@]}"; do
+        emit_setup() {
+          local setup=$1 filter=${2:-behavior} skip=${3:-}
           setup_action="./dynamic_test_core/setup_$index"
           fixture_action="./.github/services/$TEST_SERVICE/$setup"
           setup_inputs=
@@ -109,7 +109,7 @@ runs:
             if: always()
             uses: $fixture_action
         $fixture_env
-          - name: Run Test Core - $setup
+          - name: Run Test Core - $setup${filter#behavior}${skip:+ excluding $skip}
             if: always() && steps.setup_$index.outcome == 'success'
             shell: bash
             working-directory: rust
@@ -117,8 +117,8 @@ runs:
               # GITHUB_ENV can only reset an absent thread limit to an empty value.
               if [ -z "\${RUST_TEST_THREADS:-}" ]; then unset RUST_TEST_THREADS; fi
               # libtest-mimic requires an argument for the configured thread limit.
-              cargo test behavior --features tests,$TEST_FEATURE -- \${RUST_TEST_THREADS:+--test-threads="\$RUST_TEST_THREADS"}
-              if [ -f "services/$service_dir/tests/live.rs" ]; then
+              cargo test $filter --features tests,$TEST_FEATURE -- \${RUST_TEST_THREADS:+--test-threads="\$RUST_TEST_THREADS"}${skip:+ --skip $skip}
+              if [ "$filter" = behavior ] && [ -f "services/$service_dir/tests/live.rs" ]; then
                 OPENDAL_TEST_SETUP="$setup" cargo test -p "opendal-service-$service_crate" --test live
               fi
               if [ "$TEST_SERVICE/$setup" = remotestorage/armadietto ]; then
@@ -177,6 +177,19 @@ runs:
         $setup_with
         EOF
           index=$((index + 1))
+        }
+
+        IFS=',' read -r -a setups <<<"$TEST_SETUPS"
+        for setup in "${setups[@]}"; do
+          if [ "$TEST_SERVICE/$setup" = hf/hf_dataset ]; then
+            # Each setup owns a fresh repo. Missing-path cleanup also counts
+            # toward the 128 CommitGit requests per repo per hour.
+            delete_filter=behavior::test_delete
+            emit_setup "$setup" "$delete_filter"
+            emit_setup "$setup" behavior "$delete_filter"
+          else
+            emit_setup "$setup"
+          fi
         done
     - name: Run
       uses: ./dynamic_test_core

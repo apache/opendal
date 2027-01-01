@@ -29,9 +29,8 @@ mod wasm {
     use http::header::{HeaderName, HeaderValue};
     use http::{HeaderMap, Request, Response, StatusCode};
     use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
-    use opendal_core::{
-        Buffer, Error, ErrorKind, HttpBody, HttpBodyStream, HttpTransport, HttpUri, Result,
-    };
+    use opendal_core::raw::RedactedHttpUri;
+    use opendal_core::{Buffer, Error, ErrorKind, HttpBody, HttpBodyStream, HttpTransport, Result};
     use wasm_bindgen::JsCast;
     use wasm_bindgen::JsValue;
     use wasm_bindgen_futures::JsFuture;
@@ -88,7 +87,7 @@ mod wasm {
                         "request header value is not valid UTF-8",
                     )
                     .with_operation("web::fetch")
-                    .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+                    .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
                     .set_source(err)
                 })?;
                 headers.append(name.as_str(), value_str).map_err(|err| {
@@ -156,7 +155,7 @@ mod wasm {
             let status = StatusCode::from_u16(resp.status()).map_err(|err| {
                 Error::new(ErrorKind::Unexpected, "invalid http status code")
                     .with_operation("web::fetch")
-                    .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+                    .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
                     .set_source(err)
             })?;
 
@@ -340,7 +339,7 @@ mod wasm {
             .ok_or_else(|| {
                 Error::new(ErrorKind::Unexpected, "response headers are not iterable")
                     .with_operation("web::fetch")
-                    .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+                    .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
             })?;
 
         for entry in iter {
@@ -359,13 +358,13 @@ mod wasm {
             let header_name = HeaderName::from_bytes(name.as_bytes()).map_err(|err| {
                 Error::new(ErrorKind::Unexpected, "response header name is invalid")
                     .with_operation("web::fetch")
-                    .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+                    .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
                     .set_source(err)
             })?;
             let header_value = HeaderValue::from_bytes(value.as_bytes()).map_err(|err| {
                 Error::new(ErrorKind::Unexpected, "response header value is invalid")
                     .with_operation("web::fetch")
-                    .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+                    .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
                     .set_source(err)
             })?;
             dst.append(header_name, header_value);
@@ -432,7 +431,7 @@ mod wasm {
     ) -> Error {
         Error::new(ErrorKind::Unexpected, message)
             .with_operation(operation)
-            .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+            .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
             .with_temporary(temporary)
             .set_source(JsErrorMessage(format_js_error(&err)))
     }
@@ -444,20 +443,26 @@ pub use wasm::WebTransport;
 #[cfg(any(target_arch = "wasm32", test))]
 mod shared {
     use http::{HeaderMap, StatusCode, Uri};
-    use opendal_core::raw::{parse_content_encoding, parse_content_length};
-    use opendal_core::{Error, ErrorKind, HttpUri, Result};
+    use opendal_core::raw::{RedactedHttpUri, parse_content_encoding, parse_content_length};
+    use opendal_core::{Error, ErrorKind, Result};
 
     pub(crate) fn parse_http_uri(target: &str, context_uri: &Uri) -> Result<Uri> {
         let parsed = target.parse::<Uri>().map_err(|err| {
             Error::new(ErrorKind::Unexpected, "request url is invalid")
                 .with_operation("web::fetch")
-                .with_context("url", HttpUri::new(context_uri.to_string()).redacted_uri())
+                .with_context(
+                    "url",
+                    RedactedHttpUri::new(context_uri.to_string()).redacted_uri(),
+                )
                 .set_source(err)
         })?;
         let Some(scheme) = parsed.scheme_str() else {
             return Err(Error::new(ErrorKind::Unexpected, "request url is invalid")
                 .with_operation("web::fetch")
-                .with_context("url", HttpUri::new(context_uri.to_string()).redacted_uri()));
+                .with_context(
+                    "url",
+                    RedactedHttpUri::new(context_uri.to_string()).redacted_uri(),
+                ));
         };
         let is_http = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
         let has_host = parsed
@@ -466,7 +471,10 @@ mod shared {
         if !is_http || !has_host {
             return Err(Error::new(ErrorKind::Unexpected, "request url is invalid")
                 .with_operation("web::fetch")
-                .with_context("url", HttpUri::new(context_uri.to_string()).redacted_uri()));
+                .with_context(
+                    "url",
+                    RedactedHttpUri::new(context_uri.to_string()).redacted_uri(),
+                ));
         }
         Ok(parsed)
     }
@@ -501,7 +509,7 @@ mod shared {
                 .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']' | '>'))
                 .unwrap_or(after.len());
             let (raw_url, tail) = after.split_at(end);
-            out.push_str(HttpUri::new(raw_url).redacted_uri());
+            out.push_str(RedactedHttpUri::new(raw_url).redacted_uri());
             rest = tail;
         }
         out.push_str(rest);

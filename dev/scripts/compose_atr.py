@@ -25,7 +25,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from release_inventory import parse_package_versions, rust_package
+from release_inventory import inventory, rust_package
 from release_lifecycle import (
     ATR,
     REPO,
@@ -43,8 +43,12 @@ from release_lifecycle import (
 
 def signed_manifest(directory, candidate):
     # Compose runs from the workflow revision, which can postdate the candidate.
-    source = api(f"repos/{REPO}/contents/dev/src/release/package.rs?ref={candidate.sha}")
-    packages = parse_package_versions(base64.b64decode(source["content"]).decode())
+    path = inventory.INVENTORY_PATH
+    source = api(f"repos/{REPO}/contents/{path}?ref={candidate.sha}", optional=True)
+    if source is None:
+        path = inventory.LEGACY_PATH
+        source = api(f"repos/{REPO}/contents/{path}?ref={candidate.sha}")
+    packages = inventory.parse_package_versions(base64.b64decode(source["content"]).decode(), path)
     if packages[rust_package(packages)] != candidate.version:
         raise ValueError("candidate version differs from Rust source package")
     files = {}

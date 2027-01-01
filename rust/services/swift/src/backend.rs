@@ -73,7 +73,7 @@ impl SwiftBuilder {
         self.config.endpoint = if endpoint.is_empty() {
             None
         } else {
-            Some(endpoint.trim_end_matches('/').to_string())
+            Some(endpoint.to_string())
         };
         self
     }
@@ -213,25 +213,21 @@ impl Builder for SwiftBuilder {
         let root = normalize_root(&self.config.root.unwrap_or_default());
         debug!("backend use root {root}");
 
-        let auth_url = self.config.auth_url.filter(|url| !url.is_empty());
-        if let Some(auth_url) = &auth_url {
-            parse_http_endpoint(auth_url)?;
-        }
-        let endpoint = match self.config.endpoint {
-            Some(endpoint) => {
-                validate_http_endpoint(&endpoint)?;
-                let endpoint = endpoint.trim_end_matches('/');
-                if endpoint
-                    .split_once("://")
-                    .is_some_and(|(scheme, _)| !scheme.contains('/'))
-                {
-                    Some(endpoint.to_string())
-                } else {
-                    Some(format!("https://{endpoint}"))
-                }
-            }
-            None => None,
-        };
+        let auth_url = self
+            .config
+            .auth_url
+            .as_deref()
+            .filter(|url| !url.is_empty())
+            .map(|url| parse_http_endpoint(url, None))
+            .transpose()?;
+        let endpoint = self
+            .config
+            .endpoint
+            .as_deref()
+            .map(|endpoint| parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTPS)))
+            .transpose()?
+            .as_ref()
+            .map(format_http_endpoint);
 
         let container = match self.config.container {
             Some(container) => container,
@@ -268,7 +264,7 @@ impl Builder for SwiftBuilder {
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| "Default".to_string());
                 Some(Arc::new(
-                    KeystoneCredentialProvider::new(auth_url)
+                    KeystoneCredentialProvider::new(format_http_endpoint(&auth_url))
                         .with_username(username)
                         .with_password(password)
                         .with_user_domain_name(user_domain)
@@ -467,12 +463,9 @@ impl Service for SwiftBackend {
         };
 
         let request = self.core.swift_request(ctx).await?;
-        let url = self
+        let uri = self
             .core
             .swift_temp_url(request.endpoint(), &method, path, expire)?;
-        let uri: http::Uri = url.parse().map_err(|e| {
-            Error::new(ErrorKind::Unexpected, "failed to parse presigned URL").set_source(e)
-        })?;
 
         Ok(RpPresign::new(PresignedRequest::new(method, uri, headers)))
     }

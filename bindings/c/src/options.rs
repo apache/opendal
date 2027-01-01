@@ -1937,6 +1937,7 @@ impl opendal_reader_options {
 /// @see opendal_write_options_set_if_version_not_match
 /// @see opendal_write_options_set_expires
 /// @see opendal_write_options_set_if_not_changed
+/// @see opendal_write_options_set_checksum
 #[derive(Default)]
 pub struct opendal_write_options {
     inner: options::WriteOptions,
@@ -2521,6 +2522,97 @@ impl opendal_write_options {
         }
     }
 
+    /// \brief Set the checksum intent.
+    ///
+    /// Request native checksum verification for this write.
+    ///
+    /// The name `"any"` allows verification
+    /// at the part or block level. An algorithm name and
+    /// an expected digest require full-file verification before
+    /// commit. The write result's checksum carries a verified
+    /// full-file checksum when the service produces one.
+    ///
+    /// Returns `OPENDAL_UNSUPPORTED` before I/O if the service
+    /// lacks `OPENDAL_CAP_WRITE_WITH_CHECKSUM` or cannot fulfill the
+    /// requested intent, algorithm, or write mode. Append always rejects
+    /// named algorithms and expected digests. An expected digest of the wrong length returns
+    /// `OPENDAL_CONFIG_INVALID`.
+    ///
+    /// A checksum rejection before commit leaves previously committed data
+    /// intact, including earlier successful append blocks. A rejected
+    /// whole-file creation leaves the key absent. OpenDAL returns
+    /// `OPENDAL_CHECKSUM_MISMATCH` for a recognized pre-commit
+    /// checksum rejection. If OpenDAL cannot identify the rejection in the
+    /// service response, it propagates the service error, which may be
+    /// `OPENDAL_UNEXPECTED`.
+    ///
+    /// Failure to confirm a required checksum after commit returns
+    /// `OPENDAL_UNEXPECTED` and new data may already
+    /// be visible. The error alone leaves the commit status unknown.
+    ///
+    /// See the checksum specification.
+    ///
+    /// The setter copies its inputs. Invalid arguments leave the previous intent
+    /// unchanged.
+    ///
+    /// @param opts The opendal_write_options to modify, or NULL for a no-op.
+    /// @param algorithm A NUL-terminated name (any, crc32c, crc64nvme, crc64ecma, md5,
+    /// sha1, sha256), or NULL to clear.
+    /// @param digest Raw expected bytes, or NULL to request verification without a
+    /// known digest. Use NULL with any or when clearing.
+    /// @param len Digest length in bytes, zero for NULL.
+    /// @return NULL on success, otherwise an OPENDAL_CONFIG_INVALID error to release
+    /// with opendal_error_free().
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_write_options_set_checksum(
+        opts: *mut opendal_write_options,
+        algorithm: *const c_char,
+        digest: *const u8,
+        len: usize,
+    ) -> *mut crate::opendal_error {
+        use opendal::{Checksum, ChecksumAlgo, Error, ErrorKind, WriteChecksum};
+
+        let Some(opts) = opts.as_mut() else {
+            return std::ptr::null_mut();
+        };
+        let invalid =
+            |message| crate::opendal_error::new(Error::new(ErrorKind::ConfigInvalid, message));
+        if digest.is_null() && len != 0 {
+            return invalid("missing checksum digest");
+        }
+        if algorithm.is_null() {
+            if !digest.is_null() {
+                return invalid("missing checksum algorithm");
+            }
+            opts.inner.checksum = None;
+            return std::ptr::null_mut();
+        }
+        let name = CStr::from_ptr(algorithm).to_bytes();
+        if name == b"any" && digest.is_null() {
+            opts.inner.checksum = Some(WriteChecksum::Any);
+            return std::ptr::null_mut();
+        }
+        let algo = match name {
+            b"crc32c" => ChecksumAlgo::Crc32c,
+            b"crc64nvme" => ChecksumAlgo::Crc64Nvme,
+            b"crc64ecma" => ChecksumAlgo::Crc64Ecma,
+            b"md5" => ChecksumAlgo::Md5,
+            b"sha1" => ChecksumAlgo::Sha1,
+            b"sha256" => ChecksumAlgo::Sha256,
+            _ => return invalid("invalid checksum algorithm or digest"),
+        };
+        opts.inner.checksum = Some(if digest.is_null() {
+            WriteChecksum::Algo(algo)
+        } else {
+            if len != algo.digest_len() {
+                return invalid("invalid checksum digest length");
+            }
+            let bytes = std::slice::from_raw_parts(digest, len);
+            WriteChecksum::Expected(Checksum::new(algo, bytes))
+        });
+        std::ptr::null_mut()
+    }
+
     /// \brief Release a opendal_write_options handle.
     ///
     /// @param opts A handle returned by opendal_write_options_new(), or NULL.
@@ -2572,6 +2664,9 @@ impl opendal_write_options {
 /// @see opendal_copy_options_set_source_content_length_hint
 /// @see opendal_copy_options_set_content_type
 /// @see opendal_copy_options_set_content_language
+/// @see opendal_copy_options_set_content_disposition
+/// @see opendal_copy_options_set_content_encoding
+/// @see opendal_copy_options_set_cache_control
 /// @see opendal_copy_options_set_user_metadata
 /// @see opendal_copy_options_set_concurrent
 /// @see opendal_copy_options_set_chunk
@@ -2895,6 +2990,91 @@ impl opendal_copy_options {
                 None
             } else {
                 Some(copy_option_string(content_language, field_name))
+            };
+        }
+    }
+
+    /// \brief Set `content_disposition`.
+    ///
+    /// Request the destination's Content-Disposition when replacing metadata.
+    ///
+    /// Use a value such as `inline` or `attachment; filename="report.pdf"`.
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_copy_options to modify, or NULL for a no-op.
+    /// @param content_disposition A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_copy_options_set_content_disposition(
+        opts: *mut opendal_copy_options,
+        content_disposition: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "content_disposition";
+            opts.inner.content_disposition = if content_disposition.is_null() {
+                None
+            } else {
+                Some(copy_option_string(content_disposition, field_name))
+            };
+        }
+    }
+
+    /// \brief Set `content_encoding`.
+    ///
+    /// Request the destination's Content-Encoding when replacing metadata.
+    ///
+    /// Use a value such as `gzip` or `br`. OpenDAL does not encode the copied
+    /// bytes; the value describes the encoding the source content already has.
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_copy_options to modify, or NULL for a no-op.
+    /// @param content_encoding A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_copy_options_set_content_encoding(
+        opts: *mut opendal_copy_options,
+        content_encoding: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "content_encoding";
+            opts.inner.content_encoding = if content_encoding.is_null() {
+                None
+            } else {
+                Some(copy_option_string(content_encoding, field_name))
+            };
+        }
+    }
+
+    /// \brief Set `cache_control`.
+    ///
+    /// Request the destination's Cache-Control when replacing metadata.
+    ///
+    /// Use a value such as `max-age=3600` or `no-store`.
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_copy_options to modify, or NULL for a no-op.
+    /// @param cache_control A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_copy_options_set_cache_control(
+        opts: *mut opendal_copy_options,
+        cache_control: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "cache_control";
+            opts.inner.cache_control = if cache_control.is_null() {
+                None
+            } else {
+                Some(copy_option_string(cache_control, field_name))
             };
         }
     }

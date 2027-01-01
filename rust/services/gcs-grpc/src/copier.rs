@@ -21,7 +21,7 @@ use opendal_core::raw::*;
 use opendal_core::*;
 
 use crate::core::{ErrorContext, GcsGrpcCore, parse_generation, parse_object, parse_status};
-use crate::generated::google::storage::v2::RewriteObjectRequest;
+use crate::proto::RewriteObjectRequest;
 
 pub(super) fn new_gcs_grpc_copier(
     core: Arc<GcsGrpcCore>,

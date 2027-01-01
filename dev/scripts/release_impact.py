@@ -26,10 +26,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-from release_inventory import current_package_name, parse_package_versions
+from release_inventory import inventory
 
 PLAN_PATH = ".release/plan.json"
-INVENTORY_PATH = "dev/src/release/package.rs"
+INVENTORY_PATH = inventory.INVENTORY_PATH
+current_package_name = inventory.current_package_name
 NON_STANDALONE_COMPONENTS = {"bindings/haskell", "bindings/ocaml", "bindings/zig"}
 PENDING_BREAKING_ISSUE = "#9753"
 # cargo-semver-checks 0.52.0 reserves this exit code for deny-level lint violations.
@@ -37,12 +38,6 @@ SEMVER_LINT_FAILURE_EXIT_CODE = 100
 SEMVER_FACADE_PACKAGE = "opendal"
 SEMVER_CORE_PACKAGE = "opendal-core"
 SEMVER_WASM_PACKAGE = "opendal-service-opfs"
-SEMVER_ROCKSDB_PACKAGES = {"opendal-service-rocksdb"}
-SEMVER_FOUNDATIONDB_PACKAGES = {"opendal-service-foundationdb"}
-SEMVER_PROTOC_PACKAGES = {
-    "opendal-service-etcd",
-    "opendal-service-gcs-grpc",
-}
 SEMVER_JAVA_PACKAGES = {"opendal-service-hdfs"}
 
 # GitHub no longer returns these associations. The archived records identify
@@ -64,31 +59,16 @@ ARCHIVED_COMPATIBLE_PULLS = {
 
 def package_versions(ref=None):
     if ref:
-        from release_lifecycle import command
-
-        inventory = command("git", "show", f"{ref}:{INVENTORY_PATH}")
+        versions = inventory.versions_at(ref)
     else:
-        inventory = Path(INVENTORY_PATH).read_text(encoding="utf-8")
-    return {
-        current_package_name(name): version
-        for name, version in parse_package_versions(inventory).items()
-    }
+        versions = inventory.parse_package_versions(
+            Path(INVENTORY_PATH).read_text(encoding="utf-8"), INVENTORY_PATH
+        )
+    return {current_package_name(name): version for name, version in versions.items()}
 
 
 def parse_version(value):
-    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", value.strip())
-    if not match:
-        raise ValueError(f"unsupported version: {value}")
-    return tuple(int(part) for part in match.groups())
-
-
-def next_incompatible_version(version):
-    major, minor, patch = version
-    if major != 0:
-        return (major + 1, 0, 0)
-    if minor != 0:
-        return (0, minor + 1, 0)
-    return (0, 0, patch + 1)
+    return inventory.parse_version(value.strip().removeprefix("v"))
 
 
 def format_version(version):
@@ -96,7 +76,7 @@ def format_version(version):
 
 
 def core_breaking_allowed(configured, baseline):
-    return parse_version(configured) >= next_incompatible_version(
+    return parse_version(configured) >= inventory.next_incompatible_version(
         parse_version(baseline)
     )
 
@@ -105,7 +85,7 @@ def ensure_core_breaking_allowed(configured, baseline):
     if core_breaking_allowed(configured, baseline):
         return
     base = parse_version(baseline)
-    next_breaking = format_version(next_incompatible_version(base))
+    next_breaking = format_version(inventory.next_incompatible_version(base))
     line = f"{base[0]}.x" if base[0] != 0 else f"0.{base[1]}.x"
     raise ValueError(
         f"core breaking changes are closed on the {line} release line "
@@ -283,13 +263,7 @@ def prepare(baseline, source):
     with tempfile.TemporaryDirectory(prefix="opendal-release-plan-") as directory:
         report = Path(directory) / "versions.json"
         args = [
-            "cargo",
-            "run",
-            "--quiet",
-            "--manifest-path",
-            "dev/Cargo.toml",
-            "--",
-            "update-version",
+            "uv", "run", "--locked", "--project", "dev", "odev", "update-version",
             "--baseline",
             baseline,
             "--patch",
@@ -416,9 +390,6 @@ def semver_targets(base_ref, baseline=None, pull=None):
             "core_declared": False,
             "packages": [],
             "should_run": False,
-            "need_rocksdb": False,
-            "need_foundationdb": False,
-            "need_protoc": False,
             "need_java": False,
             "need_wasm": False,
         }
@@ -475,9 +446,6 @@ def semver_targets(base_ref, baseline=None, pull=None):
         "core_declared": core_declared,
         "packages": ordered,
         "should_run": should_run,
-        "need_rocksdb": bool(selected & SEMVER_ROCKSDB_PACKAGES),
-        "need_foundationdb": bool(selected & SEMVER_FOUNDATIONDB_PACKAGES),
-        "need_protoc": bool(selected & SEMVER_PROTOC_PACKAGES),
         "need_java": bool(selected & SEMVER_JAVA_PACKAGES),
         "need_wasm": SEMVER_WASM_PACKAGE in selected,
     }

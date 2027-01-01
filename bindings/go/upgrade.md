@@ -66,8 +66,25 @@ whether you set `OPENDAL_C_LIB_PATH` or use the system loader.
 The first operator also resolves `opendal_operator_rename_with_options_and_cancel`
 and the `opendal_rename_options_*` functions, even for callers that only use
 `Operator.Rename`. Upgrade your external `libopendal_c` with the Go binding.
-Bundled releases already pair the two. Use `Operator.RenameWithOptions` with
-`RenameWithIfNotExists(true)` to protect an existing destination.
+Bundled releases already pair the two.
+
+#### Rename, deleter and restore options
+
+Calls to `Rename`, `Deleter` and `Restore` without options need no changes.
+Replace `RenameWithOptions` and `DeleterWithOptions` with `RenameWith` and
+`DeleterWith`. Move optional arguments on `Restore` to `RestoreWith`.
+Each method takes a pointer to an options struct. Passing `nil` selects
+the defaults.
+
+| Previous call | New call |
+| --- | --- |
+| `op.RenameWithOptions(ctx, src, dst, opendal.RenameWithIfNotExists(true))` | `op.RenameWith(ctx, src, dst, &opendal.RenameOptions{IfNotExists: true})` |
+| `op.DeleterWithOptions(ctx, opendal.DeleterWithConcurrent(4))` | `op.DeleterWith(ctx, &opendal.DeleterOptions{Concurrent: 4})` |
+| `op.Restore(ctx, path, opendal.RestoreWithVersion(id), opendal.RestoreWithIfNotExists(true))` | `op.RestoreWith(ctx, path, &opendal.RestoreOptions{Version: &id, IfNotExists: true})` |
+
+Replace slices of `WithRenameFn`, `WithDeleterFn` and `WithRestoreFn` with
+the corresponding structs. A nil `RestoreOptions.Version` omits the version,
+while `new("")` forwards an explicit empty string.
 
 #### Native IPFS, IPMFS, TiKV, and monoiofs service removal
 
@@ -95,9 +112,9 @@ When `ok` is true, `digest` is a Go-owned copy of the raw bytes.
 
 #### Deleter concurrency
 
-Use `op.DeleterWithOptions(ctx, opendal.DeleterWithConcurrent(4))` to allow
-up to four in-flight backend tasks. Existing `Deleter` and `WithDeleter`
-calls keep their signatures and run one backend task at a time.
+Set `DeleterOptions.Concurrent` to 4 to allow up to four in-flight backend
+tasks. Existing `Deleter` and `WithDeleter` calls keep their signatures and
+run one backend task at a time.
 
 The first operator resolves `opendal_operator_deleter_with_options` and the
 `opendal_deleter_options_*` symbols even if you omit the option. Rebuild or
@@ -122,7 +139,7 @@ Capability limit methods now return `uint64`. A zero value indicates an unset
 limit. Compare limits as `uint64` and convert to `uint` or `int` only after checking
 the range required by the allocation or option.
 
-Pass best-effort options such as `WriteWithContentType`,
+Pass best-effort options such as `WriteOptions.ContentType`,
 `StatWithOverrideContentType`, and `ListWithLimit` directly. Services may
 ignore them. See the [C upgrade guide](../c/upgrade.md#opendal_capability-abi-change)
 for the native snapshot layout.
@@ -130,8 +147,8 @@ for the native snapshot layout.
 #### Restore a file
 
 Use `Operator.Restore(ctx, path)` to recover a deleted file. To recover a
-specific version only while the path is empty, pass `RestoreWithVersion(id)`
-and `RestoreWithIfNotExists(true)` together.
+specific version only while the path is empty, set `RestoreOptions.Version`
+and `RestoreOptions.IfNotExists` together on `RestoreWith`.
 
 The first operator resolves `opendal_operator_restore_with_cancel` and the
 `opendal_restore_options_*` functions even if you never call `Restore`.
@@ -141,8 +158,8 @@ Bundled releases include the matching library.
 #### Native operation options
 
 The C list, stat, delete, read, reader, write, and copy options are now opaque
-handles that own their strings and write metadata. Go callers continue to use
-the existing functional options.
+handles that own their strings and write metadata. For the new Go APIs,
+see [Write options](#write-options) and [Copy options](#copy-options).
 
 `StatWithIfVersionMatch` and `StatWithIfVersionNotMatch` condition `Stat` on
 an object's version. For `Reader`, use `ReaderWithIfVersionMatch` or
@@ -156,11 +173,6 @@ ETag before deleting an object. Rebuild or upgrade an external `libopendal_c`
 with the Go binding. The first operator resolves both setters even when you
 omit these options.
 
-`WriteWithContentLanguage("fr-CA, en")` sets the best-effort Content-Language
-header. If you supply `libopendal_c` externally, upgrade or rebuild it to match
-the Go binding. The first operator resolves `opendal_write_options_set_content_language`
-even when you omit this option. Bundled releases include the matching library.
-
 `DeleteWithIfVersionMatch` and `DeleteWithIfVersionNotMatch` check the
 current version at deletion time. `DeleteWithVersion` selects a stored version.
 The first operator resolves both new setters even for unconditional deletes.
@@ -171,59 +183,84 @@ with the object's version or ETag. Rebuild or upgrade an external `libopendal_c`
 to match the Go binding. The first operator resolves `opendal_metadata_new_for_condition`
 and `opendal_delete_options_set_if_not_changed` even if you omit the option.
 
-`Write` and `Writer` accept `WriteWithExpires(time.Duration)` to override
-the service's default TTL for one write. Rebuild or upgrade an external
-`libopendal_c` to match the Go binding. The first operator resolves
-`opendal_write_options_set_expires` even when you omit the option.
-
-Pass the result of `Stat` to `WriteWithIfNotChanged` to condition a `Write` or
-`Writer` on the saved version or ETag. Rebuild or upgrade an external
-`libopendal_c` to match the Go binding. The first operator resolves
-`opendal_metadata_new_for_condition` and `opendal_write_options_set_if_not_changed`
-even for unconditional writes. Bundled releases include the matching library.
-
-`Write` and `Writer` accept `WriteWithIfVersionMatch` and
-`WriteWithIfVersionNotMatch`. If you supply `libopendal_c` externally, rebuild
-or upgrade it alongside the Go binding. The first operator resolves
-`opendal_write_options_set_if_version_match` and
-`opendal_write_options_set_if_version_not_match` even for unconditional writes.
-
-`CopyWithIfNoneMatch`, `CopyWithIfVersionMatch` and `CopyWithIfVersionNotMatch`
-apply to the destination of `Copy` and `Copier`. Rebuild or upgrade an external
-`libopendal_c` alongside the Go binding. The first operator resolves these
-setters even if you never copy an object.
-
-Pass the destination's `Stat` result to `CopyWithIfNotChanged` on `Copy` or
-`Copier`. The first operator resolves `opendal_metadata_new_for_condition`
-and `opendal_copy_options_set_if_not_changed` even if you omit this option.
-Rebuild or upgrade any external `libopendal_c` alongside the Go binding.
-
-Use `CopyWithReplaceMetadata(true)` with `Copy` or `Copier` to clear the
-copied metadata, including for a same-path copy. Check the operator's
-`CopyWithReplaceMetadata()` capability before enabling the option.
-
-Use `CopyWithContentType` and `CopyWithContentLanguage` with
-`CopyWithReplaceMetadata(true)` to request destination headers. Services
-apply them on a best-effort basis. Rebuild or upgrade an external `libopendal_c`
-to match the Go binding. The first operator resolves both setters even when
-you omit these options.
-
-Use `CopyWithUserMetadata` with `CopyWithReplaceMetadata(true)` to supply the
-complete destination user metadata for `Copy` or `Copier`. A nil map leaves
-this option unset. An empty, non-nil map requires `CopyWithUserMetadata()`
-support. Rebuild or upgrade an external `libopendal_c` alongside the Go binding.
-The first operator resolves `opendal_copy_options_set_user_metadata` even if
-you omit the option.
-
 If you supply your own `libopendal_c`, rebuild or upgrade it to match the Go
 binding. The first operator loads `opendal_list_options_set_glob` even if you
 never call `ListWithGlob`. Bundled releases include the matching library.
+
+#### Write options
+
+Calls without options need no changes. Replace
+`WithWriteFn` and the package-level `WriteWith*` constructors with
+`WriteOptions` fields of the same name after dropping the prefix. Pass
+the options to `WriteWith`, `WriterWith` or `PresignWriteWith`.
+Passing `nil` selects the defaults. This upload checks the bytes
+against a CRC32C digest from a trusted manifest.
+
+```go
+meta, err := op.WriteWith(ctx, path, data, &opendal.WriteOptions{
+    ContentType: new("text/plain"),
+    IfNotExists: true,
+    Checksum:    &opendal.WriteChecksum{Algorithm: "crc32c", Digest: digest},
+})
+```
+
+Supply raw bytes in the algorithm's byte order (big-endian for CRCs).
+An empty digest is invalid. Omit `Digest` to request full-file verification
+with the named algorithm, or specify `Algorithm: "any"` to allow part-level
+verification. The latter may succeed without a full-file checksum in
+`meta.Checksum()`. Presigned S3 writes require an expected digest when
+requesting verification.
+
+Use `*string` for headers, version conditions and ETags. A nil pointer
+omits the field and `new("")` explicitly sets an empty string. Pass a
+previous `Stat` result as `IfNotChanged`. Set `Expires: &ttl` to override
+the service's default lifetime. A pointer to zero still sends zero.
+A zero `Chunk` or `Concurrent` and an empty `UserMetadata` map are omitted.
+
+Rebuild or upgrade an external `libopendal_c` alongside the Go binding.
+The first operator resolves all write setters, including
+`opendal_write_options_set_checksum`, even when you omit the options.
+Bundled releases include the matching library.
+
+#### Copy options
+
+Calls to `Copy(ctx, src, dest)` and `Copier(ctx, src, dest)` without options
+stay the same. Replace `WithCopyFn` and the package-level `CopyWith*`
+constructors with fields on `CopyOptions`. Pass a pointer to `CopyWith` or
+`CopierWith`. Both methods accept `nil` for the defaults. For example,
+`opendal.CopyWithIfNotExists(true)` becomes `IfNotExists: true`.
+
+```go
+err := op.CopyWith(ctx, src, dest, &opendal.CopyOptions{
+    ReplaceMetadata:    true,
+    ContentDisposition: new("attachment"),
+    ContentEncoding:    new("gzip"),
+    CacheControl:       new("max-age=60"),
+})
+```
+
+All optional strings use `*string`. A nil pointer omits the option and
+`new("")` passes an explicit empty string. Conditions apply to the destination.
+Use `IfMatch: &etag` or pass the destination's `Stat` result as `IfNotChanged`.
+Use `SourceContentLengthHint: new(uint64(0))` for a known empty source.
+
+Check `op.Info().GetCapability().CopyWithReplaceMetadata()` before setting
+`ReplaceMetadata`. Replacement resets omitted fields to service defaults or
+leaves them unset, including on same-path copies. Supply every header you
+want to keep, including `ContentType` and `ContentLanguage`. Services apply
+headers on a best-effort basis. Use `Stat` to verify the result. A non-nil
+`UserMetadata` map supplies the complete set and requires the
+`CopyWithUserMetadata()` capability, even when empty.
+
+Rebuild or upgrade an external `libopendal_c` alongside the Go binding. The
+first operator resolves all copy option setters, including the three new
+header setters, even if you never copy an object.
 
 #### `context.Context` parameter on I/O operations
 
 All `Operator` I/O methods and non-stdlib handle methods now accept `context.Context` as their first parameter to support cooperative cancellation and deadlines via `opendal_cancel_token`:
 
-- `Operator`: `Read`, `Reader`, `Write`, `Writer`, `CreateDir`, `Delete`, `Stat`, `IsExist`, `List`, `Copy`, `Rename`, `Check`, `Copier`, `Deleter`, `WithDeleter`, `Remove`, `PresignRead`, `PresignWrite`, `PresignDelete`, `PresignStat`
+- `Operator`: `Read`, `Reader`, `Write`, `Writer`, `CreateDir`, `Delete`, `Stat`, `IsExist`, `List`, `Copy`, `CopyWith`, `Rename`, `Check`, `Copier`, `CopierWith`, `Deleter`, `WithDeleter`, `Remove`, `PresignRead`, `PresignWrite`, `PresignDelete`, `PresignStat`
 - `Writer`: `Close(ctx)`
 - `Lister`: `Next(ctx)`
 - `Copier`: `Next(ctx)`, `Abort(ctx)`
@@ -258,9 +295,9 @@ from the matching OpenDAL sources before using it with this binding.
 
 #### Empty string options
 
-String options such as `WriteWithIfMatch`, `ReadWithVersion`, and
-`WriteWithContentType` now pass `""` as an explicit value. For example,
-`WriteWithIfMatch("")` requests a conditional write. A service without
+String options such as `WriteOptions.IfMatch`, `ReadWithVersion`, and
+`WriteOptions.ContentType` now pass `""` as an explicit value. For example,
+`WriteOptions{IfMatch: new("")}` requests a conditional write. A service without
 conditional writes returns `CodeUnsupported`.
 
 Omit the option to leave it unset. When building an option list dynamically,

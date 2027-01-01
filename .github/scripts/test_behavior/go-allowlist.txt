@@ -1,9 +1,0 @@
-# Explicit local operators for binding-only contracts.
-fs_test.go:TestBehaviorFSReadAtLastModified fs
-local_test.go:TestBehaviorMemoryHeaders memory
-
-# The runner names the setup key in the skip reason.
-opendal_test.go:TestBehavior skipKey
-
-# Cleanup needs Delete and never decides whether to run a test.
-opendal_test.go:Cleanup return

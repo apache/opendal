@@ -15,19 +15,20 @@ binaries, or OpenPGP signature files.
 
 Build from a clean checkout of the exact candidate commit, with Git line-ending
 conversion disabled (`core.autocrlf=false`) and native symlink support. Run the
-packager with `cargo run --locked --manifest-path dev/Cargo.toml -- release --unsigned`.
+packager with `uv run --locked --project dev odev release --unsigned`.
 The packager reads tracked working-tree contents and the Git index's file modes;
 local source edits therefore change the release bytes. It does not regenerate
 source files as part of packaging.
 
-The source package inventory comes from `dev/src/release/package.rs`. Each archive
+The source package inventory comes from `dev/release.toml`. Each archive
 includes the package, its declared source dependencies, and the root LICENSE,
 NOTICE and CHANGELOG.md files. Paths are sorted. Tar entries use timestamp zero, numeric owner and
 group zero, empty owner/group names, and Git's regular/executable file modes.
 Symlinks retain their link target and are not followed. Gzip includes neither a
-filename nor a timestamp. The checked-in `dev/Cargo.lock` fixes the compression
-implementation. Changing those dependencies can change archive bytes and requires
-repeating the reproduction checks.
+filename nor a timestamp. Python's standard library writes GNU tar and gzip at
+compression level 6. The uv lockfile pins package dependencies. Python and its
+linked zlib can also affect archive bytes, so use the same versions as the
+candidate build when comparing artifacts.
 
 ## Reproduce the complete package set
 
@@ -42,7 +43,7 @@ python3 dev/scripts/verify_source_reproducibility.py \
 The output directory must not already exist. The script creates two independent
 checkouts, changes their file timestamps, permissions and process timezones, and
 builds every source archive in both. It records the commit, packaging patch digest,
-host and compiler information, all archive hashes, and build logs. A mismatch or
+host and packaging tool versions, all archive hashes, and build logs. A mismatch or
 missing package fails the command. The first set of archives is retained alongside
 the report. Temporary checkouts are removed automatically.
 

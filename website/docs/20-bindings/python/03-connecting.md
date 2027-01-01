@@ -82,11 +82,11 @@ wheels also include Foyer. See the
 [wheel service matrix](https://github.com/apache/opendal/blob/main/bindings/python/README.md#services-in-pypi-wheels)
 for target architectures.
 
-To add D1 to the common service set, run this from `bindings/python` in
+To add FTP to the common service set, run this from `bindings/python` in
 an active virtual environment with Maturin installed:
 
 ```shell
-maturin develop --release --features services-all,services-d1
+maturin develop --release --features services-all,services-ftp
 ```
 
 The [Python layers](./05-production.md#layers) are built in. Exposing a new Rust

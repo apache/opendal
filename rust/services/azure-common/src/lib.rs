@@ -25,7 +25,7 @@ use std::fmt::Debug;
 
 use http::Uri;
 use http::response::Parts;
-use opendal_core::raw::RedactedEndpoint;
+use opendal_core::raw::{RedactedEndpoint, parse_http_endpoint};
 use opendal_core::{Error, ErrorKind, Result};
 
 /// Configuration parsed from Azure storage connection string.
@@ -136,6 +136,13 @@ pub enum AzureStorageService {
 ///
 /// Returns `None` if the endpoint doesn't match known Azure Storage suffixes.
 pub fn azure_account_name_from_endpoint(endpoint: &str) -> Option<String> {
+    let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP)).ok()?;
+    azure_account_name_from_uri(&uri)
+}
+
+/// Infer the account from a normalized Azure Storage endpoint returned by
+/// [`parse_http_endpoint`]. Custom ports and path-style endpoints need an explicit account.
+pub fn azure_account_name_from_uri(uri: &Uri) -> Option<String> {
     /// Known Azure Storage endpoint suffixes.
     const KNOWN_ENDPOINT_SUFFIXES: &[&str] = &[
         "core.windows.net",       // Azure public cloud
@@ -143,16 +150,21 @@ pub fn azure_account_name_from_endpoint(endpoint: &str) -> Option<String> {
         "core.chinacloudapi.cn",  // Azure China
     ];
 
-    let endpoint: &str = endpoint
-        .strip_prefix("http://")
-        .or_else(|| endpoint.strip_prefix("https://"))
-        .unwrap_or(endpoint);
+    let default_port = match uri.scheme_str()? {
+        "https" => 443,
+        "http" => 80,
+        _ => return None,
+    };
+    if uri.path() != "/" || uri.port_u16().is_some_and(|port| port != default_port) {
+        return None;
+    }
 
-    let (account_name, service_endpoint) = endpoint.split_once('.')?;
-    let (_storage_service, endpoint_suffix) = service_endpoint.split_once('.')?;
+    let (account_name, service_endpoint) = uri.host()?.split_once('.')?;
+    let (service, endpoint_suffix) = service_endpoint.split_once('.')?;
 
     if !account_name.is_empty()
-        && KNOWN_ENDPOINT_SUFFIXES.contains(&endpoint_suffix.trim_end_matches('/'))
+        && matches!(service, "blob" | "dfs" | "file" | "queue" | "table")
+        && KNOWN_ENDPOINT_SUFFIXES.contains(&endpoint_suffix)
     {
         Some(account_name.to_string())
     } else {
@@ -616,6 +628,14 @@ mod tests {
         let test_cases = vec![
             ("https://account.blob.core.windows.net", Some("account")),
             ("https://.blob.core.windows.net", None),
+            (
+                "HTTPS://ACCOUNT.BLOB.CORE.WINDOWS.NET:443/",
+                Some("account"),
+            ),
+            ("account.file.core.windows.net:80", Some("account")),
+            ("https://account.blob.core.windows.net:8443", None),
+            ("https://account.blob.core.windows.net/path", None),
+            ("https://account.custom.core.windows.net", None),
             (
                 "https://account.blob.core.usgovcloudapi.net",
                 Some("account"),

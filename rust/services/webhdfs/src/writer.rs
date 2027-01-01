@@ -16,13 +16,15 @@
 // under the License.
 
 use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 
 use bytes::Buf;
 use http::StatusCode;
 use uuid::Uuid;
 
 use super::core::parse_error;
-use super::core::{ErrorContext, WebhdfsCore};
+use super::core::{ErrorContext, WebhdfsCore, is_refused};
 use crate::message::{BooleanResp, FileStatusWrapper};
 use opendal_core::raw::oio;
 use opendal_core::raw::*;
@@ -31,12 +33,33 @@ use opendal_core::*;
 pub type WebhdfsWriters =
     TwoWays<oio::BlockWriter<WebhdfsWriter>, oio::AppendWriter<WebhdfsWriter>>;
 
+/// Commit progress of a multi-block write.
+///
+/// `Concatenating`, `Deleting` and `Renaming` are entered before their request is
+/// sent. A confirmed `CONCAT` or `DELETE` moves to the next phase, and a confirmed
+/// `RENAME` ends the write. A refused `CONCAT` or `DELETE` returns to the previous
+/// phase. After a lost reply or a dropped `close` future the phase stays, and a later
+/// `close` must not go on from there.
+///
+/// `RenameFailed` is final. Another client may have created a directory at the target
+/// since then, and a second `RENAME` would move the staged file into it and succeed.
+#[derive(Clone)]
+enum Phase {
+    Staged,
+    Concatenating,
+    Concatenated,
+    Deleting,
+    Renaming,
+    RenameFailed(Arc<Error>),
+}
+
 pub struct WebhdfsWriter {
     core: Arc<WebhdfsCore>,
     ctx: OperationContext,
 
     op: OpWrite,
     path: String,
+    phase: Mutex<Phase>,
 }
 
 impl WebhdfsWriter {
@@ -46,11 +69,155 @@ impl WebhdfsWriter {
             ctx,
             op,
             path,
+            phase: Mutex::new(Phase::Staged),
+        }
+    }
+
+    fn phase(&self) -> Phase {
+        self.phase
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_phase(&self, phase: Phase) {
+        *self.phase.lock().unwrap_or_else(PoisonError::into_inner) = phase;
+    }
+
+    /// Tell the caller where the new data is once the target may be deleted.
+    fn with_staged_data(&self, err: Error, staged: &str) -> Error {
+        let hint = match self.phase() {
+            Phase::Staged | Phase::Concatenating | Phase::Concatenated => return err,
+            Phase::Deleting | Phase::RenameFailed(_) => {
+                format!("{staged}; an existing target may have been deleted")
+            }
+            Phase::Renaming => format!("{staged}, unless it has already moved to the target"),
+        };
+        err.with_context("staged_data", hint)
+    }
+
+    async fn commit(&self, staged: &str, sources: Vec<String>) -> Result<Metadata> {
+        match self.phase() {
+            Phase::Concatenating | Phase::Deleting | Phase::Renaming => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "cannot resume the commit because the outcome of its last request is unknown",
+                ));
+            }
+            Phase::RenameFailed(err) => return Err(rename_failed(err)),
+            Phase::Staged | Phase::Concatenated => {}
+        }
+
+        if let Phase::Staged = self.phase() {
+            if !sources.is_empty() {
+                self.set_phase(Phase::Concatenating);
+                let resp = self.core.webhdfs_concat(&self.ctx, staged, sources).await?;
+                if resp.status() != StatusCode::OK {
+                    if is_refused(&resp) {
+                        self.set_phase(Phase::Staged);
+                    }
+                    return Err(parse_error(
+                        ErrorContext::new(ServiceOperation("Concat")),
+                        resp,
+                    ));
+                }
+            }
+            self.set_phase(Phase::Concatenated);
+        }
+
+        self.create_parent_dir().await?;
+
+        self.set_phase(Phase::Deleting);
+        let resp = self
+            .core
+            .webhdfs_delete(&self.ctx, &self.path, false)
+            .await?;
+        if resp.status() != StatusCode::OK {
+            if is_refused(&resp) {
+                self.set_phase(Phase::Concatenated);
+            }
+            return Err(parse_error(
+                ErrorContext::new(ServiceOperation("Delete")),
+                resp,
+            ));
+        }
+
+        self.set_phase(Phase::Renaming);
+        let resp = self
+            .core
+            .webhdfs_rename_object(&self.ctx, staged, &self.path)
+            .await?;
+        if resp.status() != StatusCode::OK {
+            let refused = is_refused(&resp);
+            let err = parse_error(ErrorContext::new(ServiceOperation("Rename")), resp);
+            return Err(if refused { self.fail_rename(err) } else { err });
+        }
+        let resp = serde_json::from_reader::<_, BooleanResp>(resp.into_body().reader())
+            .map_err(new_json_deserialize_error)?;
+        if !resp.boolean {
+            return Err(self.fail_rename(Error::new(
+                ErrorKind::Unexpected,
+                "webhdfs rename object failed",
+            )));
+        }
+        Ok(MetadataBuilder::unknown().build())
+    }
+
+    /// Keep the error, so that every later `close` returns it without sending a request.
+    fn fail_rename(&self, err: Error) -> Error {
+        let err = Arc::new(err.set_permanent());
+        self.set_phase(Phase::RenameFailed(err.clone()));
+        rename_failed(err)
+    }
+
+    /// Ensure the parent directory exists before deleting the target or renaming,
+    /// because WebHDFS op=RENAME does not auto-create parent directories.
+    async fn create_parent_dir(&self) -> Result<()> {
+        let parent = get_parent(&self.path);
+        if parent == "/" {
+            return Ok(());
+        }
+        let resp = self.core.webhdfs_create_dir(&self.ctx, parent).await?;
+        match resp.status() {
+            StatusCode::CREATED | StatusCode::OK => {
+                let bs = resp.into_body();
+                let resp = serde_json::from_reader::<_, BooleanResp>(bs.reader())
+                    .map_err(new_json_deserialize_error)?;
+                if !resp.boolean {
+                    return Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "webhdfs create parent dir failed",
+                    ));
+                }
+                Ok(())
+            }
+            _ => Err(parse_error(
+                ErrorContext::new(ServiceOperation("Mkdirs")),
+                resp,
+            )),
         }
     }
 }
 
+fn rename_failed(err: Arc<Error>) -> Error {
+    Error::new(
+        err.kind(),
+        "the staged file was not renamed to the target, and this writer cannot try again",
+    )
+    .set_source(err)
+}
+
+fn block_path(dir: &str, id: &str) -> Result<String> {
+    let id = Uuid::try_parse(id)
+        .map_err(|_| Error::new(ErrorKind::ConfigInvalid, "invalid WebHDFS block ID"))?;
+    Ok(format!("{dir}{id}"))
+}
+
 impl oio::BlockWrite for WebhdfsWriter {
+    fn new_block_id(&self) -> String {
+        Uuid::new_v4().to_string()
+    }
+
     async fn write_once(&self, size: u64, body: Buffer) -> Result<Metadata> {
         let resp = self
             .core
@@ -67,7 +234,7 @@ impl oio::BlockWrite for WebhdfsWriter {
         }
     }
 
-    async fn write_block(&self, block_id: Uuid, size: u64, body: Buffer) -> Result<()> {
+    async fn write_block(&self, block_id: &str, size: u64, body: Buffer) -> Result<()> {
         let Some(ref atomic_write_dir) = self.core.atomic_write_dir else {
             return Err(Error::new(
                 ErrorKind::Unsupported,
@@ -78,7 +245,7 @@ impl oio::BlockWrite for WebhdfsWriter {
             .core
             .webhdfs_create_object(
                 &self.ctx,
-                &format!("{atomic_write_dir}{block_id}"),
+                &block_path(atomic_write_dir, block_id)?,
                 Some(size),
                 &self.op,
                 body,
@@ -95,112 +262,55 @@ impl oio::BlockWrite for WebhdfsWriter {
         }
     }
 
-    async fn complete_block(&self, block_ids: Vec<Uuid>) -> Result<Metadata> {
+    async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata> {
         let Some(ref atomic_write_dir) = self.core.atomic_write_dir else {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "write multi is not supported when atomic is not set",
             ));
         };
-        let first_block_id = format!("{}{}", atomic_write_dir, block_ids[0].clone());
-        if block_ids.len() >= 2 {
-            let sources: Vec<String> = block_ids[1..]
-                .iter()
-                .map(|s| format!("{atomic_write_dir}{s}"))
-                .collect();
-            // concat blocks
-            let resp = self
-                .core
-                .webhdfs_concat(&self.ctx, &first_block_id, sources)
-                .await?;
-
-            let status = resp.status();
-            if status != StatusCode::OK {
-                return Err(parse_error(
-                    ErrorContext::new(ServiceOperation("Concat")),
-                    resp,
-                ));
-            }
-        }
-        // Ensure parent directory exists before deleting the target or renaming,
-        // because WebHDFS op=RENAME does not auto-create parent directories.
-        let parent = get_parent(&self.path);
-        if parent != "/" {
-            let resp = self.core.webhdfs_create_dir(&self.ctx, parent).await?;
-            match resp.status() {
-                StatusCode::CREATED | StatusCode::OK => {
-                    let bs = resp.into_body();
-                    let resp = serde_json::from_reader::<_, BooleanResp>(bs.reader())
-                        .map_err(new_json_deserialize_error)?;
-                    if !resp.boolean {
-                        return Err(Error::new(
-                            ErrorKind::Unexpected,
-                            "webhdfs create parent dir failed",
-                        ));
-                    }
-                }
-                _ => {
-                    return Err(parse_error(
-                        ErrorContext::new(ServiceOperation("Mkdirs")),
-                        resp,
-                    ));
-                }
-            }
-        }
-
-        // delete the path file
-        let resp = self
-            .core
-            .webhdfs_delete(&self.ctx, &self.path, false)
-            .await?;
-
-        let status = resp.status();
-        if status != StatusCode::OK {
-            return Err(parse_error(
-                ErrorContext::new(ServiceOperation("Delete")),
-                resp,
+        let Some(((first, _), rest)) = blocks.split_first() else {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "empty WebHDFS block list",
             ));
-        }
+        };
+        let staged = block_path(atomic_write_dir, first)?;
+        let sources = rest
+            .iter()
+            .map(|(id, _)| block_path(atomic_write_dir, id))
+            .collect::<Result<Vec<_>>>()?;
 
-        // rename concat file to path
-        let resp = self
-            .core
-            .webhdfs_rename_object(&self.ctx, &first_block_id, &self.path)
-            .await?;
-
-        let status = resp.status();
-        match status {
-            StatusCode::OK => {
-                let bs = resp.into_body();
-                let resp = serde_json::from_reader::<_, BooleanResp>(bs.reader())
-                    .map_err(new_json_deserialize_error)?;
-                if resp.boolean {
-                    Ok(MetadataBuilder::unknown().build())
-                } else {
-                    Err(Error::new(
-                        ErrorKind::Unexpected,
-                        "webhdfs rename object failed",
-                    ))
-                }
-            }
-            _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("Rename")),
-                resp,
-            )),
-        }
+        self.commit(&staged, sources).await.map_err(|err| {
+            let unknown = matches!(
+                self.phase(),
+                Phase::Concatenating | Phase::Deleting | Phase::Renaming
+            );
+            let stop = unknown && err.is_temporary();
+            self.with_staged_data(err.with_persistent(stop), &staged)
+        })
     }
 
-    async fn abort_block(&self, block_ids: Vec<Uuid>) -> Result<()> {
+    async fn abort_block(&self, blocks: &[(String, u64)]) -> Result<()> {
         let Some(ref atomic_write_dir) = self.core.atomic_write_dir else {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "write multi is not supported when atomic is not set",
             ));
         };
-        for block_id in block_ids {
+        if let (Phase::Deleting | Phase::Renaming | Phase::RenameFailed(_), Some((first, _))) =
+            (self.phase(), blocks.first())
+        {
+            let err = Error::new(
+                ErrorKind::Unsupported,
+                "cannot abort after the target may have been deleted",
+            );
+            return Err(self.with_staged_data(err, &block_path(atomic_write_dir, first)?));
+        }
+        for (block_id, _) in blocks {
             let resp = self
                 .core
-                .webhdfs_delete(&self.ctx, &format!("{atomic_write_dir}{block_id}"), false)
+                .webhdfs_delete(&self.ctx, &block_path(atomic_write_dir, block_id)?, false)
                 .await?;
             match resp.status() {
                 StatusCode::OK => {}
@@ -275,7 +385,6 @@ impl oio::AppendWrite for WebhdfsWriter {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::sync::Mutex;
 
     use asyncband::once::OnceCell;
     use http::{Request, Response};
@@ -285,13 +394,27 @@ mod tests {
 
     type RecordedRequests = Arc<Mutex<Vec<(String, String)>>>;
 
+    enum Reply {
+        Response(Response<Buffer>),
+        /// The transport fails, so the caller cannot tell whether the server acted.
+        Lost,
+        /// The request stays in flight until the caller drops it.
+        Pending,
+    }
+
+    impl From<Response<Buffer>> for Reply {
+        fn from(resp: Response<Buffer>) -> Self {
+            Reply::Response(resp)
+        }
+    }
+
     struct SequenceTransport {
         requests: RecordedRequests,
-        responses: Mutex<VecDeque<Response<Buffer>>>,
+        responses: Mutex<VecDeque<Reply>>,
     }
 
     impl SequenceTransport {
-        fn new(responses: Vec<Response<Buffer>>) -> (Self, RecordedRequests) {
+        fn new(responses: Vec<Reply>) -> (Self, RecordedRequests) {
             let requests = Arc::new(Mutex::new(Vec::new()));
             (
                 Self {
@@ -315,6 +438,13 @@ mod tests {
                 .unwrap()
                 .pop_front()
                 .expect("unexpected request in SequenceTransport");
+            let resp = match resp {
+                Reply::Response(resp) => resp,
+                Reply::Lost => {
+                    return Err(Error::new(ErrorKind::Unexpected, "reply lost").set_temporary());
+                }
+                Reply::Pending => std::future::pending().await,
+            };
             let (parts, body) = resp.into_parts();
             Ok(Response::from_parts(parts, HttpBody::from_buffer(body)))
         }
@@ -322,9 +452,10 @@ mod tests {
 
     fn writer_with_responses(
         path: &str,
-        responses: Vec<Response<Buffer>>,
+        responses: Vec<impl Into<Reply>>,
     ) -> (WebhdfsWriter, RecordedRequests) {
-        let (transport, requests) = SequenceTransport::new(responses);
+        let (transport, requests) =
+            SequenceTransport::new(responses.into_iter().map(Into::into).collect());
         let core = Arc::new(WebhdfsCore {
             info: ServiceInfo::new("webhdfs", "/", ""),
             capability: Capability::new()
@@ -341,6 +472,46 @@ mod tests {
         let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(transport));
         let writer = WebhdfsWriter::new(core, ctx, OpWrite::default(), path.to_string());
         (writer, requests)
+    }
+
+    #[tokio::test]
+    async fn abort_deletes_only_the_staged_block_paths() -> Result<()> {
+        let (writer, requests) = writer_with_responses(
+            "dest",
+            vec![Response::new(Buffer::new()), Response::new(Buffer::new())],
+        );
+        let blocks = [(writer.new_block_id(), 2), (writer.new_block_id(), 1)];
+        assert_ne!(blocks[0].0, blocks[1].0);
+        writer.abort_block(&blocks).await?;
+        let captured = requests.lock().unwrap();
+        assert_eq!(captured.len(), 2);
+        for (id, _) in blocks {
+            assert!(captured.contains(&(
+                "DELETE".into(),
+                format!(
+                    "http://127.0.0.1:9870/webhdfs/v1/.opendal_tmp/{id}?op=DELETE&recursive=false"
+                )
+            )));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reject_non_uuid_staging_paths_before_io() {
+        let (writer, requests) = writer_with_responses("dest", Vec::<Reply>::new());
+        let invalid = "../other";
+        let blocks = [(invalid.to_owned(), 1)];
+        for err in [
+            writer
+                .write_block(invalid, 1, Buffer::from("a"))
+                .await
+                .unwrap_err(),
+            writer.complete_block(&blocks).await.unwrap_err(),
+            writer.abort_block(&blocks).await.unwrap_err(),
+        ] {
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        }
+        assert!(requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -374,11 +545,15 @@ mod tests {
             ],
         );
 
-        writer.complete_block(vec![block1, block2]).await?;
+        writer
+            .complete_block(&[(block1.to_string(), 1), (block2.to_string(), 1)])
+            .await?;
 
         let captured = requests.lock().unwrap();
         assert_eq!(captured.len(), 4);
         assert!(captured[0].1.contains("op=CONCAT"));
+        assert!(captured[0].1.contains(&block1.to_string()));
+        assert!(captured[0].1.contains(&block2.to_string()));
         assert_eq!(
             captured[1],
             (
@@ -389,6 +564,7 @@ mod tests {
         );
         assert!(captured[2].1.contains("op=DELETE"));
         assert!(captured[3].1.contains("op=RENAME"));
+        assert!(captured[3].1.contains(&block1.to_string()));
 
         Ok(())
     }
@@ -418,7 +594,10 @@ mod tests {
             ],
         );
 
-        let err = writer.complete_block(vec![block1]).await.unwrap_err();
+        let err = writer
+            .complete_block(&[(block1.to_string(), 1)])
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unexpected);
         assert_eq!(requests.lock().unwrap().len(), 3);
     }
@@ -440,7 +619,10 @@ mod tests {
             ],
         );
 
-        let err = writer.complete_block(vec![block1]).await.unwrap_err();
+        let err = writer
+            .complete_block(&[(block1.to_string(), 1)])
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::NotADirectory);
         // Must not call DELETE when parent directory creation failed.
         let captured = requests.lock().unwrap();
@@ -468,13 +650,235 @@ mod tests {
             ],
         );
 
-        writer.complete_block(vec![block1]).await?;
+        writer.complete_block(&[(block1.to_string(), 1)]).await?;
 
         let captured = requests.lock().unwrap();
         assert_eq!(captured.len(), 2);
         assert!(captured[0].1.contains("op=DELETE"));
         assert!(captured[1].1.contains("op=RENAME"));
 
+        Ok(())
+    }
+
+    fn reply(status: StatusCode, body: &'static str) -> Reply {
+        Response::builder()
+            .status(status)
+            .body(Buffer::from(body))
+            .unwrap()
+            .into()
+    }
+
+    fn done() -> Reply {
+        reply(StatusCode::OK, r#"{"boolean":true}"#)
+    }
+
+    fn safe_mode() -> Reply {
+        reply(
+            StatusCode::FORBIDDEN,
+            r#"{"RemoteException":{"exception":"SafeModeException","javaClassName":"org.apache.hadoop.hdfs.server.namenode.SafeModeException","message":"Name node is in safe mode."}}"#,
+        )
+    }
+
+    /// Complete the blocks, or drop the future if its request never finishes.
+    async fn complete(
+        writer: &WebhdfsWriter,
+        blocks: &[(String, u64)],
+    ) -> Option<Result<Metadata>> {
+        tokio::select! {
+            biased;
+            result = writer.complete_block(blocks) => Some(result),
+            () = tokio::task::yield_now() => None,
+        }
+    }
+
+    fn two_blocks(writer: &WebhdfsWriter) -> [(String, u64); 2] {
+        [(writer.new_block_id(), 1), (writer.new_block_id(), 1)]
+    }
+
+    fn assert_names_staged_file(err: &Error, blocks: &[(String, u64)]) {
+        let expected = format!("staged_data: .opendal_tmp/{}", blocks[0].0);
+        assert!(err.to_string().contains(&expected), "{err}");
+    }
+
+    fn sent(requests: &RecordedRequests) -> Vec<String> {
+        requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, uri)| {
+                let (_, op) = uri.split_once("op=").unwrap();
+                op.split('&').next().unwrap().to_string()
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn failed_rename_is_final_and_keeps_the_staged_file() {
+        for (rejection, kind, reason) in [
+            (
+                reply(StatusCode::OK, r#"{"boolean":false}"#),
+                ErrorKind::Unexpected,
+                "webhdfs rename object failed",
+            ),
+            (
+                safe_mode(),
+                ErrorKind::Unexpected,
+                "Name node is in safe mode",
+            ),
+            // HttpFS reports NameNode rejections as 500 and drops this exception class.
+            (
+                reply(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    r#"{"RemoteException":{"message":"Cannot rename /a. Name node is in safe mode.","exception":"RemoteException","javaClassName":"org.apache.hadoop.ipc.RemoteException"}}"#,
+                ),
+                ErrorKind::Unexpected,
+                "Name node is in safe mode",
+            ),
+            (
+                reply(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    r#"{"RemoteException":{"exception":"DSQuotaExceededException","javaClassName":"org.apache.hadoop.hdfs.protocol.DSQuotaExceededException","message":"quota exceeded"}}"#,
+                ),
+                ErrorKind::Unexpected,
+                "quota exceeded",
+            ),
+            (
+                reply(
+                    StatusCode::FORBIDDEN,
+                    r#"{"RemoteException":{"exception":"AccessControlException","javaClassName":"org.apache.hadoop.security.AccessControlException","message":"Permission denied"}}"#,
+                ),
+                ErrorKind::PermissionDenied,
+                "Permission denied",
+            ),
+        ] {
+            // The last reply accepts a second RENAME, as HDFS does when the target has
+            // become a directory. It must stay unused.
+            let (writer, requests) =
+                writer_with_responses("dest", vec![done(), done(), rejection, done()]);
+            let blocks = two_blocks(&writer);
+
+            let first = writer.complete_block(&blocks).await.unwrap_err();
+            assert_eq!(first.kind(), kind);
+            assert!(!first.is_temporary(), "{first}");
+            assert!(first.to_string().contains(reason), "{first}");
+            assert_names_staged_file(&first, &blocks);
+
+            let second = writer.complete_block(&blocks).await.unwrap_err();
+            assert_eq!(second.kind(), kind);
+            assert!(!second.is_temporary(), "{second}");
+            assert_eq!(second.to_string(), first.to_string());
+
+            let err = writer.abort_block(&blocks).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+            assert_names_staged_file(&err, &blocks);
+
+            assert_eq!(sent(&requests), ["CONCAT", "DELETE", "RENAME"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_concat_outcome_stops_before_delete() -> Result<()> {
+        for unknown in [
+            Reply::Lost,
+            Reply::Pending,
+            reply(StatusCode::SERVICE_UNAVAILABLE, ""),
+        ] {
+            let (writer, requests) = writer_with_responses("dest", vec![unknown, done(), done()]);
+            let blocks = two_blocks(&writer);
+
+            if let Some(result) = complete(&writer, &blocks).await {
+                assert!(!result.unwrap_err().is_temporary());
+            }
+            let err = writer.complete_block(&blocks).await.unwrap_err();
+            assert!(!err.is_temporary(), "{err}");
+            assert_eq!(sent(&requests), ["CONCAT"]);
+
+            // The target is untouched, so abort still removes the staged blocks.
+            writer.abort_block(&blocks).await?;
+            assert_eq!(sent(&requests), ["CONCAT", "DELETE", "DELETE"]);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unknown_delete_or_rename_outcome_is_not_repeated_or_aborted() {
+        for confirmed in [1, 2] {
+            for unknown in [
+                Reply::Lost,
+                Reply::Pending,
+                reply(StatusCode::SERVICE_UNAVAILABLE, ""),
+                // A router can report this after losing the reply of the active NameNode.
+                reply(
+                    StatusCode::FORBIDDEN,
+                    r#"{"RemoteException":{"exception":"StandbyException","javaClassName":"org.apache.hadoop.ipc.StandbyException","message":"No namenode available"}}"#,
+                ),
+                reply(
+                    StatusCode::FORBIDDEN,
+                    r#"{"RemoteException":{"exception":"StandbyException","javaClassName":"org.apache.hadoop.ipc.StandbyException","message":"Name node is in safe mode."}}"#,
+                ),
+                // A gateway status does not tell whether an earlier attempt was applied.
+                reply(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    r#"{"RemoteException":{"exception":"SafeModeException","javaClassName":"org.apache.hadoop.hdfs.server.namenode.SafeModeException","message":"Name node is in safe mode."}}"#,
+                ),
+                // HttpFS lost its own connection to the NameNode.
+                reply(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    r#"{"RemoteException":{"exception":"SocketException","javaClassName":"java.net.SocketException","message":"Connection reset"}}"#,
+                ),
+            ] {
+                let mut replies: Vec<Reply> = (0..confirmed).map(|_| done()).collect();
+                replies.push(unknown);
+                let (writer, requests) = writer_with_responses("dest", replies);
+                let blocks = two_blocks(&writer);
+                let expected = &["CONCAT", "DELETE", "RENAME"][..=confirmed];
+
+                if let Some(result) = complete(&writer, &blocks).await {
+                    let err = result.unwrap_err();
+                    assert!(!err.is_temporary(), "{err}");
+                    assert_names_staged_file(&err, &blocks);
+                }
+                let err = writer.complete_block(&blocks).await.unwrap_err();
+                assert!(!err.is_temporary(), "{err}");
+                assert_names_staged_file(&err, &blocks);
+
+                let may_have_moved = err.to_string().contains("unless it has already moved");
+                assert_eq!(may_have_moved, confirmed == 2, "{err}");
+
+                let err = writer.abort_block(&blocks).await.unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::Unsupported);
+                assert_eq!(sent(&requests), expected);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn refused_delete_can_be_retried_or_aborted() -> Result<()> {
+        let refused = || {
+            writer_with_responses(
+                "dir/dest",
+                vec![done(), done(), safe_mode(), done(), done(), done()],
+            )
+        };
+
+        let (writer, requests) = refused();
+        let blocks = two_blocks(&writer);
+        let err = writer.complete_block(&blocks).await.unwrap_err();
+        assert!(err.is_temporary(), "{err}");
+        writer.complete_block(&blocks).await?;
+        assert_eq!(
+            sent(&requests),
+            ["CONCAT", "MKDIRS", "DELETE", "MKDIRS", "DELETE", "RENAME"]
+        );
+
+        let (writer, requests) = refused();
+        let blocks = two_blocks(&writer);
+        writer.complete_block(&blocks).await.unwrap_err();
+        writer.abort_block(&blocks).await?;
+        assert_eq!(
+            sent(&requests),
+            ["CONCAT", "MKDIRS", "DELETE", "DELETE", "DELETE"]
+        );
         Ok(())
     }
 }

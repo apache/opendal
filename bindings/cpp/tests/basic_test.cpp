@@ -25,6 +25,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -222,6 +223,52 @@ TEST(OpenDALOptionsTest, ReadOptions) {
   EXPECT_EQ(op.Read("read_options", options), "89");
 }
 
+TEST(OpenDALOptionsTest, ReadLimit) {
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  op.Write("file", "abcdef");
+  opendal::ReadOptions options;
+  options.limit = 2;
+  EXPECT_EQ(op.Read("file", options), "ab");
+  options.range = opendal::ReadRange::Suffix(4);
+  EXPECT_EQ(op.Read("file", options), "cd");
+  options.range = opendal::ReadRange::Range(5, 9);
+  EXPECT_EQ(op.Read("file", options), "f");
+  options.range = opendal::ReadRange::Offset(6);
+  EXPECT_THAT([&] { op.Read("file", options); },
+              ThrowsMessage<std::exception>(StartsWith("RangeNotSatisfied")));
+
+  options.limit = 0;
+  EXPECT_TRUE(op.Read("missing", options).empty());
+  const auto invalid =
+      ThrowsMessage<std::exception>(StartsWith("ConfigInvalid"));
+  options.chunk = 1;
+  EXPECT_THAT([&] { op.Read("file", options); }, invalid);
+  options.chunk = 0;
+  options.concurrent = 2;
+  EXPECT_THAT([&] { op.Read("file", options); }, invalid);
+}
+
+TEST(OpenDALOptionsTest, ReadRejectsUnsupportedVersionConditions) {
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  ASSERT_FALSE(op.Info().read_with_if_version_match);
+  ASSERT_FALSE(op.Info().read_with_if_version_not_match);
+  op.Write("file", "data");
+  const auto unsupported =
+      ThrowsMessage<std::exception>(StartsWith("Unsupported"));
+  opendal::ReadOptions options;
+  options.if_version_match = "v1";
+  EXPECT_THAT([&] { op.Read("file", options); }, unsupported);
+  options.if_version_match.reset();
+  options.if_version_not_match = "v1";
+  EXPECT_THAT([&] { op.Read("file", options); }, unsupported);
+}
+
 TEST(OpenDALOptionsTest, ReaderOptions) {
   opendal::Operator op("memory");
   op.Write("reader_options", "0123456789");
@@ -246,6 +293,7 @@ TEST(OpenDALOptionsTest, WriteOptions) {
   options.content_type = "text/plain";
   options.content_disposition = "inline";
   options.content_encoding = "identity";
+  options.content_language = "fr-CA, en";
   options.user_metadata = std::unordered_map<std::string, std::string>{
       {"owner", "cpp-test"},
   };
@@ -264,6 +312,7 @@ TEST(OpenDALOptionsTest, WriteOptions) {
   EXPECT_EQ(*metadata.content_disposition, "inline");
   ASSERT_TRUE(metadata.content_encoding.has_value());
   EXPECT_EQ(*metadata.content_encoding, "identity");
+  EXPECT_EQ(metadata.ContentLanguage(), "fr-CA, en");
 
   EXPECT_THROW(op.Write("write_options", "overwrite", options), std::exception);
 }
@@ -273,6 +322,7 @@ TEST(OpenDALOptionsTest, WriterOptions) {
 
   opendal::WriteOptions options;
   options.content_type = "application/octet-stream";
+  options.content_language = "es-MX";
   options.chunk = 1024;
 
   auto writer = op.GetWriter("writer_options", options);
@@ -284,6 +334,50 @@ TEST(OpenDALOptionsTest, WriterOptions) {
   auto metadata = op.Stat("writer_options");
   ASSERT_TRUE(metadata.content_type.has_value());
   EXPECT_EQ(*metadata.content_type, "application/octet-stream");
+  EXPECT_EQ(metadata.ContentLanguage(), "es-MX");
+}
+
+TEST(OpenDALOptionsTest, CopyMetadataRequiresReplacement) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  op.Write("source", "original");
+  op.Write("destination", "existing");
+
+  opendal::CopyOptions user_metadata;
+  user_metadata.user_metadata.emplace();
+  opendal::CopyOptions content_type;
+  content_type.content_type = "";
+  opendal::CopyOptions content_language;
+  content_language.content_language = "fr-CA";
+  opendal::CopyOptions content_disposition;
+  content_disposition.content_disposition = "inline";
+  opendal::CopyOptions content_encoding;
+  content_encoding.content_encoding = "identity";
+  opendal::CopyOptions cache_control;
+  cache_control.cache_control = "no-store";
+
+  const std::pair<const char *, opendal::CopyOptions> cases[] = {
+      {"user_metadata", user_metadata},
+      {"content_type", content_type},
+      {"content_language", content_language},
+      {"content_disposition", content_disposition},
+      {"content_encoding", content_encoding},
+      {"cache_control", cache_control},
+  };
+  const auto invalid = ThrowsMessage<std::exception>(
+      AllOf(StartsWith("ConfigInvalid"), HasSubstr("replace_metadata")));
+  for (const auto &item : cases) {
+    SCOPED_TRACE(item.first);
+    const auto &options = item.second;
+    EXPECT_THAT([&] { op.Copy("source", "destination", options); }, invalid);
+    EXPECT_THAT([&] { op.Copy("source", "source", options); }, invalid);
+  }
+  EXPECT_EQ(op.Read("source"), "original");
+  EXPECT_EQ(op.Read("destination"), "existing");
 }
 
 TEST(OpenDALOptionsTest, ListOptions) {

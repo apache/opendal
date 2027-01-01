@@ -36,7 +36,7 @@ Affected packages: rust, bindings/java
 Migration:
 - Replace `old_api()` with `new_api()`.
 
-Use package names from dev/src/release/package.rs in the PR or its base.
+Use package names from dev/release.toml in the PR or its base.
 For a removal, name the package in the PR that removes it. Removed packages
 and bindings/haskell, bindings/ocaml, and bindings/zig receive migration notes
 without a standalone release.

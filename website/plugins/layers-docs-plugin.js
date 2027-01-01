@@ -17,29 +17,29 @@
  * under the License.
  */
 
+// Generates the `/layers` documentation section from `data/layers.json`
+// (produced by `just generate docs`). Every layer gets a page with language
+// tabs and a language-aware configuration reference, plus deep-linkable URLs
+// such as `/layers/retry/python`.
+
 const fs = require("node:fs");
+const path = require("node:path");
 
-const layersPath = require.resolve("../data/layers");
-const servicesPath = require.resolve("../data/services.json");
+const layersPath = path.resolve(__dirname, "../data/layers.json");
 
-function layerPage({ slug, description, note, ...snippets }, bindings) {
-  const name = slug
-    .split("-")
-    .map((s) => s[0].toUpperCase() + s.slice(1))
-    .join("") + "Layer";
-  const feature = slug === "capability-override"
-    ? null
-    : `layers-${slug}`;
-  const examples = bindings
-    .filter(({ id }) => snippets[id])
-    .map(({ id, language }) => ({
-      binding: id,
-      language,
-      minimal: id === "rust"
-        ? `use opendal::layers::${name};\n\n${snippets.rust}`
-        : snippets[id],
-    }));
-  return { slug, name, description, note, feature, examples };
+function layerPage(layer) {
+  return {
+    slug: layer.slug,
+    name: layer.name,
+    description: layer.description,
+    note: layer.note,
+    feature: layer.feature ?? null,
+    registry_name: layer.registry_name ?? null,
+    deprecated: layer.deprecated ?? null,
+    groups: layer.groups ?? [],
+    configs: layer.configs ?? [],
+    examples: layer.examples ?? [],
+  };
 }
 
 module.exports = function layersDocsPlugin({ baseUrl }) {
@@ -47,36 +47,37 @@ module.exports = function layersDocsPlugin({ baseUrl }) {
     name: "opendal-layers-docs",
 
     getPathsToWatch() {
-      return [layersPath, servicesPath];
+      return [layersPath];
     },
 
     loadContent() {
-      delete require.cache[layersPath];
-      const { layers, categories } = require(layersPath);
-      const { bindings } = JSON.parse(fs.readFileSync(servicesPath, "utf8"));
-      bindings.push({ id: "dotnet", label: ".NET", language: "csharp" });
-      return { bindings, layers, categories };
+      return JSON.parse(fs.readFileSync(layersPath, "utf8"));
     },
 
     async contentLoaded({ content, actions }) {
-      const { bindings, layers, categories } = content;
+      const { bindings, categories, layers } = content;
       const { createData, addRoute } = actions;
       const root = `${baseUrl}layers`;
       const labels = Object.fromEntries(bindings.map((b) => [b.id, b.label]));
       const summaries = [];
 
       for (const layer of layers) {
-        const page = layerPage(layer, bindings);
-        const { slug, description } = page;
+        const page = layerPage(layer);
         const ids = page.examples.map((e) => e.binding);
-        summaries.push({ slug, description, bindings: ids });
+        summaries.push({
+          slug: page.slug,
+          description: page.description,
+          bindings: ids,
+          configCount: page.configs.length,
+          deprecated: Boolean(page.deprecated),
+        });
         const data = await createData(
-          `layer-${slug}.json`,
+          `layer-${page.slug}.json`,
           JSON.stringify({ ...page, labels })
         );
         for (const suffix of ["", ...ids.map((id) => `/${id}`)]) {
           addRoute({
-            path: `${root}/${slug}${suffix}`,
+            path: `${root}/${page.slug}${suffix}`,
             component: "@site/src/components/layers/LayerPage.jsx",
             modules: { data },
             exact: true,

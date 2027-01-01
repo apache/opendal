@@ -113,7 +113,7 @@ impl Builder for HttpBuilder {
             }
         };
 
-        parse_http_endpoint(endpoint)?;
+        let uri = parse_http_endpoint(endpoint, None)?;
 
         let root = normalize_root(&self.config.root.unwrap_or_default());
         debug!("backend use root {root}");
@@ -150,7 +150,7 @@ impl Builder for HttpBuilder {
         let core = Arc::new(HttpCore {
             info: accessor_info,
             capability,
-            endpoint: endpoint.trim_end_matches('/').to_string(),
+            endpoint: format_http_endpoint(&uri),
             root,
             authorization: auth,
         });

@@ -59,6 +59,39 @@ Remove `gap` from `ReadOptions` and `ReaderOptions`, including positional
 initializers and structured bindings. It had no effect on single-range reads.
 Rebuild all C++ objects with the new headers because both layouts changed.
 
+## ReadOptions layout
+
+`opendal::ReadOptions` appends `limit`, `if_version_match`, and
+`if_version_not_match` after `override_content_disposition`, in that order.
+All three default to `std::nullopt`. Twelve-member C++17 positional
+initializers keep their meaning and remain warning-free under
+`-Wmissing-field-initializers`.
+
+Add three names to structured bindings in the order above or use named member
+access. Rebuild all C++ objects with matching headers and libraries because
+the layout changed.
+
+## ReaderOptions layout
+
+`opendal::ReaderOptions` appends `if_version_match` and `if_version_not_match`
+after `prefetch`, in that order. Both default to `std::nullopt`. Existing
+nine-member C++17 positional initializers keep their meaning. Add both names
+to structured bindings or use named member access. Rebuild all C++ objects
+with matching headers and libraries because the layout changed.
+
+For example, a caller reading ranges of a large file can require the version
+recorded in its manifest to avoid mixing bytes from different versions.
+
+```cpp
+opendal::ReaderOptions options;
+options.if_version_match = manifest_version;
+auto reader = op.GetReader("data.bin", options);
+```
+
+`GetReader` applies the condition to the initial stat and each subsequent read.
+Setting `content_length_hint` skips the stat. To read only when the current
+version differs from a saved version, use `if_version_not_match` instead.
+
 ## Capabilities and storage hints
 
 `Operator::Info()` returns the supported operations and their constraints as
@@ -103,10 +136,52 @@ OpenDAL headers and libraries.
 
 ## Replacing metadata during copy
 
-Set `CopyOptions::replace_metadata` to clear copied metadata, including on
-a same-path copy. Check `Capability::copy_with_replace_metadata` first.
-The new boolean is the last member of `CopyOptions`. Add a seventh name to
-structured bindings that decompose this type, or use named member access.
+`opendal::CopyOptions` now includes `user_metadata`, `content_type`,
+`content_language`, `content_disposition`, `content_encoding`, and
+`cache_control` after the seventh member, `replace_metadata`, in that order.
+All six default to `std::nullopt`, so existing six- and seven-member C++17
+positional initializers remain warning-free under `-Wmissing-field-initializers`.
+See [Destination conditions on copy](#destination-conditions-on-copy) for the
+complete member order and structured binding migration.
+The layout changed, so rebuild all C++ objects with matching OpenDAL headers
+and libraries.
+
+Check `op.Info().copy_with_replace_metadata` and set `replace_metadata = true`
+before passing any of these fields to `op.Copy(from, to, options)`. Supplying
+one with replacement disabled fails with `ConfigInvalid`. A `user_metadata` map,
+including an empty map, also requires `op.Info().copy_with_user_metadata`.
+
+Replacement resets omitted fields to service defaults or leaves them unset.
+Leave all six unset to clear copied metadata, including on a same-path copy.
+The five presentation headers are best effort. Use `op.Stat(to)` to verify
+the stored values.
+
+## Destination conditions on copy
+
+Use `CopyOptions::if_not_changed` to publish a staged file only if the
+destination still matches a previous `Stat` result. Save the snapshot
+before preparing the replacement.
+
+```cpp
+opendal::CopyOptions options;
+options.if_not_changed = op.Stat("published");
+op.Write("staging", replacement);
+op.Copy("staging", "published", options);
+```
+
+OpenDAL uses the destination version when available and supported, otherwise
+a strong ETag. A stale snapshot fails with `ConditionNotMatch`. To specify
+a condition directly, use `if_none_match` for an ETag or `if_version_match`
+or `if_version_not_match` for a version. Check the corresponding
+`copy_with_if_*` capability before use. The existing `source_version`
+continues to select the source object.
+
+`CopyOptions` appends `if_none_match`, `if_version_match`,
+`if_version_not_match` and `if_not_changed` after `cache_control` in that
+order. They default to `std::nullopt`, so existing positional
+initializers retain their meaning. Update structured bindings to name all
+17 members or use named member access. Rebuild all C++ objects with matching
+headers and libraries because the `CopyOptions` layout changed.
 
 ## Write checksum verification
 
@@ -122,10 +197,23 @@ For full-file verification before commit, use
 algorithm or verification mode with `Unsupported`.
 
 `checksum` is the twelfth member, immediately after `chunk`. It defaults to
-`std::nullopt`, so eleven-member C++17 positional initializers remain
-warning-free under `-Wmissing-field-initializers`. Add a twelfth name to
-structured bindings or use named member access. The layout changed, so rebuild
-all C++ objects with matching headers and libraries.
+`std::nullopt`.
+
+## Write Content-Language
+
+Set `opendal::WriteOptions::content_language` for blocking `Operator::Write`
+or `Operator::GetWriter`. Pass a language tag or a comma-separated list such
+as `"fr-CA, en"`. Services can ignore this best-effort header or supply a
+default. Use `op.Stat(path).ContentLanguage()` to read the stored value.
+
+`content_language` is the thirteenth member, immediately after `checksum`.
+It defaults to `std::nullopt`. Eleven- and twelve-member C++17 positional
+initializers keep their meaning and remain warning-free under
+`-Wmissing-field-initializers`. For structured bindings, add `content_language`
+after `checksum`. If the binding ends at `chunk`, append `checksum` and then
+`content_language`. You can also access members by name. The
+`opendal::WriteOptions` layout changed, so rebuild all C++ objects with
+matching headers and libraries.
 
 ## Full-file checksums on `opendal::Metadata`
 

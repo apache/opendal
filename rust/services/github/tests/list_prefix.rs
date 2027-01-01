@@ -37,13 +37,24 @@ impl HttpTransport for Contents {
                     {"path":"root/src/lib.rs","type":"file","sha":"file","size":42},
                     {"path":"root/src/lib","type":"dir","sha":"lib","size":0,
                      "git_url":"https://api.github.com/repos/apache/opendal/git/trees/lib"},
-                    {"path":"root/src/other","type":"dir","sha":"other","size":0}
+                    {"path":"root/src/other","type":"dir","sha":"other","size":0},
+                    {"path":"root/src/vendor","type":"file","sha":"revision","size":0}
                 ]
             }"#
             }
             "/repos/apache/opendal/contents/root/src/lib.rs/" => {
                 r#"{"type":"file","path":"root/src/lib.rs","sha":"file","size":42,
                     "git_url":"https://api.github.com/repos/apache/opendal/git/blobs/file"}"#
+            }
+            "/repos/apache/opendal/git/trees/src" => {
+                assert_eq!(req.uri().query(), Some("recursive=true"));
+                r#"{"tree":[
+                    {"path":"lib.rs","type":"blob","sha":"file","size":42},
+                    {"path":"lib","type":"tree","sha":"lib"},
+                    {"path":"lib/mod.rs","type":"blob","sha":"child","size":7},
+                    {"path":"other","type":"tree","sha":"other"},
+                    {"path":"vendor","type":"commit","sha":"revision"}
+                ]}"#
             }
             "/repos/apache/opendal/git/trees/lib" => {
                 assert_eq!(req.uri().query(), Some("recursive=true"));
@@ -72,6 +83,20 @@ fn operator(fail_tree_once: bool) -> Result<Operator> {
             .root("root"),
     )?
     .with_context(OperationContext::new().with_http_transport(HttpTransporter::new(contents))))
+}
+
+#[tokio::test]
+async fn recursive_list_preserves_submodule_metadata() -> Result<()> {
+    let op = operator(false)?;
+    for recursive in [false, true] {
+        let entries = op.list_with("src/").recursive(recursive).await?;
+        let submodule = entries.iter().find(|e| e.path() == "src/vendor").unwrap();
+        assert!(submodule.metadata().is_file());
+        assert_eq!(submodule.metadata().content_length(), 0);
+        assert_eq!(submodule.metadata().etag(), Some("revision"));
+        assert!(entries.iter().any(|e| e.path() == "src/lib.rs"));
+    }
+    Ok(())
 }
 
 #[tokio::test]

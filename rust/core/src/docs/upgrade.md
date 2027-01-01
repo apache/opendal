@@ -24,6 +24,64 @@ read-only callers unless a Reqsign `CryptoProvider` is available:
   directly, or call `opendal_reqsign::reqsign_core::crypto::install_default`
   before building the operator.
 
+## Remove emulated `copy` and `rename` from `services-postgresql` in Rust 0.61
+
+`opendal-service-postgresql` no longer advertises `copy`, `rename`, or `rename_with_if_not_exists` and returns `ErrorKind::Unsupported` for both operations. PostgreSQL does not provide native storage copy or rename primitives; emulating them with SQL transactions, isolation-level overrides, and post-failure probes falls outside OpenDAL's service adapter boundary. Callers that need to copy or move objects on PostgreSQL should read and write explicitly or manage SQL transactions directly.
+
+## Move heavy and standalone crates to `opendal-contrib` in Rust 0.61
+
+The following crates have been moved out of `apache/opendal` into community-supported repositories under [`opendal-contrib`](https://github.com/opendal-contrib) (keeping their existing crates.io names) and removed from the `opendal` facade crate's features and automatic scheme registration:
+
+- `opendal-service-hf3fs` (`services-hf3fs`) → [opendal-contrib/opendal-service-hf3fs](https://github.com/opendal-contrib/opendal-service-hf3fs). For filesystem-only access on a mounted 3FS directory without USRBIO, use the built-in `fs` service instead. Note that published `opendal-service-hf3fs 0.60.0` delegated root deletion to `fs` (clearing children under the configured root); the community `main` branch rejects deleting the configured root.
+- `opendal-service-rocksdb` (`services-rocksdb`) → [opendal-contrib/opendal-service-rocksdb](https://github.com/opendal-contrib/opendal-service-rocksdb)
+- `opendal-service-foundationdb` (`services-foundationdb`) → [opendal-contrib/opendal-service-foundationdb](https://github.com/opendal-contrib/opendal-service-foundationdb)
+- `opendal-service-surrealdb` (`services-surrealdb`) → [opendal-contrib/opendal-service-surrealdb](https://github.com/opendal-contrib/opendal-service-surrealdb)
+- `opendal-service-git` (`services-git`) → [opendal-contrib/opendal-service-git](https://github.com/opendal-contrib/opendal-service-git)
+- `opendal-service-etcd` (`services-etcd`) → [opendal-contrib/opendal-service-etcd](https://github.com/opendal-contrib/opendal-service-etcd)
+- `opendal-service-compfs` (`services-compfs`), `opendal-executor-compio`, and `opendal-http-transport-cyper` → [opendal-contrib/opendal-compio](https://github.com/opendal-contrib/opendal-compio)
+- `opendal-service-mongodb` (`services-mongodb`) and `opendal-service-gridfs` (`services-gridfs`) → [opendal-contrib/opendal-service-mongodb](https://github.com/opendal-contrib/opendal-service-mongodb)
+- `opendal-service-sqlite` (`services-sqlite`) → [opendal-contrib/opendal-service-sqlite](https://github.com/opendal-contrib/opendal-service-sqlite)
+- `opendal-service-mini-moka` (`services-mini-moka`) → [opendal-contrib/opendal-service-mini-moka](https://github.com/opendal-contrib/opendal-service-mini-moka)
+- `opendal-service-sled` (`services-sled`) → [opendal-contrib/opendal-service-sled](https://github.com/opendal-contrib/opendal-service-sled)
+- `opendal-service-cacache` (`services-cacache`) → [opendal-contrib/opendal-service-cacache](https://github.com/opendal-contrib/opendal-service-cacache)
+- `opendal-service-persy` (`services-persy`) → [opendal-contrib/opendal-service-persy](https://github.com/opendal-contrib/opendal-service-persy)
+- `opendal-service-vercel-artifacts` (`services-vercel-artifacts`) and `opendal-service-vercel-blob` (`services-vercel-blob`) → [opendal-contrib/opendal-vercel](https://github.com/opendal-contrib/opendal-vercel)
+- `opendal-service-cloudflare-kv` (`services-cloudflare-kv`) and `opendal-service-d1` (`services-d1`) → [opendal-contrib/opendal-cloudflare](https://github.com/opendal-contrib/opendal-cloudflare)
+- `opendal-service-dbfs` (`services-dbfs`) → [opendal-contrib/opendal-service-dbfs](https://github.com/opendal-contrib/opendal-service-dbfs)
+- `opendal-service-lakefs` (`services-lakefs`) → [opendal-contrib/opendal-service-lakefs](https://github.com/opendal-contrib/opendal-service-lakefs)
+- `opendal-layer-async-backtrace` (`layers-async-backtrace`) → [opendal-contrib/opendal-layer-async-backtrace](https://github.com/opendal-contrib/opendal-layer-async-backtrace)
+
+To continue using any of these crates, depend on the standalone crate directly alongside `opendal-core` (or `opendal`) and construct operators via `Operator::new(...)`, or register the scheme on `OperatorRegistry` for `Operator::from_uri` / `Operator::via_iter`. Language bindings (Python, Java, Node.js, .NET, C, and Go) also drop built-in support for these services in their next breaking releases; cross-language extension loading is planned via `opendal-bridge`.
+
+## Use ASCII hosts and the unified HTTP endpoint parser
+
+`opendal-core` and `opendal-service-s3` no longer use `url` or perform IDNA
+conversion. Supply ASCII hosts in `OperatorUri` and HTTP endpoints. For example,
+use `xn--bcher-kva.example` for `bücher.example`. Raw Unicode and percent-encoded
+hosts now return `ConfigInvalid`. `OperatorUri` lowercases hosts for HTTP,
+HTTPS, WS, WSS, FTP and file URLs.
+Other schemes preserve case in opaque names such as `Orders.db` in
+`sqlite://Orders.db/kv`.
+An explicit port must be a decimal number from 0 to 65535. For Windows drives,
+use `file:///C:/data` so the drive belongs to the path.
+
+COS, OBS and OSS now return `ConfigInvalid` at build time for endpoints with
+a non-root path, including OSS presign endpoints. OBS also rejects non-default
+ports. Remove these previously ignored components from your endpoints. Use
+`root` for an object key prefix.
+
+For service authors, replace `raw::validate_http_endpoint`,
+`raw::parse_http_endpoint_url` and one-argument `raw::parse_http_endpoint` calls
+with `raw::parse_http_endpoint(input, default_scheme)`. Pass `None` to require
+an explicit HTTP(S) scheme or `Some(http::uri::Scheme::HTTPS)` to default bare
+hosts to HTTPS. The resulting `http::Uri` retains explicit ports and has no
+trailing slash on non-root paths. Use `raw::format_http_endpoint(&uri)` for
+a base string without a trailing slash, including at the root.
+
+`HttpUri` moved to `raw::RedactedHttpUri`. Custom HTTP transports can now call
+`HttpRedirect::original_uri()` and `HttpRedirect::redacted_uri()` directly.
+Remove the intermediate `.uri()` call and use the redacted value for diagnostics.
+
 ## Remove the `services-memory` feature in Rust 0.61
 
 Remove `services-memory` from the feature lists for `opendal` and `opendal-core`
@@ -175,6 +233,36 @@ and monitor the URL in the `Location` response header until the job finishes.
 Alternatively, read the source and write the destination through OpenDAL.
 This transfers the data through your client.
 
+## Generate block IDs in storage services in Rust 0.61
+
+Applications using `Operator` need no changes. `opendal-core` no longer depends
+on `uuid`. If your service generates UUIDs, depend on `uuid` directly with
+the `v4` feature. Enable `js` for browser Wasm targets.
+
+Implement `fn new_block_id(&self) -> String` on both `raw::oio::BlockWrite`
+and `raw::oio::BlockCopy`. Generate a fresh, nonempty ID for each block that
+is unique across concurrent uploads and process restarts. The adapters keep
+that ID for retries. Replace the `Uuid` and `Vec<Uuid>` arguments as follows
+(using async implementation signatures).
+
+```text
+// BlockWrite
+async fn write_block(&self, block_id: &str, size: u64, body: Buffer) -> Result<()>
+// BlockCopy
+async fn copy_block(&self, block_id: &str, range: BytesRange) -> Result<()>
+// Both traits
+async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata>
+async fn abort_block(&self, blocks: &[(String, u64)]) -> Result<()>
+```
+
+Each pair contains the service ID and byte length in source order. Commit
+all pairs on completion. Abort can receive unconfirmed blocks as well.
+Resumable writers with format constraints should override
+`fn validate_block_id(&self, block_id: &str) -> Result<()>` on `BlockWrite`
+and return `ErrorKind::ConfigInvalid` locally for incompatible checkpoint IDs.
+Azure Blob keeps UUID text in checkpoints and sends the Base64 encoding of
+the 16 UUID bytes in requests.
+
 ## Resume multipart writes in Rust 0.61
 
 Save the `WriteResumeToken` from `Writer::resume_token()` as writes
@@ -215,9 +303,15 @@ Use `HttpBody::empty()` or `HttpBody::from_buffer(buf)` for fixed bodies.
 
 Operator write methods now accept `impl Into<WriteInput>`. Existing `Into<Buffer>` arguments still work. Code naming the underlying `FutureWrite` argument tuple must replace `(WriteOptions, Buffer)` with `(WriteOptions, WriteInput)`. Incremental writers still accept buffers.
 
-Native WebDAV and remoteStorage accept `(reader, start..end)` as one PUT regardless of chunk settings. Native S3 sends one PUT up to the effective chunk size and schedules larger inputs as independent multipart ranges. Choose a chunk size large enough for at most 10,000 parts. Streamed input rejects append, explicit or required write checksums and S3 `checksum_algorithm` before I/O. Pin the source version or ETag, or keep it unchanged until completion. Use separate source and destination concurrency pools. Replaying an ambiguous write can create another version or fail a condition after an earlier successful commit. Metadata updates can fail after the PUT has committed.
+Native WebDAV and remoteStorage accept `(reader, start..end)` as one PUT regardless of chunk settings. Native OneDrive accepts `(reader, start..end)` in one PUT up to 4 MiB and streams larger inputs as sequential upload-session fragments regardless of chunk settings. Native S3 sends one PUT up to the effective chunk size and schedules larger inputs as independent multipart ranges. Choose a chunk size large enough for at most 10,000 parts. Streamed input rejects append, explicit or required write checksums and S3 `checksum_algorithm` before I/O. Pin the source version or ETag, or keep it unchanged until completion. Use separate source and destination concurrency pools. Replaying an ambiguous write can create another version or fail a condition after an earlier successful commit. Metadata updates can fail after the PUT has committed.
+
+Native Swift streams reader ranges up to the effective chunk size in one PUT. For larger ranges, it uploads independent segments and commits a Static Large Object (SLO) manifest.
 
 The filesystem service (`fs`) also accepts reader ranges with `direct_io` disabled. Without `atomic_write_dir`, a source failure can leave a partial file. For large transfers with `TimeoutLayer`, set `chunk` to split the range or increase the write deadline with `with_operation_timeout`.
+
+SFTP accepts `(reader, start..end)` and streams sequential ranges when you set `chunk`. Opening the destination creates or truncates it, even for an empty range. A failure can leave a partial file.
+
+FTP accepts `(reader, start..end)` and streams the range in order to a temporary file, then renames it to the destination.
 
 `RouteLayer` uses the selected destination’s part sizes and total upload limit for reader input. Custom routing layers must call `OpWrite::route_source` with the target capability before forwarding the write. Dropping a write future can leave an unfinished multipart upload.
 

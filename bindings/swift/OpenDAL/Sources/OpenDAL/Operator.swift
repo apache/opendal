@@ -132,11 +132,16 @@ public class Operator {
         }
     }
 
-    /// Signs a delete request for a service that supports `presignDelete`.
-    /// Throws `OperatorError` if signing fails or the path contains a NUL character.
-    public func blockingPresignDelete(_ path: String, expiresInSeconds: UInt64) throws -> PresignedRequest {
-        try presign(path) { path, request in
-            opendal_operator_presign_delete(nativeOp, path, expiresInSeconds, &request)
+    /// Signs a nonrecursive delete request. The service evaluates the conditions
+    /// when the signed request is used. Recursive deletes cannot be presigned.
+    /// Throws `OperatorError` if signing fails or the path or a string option contains a NUL character.
+    public func blockingPresignDelete(
+        _ path: String, expiresInSeconds: UInt64, options: DeleteOptions = .init()
+    ) throws -> PresignedRequest {
+        try options.withNativeOptions { nativeOptions in
+            try presign(path) { path, request in
+                opendal_operator_presign_delete_with(nativeOp, path, expiresInSeconds, nativeOptions, &request)
+            }
         }
     }
 
@@ -238,21 +243,22 @@ public class Operator {
         }
     }
 
-    /// Opens a seekable reader for a file. The service must support read.
-    /// Throws `OperatorError` if opening fails or the path contains a NUL
-    /// character (U+0000). A missing file can surface as an error on the
-    /// first nonempty read or a seek from the end.
-    public func blockingReader(_ path: String) throws -> BlockingReader {
+    /// Opens a seekable reader with optional version, conditions, and read-ahead settings.
+    /// Throws `OperatorError` if opening fails or the path or a string option contains a NUL character.
+    /// A positive `chunk` without `contentLengthHint` requires an initial stat.
+    /// Otherwise a missing file can surface on the first nonempty read or a seek from the end.
+    public func blockingReader(_ path: String, options: ReaderOptions = .init()) throws -> BlockingReader {
         try Self.validatePath(path)
-
-        var result: UnsafeMutablePointer<opendal_reader>? = nil
-        if let err = opendal_operator_reader(nativeOp, path, &result) {
-            throw OperatorError(consuming: err)
+        return try options.withNativeOptions { nativeOptions in
+            var result: UnsafeMutablePointer<opendal_reader>? = nil
+            if let err = opendal_operator_reader_with(nativeOp, path, nativeOptions, &result) {
+                throw OperatorError(consuming: err)
+            }
+            guard let reader = result else {
+                throw OperatorError(code: OPENDAL_UNEXPECTED, message: "Open returned no reader.")
+            }
+            return BlockingReader(consuming: reader)
         }
-        guard let reader = result else {
-            throw OperatorError(code: OPENDAL_UNEXPECTED, message: "Open returned no reader.")
-        }
-        return BlockingReader(consuming: reader)
     }
 
     /// Returns metadata for an existing path.
@@ -376,14 +382,15 @@ public class Operator {
         }
     }
 
-    /// Deletes the path without recursion. Deleting a missing file succeeds.
-    /// The service must support delete. Throws `OperatorError` on failure or
-    /// if the path contains a NUL character (U+0000).
-    public func blockingDelete(_ path: String) throws {
+    /// Deletes a path, optionally selecting a version, applying conditions, or deleting recursively.
+    /// By default, deleting a missing file succeeds.
+    /// Throws `OperatorError` if deletion fails or the path or a string option contains a NUL character.
+    public func blockingDelete(_ path: String, options: DeleteOptions = .init()) throws {
         try Self.validatePath(path)
-
-        if let err = opendal_operator_delete(nativeOp, path) {
-            throw OperatorError(consuming: err)
+        try options.withNativeOptions { nativeOptions in
+            if let err = opendal_operator_delete_with(nativeOp, path, nativeOptions) {
+                throw OperatorError(consuming: err)
+            }
         }
     }
 

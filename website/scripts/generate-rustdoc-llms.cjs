@@ -26,7 +26,10 @@ if (!input || !output) {
 }
 
 const docs = JSON.parse(fs.readFileSync(input, "utf8"));
-const libName = docs.index[docs.root].name;
+const root = docs.index[docs.root];
+const libName = root.name;
+// Rustdoc publishes source pages relative to the crate root, even for workspace builds.
+const sourceDir = path.posix.dirname(root.span.filename);
 const sessions = [{ title: libName, description: "", link: `${libName}/` }];
 const fullSessions = [];
 
@@ -35,9 +38,10 @@ const fullSessions = [];
 for (const item of Object.values(docs.index)) {
   if (item.visibility !== "public" || !item.docs || !item.span) continue;
 
-  const filename = item.span.filename.replace(/^src\//, "");
+  const filename = path.posix.relative(sourceDir, item.span.filename);
   const link = `src/${libName}/${filename}.html`;
-  sessions.push({ title: item.name ?? filename, description: "", link });
+  const title = item.name ?? item.span.filename.replace(/^src\//, "");
+  sessions.push({ title, description: "", link });
   fullSessions.push({ content: item.docs, link });
 }
 

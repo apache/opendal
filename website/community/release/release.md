@@ -86,7 +86,7 @@ in merged PRs; see [Declaring breaking changes](weekly.md#declaring-breaking-cha
 Compatible PRs need no additional metadata. The candidate Discussion includes the
 frozen version plan and migration instructions.
 
-For a manual release, update the version list in `dev/src/release/package.rs`.
+Install uv for the release commands. For a manual release, update the version list in `dev/release.toml`.
 
 This file is the source of truth for the split source release layout. Each entry in this list produces an independent source archive named `apache-opendal-{package}-{version}-src.tar.gz`.
 
@@ -230,7 +230,7 @@ After the RC tag has been pushed and the required workflows are green, create th
 
 - Checkout to released tag. (e.g. `git checkout v0.46.0-rc.1`, tag is created in the previous step)
 - Use the release script to create a new release: `just release`
-  - This script will generate the release candidate artifacts under `dist` for every package listed in `dev/src/release/package.rs`, including:
+  - This script will generate the release candidate artifacts under `dist` for every package listed in `dev/release.toml`, including:
     - `apache-opendal-{package}-{version}-src.tar.gz`
     - `apache-opendal-{package}-{version}-src.tar.gz.asc`
     - `apache-opendal-{package}-{version}-src.tar.gz.sha512`

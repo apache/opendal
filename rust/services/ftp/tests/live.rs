@@ -1,0 +1,148 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use opendal_core::raw::oio::ReadStream;
+use opendal_core::raw::{OpWrite, map_upload_stream};
+use opendal_core::{Buffer, Error, ErrorKind, HttpBody, Operator, Result};
+use opendal_service_ftp::Ftp;
+
+fn fixture_operator() -> Option<Operator> {
+    if std::env::var("OPENDAL_TEST").as_deref() != Ok("ftp") {
+        eprintln!("requires the FTP behavior fixture");
+        return None;
+    }
+    let options = std::env::vars().filter_map(|(key, value)| {
+        let key = key.strip_prefix("OPENDAL_FTP_")?;
+        (value != "__OPENDAL_TEST_UNSET__").then(|| (key.to_ascii_lowercase(), value))
+    });
+    Some(Operator::from_iter::<Ftp>(options).unwrap())
+}
+
+fn unique_path(name: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    format!("{name}-{}-{nanos}", std::process::id())
+}
+
+async fn source(content: Vec<u8>) -> Operator {
+    let op = Operator::new(opendal_core::services::Memory::default()).unwrap();
+    op.write("input", content).await.unwrap();
+    op
+}
+
+/// Yields one byte, then fails with a temporary error the first time.
+struct FailOnce {
+    body: HttpBody,
+    sent: bool,
+    failed: Arc<AtomicBool>,
+}
+
+impl ReadStream for FailOnce {
+    async fn read(&mut self) -> Result<Buffer> {
+        if self.failed.load(Ordering::SeqCst) {
+            return self.body.read().await;
+        }
+        if self.sent {
+            self.failed.store(true, Ordering::SeqCst);
+            return Err(Error::new(ErrorKind::Unexpected, "source interrupted").set_temporary());
+        }
+        self.sent = true;
+        Ok(self.body.read().await?.slice(..1))
+    }
+}
+
+#[tokio::test]
+async fn reader_writes_stream_the_exact_range() {
+    let Some(op) = fixture_operator() else {
+        return;
+    };
+    let content: Vec<u8> = (0..3 * 1024 * 1024 + 7).map(|i| (i % 251) as u8).collect();
+    let reader = source(content.clone()).await.reader("input").await.unwrap();
+    let path = unique_path("reader-write");
+    let range = 5..content.len() as u64 - 3;
+    let expected = &content[5..content.len() - 3];
+
+    op.write(&path, (reader.clone(), range.clone()))
+        .await
+        .unwrap();
+    assert!(op.read(&path).await.unwrap().to_vec() == expected);
+
+    op.write_with(&path, (reader.clone(), range))
+        .chunk(1024 * 1024)
+        .await
+        .unwrap();
+    assert!(op.read(&path).await.unwrap().to_vec() == expected);
+
+    op.write(&path, (reader, 3..3)).await.unwrap();
+    assert_eq!(op.stat(&path).await.unwrap().content_length(), 0);
+    op.delete(&path).await.unwrap();
+}
+
+#[tokio::test]
+async fn interrupted_source_resumes_without_repeating_bytes() {
+    let Some(op) = fixture_operator() else {
+        return;
+    };
+    let path = unique_path("reader-resume");
+    op.write(&path, "old").await.unwrap();
+
+    let failed = Arc::new(AtomicBool::new(false));
+    let flag = failed.clone();
+    let reader = map_upload_stream(
+        source(b"_abcdef_".to_vec())
+            .await
+            .reader("input")
+            .await
+            .unwrap(),
+        move |body| FailOnce {
+            body,
+            sent: false,
+            failed: flag.clone(),
+        },
+    );
+    let mut writer = op
+        .base_service()
+        .write_dyn(op.base_context(), &path, OpWrite::new())
+        .unwrap();
+
+    let err = writer
+        .write_source_dyn(reader.clone(), 1..7)
+        .await
+        .unwrap_err();
+    assert!(err.is_temporary(), "{err:?}");
+    assert!(failed.load(Ordering::SeqCst));
+
+    // Nothing may commit or follow a partly sent range except its retry.
+    writer.close_dyn().await.unwrap_err();
+    writer.write_dyn(Buffer::from("x")).await.unwrap_err();
+    writer
+        .write_source_dyn(reader.clone(), 1..6)
+        .await
+        .unwrap_err();
+    assert_eq!(op.read(&path).await.unwrap().to_vec(), b"old");
+
+    writer.write_source_dyn(reader, 1..7).await.unwrap();
+    writer.write_dyn(Buffer::from("!")).await.unwrap();
+    writer.close_dyn().await.unwrap();
+    assert_eq!(op.read(&path).await.unwrap().to_vec(), b"abcdef!");
+    op.delete(&path).await.unwrap();
+}

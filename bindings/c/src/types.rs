@@ -543,6 +543,41 @@ mod option_tests {
     }
 
     #[test]
+    fn test_write_checksum_owns_digest() {
+        use opendal::{Checksum, ChecksumAlgo, WriteChecksum};
+        use opendal_write_options as Options;
+
+        unsafe {
+            let opts = Options::opendal_write_options_new();
+            let set = Options::opendal_write_options_set_checksum;
+            assert!(set(opts, c"any".as_ptr(), std::ptr::null(), 0).is_null());
+            assert_eq!((*opts).to_core().checksum, Some(WriteChecksum::Any));
+            for (name, algo) in [
+                (c"crc32c", ChecksumAlgo::Crc32c),
+                (c"crc64nvme", ChecksumAlgo::Crc64Nvme),
+                (c"crc64ecma", ChecksumAlgo::Crc64Ecma),
+                (c"md5", ChecksumAlgo::Md5),
+                (c"sha1", ChecksumAlgo::Sha1),
+                (c"sha256", ChecksumAlgo::Sha256),
+            ] {
+                assert!(set(opts, name.as_ptr(), std::ptr::null(), 0).is_null());
+                assert_eq!((*opts).to_core().checksum, Some(WriteChecksum::Algo(algo)));
+                let mut digest = vec![0; algo.digest_len()];
+                assert!(set(opts, name.as_ptr(), digest.as_ptr(), digest.len()).is_null());
+                digest.fill(1);
+                assert_eq!(
+                    (*opts).to_core().checksum,
+                    Some(WriteChecksum::Expected(Checksum::new(
+                        algo,
+                        vec![0; algo.digest_len()]
+                    )))
+                );
+            }
+            Options::opendal_write_options_free(opts);
+        }
+    }
+
+    #[test]
     fn test_write_options_to_core() {
         unsafe {
             let opts = opendal_write_options::opendal_write_options_new();
@@ -685,6 +720,15 @@ mod option_tests {
                 opts,
                 c"fr-CA".as_ptr(),
             );
+            opendal_copy_options::opendal_copy_options_set_content_disposition(
+                opts,
+                c"inline".as_ptr(),
+            );
+            opendal_copy_options::opendal_copy_options_set_content_encoding(opts, c"gzip".as_ptr());
+            opendal_copy_options::opendal_copy_options_set_cache_control(
+                opts,
+                c"max-age=3600".as_ptr(),
+            );
             let pairs = [
                 (c"channel".as_ptr(), c"staging".as_ptr()),
                 (c"channel".as_ptr(), c"stable".as_ptr()),
@@ -715,6 +759,9 @@ mod option_tests {
                 options.if_version_not_match = Some("v3".to_string());
                 options.content_type = Some("text/html".to_string());
                 options.content_language = Some("fr-CA".to_string());
+                options.content_disposition = Some("inline".to_string());
+                options.content_encoding = Some("gzip".to_string());
+                options.cache_control = Some("max-age=3600".to_string());
                 options
             });
 

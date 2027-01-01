@@ -53,8 +53,8 @@ use super::writer::AzblobWriters;
 use opendal_core::raw::*;
 use opendal_core::*;
 use opendal_service_azure_common::{
-    AzureStorageConfig as AzureConnectionConfig, AzureStorageService,
-    azure_account_name_from_endpoint, azure_config_from_connection_string,
+    AzureStorageConfig as AzureConnectionConfig, AzureStorageService, azure_account_name_from_uri,
+    azure_config_from_connection_string,
 };
 
 const AZBLOB_BATCH_LIMIT: usize = 256;
@@ -119,8 +119,7 @@ impl AzblobBuilder {
     /// - Azurite: `http://127.0.0.1:10000/devstoreaccount1`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         if !endpoint.is_empty() {
-            // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
-            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+            self.config.endpoint = Some(endpoint.to_string());
         }
 
         self
@@ -381,22 +380,20 @@ impl AzblobBuilder {
         }?;
         debug!("backend use container {}", container);
 
-        let endpoint = match &self.config.endpoint {
-            Some(endpoint) => {
-                validate_http_endpoint(endpoint)?;
-                Ok(endpoint.trim_end_matches('/').to_string())
-            }
-            None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
+        let endpoint = self.config.endpoint.as_deref().ok_or_else(|| {
+            Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_operation("Builder::build")
-                .with_context("service", AZBLOB_SCHEME)),
-        }?;
+                .with_context("service", AZBLOB_SCHEME)
+        })?;
+        let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
+        let endpoint = format_http_endpoint(&uri);
         debug!("backend use endpoint {}", endpoint);
 
         let account_name = self
             .config
             .account_name
             .filter(|name| !name.is_empty())
-            .or_else(|| azure_account_name_from_endpoint(&endpoint));
+            .or_else(|| azure_account_name_from_uri(&uri));
         let account_key = self
             .config
             .account_key
@@ -527,8 +524,8 @@ impl AzblobBuilder {
             client_secret = client_secret.with_client_secret(v);
         }
         if let Some(v) = authority_host {
-            parse_http_endpoint(v)?;
-            client_secret = client_secret.with_authority_host(v);
+            let authority = parse_http_endpoint(v, None)?;
+            client_secret = client_secret.with_authority_host(format_http_endpoint(&authority));
         }
 
         let has_explicit_client_secret =
@@ -553,10 +550,7 @@ impl AzblobBuilder {
             .sas_token
             .as_deref()
             .is_some_and(|token| !token.trim_start_matches('?').is_empty());
-        let endpoint_uri = endpoint.parse::<http::Uri>().ok();
-        let is_path_style_endpoint = endpoint_uri.as_ref().is_none_or(|uri| {
-            uri.authority().is_none() || !uri.path().trim_matches('/').is_empty()
-        });
+        let is_path_style_endpoint = uri.path() != "/";
 
         if let (Some(account_name), Some(account_key)) = (account_name.as_deref(), account_key) {
             credential_providers = credential_providers.push_front(
@@ -577,16 +571,9 @@ impl AzblobBuilder {
                 && !has_sas_token
                 && account_key.is_none()
                 && self.credential_provider.is_none()
-                && endpoint_uri.as_ref().is_some_and(|uri| {
-                    uri.scheme_str() == Some("https")
-                        && uri.path() == "/"
-                        && uri.query().is_none()
-                        && uri.authority().is_some_and(|authority| {
-                            endpoint.strip_prefix("https://") == Some(authority.as_str())
-                                && !authority.as_str().contains('@')
-                                && authority.host().split('.').next() == Some(account.as_str())
-                        })
-                })
+                && uri.scheme() == Some(&http::uri::Scheme::HTTPS)
+                && !is_path_style_endpoint
+                && uri.host().and_then(|host| host.split('.').next()) == Some(account.as_str())
         });
 
         let credential_provider = self
@@ -604,15 +591,18 @@ impl AzblobBuilder {
         let azblob_can_presign_read = azblob_can_presign || user_delegation_account.is_some();
 
         // Restrict transactional CRC64 to the Azure Blob endpoints that enforce it.
-        let azblob_can_checksum = endpoint
-            .strip_prefix("https://")
-            .and_then(|host| host.strip_suffix(".blob.core.windows.net"))
-            .is_some_and(|account| {
-                !account.is_empty()
-                    && account
-                        .bytes()
-                        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-            });
+        let azblob_can_checksum = uri.scheme() == Some(&http::uri::Scheme::HTTPS)
+            && uri.port_u16().unwrap_or(443) == 443
+            && !is_path_style_endpoint
+            && uri
+                .host()
+                .and_then(|host| host.strip_suffix(".blob.core.windows.net"))
+                .is_some_and(|account| {
+                    !account.is_empty()
+                        && account
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+                });
 
         let info = ServiceInfo::new(AZBLOB_SCHEME, &root, container);
         let capability = Capability::new()
@@ -1042,6 +1032,8 @@ mod tests {
     #[test]
     fn write_checksums_require_a_standard_azure_blob_endpoint() {
         for (endpoint, supported) in [
+            ("HTTPS://ACCOUNT.BLOB.CORE.WINDOWS.NET:443/", true),
+            ("https://account.blob.core.windows.net:8443", false),
             ("https://account1.blob.core.windows.net/", true),
             ("http://account1.blob.core.windows.net", false),
             ("https://account1.blob.core.windows.net/proxy", false),
@@ -1254,6 +1246,7 @@ mod tests {
 
         // Path-style endpoints with a pre-generated sas_token still support presign.
         for endpoint in [
+            "127.0.0.1:10000/devstoreaccount1/",
             "http://127.0.0.1:10000/devstoreaccount1",
             "http://127.0.0.1:10000/devstoreaccount1/",
         ] {
@@ -1273,6 +1266,8 @@ mod tests {
                 .presign_read("path/to/file.txt", std::time::Duration::from_secs(120))
                 .await
                 .unwrap();
+            assert_eq!(req.uri().scheme_str(), Some("http"));
+            assert_eq!(req.uri().authority().unwrap(), "127.0.0.1:10000");
             assert_eq!(req.uri().path(), "/devstoreaccount1/test/path/to/file.txt");
             assert_eq!(
                 parse_query_params(req.uri()).get("sig").map(String::as_str),

@@ -15,24 +15,17 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Generate code for c, cpp, docs, dotnet (cs), gcs-grpc, go, java, nodejs (node), ocaml, python (py), or ruby (rb).
+# Generate code for c, cpp, docs, dotnet (cs), go, java, nodejs (node), ocaml, python (py), or ruby (rb).
 generate language:
-    cargo run --quiet --manifest-path=dev/Cargo.toml -- generate -l {{language}}
+    @uv run --locked --project dev odev generate -l {{language}}
 
 # Format Rust packages, or check formatting with just fmt --check.
 fmt mode='':
     ./dev/scripts/workspace.py cargo fmt -- {{ if mode == '--check' { '--check' } else if mode == '' { '' } else { error('expected --check') } }}
 
-# Check repository policies, or select behavior or services.
-lint policy='':
-    #!/usr/bin/env bash
-    set -eu
-    case {{quote(policy)}} in
-        '') just lint behavior; just lint services ;;
-        behavior) python3 .github/scripts/test_behavior/lint.py ;;
-        services) cargo run --quiet --locked --manifest-path dev/Cargo.toml -- lint-services ;;
-        *) echo 'expected behavior or services' >&2; exit 1 ;;
-    esac
+# Check repository lints. Pass lint names, --list, or --verbose.
+lint *args:
+    @uv run --locked --project dev odev lint {{args}}
 
 # Check licenses or regenerate package dependency lists.
 dependencies action='check':
@@ -44,9 +37,9 @@ verify downloads='.':
     cd {{quote(downloads)}} && python3 {{quote(justfile_directory() / 'dev/scripts/verify.py')}}
 
 # Update package versions.
-update-version:
-    cargo run --quiet --manifest-path=dev/Cargo.toml -- update-version
+update-version *args:
+    @uv run --locked --project dev odev update-version {{args}}
 
 # Build and sign source archives.
-release:
-    cargo run --quiet --manifest-path=dev/Cargo.toml -- release
+release *args:
+    @uv run --locked --project dev odev release {{args}}

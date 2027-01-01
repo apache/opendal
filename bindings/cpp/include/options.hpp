@@ -355,9 +355,9 @@ struct DeleteOptions {
 /// conditions are set. An existing file that fails a condition returns
 /// `ConditionNotMatch`, and a condition the service does not advertise through
 /// its capability returns `Unsupported`; OpenDAL never silently drops a
-/// condition. A read with an empty range, such as `ReadRange::Range(0, 0)`,
-/// validates the read options and capabilities, then returns an empty buffer
-/// without accessing storage or evaluating conditions against the file.
+/// condition. A read with a zero limit or an empty range validates the read
+/// options and capabilities, then returns an empty buffer without accessing
+/// storage or evaluating conditions against the file.
 ///
 /// See the conditional operation specification for the complete cross-operation
 /// contract.
@@ -374,8 +374,8 @@ struct ReadOptions {
   /// - `ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes.
   ///
   /// A `ReadRange::Range` whose `end` is not after `start` reads nothing.
-  /// Otherwise, a `ReadRange::Range` whose `end` is past the end of the file
-  /// fails the read.
+  /// Otherwise, an `end` past the end of the file fails the read unless `limit`
+  /// is set.
   ReadRange range;
   /// Read the given version of the file instead of the current one.
   ///
@@ -462,6 +462,35 @@ struct ReadOptions {
   /// Request a `content-disposition` response header override from services
   /// that support it.
   std::optional<std::string> override_content_disposition;
+  /// Return at most this many bytes from the start of the selected range,
+  /// accepting EOF after a valid starting byte.
+  ///
+  /// A non-zero limit on a forward selection starting at or beyond EOF returns
+  /// `RangeNotSatisfied`. A zero limit returns an empty buffer after option and
+  /// capability validation, without accessing storage. Without a limit, bounded
+  /// forward ranges require the full requested length.
+  ///
+  /// Setting a limit with a positive `chunk` or with `concurrent` greater than
+  /// one returns `ConfigInvalid`.
+  std::optional<std::uint64_t> limit{};
+  /// Read only when the file has this exact version.
+  ///
+  /// The condition succeeds when the file exists and its version equals this
+  /// value. A file with a different version returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_version_match`.
+  std::optional<std::string> if_version_match{};
+  /// Read only when the file does not have this version.
+  ///
+  /// The condition succeeds when the file exists with a different version. A
+  /// file whose version equals this value returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_version_not_match`.
+  std::optional<std::string> if_version_not_match{};
 };
 
 /**
@@ -587,6 +616,28 @@ struct ReaderOptions {
   /// Serial reads collect each result before starting the next read. Higher
   /// values can increase memory use.
   std::size_t prefetch{0};
+  /// Read only when the file has this exact version.
+  ///
+  /// The condition succeeds when the file exists and its version equals this
+  /// value. A file with a different version returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_version_match`, or, unless
+  /// `content_length_hint` is set,
+  /// `opendal::Capability::stat_with_if_version_match`.
+  std::optional<std::string> if_version_match{};
+  /// Read only when the file does not have this version.
+  ///
+  /// The condition succeeds when the file exists with a different version. A
+  /// file whose version equals this value returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_version_not_match`, or, unless
+  /// `content_length_hint` is set,
+  /// `opendal::Capability::stat_with_if_version_not_match`.
+  std::optional<std::string> if_version_not_match{};
 };
 
 /**
@@ -844,6 +895,13 @@ struct WriteOptions {
   ///
   /// See the checksum specification.
   std::optional<WriteChecksum> checksum{};
+  /// Sets Content-Language system metadata on the object being written.
+  ///
+  /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+  /// Call `opendal::Operator::Stat` and read
+  /// `opendal::Metadata::ContentLanguage()` to retrieve the stored value.
+  /// Services can ignore this best-effort option.
+  std::optional<std::string> content_language{};
 };
 
 /**
@@ -930,13 +988,95 @@ struct CopyOptions {
   std::optional<std::size_t> chunk;
   /// Replace the destination's metadata set. Defaults to `false`.
   ///
-  /// When enabled, the copy clears the copied metadata and uses service
-  /// defaults. Same-path copy is allowed and keeps the copied version's
-  /// content.
+  /// When enabled, the copy uses the supplied metadata and resets omitted
+  /// fields to service defaults or leaves them unset. Leave all metadata
+  /// options unset to clear the copied metadata. Same-path copy is allowed and
+  /// keeps the copied version's content.
   ///
   /// The operation returns `Unsupported` when enabled without
-  /// `opendal::Capability::copy_with_replace_metadata`.
+  /// `opendal::Capability::copy_with_replace_metadata`. It returns
+  /// `ConfigInvalid` if any metadata option is supplied while this flag is
+  /// `false`.
   bool replace_metadata{false};
+  /// Store these entries as the destination's complete user metadata.
+  ///
+  /// Requires `replace_metadata`. The operation returns `Unsupported` without
+  /// `opendal::Capability::copy_with_user_metadata`, even for an empty map.
+  std::optional<std::unordered_map<std::string, std::string>> user_metadata{};
+  /// Request the destination's Content-Type when replacing metadata.
+  ///
+  /// Requires `replace_metadata`. The service applies this field on a
+  /// best-effort basis. Stat the destination to verify the stored value.
+  std::optional<std::string> content_type{};
+  /// Request the destination's Content-Language when replacing metadata.
+  ///
+  /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+  /// Requires `replace_metadata`. The service applies this field on a
+  /// best-effort basis. Stat the destination to verify the stored value.
+  std::optional<std::string> content_language{};
+  /// Request the destination's Content-Disposition when replacing metadata.
+  ///
+  /// Use a value such as `inline` or `attachment; filename="report.pdf"`.
+  /// Requires `replace_metadata`. The service applies this field on a
+  /// best-effort basis. Stat the destination to verify the stored value.
+  std::optional<std::string> content_disposition{};
+  /// Request the destination's Content-Encoding when replacing metadata.
+  ///
+  /// Use a value such as `gzip` or `br`. OpenDAL does not encode the copied
+  /// bytes; the value describes the encoding the source content already has.
+  /// Requires `replace_metadata`. The service applies this field on a
+  /// best-effort basis. Stat the destination to verify the stored value.
+  std::optional<std::string> content_encoding{};
+  /// Request the destination's Cache-Control when replacing metadata.
+  ///
+  /// Use a value such as `max-age=3600` or `no-store`. Requires
+  /// `replace_metadata`. The service applies this field on a best-effort basis.
+  /// Stat the destination to verify the stored value.
+  std::optional<std::string> cache_control{};
+  /// Copy only when the destination file does not have this ETag.
+  ///
+  /// With a concrete ETag value, the condition succeeds when the destination
+  /// file has a different ETag or does not exist; the copy then replaces or
+  /// creates the destination file. A destination file whose ETag equals this
+  /// value fails the copy with `ConditionNotMatch`. Only concrete ETag values
+  /// are portable; a wildcard such as `"*"` has no portable meaning here.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::copy_with_if_none_match`.
+  std::optional<std::string> if_none_match{};
+  /// Copy only when the destination file has this exact version.
+  ///
+  /// The condition succeeds when the destination file exists and its version
+  /// equals this value. A destination file with a different version, or a
+  /// missing destination file, fails the copy with `ConditionNotMatch`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::copy_with_if_version_match`.
+  std::optional<std::string> if_version_match{};
+  /// Copy only when the destination file does not have this version.
+  ///
+  /// The condition succeeds when the destination file exists with a different
+  /// version. A destination file whose version equals this value fails the copy
+  /// with `ConditionNotMatch`. When no destination file exists, no portable
+  /// behavior is defined.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::copy_with_if_version_not_match`.
+  std::optional<std::string> if_version_not_match{};
+  /// Copy only when the destination file still has the identity recorded in
+  /// this metadata.
+  ///
+  /// Pass metadata previously returned by OpenDAL for the destination path.
+  /// OpenDAL derives a version match when the service supports version
+  /// conditions and the metadata contains a version. Otherwise it uses a
+  /// non-weak ETag if present. A changed or missing destination file fails the
+  /// copy with `ConditionNotMatch`, as does combining this option with a
+  /// conflicting `if_match` or `if_version_match` value.
+  ///
+  /// The operation returns `Unsupported` when the service does not support the
+  /// derived primitive condition, and `ConfigInvalid` when the metadata
+  /// contains neither a version nor a non-weak ETag.
+  std::optional<Metadata> if_not_changed{};
 };
 
 /**

@@ -402,10 +402,10 @@ impl ResolvedFiles {
 impl HttpDownload {
     fn from_response(resp: &Response<HttpBody>) -> Option<Self> {
         let redirect = resp.extensions().get::<HttpRedirect>()?;
-        let uri = redirect.uri().original_uri().parse::<http::Uri>().ok()?;
+        let uri = redirect.original_uri().parse::<http::Uri>().ok()?;
         if uri.scheme_str() != Some("https")
             || uri.authority()?.as_str().contains('@')
-            || redirect.uri().original_uri().len() > HTTP_DOWNLOAD_MAX_URI_BYTES
+            || redirect.original_uri().len() > HTTP_DOWNLOAD_MAX_URI_BYTES
         {
             return None;
         }
@@ -667,7 +667,7 @@ impl HfCore {
         op: Operation,
         service_operation: &'static str,
     ) -> Result<http::request::Builder> {
-        let url = HttpUri::new(url);
+        let url = RedactedHttpUri::new(url);
         debug!(
             "hf request: service_operation={service_operation} operation={op} method={method} url={}",
             url.redacted_uri()
@@ -741,7 +741,7 @@ impl HfCore {
             format!("{}{path}", self.endpoint)
         };
 
-        let target = HttpUri::new(target);
+        let target = RedactedHttpUri::new(target);
         debug!("hf request redirected: url={}", target.redacted_uri());
         let (mut parts, body) = retry.into_parts();
         parts.uri = target
@@ -1997,7 +1997,7 @@ impl ErrorContext {
 
 /// Parse an error response using its service request context.
 pub(crate) fn parse_error(ctx: ErrorContext, mut parts: http::response::Parts) -> Error {
-    let location = HttpUri::from_response_location(&mut parts).cloned();
+    let location = RedactedHttpUri::from_response_location(&mut parts).cloned();
     // HF sets x-error-message on every error response with a short human-readable
     // description. Using the header avoids reading the response body, which can be
     // a large HTML error page (e.g. 52 KB on 404s from the /resolve/ endpoint).

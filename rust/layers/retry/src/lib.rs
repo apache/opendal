@@ -299,6 +299,8 @@ impl<I: RetryInterceptor> RetryLayer<I> {
     /// If jitter is enabled, each retry adds a random delay between zero and
     /// its current base delay. A zero base delay gets no jitter. Jitter applies
     /// after the `max_delay` cap, so a wait can exceed `max_delay`.
+    ///
+    /// <!-- @default false -->
     pub fn with_jitter(mut self) -> Self {
         self.policy.builder = self.policy.builder.with_jitter();
         self
@@ -309,6 +311,8 @@ impl<I: RetryInterceptor> RetryLayer<I> {
     /// # Panics
     ///
     /// This function will panic if input factor smaller than `1.0`.
+    ///
+    /// <!-- @default 2.0 -->
     pub fn with_factor(mut self, factor: f32) -> Self {
         self.policy.builder = self.policy.builder.with_factor(factor);
         self
@@ -322,6 +326,8 @@ impl<I: RetryInterceptor> RetryLayer<I> {
     ///
     /// With a finite `factor`, a zero `min_delay` keeps every base delay at
     /// zero, so every retry requests a zero delay, even with jitter.
+    ///
+    /// <!-- @default 1s -->
     pub fn with_min_delay(mut self, min_delay: Duration) -> Self {
         self.policy.builder = self.policy.builder.with_min_delay(min_delay);
         self
@@ -336,6 +342,8 @@ impl<I: RetryInterceptor> RetryLayer<I> {
     ///   and later retries wait `max_delay`, plus any jitter.
     /// - With a zero `max_delay`, every retry after the first requests a zero
     ///   delay, even with jitter.
+    ///
+    /// <!-- @default 60s -->
     pub fn with_max_delay(mut self, max_delay: Duration) -> Self {
         self.policy.builder = self.policy.builder.with_max_delay(max_delay);
         self
@@ -347,6 +355,8 @@ impl<I: RetryInterceptor> RetryLayer<I> {
     /// When a multipart writer collects errors from several parts in one
     /// `close()` call, they share this limit. Successfully retrying one
     /// part does not reset the count.
+    ///
+    /// <!-- @default 3 -->
     pub fn with_max_times(mut self, max_times: usize) -> Self {
         self.policy.builder = self.policy.builder.with_max_times(max_times);
         self

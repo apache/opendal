@@ -15,6 +15,17 @@ Depending on its configuration and the backing system, this service can expose:
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
+## Streaming writes
+
+Pass `(reader, start..end)` as [`opendal_core::WriteInput`] to
+`Operator::write` or `Operator::write_with`. FTP streams the exact range over
+one data connection to a temporary file, then renames it to the destination.
+If the source fails with a temporary error, `RetryLayer` reopens it at the
+next unsent byte. Keep the source unchanged until the write finishes.
+
+FTP holds a destination connection while reading the source. A server that
+closes idle data connections can interrupt the write if the source stalls.
+
 ## Configuration
 
 Use [`crate::FtpConfig`] for serializable configuration and this builder's

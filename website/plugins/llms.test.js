@@ -18,6 +18,7 @@
  */
 
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -30,8 +31,29 @@ const llms = require("./llms");
 const { loadEcosystem } = require("./ecosystem-docs-plugin");
 const { loadCommunityServices } = require("./services-docs-plugin");
 const { services: builtins } = require("../data/services.json");
-const { layers } = require("../data/layers");
+const { layers } = require("../data/layers.json");
 const capabilities = require("../data/capabilities.json");
+
+test("Rustdoc links are relative to the crate root in both LLM indexes", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opendal-rustdoc-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const input = path.join(dir, "rustdoc.json");
+  const output = path.join(dir, "llms.json");
+  const script = require.resolve("../scripts/generate-rustdoc-llms.cjs");
+  for (const src of ["opendal/src", "src"]) {
+    const index = {
+      0: { name: "opendal", visibility: "public", docs: "Crate", span: { filename: `${src}/lib.rs` } },
+      1: { name: null, visibility: "public", docs: "Reader", span: { filename: `${src}/io/reader.rs` } },
+    };
+    fs.writeFileSync(input, JSON.stringify({ root: 0, index }));
+    execFileSync(process.execPath, [script, input, output]);
+    const { sessions, fullSessions } = JSON.parse(fs.readFileSync(output, "utf8"));
+    const sources = ["src/opendal/lib.rs.html", "src/opendal/io/reader.rs.html"];
+    assert.deepEqual(sessions.map((item) => item.link), ["opendal/", ...sources]);
+    assert.deepEqual(fullSessions.map((item) => item.link), sources);
+    assert.equal(sessions[2].title, src === "src" ? "io/reader.rs" : "opendal/src/io/reader.rs");
+  }
+});
 
 for (const publication of [
   "https://opendal.apache.org/",
@@ -68,7 +90,7 @@ async function checkGuides(t, publication) {
     "services/s3/",
     "services/s3/rust/",
     "services/s3/python",
-    "services/aistore/",
+    "services/etcd/",
     "layers/retry/",
     "layers/retry/rust",
     "layers/retry/java/",
@@ -100,8 +122,8 @@ async function checkGuides(t, publication) {
   const node = JSON.parse(read("bindings/nodejs/package.json"));
   assert.ok(node.files.includes("LLMS.md"));
   // go.mod records the Go toolchain and dependencies, not this module's version.
-  const inventory = read("dev/src/release/package.rs");
-  const go = inventory.match(/make_package\(\s*"bindings\/go",\s*"([^"]+)"/)[1];
+  const inventory = parse(read("dev/release.toml"));
+  const go = inventory.packages.find((pkg) => pkg.path === "bindings/go").version;
   const versions = {
     rust: parse(read("rust/Cargo.toml")).workspace.package.version,
     python: parse(read("bindings/python/Cargo.toml")).package.version,
@@ -173,13 +195,30 @@ async function checkGuides(t, publication) {
       assert.ok(md.startsWith(`# ${id} `), route);
       assert.ok(links(`${route}.md`, md).includes(`${publication}${route}/`), route);
       assert.ok(full.includes(md.trim()), route);
-      assert.match(md, /^```\w+$/m);
+      if (source.package?.examplesUnavailable) {
+        assert.doesNotMatch(md, /^```/m);
+        assert.ok(md.includes(source.package.examplesUnavailable));
+        assert.match(md, /Installation and quickstart unavailable/);
+      } else {
+        assert.match(md, /^```\w+$/m);
+      }
       if (source.package) {
         assert.match(md, /outside the Apache Software Foundation.*not ASF releases/);
         assert.match(md, /^## Installation$/m);
         assert.match(md, /^## Quickstart$/m);
         assert.ok(md.includes(source.links.repo));
         assert.deepEqual(entry.package, source.package);
+        assert.equal(entry.compatibleOpendal, source.compatibleOpendal);
+        assert.equal(entry.verifiedVersion, source.verifiedVersion);
+        if (source.package.allYanked) {
+          assert.match(md, /all releases yanked/);
+          assert.doesNotMatch(md, /OpenDAL requirement for/);
+        } else {
+          assert.ok(md.includes(`OpenDAL requirement for ${source.package.version}: ${source.compatibleOpendal ?? "Unknown"}`));
+        }
+        if (!source.package.examplesUnavailable) {
+          assert.ok(md.includes(`Installation and quickstart verified with: ${source.verifiedVersion}`));
+        }
       } else if (source.scheme) {
         assert.equal(entry.configs.length, source.configs.length);
         for (const c of source.configs) {
@@ -198,9 +237,27 @@ async function checkGuides(t, publication) {
           assert.ok(md.includes(`\`\`\`${language}\n${minimal.trimEnd()}\n\`\`\``), route);
         }
       } else {
-        const { slug, description, note, ...snippets } = source;
-        assert.deepEqual([...entry.bindings].sort(), Object.keys(snippets).sort());
-        for (const code of Object.values(snippets)) assert.ok(md.includes(code.trimEnd()), route);
+        assert.deepEqual(
+          entry.bindings,
+          source.examples.map((e) => e.binding),
+        );
+        if (source.deprecated?.note) {
+          assert.ok(md.includes(source.deprecated.note), `${route} deprecated note`);
+        }
+        for (const { language, minimal, note, extra_configs: extraConfigs } of source.examples) {
+          assert.ok(md.includes(`\`\`\`${language}\n${minimal.trimEnd()}\n\`\`\``), route);
+          if (note) {
+            assert.ok(md.includes(note), `${route} example note`);
+          }
+          for (const extra of extraConfigs ?? []) {
+            assert.ok(md.includes(`\`${extra.name}\``), `${route} extra config ${extra.name}`);
+          }
+        }
+        for (const c of source.configs) {
+          for (const val of c.values ?? []) {
+            assert.ok(md.includes(`\`${val}\``), `${route} ${c.name} value ${val}`);
+          }
+        }
       }
     }
   }
@@ -228,7 +285,7 @@ async function checkGuides(t, publication) {
     }
     if (id === "rust") {
       expected.push("docs/specifications/conditional-operations/");
-      assert.ok(!destinations.includes(`${publication}ecosystem/opendal-service-aistore/`));
+      assert.ok(!destinations.includes(`${publication}ecosystem/opendal-service-etcd/`));
     }
     for (const target of expected) {
       assert.ok(destinations.includes(publication + target), `${file} -> ${target}`);

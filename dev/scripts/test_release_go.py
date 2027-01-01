@@ -45,12 +45,19 @@ class GoReleaseTests(unittest.TestCase):
 
     def test_candidate_rust_package_name(self):
         for name in ("core", "rust"):
-            inventory = f'make_package("{name}", "0.59.6")\nmake_package("bindings/go", "0.2.0")'
-            with patch.object(lifecycle, "command", return_value=inventory):
+            source = f'make_package("{name}", "0.59.6")\nmake_package("bindings/go", "0.2.0")'
+            with patch("subprocess.check_output", side_effect=[b"", source]):
                 self.assertEqual(go.GoRelease.at(self.release.sha), self.release)
-        with patch.object(lifecycle, "command", return_value=inventory + '\nmake_package("core", "0.59.6")'):
+        with patch("subprocess.check_output", side_effect=[b"", source + '\nmake_package("core", "0.59.6")']):
             with self.assertRaisesRegex(ValueError, "duplicate release package"):
                 go.GoRelease.at(self.release.sha)
+
+        source = (
+            '[[packages]]\npath = "rust"\nversion = "0.59.6"\n'
+            '[[packages]]\npath = "bindings/go"\nversion = "0.2.0"\n'
+        )
+        with patch("subprocess.check_output", side_effect=[b"dev/release.toml", source]):
+            self.assertEqual(go.GoRelease.at(self.release.sha), self.release)
 
     def test_dispatch_and_cleanup_use_voted_inventory(self):
         for inventory, expected in ((None, True), (self.release, False)):
@@ -355,7 +362,7 @@ class GoReleaseTests(unittest.TestCase):
             patch.object(lifecycle, "pages", return_value=[published]),
             patch.object(lifecycle, "ref_sha", return_value=self.release.sha),
             patch.object(
-                lifecycle, "command", return_value="dev/src/release/package.rs"
+                lifecycle, "command", return_value="dev/release.toml"
             ),
             patch.object(go.GoRelease, "at", return_value=self.release),
             self.assertRaisesRegex(

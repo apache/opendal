@@ -54,5 +54,5 @@ web-time = "1.1.0"
 # The shared modules also compile in the facade's native behavior target.
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
-  'cfg(feature, values("services-gdrive", "services-ghac", "services-hf", "services-vercel-blob"))',
+  'cfg(feature, values("services-gdrive", "services-ghac", "services-hf"))',
 ] }

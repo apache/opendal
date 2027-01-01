@@ -92,10 +92,23 @@ using var op = new Operator("s3", options, executor);
 
 The operator keeps its runtime alive on the native side, so disposing the
 `Executor` handle never affects operators already bound to it — it only makes
-constructing new operators with it throw `ObjectDisposedException`. One
-operator binds one executor; to spread work across two runtimes, construct two
-operators. See [Going to production](./05-production.md#executor-and-lifetime)
-for the lifetime rules.
+constructing new operators with it throw `ObjectDisposedException`. See
+[Going to production](./05-production.md#executor-and-lifetime) for the lifetime
+rules.
+
+One operator binds one executor, but an executor doesn't give the operator its
+own HTTP connection pool. By default, operators for services such as S3 share
+HTTP connections, even across executors. A connection depends on the executor
+that opened it. That executor shuts down once nothing uses it anymore, for example
+after you dispose its handle and every operator bound to it. Requests from other
+operators that reuse the connection can then fail. Bind all operators that share
+connections to the same long-lived executor, or let them all use the shared
+default.
+
+If you need several executors, bindings built with the upcoming Rust 0.61 let you
+give an operator its own HTTP connections. Set at least one supported
+`context.http.*` option when you construct it, for example
+`["context.http.connect_timeout"] = "10s"`.
 
 ## Build from source
 

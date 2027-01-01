@@ -18,8 +18,8 @@
 use std::collections::HashMap;
 use std::env;
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
@@ -34,7 +34,13 @@ use opendal_core::{
 use opendal_layer_retry::RetryLayer;
 use opendal_service_s3::{S3_SCHEME, register_s3_service};
 use rand::prelude::*;
+use tokio::runtime::Runtime;
 use uuid::Uuid;
+
+// Cases run in parallel and share the default HTTP client. Its pooled connections
+// belong to the runtime that opened them, so that runtime must outlive every case.
+static RUNTIME: LazyLock<Runtime> =
+    LazyLock::new(|| Runtime::new().expect("failed to build the Tokio runtime"));
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Setup {
@@ -44,6 +50,7 @@ enum Setup {
     AwsVersioned,
     SiloVersioned,
     SiloAnonymous,
+    CephRgw,
     Minio,
     MinioAnonymous,
 }
@@ -57,6 +64,7 @@ fn main() -> Result<()> {
             "aws_s3_with_versioning" => Setup::AwsVersioned,
             "silo_s3_with_versioning" => Setup::SiloVersioned,
             "silo_s3_with_anonymous" => Setup::SiloAnonymous,
+            "ceph_rados_s3" => Setup::CephRgw,
             "minio_s3" => Setup::Minio,
             "minio_s3_with_anonymous" => Setup::MinioAnonymous,
             "aws_s3"
@@ -82,6 +90,9 @@ fn main() -> Result<()> {
     let minio = matches!(setup, Some(Setup::Minio | Setup::MinioAnonymous));
     if setup.is_none() || minio {
         case!(test_minio_write_without_crc64nvme_receipt);
+    }
+    if setup.is_none() || setup == Some(Setup::CephRgw) {
+        case!(test_ceph_rgw_writer_copy_checks_source_etag);
     }
     if !minio {
         case!(test_write_with_unsupported_checksum);
@@ -136,32 +147,29 @@ fn live(
         let Some(setup) = setup else {
             return Ok(Completion::ignored_with("requires OPENDAL_TEST=s3"));
         };
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?
-            .block_on(async {
-                let mut fixture = Fixture::new(setup)?;
-                let op = Operator::via_iter(S3_SCHEME, fixture.config.clone())?
-                    .layer(RetryLayer::new().with_max_times(4).with_jitter());
-                let cap = op.info().capability();
-                ensure!(
-                    cap.write_with_checksum() && cap.write_can_multi(),
-                    "S3 setup requires multipart checksums"
-                );
-                ensure!(
-                    cap.stat_with_version() != (setup == Setup::Express),
-                    "S3 Express configuration does not match setup"
-                );
-                let result = AssertUnwindSafe(case(op.clone(), &mut fixture))
-                    .catch_unwind()
-                    .await;
-                let cleanup = fixture.cleanup(&op).await;
-                if let Err(err) = &cleanup {
-                    eprintln!("S3 cleanup failed for {}: {err:#}", op.info().root());
-                }
-                result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
-                cleanup
-            })?;
+        RUNTIME.block_on(async {
+            let mut fixture = Fixture::new(setup)?;
+            let op = Operator::via_iter(S3_SCHEME, fixture.config.clone())?
+                .layer(RetryLayer::new().with_max_times(4).with_jitter());
+            let cap = op.info().capability();
+            ensure!(
+                cap.write_with_checksum() && cap.write_can_multi(),
+                "S3 setup requires multipart checksums"
+            );
+            ensure!(
+                cap.stat_with_version() != (setup == Setup::Express),
+                "S3 Express configuration does not match setup"
+            );
+            let result = AssertUnwindSafe(case(op.clone(), &mut fixture))
+                .catch_unwind()
+                .await;
+            let cleanup = fixture.cleanup(&op).await;
+            if let Err(err) = &cleanup {
+                eprintln!("S3 cleanup failed for {}: {err:#}", op.info().root());
+            }
+            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+            cleanup
+        })?;
         Ok(Completion::Completed)
     })
     .with_ignored_flag(setup.is_none())
@@ -220,7 +228,8 @@ impl Fixture {
         Ok(Self {
             config,
             paths: Vec::new(),
-            default_algo: if express {
+            // The `ceph-rgw` provider uses CRC32C and rejects CRC64NVME.
+            default_algo: if matches!(setup, Setup::Express | Setup::CephRgw) {
                 ChecksumAlgo::Crc32c
             } else {
                 ChecksumAlgo::Crc64Nvme
@@ -463,6 +472,48 @@ async fn test_minio_write_without_crc64nvme_receipt(
         );
         assert_eq!(op.read(&path).await?.to_bytes(), content);
     }
+    Ok(())
+}
+
+// The portable source-condition test requires native writer copies. Verify
+// the same protection on RGW when OpenDAL streams the source range instead.
+async fn test_ceph_rgw_writer_copy_checks_source_etag(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let source = fixture.new_file_path();
+    let target = fixture.new_file_path();
+    let chunk = 5 * 1024 * 1024;
+    let mut content = vec![1; chunk + 1];
+    content[0] = 0;
+    let content = Bytes::from(content);
+    let meta = op.write(&source, content.clone()).await?;
+    let mut options = opendal_core::options::ReadOptions::default();
+    options.range = (1..1 + chunk as u64).into();
+    options.if_match = Some(meta.etag().context("missing source ETag")?.to_owned());
+
+    let mut writer = op.writer_with(&target).chunk(chunk).await?;
+    writer.copy_from_options(&source, options.clone()).await?;
+    writer.close().await?;
+    assert!(op.read(&target).await?.to_bytes() == content[1..]);
+
+    op.write(&source, vec![2; chunk + 1]).await?;
+    let mut writer = op.writer_with(&target).chunk(chunk).await?;
+    // Start the multipart upload before the source condition fails.
+    let part = Bytes::from(vec![3; chunk]);
+    for _ in 0..3 {
+        writer.write(part.clone()).await?;
+    }
+    let err = match writer.copy_from_options(&source, options).await {
+        Err(err) => err,
+        Ok(()) => writer
+            .close()
+            .await
+            .expect_err("stale source ETag accepted"),
+    };
+    writer.abort().await?;
+    assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+    assert!(op.read(&target).await?.to_bytes() == content[1..]);
     Ok(())
 }
 

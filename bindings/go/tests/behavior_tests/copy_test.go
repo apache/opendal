@@ -46,6 +46,8 @@ func (s *suite) testsCopy(cap *opendal.Capability) {
 	s.add(enabled && isCapEnabled(cap.CopyWithIfMatch, "copy_with_if_match"), testCopyWithIfMatchMatch, testCopyWithIfMatchMismatch)
 	s.add(enabled && cap.Stat() && (isCapEnabled(cap.CopyWithIfMatch, "copy_with_if_match") || isCapEnabled(cap.CopyWithIfVersionMatch, "copy_with_if_version_match")), testCopyWithIfNotChanged)
 	s.add(enabled && isCapEnabled(cap.CopyWithSourceVersion, "copy_with_source_version"), testCopyWithSourceVersionToNewFile, testCopyWithSourceVersionToSameFile)
+	s.add(enabled && cap.Stat() && isCapEnabled(cap.WriteWithUserMetadata, "write_with_user_metadata") &&
+		isCapEnabled(cap.CopyWithReplaceMetadata, "copy_with_replace_metadata"), testCopyReplaceMetadata)
 	s.add(enabled && isCapEnabled(cap.CopyCanMulti, "copy_can_multi"), testCopyWithChunk, testCopyWithChunkAndConcurrent, testCopierMultipart)
 }
 
@@ -245,7 +247,7 @@ func testCopierWithIfNotExistsToNewFile(ctx context.Context, assert *require.Ass
 	assert.Nil(err)
 
 	targetPath := fixture.NewFilePath()
-	copier, err := op.Copier(ctx, sourcePath, targetPath, opendal.CopyWithIfNotExists(true))
+	copier, err := op.CopierWith(ctx, sourcePath, targetPath, &opendal.CopyOptions{IfNotExists: true})
 	assert.Nil(err, "create copier must succeed")
 	defer copier.Close()
 
@@ -265,7 +267,7 @@ func testCopierWithIfNotExistsToExistingFile(ctx context.Context, assert *requir
 	_, err = op.Write(ctx, targetPath, targetContent)
 	assert.Nil(err)
 
-	copier, err := op.Copier(ctx, sourcePath, targetPath, opendal.CopyWithIfNotExists(true))
+	copier, err := op.CopierWith(ctx, sourcePath, targetPath, &opendal.CopyOptions{IfNotExists: true})
 	assert.Nil(err, "create copier must succeed")
 	defer copier.Close()
 
@@ -284,7 +286,7 @@ func testCopyWithIfNotExistsToNewFile(ctx context.Context, assert *require.Asser
 	assert.Nil(err)
 
 	targetPath := fixture.NewFilePath()
-	assert.Nil(op.Copy(ctx, sourcePath, targetPath, opendal.CopyWithIfNotExists(true)))
+	assert.Nil(op.CopyWith(ctx, sourcePath, targetPath, &opendal.CopyOptions{IfNotExists: true}))
 
 	bs, err := op.Read(ctx, targetPath)
 	assert.Nil(err, "read must succeed")
@@ -300,7 +302,7 @@ func testCopyWithIfNotExistsToExistingFile(ctx context.Context, assert *require.
 	_, err = op.Write(ctx, targetPath, targetContent)
 	assert.Nil(err)
 
-	err = op.Copy(ctx, sourcePath, targetPath, opendal.CopyWithIfNotExists(true))
+	err = op.CopyWith(ctx, sourcePath, targetPath, &opendal.CopyOptions{IfNotExists: true})
 	assert.NotNil(err)
 	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 
@@ -324,7 +326,7 @@ func testCopyWithIfMatchMatch(ctx context.Context, assert *require.Assertions, o
 	etag, ok := meta.ETag()
 	assert.True(ok, "etag must exist")
 
-	assert.Nil(op.Copy(ctx, sourcePath, targetPath, opendal.CopyWithIfMatch(etag)))
+	assert.Nil(op.CopyWith(ctx, sourcePath, targetPath, &opendal.CopyOptions{IfMatch: &etag}))
 	bs, err := op.Read(ctx, targetPath)
 	assert.Nil(err, "read must succeed")
 	assert.Equal(sourceContent, bs)
@@ -340,7 +342,7 @@ func testCopyWithIfMatchMismatch(ctx context.Context, assert *require.Assertions
 	_, err = op.Write(ctx, targetPath, targetContent)
 	assert.Nil(err)
 
-	err = op.Copy(ctx, sourcePath, targetPath, opendal.CopyWithIfMatch("wrong-etag"))
+	err = op.CopyWith(ctx, sourcePath, targetPath, &opendal.CopyOptions{IfMatch: new("wrong-etag")})
 	assert.NotNil(err)
 	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 
@@ -360,7 +362,7 @@ func testCopyWithIfNotChanged(ctx context.Context, assert *require.Assertions, o
 	_, err = op.Write(ctx, dest, []byte("replacement"))
 	assert.NoError(err)
 
-	err = op.Copy(ctx, src, dest, opendal.CopyWithIfNotChanged(before))
+	err = op.CopyWith(ctx, src, dest, &opendal.CopyOptions{IfNotChanged: before})
 	assert.Error(err)
 	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 	data, err := op.Read(ctx, dest)
@@ -369,7 +371,7 @@ func testCopyWithIfNotChanged(ctx context.Context, assert *require.Assertions, o
 
 	current, err := op.Stat(ctx, dest)
 	assert.NoError(err)
-	assert.NoError(op.Copy(ctx, src, dest, opendal.CopyWithIfNotChanged(current)))
+	assert.NoError(op.CopyWith(ctx, src, dest, &opendal.CopyOptions{IfNotChanged: current}))
 	data, err = op.Read(ctx, dest)
 	assert.NoError(err)
 	assert.Equal([]byte("staged"), data)
@@ -392,7 +394,7 @@ func testCopyWithSourceVersionToNewFile(ctx context.Context, assert *require.Ass
 	assert.Nil(err, "overwrite must succeed")
 
 	targetPath := fixture.NewFilePath()
-	assert.Nil(op.Copy(ctx, sourcePath, targetPath, opendal.CopyWithSourceVersion(version)))
+	assert.Nil(op.CopyWith(ctx, sourcePath, targetPath, &opendal.CopyOptions{SourceVersion: &version}))
 
 	bs, err := op.Read(ctx, targetPath)
 	assert.Nil(err, "read must succeed")
@@ -415,11 +417,58 @@ func testCopyWithSourceVersionToSameFile(ctx context.Context, assert *require.As
 	_, err = op.Write(ctx, sourcePath, newContent)
 	assert.Nil(err, "overwrite must succeed")
 
-	assert.Nil(op.Copy(ctx, sourcePath, sourcePath, opendal.CopyWithSourceVersion(version)))
+	assert.Nil(op.CopyWith(ctx, sourcePath, sourcePath, &opendal.CopyOptions{SourceVersion: &version}))
 
 	bs, err := op.Read(ctx, sourcePath)
 	assert.Nil(err, "read must succeed")
 	assert.Equal(sourceContent, bs)
+}
+
+func testCopyReplaceMetadata(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
+	src, content, _ := fixture.NewFile()
+	dest := fixture.NewFilePath()
+	_, err := op.WriteWith(ctx, src, content, &opendal.WriteOptions{UserMetadata: map[string]string{"old": "value"}})
+	assert.NoError(err)
+	source, err := op.Stat(ctx, src)
+	assert.NoError(err)
+	assert.Equal("value", source.UserMetadata()["old"])
+
+	// Use a copy without headers to learn the service defaults for this path.
+	copier, err := op.CopierWith(ctx, src, dest, &opendal.CopyOptions{ReplaceMetadata: true})
+	assert.NoError(err)
+	defer copier.Close()
+	assert.NoError(driveCopier(ctx, copier))
+	defaults, err := op.Stat(ctx, dest)
+	assert.NoError(err)
+	assert.Empty(defaults.UserMetadata())
+
+	opts := &opendal.CopyOptions{
+		ReplaceMetadata:    true,
+		ContentDisposition: new("attachment"),
+		ContentEncoding:    new("identity"),
+		CacheControl:       new("max-age=60"),
+	}
+	assert.NoError(op.CopyWith(ctx, src, dest, opts))
+	meta, err := op.Stat(ctx, dest)
+	assert.NoError(err)
+	assert.Empty(meta.UserMetadata())
+	for _, header := range []struct {
+		want string
+		get  func(*opendal.Metadata) (string, bool)
+	}{
+		{*opts.ContentDisposition, (*opendal.Metadata).ContentDisposition},
+		{*opts.ContentEncoding, (*opendal.Metadata).ContentEncoding},
+		{*opts.CacheControl, (*opendal.Metadata).CacheControl},
+	} {
+		if value, ok := header.get(meta); ok && value != header.want {
+			fallback, present := header.get(defaults)
+			assert.True(present, "unexpected header %q for %q", value, header.want)
+			assert.Equal(fallback, value)
+		}
+	}
+	data, err := op.Read(ctx, dest)
+	assert.NoError(err)
+	assert.Equal(content, data)
 }
 
 func copyMultiChunkSize(cap *opendal.Capability) (uint, uint) {
@@ -447,7 +496,7 @@ func testCopyWithChunk(ctx context.Context, assert *require.Assertions, op *open
 	assert.Nil(err)
 
 	targetPath := fixture.NewFilePath()
-	assert.Nil(op.Copy(ctx, sourcePath, targetPath, opendal.CopyWithChunk(uint(chunk))))
+	assert.Nil(op.CopyWith(ctx, sourcePath, targetPath, &opendal.CopyOptions{Chunk: chunk}))
 
 	bs, err := op.Read(ctx, targetPath)
 	assert.Nil(err, "read must succeed")
@@ -466,7 +515,7 @@ func testCopyWithChunkAndConcurrent(ctx context.Context, assert *require.Asserti
 	assert.Nil(err)
 
 	targetPath := fixture.NewFilePath()
-	assert.Nil(op.Copy(ctx, sourcePath, targetPath, opendal.CopyWithChunk(uint(chunk)), opendal.CopyWithConcurrent(4)))
+	assert.Nil(op.CopyWith(ctx, sourcePath, targetPath, &opendal.CopyOptions{Chunk: chunk, Concurrent: 4}))
 
 	bs, err := op.Read(ctx, targetPath)
 	assert.Nil(err, "read must succeed")
@@ -485,7 +534,7 @@ func testCopierMultipart(ctx context.Context, assert *require.Assertions, op *op
 	assert.Nil(err)
 
 	targetPath := fixture.NewFilePath()
-	copier, err := op.Copier(ctx, sourcePath, targetPath, opendal.CopyWithChunk(uint(chunk)))
+	copier, err := op.CopierWith(ctx, sourcePath, targetPath, &opendal.CopyOptions{Chunk: chunk})
 	assert.Nil(err, "create copier must succeed")
 	defer copier.Close()
 

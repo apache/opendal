@@ -15,18 +15,19 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use crate::raw::MaybeSend;
 use crate::raw::oio::ReadStream;
+use crate::raw::{MaybeSend, parse_host_port};
 use crate::{
     Buffer, BufferStream, Error, ErrorKind, HttpBody, HttpBodyStream, HttpTransporter, Reader,
     Result,
 };
+use http::uri::Scheme;
 use http::{Request, Response, StatusCode, Uri};
+use std::net::Ipv6Addr;
 use std::ops::Range;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
-use url::Url;
 
 // Pending reads can be Send-only. Polling has exclusive access, so neither
 // adapter needs to acquire its mutex.
@@ -142,18 +143,18 @@ pub fn map_upload_stream<R: ReadStream + 'static>(
     reader
 }
 
-impl Reader {
-    pub(crate) async fn open_upload_stream(mut self, range: Range<u64>) -> Result<HttpBody> {
-        let map = self.upload_map.take();
-        let input = HttpBody::new(
-            UploadStream(Mutex::new(self.into_stream(range).await?)),
-            None,
-        );
-        Ok(match map {
-            Some(map) => map(input),
-            None => input,
-        })
-    }
+/// Open one range with all adapters installed by [`map_upload_stream`].
+/// Writers must check the length after the adapters and read through EOF.
+pub async fn open_upload_stream(mut reader: Reader, range: Range<u64>) -> Result<HttpBody> {
+    let map = reader.upload_map.take();
+    let input = HttpBody::new(
+        UploadStream(Mutex::new(reader.into_stream(range).await?)),
+        None,
+    );
+    Ok(match map {
+        Some(map) => map(input),
+        None => input,
+    })
 }
 
 async fn source_body(
@@ -167,7 +168,7 @@ async fn source_body(
     } else {
         // Count bytes after any adapter has split its pending buffer. A successful
         // source read alone does not mean the transport has consumed the request.
-        let input = reader.open_upload_stream(range).await?;
+        let input = open_upload_stream(reader, range).await?;
         Ok(HttpBody::new(
             ExactUpload {
                 input: input.into_stream(),
@@ -221,22 +222,102 @@ pub async fn send_write_source<F: Future<Output = Result<Request<Buffer>>> + May
             .get(http::header::LOCATION)
             .and_then(|v| v.to_str().ok())
             .ok_or_else(invalid)?;
-        let base = Url::parse(&uri.to_string()).map_err(|_| invalid())?;
-        let mut next = base.join(location).map_err(|_| invalid())?;
-        if !matches!(next.scheme(), "http" | "https")
-            || !next.username().is_empty()
-            || next.password().is_some()
-        {
-            return Err(invalid());
-        }
-        next.set_fragment(None);
-        credentials &= base.origin() == next.origin();
-        uri = next.as_str().parse().map_err(|_| invalid())?;
+        let next = resolve_redirect(&uri, location).ok_or_else(invalid)?;
+        credentials &= same_origin(&uri, &next);
+        uri = next;
     }
     Err(Error::new(
         ErrorKind::Unexpected,
         "too many streaming redirects",
     ))
+}
+
+// Resolve a Location reference as in RFC 3986 section 5.2. Signed queries
+// must keep their exact spelling, and a fragment never travels on the wire.
+fn resolve_redirect(base: &Uri, location: &str) -> Option<Uri> {
+    let location = location.split_once('#').map_or(location, |(s, _)| s);
+    if location.contains('\\') || location.contains(|c: char| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let (reference, query) = location.split_at(location.find('?').unwrap_or(location.len()));
+    let (scheme, reference) = match reference.split_once(':') {
+        Some((scheme, rest)) if !scheme.contains('/') => {
+            if !rest.starts_with("//") {
+                return None;
+            }
+            (scheme.parse::<Scheme>().ok()?, rest)
+        }
+        _ => (base.scheme()?.clone(), reference),
+    };
+    if scheme != Scheme::HTTP && scheme != Scheme::HTTPS {
+        return None;
+    }
+    let (authority, path) = if let Some(rest) = reference.strip_prefix("//") {
+        let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        (authority, remove_dot_segments(path))
+    } else {
+        let authority = base.authority()?.as_str();
+        let path = if reference.is_empty() {
+            base.path().to_owned()
+        } else if reference.starts_with('/') {
+            remove_dot_segments(reference)
+        } else {
+            let (directory, _) = base.path().rsplit_once('/')?;
+            remove_dot_segments(&format!("{directory}/{reference}"))
+        };
+        (authority, path)
+    };
+    parse_host_port(authority)?;
+    let target = if location.is_empty() {
+        base.path_and_query()?.as_str().to_owned()
+    } else {
+        format!("{path}{query}")
+    };
+    Uri::builder()
+        .scheme(scheme)
+        .authority(authority)
+        .path_and_query(target)
+        .build()
+        .ok()
+}
+
+fn remove_dot_segments(path: &str) -> String {
+    let mut segments = Vec::new();
+    for segment in path.split('/').skip(1) {
+        match segment {
+            "." => {}
+            ".." => {
+                segments.pop();
+            }
+            _ => segments.push(segment),
+        }
+    }
+    if path.ends_with("/.") || path.ends_with("/..") {
+        segments.push("");
+    }
+    format!("/{}", segments.join("/"))
+}
+
+fn same_origin(base: &Uri, next: &Uri) -> bool {
+    let port = |uri: &Uri| {
+        uri.port_u16()
+            .unwrap_or(if uri.scheme() == Some(&Scheme::HTTPS) {
+                443
+            } else {
+                80
+            })
+    };
+    let ipv6 = |host: &str| {
+        host.strip_prefix('[')?
+            .strip_suffix(']')?
+            .parse::<Ipv6Addr>()
+            .ok()
+    };
+    base.scheme() == next.scheme()
+        && base.host().zip(next.host()).is_some_and(|(a, b)| {
+            a.eq_ignore_ascii_case(b) || ipv6(a).zip(ipv6(b)).is_some_and(|(a, b)| a == b)
+        })
+        && port(base) == port(next)
 }
 
 #[cfg(test)]
@@ -245,6 +326,109 @@ mod tests {
     use crate::raw::{OpRead, OpReader, RpRead, oio};
     use crate::{BytesRange, Operator, services};
     use crate::{HttpTransport, ReadContext};
+
+    #[test]
+    fn redirect_references_preserve_signed_queries() {
+        let base = Uri::from_static("https://host/a/b/file?old");
+        for (location, expected) in [
+            ("HTTP://other/a/../file#part", "http://other/file"),
+            ("//[::1]:9000/path", "https://[::1]:9000/path"),
+            ("//other?x", "https://other/?x"),
+            ("/root/./dir/..", "https://host/root/"),
+            ("foo/bar", "https://host/a/b/foo/bar"),
+            ("../baz", "https://host/a/baz"),
+            ("../../../f//g", "https://host/f//g"),
+            ("?k=v+%2F#part", "https://host/a/b/file?k=v+%2F"),
+            ("#part", "https://host/a/b/file?old"),
+        ] {
+            assert_eq!(
+                resolve_redirect(&base, location).unwrap().to_string(),
+                expected
+            );
+        }
+        for invalid in [
+            "ftp://host",
+            "https:/file",
+            "//user@host",
+            "//host:",
+            "//host:65536",
+            "//[bad]",
+            "//例子.example",
+            "//%61.example",
+            "//",
+            "file:other",
+        ] {
+            assert!(resolve_redirect(&base, invalid).is_none(), "{invalid}");
+        }
+    }
+
+    #[tokio::test]
+    async fn redirect_credentials_stay_off_after_leaving_origin() -> Result<()> {
+        struct Redirects;
+        impl HttpTransport for Redirects {
+            async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
+                panic!("must stream")
+            }
+            async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+                let (location, credentials) = match req.uri().path() {
+                    "/start" => ("https://HOST:443/same", true),
+                    "/same" => ("//host:9443/other", true),
+                    "/other" => ("https://host/back", false),
+                    "/back" => {
+                        assert!(!req.headers().contains_key(http::header::AUTHORIZATION));
+                        return Ok(Response::new(HttpBody::empty()));
+                    }
+                    path => panic!("unexpected redirect to {path}"),
+                };
+                assert_eq!(
+                    req.headers().contains_key(http::header::AUTHORIZATION),
+                    credentials
+                );
+                Ok(Response::builder()
+                    .status(StatusCode::TEMPORARY_REDIRECT)
+                    .header(http::header::LOCATION, location)
+                    .body(HttpBody::empty())
+                    .unwrap())
+            }
+        }
+        let op = Operator::new(services::Memory::default())?;
+        op.write("input", "").await?;
+        send_write_source(
+            &HttpTransporter::new(Redirects),
+            op.reader("input").await?,
+            0..0,
+            Uri::from_static("https://host/start"),
+            |uri, credentials| async move {
+                let mut request = Request::put(uri);
+                if credentials {
+                    request = request.header(http::header::AUTHORIZATION, "test");
+                }
+                Ok(request.body(Buffer::new()).unwrap())
+            },
+        )
+        .await?;
+        let base = Uri::from_static("http://host/a");
+        assert!(same_origin(&base, &Uri::from_static("http://host:80/b")));
+        assert!(!same_origin(&base, &Uri::from_static("http://other/a")));
+        assert!(!same_origin(&base, &Uri::from_static("https://host:80/a")));
+        Ok(())
+    }
+
+    #[test]
+    fn ipv6_redirect_origin_compares_addresses() {
+        let base = Uri::from_static("https://[2001:db8::1]/file");
+        assert!(same_origin(
+            &base,
+            &Uri::from_static("https://[2001:0db8:0:0:0:0:0:1]:443/next")
+        ));
+        for other in [
+            "https://[2001:db8::2]/",
+            "https://[2001:db8::1]:8443/",
+            "http://[2001:db8::1]:443/",
+        ] {
+            assert!(!same_origin(&base, &Uri::from_static(other)), "{other}");
+        }
+    }
 
     struct Source(ErrorKind);
     impl oio::StreamRead for Source {
@@ -292,7 +476,7 @@ mod tests {
         let op = Operator::new(services::Memory::default())?;
         op.write("input", "abc").await?;
         let reader = map_upload_stream(op.reader("input").await?, Delayed);
-        let mut body = reader.open_upload_stream(0..3).await?;
+        let mut body = open_upload_stream(reader, 0..3).await?;
         let mut cx = Context::from_waker(std::task::Waker::noop());
         assert!(std::pin::pin!(body.read()).poll(&mut cx).is_pending());
         assert_eq!(body.read().await?.to_bytes(), "abc");

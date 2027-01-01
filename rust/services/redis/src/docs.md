@@ -21,6 +21,21 @@ Use [`crate::RedisConfig`] for serializable configuration and this builder's
 methods for direct construction. The field and method documentation defines
 accepted values, defaults, and environment interaction.
 
+## Conditional writes
+
+Only standalone connections advertise `write_with_if_not_exists`.
+`write_with(...).if_not_exists(true)` and `writer_with(...).if_not_exists(true)`
+use a single `SET ... NX` command to create a key atomically. The writer checks
+the condition on `close()`, even for an empty value. If the key exists, the
+write returns [`opendal_core::ErrorKind::ConditionNotMatch`] and leaves the
+value and its expiration unchanged. Redis applies `expires` or `default_ttl`
+with `PX` in the same command.
+
+With `cluster_endpoints` configured, both operations return
+[`opendal_core::ErrorKind::Unsupported`] for `if_not_exists(true)`. The cluster
+driver can retry `SET ... NX` after losing a successful reply and report a
+conflict with the key it just created.
+
 ## Listing
 
 Standalone connections support prefix and recursive listing through `SCAN`.

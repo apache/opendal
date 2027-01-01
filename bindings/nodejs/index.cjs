@@ -134,7 +134,13 @@ class BlockingWriteStream extends Writable {
   constructor(writer, options) {
     super(options)
     this.writer = writer
-    this.closeFailed = false
+    this.committed = false
+    this.error = null
+    if (this.pendingDestroy) {
+      const { error, callback } = this.pendingDestroy
+      this.pendingDestroy = null
+      this._destroy(error, callback)
+    }
   }
 
   _write(chunk, encoding, callback) {
@@ -142,6 +148,7 @@ class BlockingWriteStream extends Writable {
       this.writer.write(toWriterInput(chunk, encoding))
       callback()
     } catch (error) {
+      this.error = this.error || error
       callback(error)
     }
   }
@@ -149,15 +156,22 @@ class BlockingWriteStream extends Writable {
   _final(callback) {
     try {
       this.writer.close()
+      this.committed = true
       callback()
     } catch (error) {
-      this.closeFailed = true
+      this.error = this.error || error
       callback(error)
     }
   }
 
   _destroy(error, callback) {
-    if (this.closeFailed) {
+    // An already aborted signal can destroy the stream synchronously inside super(options).
+    if (!this.writer) {
+      this.pendingDestroy = { error, callback }
+      return
+    }
+    error = error || this.error
+    if (!this.committed) {
       try {
         this.writer.abort()
       } catch (abortError) {

@@ -13,7 +13,7 @@ Run this checklist immediately before creating the vote discussion:
 - A newer `main` SHA does not invalidate an existing RC by itself; the vote is on the RC tag and uploaded artifacts.
 - Required RC workflows are `completed/success`.
 - The selected ATR revision or `dist/dev/opendal/${release_version}/` contains the signed source artifacts being proposed.
-- Artifact filenames match the package-specific versions from `dev/src/release/package.rs`; signatures and hashes have been independently verified.
+- Artifact filenames match the package-specific versions from `dev/release.toml`; signatures and hashes have been independently verified.
 - `KEYS` URL is reachable: `https://downloads.apache.org/opendal/KEYS`.
 - Maven staging URL returns success and is not an open/hidden staging repo.
 - TestPyPI project URL is reachable: `https://test.pypi.org/project/opendal/`.

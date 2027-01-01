@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use log::debug;
@@ -144,7 +145,13 @@ pub struct SftpLazyWriter {
     backend: SftpBackend,
     path: String,
     op: OpWrite,
-    inner: Option<SftpWriter>,
+    state: LazyWriterState,
+}
+
+enum LazyWriterState {
+    Unopened,
+    Open(SftpWriter),
+    Failed,
 }
 
 impl SftpLazyWriter {
@@ -153,12 +160,12 @@ impl SftpLazyWriter {
             backend,
             path: path.to_string(),
             op,
-            inner: None,
+            state: LazyWriterState::Unopened,
         }
     }
 
     async fn inner(&mut self) -> Result<&mut SftpWriter> {
-        if self.inner.is_none() {
+        if matches!(self.state, LazyWriterState::Unopened) {
             let core = &self.backend.core;
             let client = Arc::new(core.connect().await?);
 
@@ -172,13 +179,17 @@ impl SftpLazyWriter {
                 flags |= OpenFlags::EXCLUDE;
             }
 
+            // A cancelled OPEN may already have created or truncated the file.
+            self.state = LazyWriterState::Failed;
             let file = match OpenHandle::open(client.clone(), path.as_str().into(), flags).await {
                 Ok(file) => file,
-                Err(e) if self.op.if_not_exists() && is_sftp_failure(&e) => {
-                    if client
-                        .request(client.sftp.stat(path.as_str()))
-                        .await
-                        .is_ok()
+                Err(e) => {
+                    if self.op.if_not_exists()
+                        && is_sftp_failure(&e)
+                        && client
+                            .request(client.sftp.stat(path.as_str()))
+                            .await
+                            .is_ok()
                     {
                         return Err(Error::new(
                             ErrorKind::ConditionNotMatch,
@@ -186,15 +197,24 @@ impl SftpLazyWriter {
                         )
                         .set_source(e));
                     }
-                    return Err(parse_sftp_error(e));
+                    let err = parse_sftp_error(e);
+                    if client.is_retired() {
+                        return Err(err.set_permanent());
+                    }
+                    if err.is_temporary() {
+                        self.state = LazyWriterState::Unopened;
+                    }
+                    return Err(err);
                 }
-                Err(e) => return Err(parse_sftp_error(e)),
             };
 
-            self.inner = Some(SftpWriter::new(file));
+            self.state = LazyWriterState::Open(SftpWriter::new(file));
         }
 
-        Ok(self.inner.as_mut().expect("writer must be initialized"))
+        match &mut self.state {
+            LazyWriterState::Open(writer) => Ok(writer),
+            _ => Err(Error::new(ErrorKind::Unexpected, "sftp writer open failed")),
+        }
     }
 }
 
@@ -203,14 +223,25 @@ impl oio::Write for SftpLazyWriter {
         self.inner().await?.write(bs).await
     }
 
+    async fn write_source(&mut self, reader: Reader, range: Range<u64>) -> Result<()> {
+        // Opening the destination can truncate it, even before the first write.
+        if range.start > range.end {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "inverted write source range",
+            ));
+        }
+        self.inner().await?.write_source(reader, range).await
+    }
+
     async fn close(&mut self) -> Result<Metadata> {
         self.inner().await?.close().await
     }
 
     async fn abort(&mut self) -> Result<()> {
-        match &mut self.inner {
-            Some(w) => w.abort().await,
-            None => Err(Error::new(
+        match &mut self.state {
+            LazyWriterState::Open(w) => w.abort().await,
+            _ => Err(Error::new(
                 ErrorKind::Unsupported,
                 "SftpWriter doesn't support abort",
             )),

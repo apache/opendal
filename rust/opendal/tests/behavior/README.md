@@ -13,13 +13,13 @@ To support different testing backends simultaneously, we use `environment value`
 - **Service-specific tests stay in the service crate:** Wire-protocol checks, vendor error codes, and backend-only regressions belong in `rust/services/<service>/tests/`.
 
 Run `just lint` from the repository root. Remove corresponding entries from
-`.github/scripts/test_behavior/rust-allowlist.txt` when migrating existing cases.
+`dev/lint/allowlists/` when migrating existing cases.
 
 Use `covers(...)` on a representative async registration for each direct capability
 that the case exercises successfully. Setup, requirements and rejection checks alone
 do not qualify. The annotation has no effect on execution. Run
-`cargo test --manifest-path dev/Cargo.toml direct_capability_coverage -- --nocapture`
-to list gaps. Remove the corresponding gap in `dev/src/generate/behavior.rs` when
+`just lint behavior_capability_coverage` to check declarations. Remove the
+corresponding gap in `dev/src/odev/lint/behavior_coverage.py` when
 adding coverage. This checks declarations, not which cases run on a given service.
 
 Register an async case with its test function, optional targets, requirements and spec reference.
@@ -85,10 +85,6 @@ from `rust/`. Keep the exception local to that invocation.
 # Koofr rejects emoji in filenames https://github.com/apache/opendal/issues/4051
 OPENDAL_TEST=koofr OPENDAL_TEST_SKIP=test_copy_file_with_non_ascii_name \
   cargo test --test behavior --features tests,services-koofr
-
-# The special-character write case failed during Vercel Blob integration.
-OPENDAL_TEST=vercel-blob OPENDAL_TEST_SKIP=test_write_with_special_chars \
-  cargo test --test behavior --features tests,services-vercel-blob
 ```
 
 See the [Baidu Netdisk setup](../../../../.github/services/baidu_netdisk/README.md)

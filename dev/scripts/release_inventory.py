@@ -15,25 +15,13 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Read package paths and versions from the Rust release inventory."""
+"""Load the shared inventory code without installing odev in release jobs."""
 
-import re
+import sys
+from pathlib import Path
 
-
-def current_package_name(name):
-    return "rust" if name == "core" else name
-
-
-def parse_package_versions(inventory: str) -> dict[str, str]:
-    # Archive names belong to the candidate, even when a newer workflow reads it.
-    versions = {}
-    seen = set()
-    for name, version in re.findall(r'make_package\(\s*"([^"\n]+)",\s*"([^"\n]+)"', inventory):
-        if current_package_name(name) in seen:
-            raise ValueError(f"duplicate release package: {name}")
-        seen.add(current_package_name(name))
-        versions[name] = version
-    return versions
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from odev.release import inventory
 
 
 def rust_package(versions):

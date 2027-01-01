@@ -184,6 +184,9 @@ ffi::options::FfiReadOptions ToFfiOptions(const ReadOptions &options) {
       ToFfiOptionalString(options.override_content_type),
       ToFfiOptionalString(options.override_cache_control),
       ToFfiOptionalString(options.override_content_disposition),
+      ToFfiOptionalU64(options.limit),
+      ToFfiOptionalString(options.if_version_match),
+      ToFfiOptionalString(options.if_version_not_match),
   };
 }
 
@@ -198,6 +201,8 @@ ffi::options::FfiReaderOptions ToFfiOptions(const ReaderOptions &options) {
       options.concurrent,
       ToFfiOptionalUsize(options.chunk),
       options.prefetch,
+      ToFfiOptionalString(options.if_version_match),
+      ToFfiOptionalString(options.if_version_not_match),
   };
 }
 
@@ -215,6 +220,7 @@ ffi::options::FfiWriteOptions ToFfiOptions(const WriteOptions &options) {
       options.concurrent,
       ToFfiOptionalUsize(options.chunk),
       ToFfiOptionalWriteChecksum(options.checksum),
+      ToFfiOptionalString(options.content_language),
   };
 }
 
@@ -227,6 +233,16 @@ ffi::options::FfiCopyOptions ToFfiOptions(const CopyOptions &options) {
       options.concurrent,
       ToFfiOptionalUsize(options.chunk),
       options.replace_metadata,
+      ToFfiOptionalStringMap(options.user_metadata),
+      ToFfiOptionalString(options.content_type),
+      ToFfiOptionalString(options.content_language),
+      ToFfiOptionalString(options.content_disposition),
+      ToFfiOptionalString(options.content_encoding),
+      ToFfiOptionalString(options.cache_control),
+      ToFfiOptionalString(options.if_none_match),
+      ToFfiOptionalString(options.if_version_match),
+      ToFfiOptionalString(options.if_version_not_match),
+      ToFfiOptionalMetadataCondition(options.if_not_changed),
   };
 }
 

@@ -170,7 +170,7 @@ binding's [Cargo.toml](https://github.com/apache/opendal/blob/main/bindings/java
 Java layers such as `RetryLayer` and `ConcurrentLimitLayer` are built in.
 Exposing a new Rust layer requires Java and JNI binding code.
 
-To add a service, add its feature name, such as `"services-d1"`, to the
+To add a service, add its feature name, such as `"services-ftp"`, to the
 `opendal` feature list and run this from `bindings/java`:
 
 ```shell
@@ -251,6 +251,5 @@ components. Their source code is available from the linked project pages:
 
 - `colored` 3.1.1 ([source](https://crates.io/crates/colored/3.1.1), [homepage](https://github.com/mackwic/colored)), licensed under MPL-2.0.
 - `option-ext` 0.2.0 ([source](https://crates.io/crates/option-ext/0.2.0), [homepage](https://github.com/soc/option-ext)), licensed under MPL-2.0.
-- `persy` 1.8.1 ([source](https://crates.io/crates/persy/1.8.1), [homepage](https://persy.rs)), licensed under MPL-2.0.
 
 The distribution includes the MPL-2.0 text in `META-INF/LICENSE-MPL-2.0.txt`.

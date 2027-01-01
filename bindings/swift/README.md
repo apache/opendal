@@ -235,6 +235,23 @@ while true {
 }
 ```
 
+An archive reader can fetch chunks concurrently and require
+the generation recorded in a catalog. On a service with
+`readWithIfVersionMatch`, pass the saved version and length together.
+
+```swift
+let options = ReaderOptions(
+    ifVersionMatch: savedGeneration, contentLengthHint: savedLength,
+    concurrent: 2, chunk: 1_048_576, prefetch: 1
+)
+let archive = try op.blockingReader("archive.tar", options: options)
+```
+
+A positive `chunk` without `contentLengthHint` triggers a stat when opening
+the reader. This stat carries the version and conditions and requires the
+corresponding stat capabilities. A length hint skips that lookup. Use a
+condition to guard against changes even when the length stays the same.
+
 Use `seek(_:from:)` to move relative to `.start`, `.current`, or `.end`.
 It returns the new byte position from the start of the file. Seeking from
 `.end` may require a stat request to determine the file size.
@@ -302,6 +319,28 @@ After `next()` returns `nil` or throws, later calls return `nil`. You can break
 out of the loop early. Releasing the cursor closes the listing, and entries
 remain usable after releasing the cursor and operator.
 
+## Delete an unchanged file
+
+A cleanup job can inspect a file and delete it only if it still has the
+identity returned by `blockingStat`. Pass the snapshot for the same path.
+
+```swift
+let path = "logs/yesterday.log"
+let snapshot = try op.blockingStat(path)
+let options = DeleteOptions(ifNotChanged: snapshot)
+try op.blockingDelete(path, options: options)
+```
+
+OpenDAL uses the saved version on services with `deleteWithIfVersionMatch`
+and otherwise uses a strong ETag when available. A changed file fails the
+condition. When neither identity is available, the call fails without
+deleting the file.
+
+To delete a directory tree, pass `options: .init(recursive: true)` and a
+path ending in `/`. The default is a single, nonrecursive delete.
+`blockingPresignDelete` accepts the same options but rejects recursive
+deletion. The service evaluates conditions when the signed request is used.
+
 ## Delete multiple paths
 
 `blockingDeleter()` runs one backend task at a time. To let a log cleanup
@@ -316,7 +355,8 @@ try deleter.delete("logs/second.log")
 try deleter.flush()
 ```
 
-Each `delete(_:)` can take effect immediately. Call `flush()` to finish
+Each `delete` accepts its own `DeleteOptions` and can take effect immediately.
+A failed condition can surface on submission or during `flush()`. Call `flush()` to finish
 pending deletions before reusing or releasing the deleter. Releasing it
 discards any paths still queued. Opening the deleter, submitting a path,
 and flushing can each throw `OperatorError`.

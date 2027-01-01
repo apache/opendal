@@ -40,8 +40,8 @@ use opendal_core::HttpBodyStream;
 use opendal_core::HttpRedirect;
 use opendal_core::HttpTransport;
 use opendal_core::HttpTransporter;
-use opendal_core::HttpUri;
 use opendal_core::Result;
+use opendal_core::raw::RedactedHttpUri;
 use opendal_core::raw::parse_content_encoding;
 use opendal_core::raw::parse_content_length;
 
@@ -61,6 +61,28 @@ static DEFAULT_CLIENT_INIT: Mutex<()> = Mutex::new(());
 /// [`ErrorKind::ConfigInvalid`]. The same transport can initialize its client
 /// after provider installation. A `panic = "abort"` build aborts if reqwest
 /// panics because the provider is missing.
+///
+/// # Tokio runtimes
+///
+/// On native targets, all default transports in a process share two clients: one
+/// for buffered and one for streaming request bodies. Each client pools its
+/// connections, and a connection depends on the Tokio runtime that opened it. If
+/// that runtime shuts down or nothing drives it, a request that reuses the
+/// connection can fail or stall, even if the request runs on another runtime.
+///
+/// Run all requests that share the default clients on one long-lived runtime
+/// that keeps making progress. A current-thread runtime only makes progress
+/// while a thread is inside its `block_on`. Creating another operator or default
+/// transport does not isolate the connection pools.
+///
+/// If you need several runtimes, build separate clients for each one:
+///
+/// - Pass a new [`reqwest::Client`] to [`ReqwestTransport::new`]. Clones of a
+///   client share its pool. This transport does not support streaming request
+///   bodies.
+/// - Load a separate operator with at least one `context.http.*` option listed in
+///   [`register_http_context`]. It builds its own clients for buffered and
+///   streaming request bodies.
 #[derive(Clone, Default)]
 pub struct ReqwestTransport {
     client: Option<reqwest::Client>,
@@ -168,13 +190,13 @@ impl ReqwestTransport {
         let target = parts
             .extensions
             .get::<HttpRedirect>()
-            .map(|redirect| redirect.uri().original_uri())
+            .map(HttpRedirect::original_uri)
             .unwrap_or(&original);
 
         let url = reqwest::Url::parse(target).map_err(|err| {
             Error::new(ErrorKind::Unexpected, "request url is invalid")
                 .with_operation("reqwest::fetch")
-                .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+                .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
                 .set_source(err)
         })?;
 
@@ -216,7 +238,7 @@ impl ReqwestTransport {
         let mut resp = req_builder.send().await.map_err(|err| {
             Error::new(ErrorKind::Unexpected, "send http request")
                 .with_operation("reqwest::send")
-                .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+                .with_context("url", RedactedHttpUri::new(uri.to_string()).redacted_uri())
                 .with_temporary(is_temporary_error(&err))
                 .set_source(err.without_url())
         })?;
@@ -244,7 +266,7 @@ impl ReqwestTransport {
             let redirect = parts
                 .extensions
                 .get::<HttpRedirect>()
-                .filter(|redirect| redirect.uri().original_uri() == resp.url().as_str())
+                .filter(|redirect| redirect.original_uri() == resp.url().as_str())
                 .cloned()
                 .unwrap_or_else(|| HttpRedirect::new(target));
             hr = hr.extension(redirect);
@@ -315,7 +337,10 @@ impl HttpBodyStream for ResponseStream {
                 Some(Err(err)) => {
                     let err = Error::new(ErrorKind::Unexpected, "read data from http response")
                         .with_operation("reqwest::fetch")
-                        .with_context("url", HttpUri::new(self.uri.to_string()).redacted_uri())
+                        .with_context(
+                            "url",
+                            RedactedHttpUri::new(self.uri.to_string()).redacted_uri(),
+                        )
                         .with_temporary(is_temporary_error(&err))
                         .set_source(err.without_url());
                     return Poll::Ready(Some(Err(err)));

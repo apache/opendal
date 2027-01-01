@@ -55,7 +55,7 @@ export interface ContextConfig {
 export interface CapabilityOverrideLayerConfig {
   /** The layer name; fixed to `'capability_override'`. */
   name: 'capability_override'
-  /** Comma-separated capability and storage hint assignments. */
+  /** Create a layer from a comma-separated list of `key=value` assignments. */
   overrides: string
 }
 
@@ -65,15 +65,15 @@ export interface CapabilityOverrideLayerConfig {
 export interface ConcurrentLimitLayerConfig {
   /** The layer name; fixed to `'concurrent_limit'`. */
   name: 'concurrent_limit'
-  /** Default number of permits. All configured limits must be positive. */
+  /** Create a layer with the specified number of default operation permits. */
   permits: number
-  /** Dedicated concurrency limit for reads. */
+  /** Set a dedicated concurrency limit for reads. */
   readPermits?: number
-  /** Dedicated concurrency limit for writes. */
+  /** Set a dedicated concurrency limit for writes. */
   writePermits?: number
-  /** Dedicated concurrency limit for listing. */
+  /** Set a dedicated concurrency limit for lists. */
   listPermits?: number
-  /** Dedicated concurrency limit for HTTP requests. */
+  /** Set a concurrent limit for HTTP requests. */
   httpPermits?: number
 }
 
@@ -83,15 +83,15 @@ export interface ConcurrentLimitLayerConfig {
 export interface RetryLayerConfig {
   /** The layer name; fixed to `'retry'`. */
   name: 'retry'
-  /** Add randomness to retry delays. */
+  /** Set jitter of current backoff. */
   jitter?: boolean
-  /** Backoff multiplier. Must be finite and at least 1. */
+  /** Set factor of current backoff. */
   factor?: number
-  /** Positive initial delay before a retry, in milliseconds. */
+  /** Set min_delay of current backoff. In milliseconds. */
   minDelay?: number
-  /** Positive upper bound for retry delays before jitter, in milliseconds. */
+  /** Set max_delay of current backoff. In milliseconds. */
   maxDelay?: number
-  /** Maximum retries after the initial attempt. Zero disables retries. */
+  /** Set the maximum number of retries per wrapped I/O method call, excluding the first attempt. Zero disables retries by this layer. */
   maxTimes?: number
 }
 
@@ -113,9 +113,9 @@ export interface ThrottleLayerConfig {
 export interface TimeoutLayerConfig {
   /** The layer name; fixed to `'timeout'`. */
   name: 'timeout'
-  /** Positive deadline for a service operation, such as `stat()`, in milliseconds. */
+  /** Set the default timeout for control operations such as `stat` and `rename`. In milliseconds. */
   timeout?: number
-  /** Positive deadline for an I/O step, such as reading a chunk, in milliseconds. */
+  /** Set the default timeout for I/O body methods and concurrent I/O tasks. In milliseconds. */
   ioTimeout?: number
 }
 
@@ -271,16 +271,6 @@ export interface B2Config {
   bucketId: string
   /** root of this backend. All operations will happen under this root. */
   root?: string
-}
-
-/**
- * Configuration for the `cacache` service.
- */
-export interface CacacheConfig {
-  /** The service scheme; fixed to `'cacache'`. */
-  scheme: 'cacache'
-  /** That path to the cacache data directory. */
-  datadir?: string
 }
 
 /**
@@ -484,24 +474,6 @@ export interface GoosefsConfig {
 }
 
 /**
- * Configuration for the `gridfs` service.
- */
-export interface GridfsConfig {
-  /** The service scheme; fixed to `'gridfs'`. */
-  scheme: 'gridfs'
-  /** The bucket name of the MongoDB GridFs service to read/write. */
-  bucket?: string
-  /** The chunk size of the MongoDB GridFs service used to break the user file into chunks. */
-  chunkSize?: number
-  /** The connection string of the MongoDB service. */
-  connectionString?: string
-  /** The database name of the MongoDB GridFs service to read/write. */
-  database?: string
-  /** The working directory, all operations will be performed under it. */
-  root?: string
-}
-
-/**
  * Configuration for the `hf` service.
  */
 export interface HfConfig {
@@ -594,22 +566,6 @@ export interface MemoryConfig {
 }
 
 /**
- * Configuration for the `mini-moka` service.
- */
-export interface MiniMokaConfig {
-  /** The service scheme; fixed to `'mini-moka'`. */
-  scheme: 'mini-moka'
-  /** Sets the max capacity of the cache. Refer to [`mini-moka::sync::CacheBuilder::max_capacity`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.max_capacity) */
-  maxCapacity?: number
-  /** root path of this backend */
-  root?: string
-  /** Sets the time to idle of the cache. Refer to [`mini-moka::sync::CacheBuilder::time_to_idle`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_idle) Duration in milliseconds. */
-  timeToIdle?: number
-  /** Sets the time to live of the cache. Refer to [`mini-moka::sync::CacheBuilder::time_to_live`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_live) Duration in milliseconds. */
-  timeToLive?: number
-}
-
-/**
  * Configuration for the `moka` service.
  */
 export interface MokaConfig {
@@ -625,26 +581,6 @@ export interface MokaConfig {
   timeToIdle?: number
   /** Sets the time to live of the cache. Refer to [`moka::future::CacheBuilder::time_to_live`](https://docs.rs/moka/latest/moka/future/struct.CacheBuilder.html#method.time_to_live) Duration in milliseconds. */
   timeToLive?: number
-}
-
-/**
- * Configuration for the `mongodb` service.
- */
-export interface MongodbConfig {
-  /** The service scheme; fixed to `'mongodb'`. */
-  scheme: 'mongodb'
-  /** collection of this backend */
-  collection?: string
-  /** connection string of this backend */
-  connectionString?: string
-  /** database of this backend */
-  database?: string
-  /** key field of this backend */
-  keyField?: string
-  /** root of this backend */
-  root?: string
-  /** value field of this backend */
-  valueField?: string
 }
 
 /**
@@ -783,20 +719,6 @@ export interface OssConfig {
   skipSignature?: boolean
   /** `stsEndpoint` will be loaded from - this field if it's `is_some` - env value: `ALIBABA_CLOUD_STS_ENDPOINT` */
   stsEndpoint?: string
-}
-
-/**
- * Configuration for the `persy` service.
- */
-export interface PersyConfig {
-  /** The service scheme; fixed to `'persy'`. */
-  scheme: 'persy'
-  /** That path to the persy data file. The directory in the path must already exist. */
-  datafile?: string
-  /** That name of the persy index. */
-  index?: string
-  /** That name of the persy segment. */
-  segment?: string
 }
 
 /**
@@ -1002,38 +924,6 @@ export interface SeafileConfig {
 }
 
 /**
- * Configuration for the `sled` service.
- */
-export interface SledConfig {
-  /** The service scheme; fixed to `'sled'`. */
-  scheme: 'sled'
-  /** That path to the sled data directory. */
-  datadir?: string
-  /** The root for sled. */
-  root?: string
-  /** The tree for sled. */
-  tree?: string
-}
-
-/**
- * Configuration for the `sqlite` service.
- */
-export interface SqliteConfig {
-  /** The service scheme; fixed to `'sqlite'`. */
-  scheme: 'sqlite'
-  /** Set the connection_string of the sqlite service. This connection string is used to connect to the sqlite service. The format of connect string resembles the url format of the sqlite client: - `sqlite::memory:` - `sqlite:data.db` - `sqlite://data.db` For more information, please visit <https://docs.rs/sqlx/latest/sqlx/sqlite/struct.SqliteConnectOptions.html>. */
-  connectionString?: string
-  /** Set the key field name of the sqlite service to read/write. Default to `key` if not specified. */
-  keyField?: string
-  /** set the working directory, all operations will be performed under it. default: "/" */
-  root?: string
-  /** Set the table name of the sqlite service to read/write. */
-  table?: string
-  /** Set the value field name of the sqlite service to read/write. Default to `value` if not specified. */
-  valueField?: string
-}
-
-/**
  * Configuration for the `supabase` service.
  */
 export interface SupabaseConfig {
@@ -1134,22 +1024,6 @@ export interface UpyunConfig {
 }
 
 /**
- * Configuration for the `vercel-artifacts` service.
- */
-export interface VercelArtifactsConfig {
-  /** The service scheme; fixed to `'vercel-artifacts'`. */
-  scheme: 'vercel-artifacts'
-  /** The access token for Vercel. */
-  accessToken?: string
-  /** The endpoint for the Vercel artifacts API. Defaults to `https://api.vercel.com`. */
-  endpoint?: string
-  /** The Vercel team ID. When set, the `teamId` query parameter is appended to all API requests. */
-  teamId?: string
-  /** The Vercel team slug. When set, the `slug` query parameter is appended to all API requests. */
-  teamSlug?: string
-}
-
-/**
  * Configuration for the `webdav` service.
  */
 export interface WebdavConfig {
@@ -1221,7 +1095,6 @@ export type ServiceConfig =
   | AzdlsConfig
   | AzfileConfig
   | B2Config
-  | CacacheConfig
   | CosConfig
   | DashmapConfig
   | DropboxConfig
@@ -1231,21 +1104,17 @@ export type ServiceConfig =
   | GdriveConfig
   | GhacConfig
   | GoosefsConfig
-  | GridfsConfig
   | HfConfig
   | HttpConfig
   | KoofrConfig
   | MemcachedConfig
   | MemoryConfig
-  | MiniMokaConfig
   | MokaConfig
-  | MongodbConfig
   | MysqlConfig
   | ObsConfig
   | OciConfig
   | OnedriveConfig
   | OssConfig
-  | PersyConfig
   | PostgresqlConfig
   | R2Config
   | RedbConfig
@@ -1253,13 +1122,10 @@ export type ServiceConfig =
   | RemotestorageConfig
   | S3Config
   | SeafileConfig
-  | SledConfig
-  | SqliteConfig
   | SupabaseConfig
   | SwiftConfig
   | TosConfig
   | UpyunConfig
-  | VercelArtifactsConfig
   | WebdavConfig
   | WebhdfsConfig
   | YandexDiskConfig

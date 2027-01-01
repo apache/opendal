@@ -3,7 +3,6 @@ adler2@2.0.1	X	X										X
 aead@0.6.1		X										X					
 aes@0.9.4		X										X					
 aes-gcm@0.11.1		X										X					
-ahash@0.8.15		X										X					
 aho-corasick@1.1.5												X				X	
 allocator-api2@0.2.22		X										X					
 android_system_properties@0.1.6		X										X					
@@ -17,7 +16,6 @@ approx@0.5.1		X
 arc-swap@1.9.5		X										X					
 arcstr@1.2.0		X										X					X
 argon2@0.6.0		X										X					
-array-const-fn-init@0.1.1		X										X					
 arrayvec@0.7.9		X										X					
 async-lock@3.5.0		X										X					
 async-trait@0.1.92		X										X					
@@ -31,31 +29,21 @@ aws-lc-rs@1.20.0		X								X
 aws-lc-sys@0.48.0		X				X				X		X	X				
 backon@1.6.0		X															
 base16ct@1.0.0		X										X					
-base64@0.21.7		X										X					
 base64@0.22.1		X										X					
 base64@0.23.1		X										X					
 base64ct@1.8.3		X										X					
 bcrypt-pbkdf@0.11.0		X										X					
-bitflags@1.3.2		X										X					
 bitflags@2.13.2		X										X					
-bitvec@1.1.1												X					
 blake2@0.11.0		X										X					
 blake3@1.8.9		X	X					X									
-block-buffer@0.10.4		X										X					
 block-buffer@0.12.1		X										X					
 block-padding@0.4.2		X										X					
 blowfish@0.10.0		X										X					
-bson@2.15.0												X					
 bstr@1.14.0		X										X					
 bumpalo@3.20.4		X										X					
-bytecount@0.6.9		X										X					
 bytemuck@1.25.2		X										X					X
 byteorder@1.5.1												X				X	
 bytes@1.12.2												X					
-cacache@13.1.0		X															
-camino@1.2.6		X										X					
-cargo-platform@0.1.9		X										X					
-cargo_metadata@0.14.2												X					
 cbc@0.2.1		X										X					
 cbindgen@0.29.4														X			
 cc@1.12.0		X										X					
@@ -84,7 +72,6 @@ core-foundation-sys@0.8.7		X										X
 core_affinity@0.8.3		X										X					
 countio@0.3.0												X					
 cpubits@0.1.1		X										X					
-cpufeatures@0.2.17		X										X					
 cpufeatures@0.3.1		X										X					
 crc@3.4.0		X										X					
 crc-catalog@2.5.0		X										X					
@@ -92,7 +79,6 @@ crc-fast@1.10.0		X										X
 crc16@0.4.0												X					
 crc32c@0.6.9		X										X					
 crc32fast@1.5.6		X										X					
-critical-section@1.2.0		X										X					
 crossbeam-channel@0.5.17		X										X					
 crossbeam-epoch@0.9.21		X										X					
 crossbeam-queue@0.3.14		X										X					
@@ -107,18 +93,12 @@ ctr@0.10.1		X										X
 ctutils@0.4.8		X										X					
 curve25519-dalek@5.1.0						X											
 curve25519-dalek-derive@0.1.1		X										X					
-darling@0.24.1												X					
-darling_core@0.24.1												X					
-darling_macro@0.24.1												X					
-dashmap@5.5.3												X					
 dashmap@6.2.1												X					
 data-encoding@2.11.1												X					
 datasketches@0.3.0		X															
 delegate@0.13.5		X										X					
 der@0.8.3		X										X					
 deranged@0.5.9		X										X					
-derive-syn-parse@0.2.0		X										X					
-derive-where@1.7.0		X										X					
 des@0.9.0		X										X					
 digest@0.10.7		X										X					
 digest@0.11.3		X										X					
@@ -137,7 +117,6 @@ elliptic-curve@0.14.3		X										X
 enum_dispatch@0.3.13		X										X					
 equivalent@1.0.3		X										X					
 errno@0.3.15		X										X					
-error-chain@0.12.4		X										X					
 etcetera@0.11.0		X										X					
 event-listener@5.4.2		X										X					
 event-listener-strategy@0.5.4		X										X					
@@ -147,7 +126,6 @@ ff@0.14.0		X										X
 fiat-crypto@0.3.0		X		X								X					
 find-msvc-tools@0.1.16		X										X					
 flate2@1.1.11		X										X					
-flume@0.12.0		X										X					
 fnv@1.0.7		X										X					
 foldhash@0.2.0																	X
 form_urlencoded@1.2.3		X										X					
@@ -157,9 +135,7 @@ foyer-intrusive-collections@0.10.0-dev		X										X
 foyer-memory@0.22.6		X															
 foyer-storage@0.22.6		X															
 foyer-tokio@0.22.6		X															
-fs2@0.4.3		X										X					
 fs4@0.13.1		X										X					
-funty@2.0.0												X					
 futures@0.3.34		X										X					
 futures-channel@0.3.34		X										X					
 futures-core@0.3.34		X										X					
@@ -170,7 +146,6 @@ futures-macro@0.3.34		X										X
 futures-sink@0.3.34		X										X					
 futures-task@0.3.34		X										X					
 futures-util@0.3.34		X										X					
-fxhash@0.2.1		X										X					
 g2gen@1.2.2		X										X					
 g2p@1.2.2		X										X					
 g2poly@1.2.2		X										X					
@@ -183,7 +158,6 @@ ghac@0.3.0		X
 ghash@0.6.0		X										X					
 git-version@0.3.9					X												
 git-version-macro@0.3.9					X												
-glob@0.3.4		X										X					
 gloo-timers@0.4.1		X										X					
 group@0.14.0		X										X					
 h2@0.4.21												X					
@@ -199,9 +173,6 @@ hermit-abi@0.5.3		X										X
 hex@0.4.3		X										X					
 hex-literal@1.1.0		X										X					
 hf-xet@1.8.1		X															
-hickory-net@0.26.4		X										X					
-hickory-proto@0.26.4		X										X					
-hickory-resolver@0.26.4		X										X					
 hkdf@0.13.0		X										X					
 hmac@0.13.0		X										X					
 http@1.6.0		X										X					
@@ -223,14 +194,11 @@ icu_normalizer_data@2.4.0															X
 icu_properties@2.4.0															X		
 icu_properties_data@2.4.0															X		
 icu_provider@2.4.0															X		
-ident_case@1.0.1		X										X					
 idna@1.1.0		X										X					
 idna_adapter@1.2.2		X										X					
 indexmap@2.14.2		X										X					
 inout@0.2.6		X										X					
-instant@0.1.13						X											
 io-uring@0.7.17		X										X					
-ipconfig@0.3.4		X										X					
 ipnet@2.12.3		X										X					
 is_terminal_polyfill@1.70.2		X										X					
 itertools@0.14.0		X										X					
@@ -256,9 +224,7 @@ lazy_static@1.5.1		X										X
 libc@0.2.191		X										X					
 libloading@0.9.1										X							
 libredox@0.1.25												X					
-libsqlite3-sys@0.40.0												X					
 link-section@0.19.4		X										X					
-linked-hash-map@0.5.6		X										X					
 linktime-proc-macro@0.2.3		X										X					
 linux-raw-sys@0.12.1		X	X									X					
 litemap@0.8.3															X		
@@ -267,19 +233,11 @@ log@0.4.35		X										X
 lz4@1.28.1												X					
 lz4-sys@1.11.1+lz4-1.10.0												X					
 lz4_flex@0.13.2												X					
-macro_magic@0.5.1												X					
-macro_magic_core@0.5.1												X					
-macro_magic_core_macros@0.5.1												X					
-macro_magic_macros@0.5.1												X					
 matchers@0.2.0												X					
 md-5@0.11.0		X										X					
 md5@0.8.1		X										X					
 memchr@2.8.3												X				X	
-memmap2@0.5.10		X										X					
 memoffset@0.9.1												X					
-miette@5.10.0		X															
-miette-derive@5.10.0		X															
-mini-moka@0.10.3		X										X					
 miniz_oxide@0.9.1		X										X					X
 mio@1.2.5												X					
 mixtrics@0.2.6		X															
@@ -287,10 +245,7 @@ ml-dsa@0.1.3		X										X
 ml-kem@0.3.4		X										X					
 module-lattice@0.2.7		X										X					
 moka@0.12.16		X										X					
-mongodb@3.10.2		X															
-mongodb-internal-macros@3.10.2		X															
 more-asserts@0.3.1		X						X				X				X	
-ndk-context@0.1.1		X										X					
 nix@0.31.4												X					
 ntapi@0.4.3		X										X					
 nu-ansi-term@0.50.3												X					
@@ -326,7 +281,6 @@ opendal-service-azfile@0.60.0		X
 opendal-service-azure-common@0.60.0		X															
 opendal-service-b2@0.60.0		X															
 opendal-service-baidu-netdisk@0.60.0		X															
-opendal-service-cacache@0.60.0		X															
 opendal-service-cos@0.60.0		X															
 opendal-service-dashmap@0.60.0		X															
 opendal-service-dropbox@0.60.0		X															
@@ -338,20 +292,16 @@ opendal-service-gcs-grpc@0.60.0		X
 opendal-service-gdrive@0.60.0		X															
 opendal-service-ghac@0.60.0		X															
 opendal-service-github@0.60.0		X															
-opendal-service-gridfs@0.60.0		X															
 opendal-service-hdfs-native@0.60.0		X															
 opendal-service-hf@0.60.0		X															
 opendal-service-http@0.60.0		X															
 opendal-service-koofr@0.60.0		X															
 opendal-service-memcached@0.60.0		X															
-opendal-service-mini-moka@0.60.0		X															
 opendal-service-moka@0.60.0		X															
-opendal-service-mongodb@0.60.0		X															
 opendal-service-mysql@0.60.0		X															
 opendal-service-obs@0.60.0		X															
 opendal-service-onedrive@0.60.0		X															
 opendal-service-oss@0.60.0		X															
-opendal-service-persy@0.60.0		X															
 opendal-service-postgresql@0.60.0		X															
 opendal-service-redb@0.60.0		X															
 opendal-service-redis@0.60.0		X															
@@ -359,12 +309,9 @@ opendal-service-remotestorage@0.60.0		X
 opendal-service-s3@0.60.0		X															
 opendal-service-seafile@0.60.0		X															
 opendal-service-sftp@0.60.0		X															
-opendal-service-sled@0.60.0		X															
-opendal-service-sqlite@0.60.0		X															
 opendal-service-swift@0.60.0		X															
 opendal-service-tos@0.60.0		X															
 opendal-service-upyun@0.60.0		X															
-opendal-service-vercel-artifacts@0.60.0		X															
 opendal-service-webdav@0.60.0		X															
 opendal-service-webhdfs@0.60.0		X															
 opendal-service-yandex-disk@0.60.0		X															
@@ -377,16 +324,13 @@ p384@0.14.0		X										X
 p521@0.14.0		X										X					
 pageant@0.2.5		X															
 parking@2.2.1		X										X					
-parking_lot@0.11.2		X										X					
 parking_lot@0.12.5		X										X					
-parking_lot_core@0.8.6		X										X					
 parking_lot_core@0.9.12		X										X					
 paste@1.0.15		X										X					
 pbkdf2@0.13.0		X										X					
 pem@4.0.0												X					
 pem-rfc7468@1.0.0		X										X					
 percent-encoding@2.3.2		X										X					
-persy@1.8.1														X			
 pin-project@1.2.0		X										X					
 pin-project-internal@1.2.0		X										X					
 pin-project-lite@0.2.18		X										X					
@@ -400,32 +344,23 @@ portable-atomic@1.15.0		X										X
 portable-atomic-util@0.2.8		X										X					
 potential_utf@0.1.6															X		
 powerfmt@0.2.1		X										X					
-ppv-lite86@0.2.21		X										X					
-prefix-trie@0.10.2		X										X					
 primefield@0.14.0		X										X					
 primeorder@0.14.0		X										X					
 proc-macro2@1.0.107		X										X					
 prost@0.14.6		X															
 prost-derive@0.14.6		X															
 prost-types@0.14.6		X															
-pulldown-cmark@0.9.6												X					
 quick-xml@0.43.0												X					
 quote@1.0.47		X										X					
 r-efi@5.3.0		X									X	X					
 r-efi@6.0.0		X									X	X					
-radium@0.7.0												X					
 rand@0.10.4		X										X					
-rand@0.9.5		X										X					
-rand_chacha@0.9.0		X										X					
 rand_core@0.10.1		X										X					
-rand_core@0.9.5		X										X					
 redb@3.1.3		X										X					
 redb@5.0.0		X										X					
 redis@1.8.3						X											
-redox_syscall@0.2.16												X					
 redox_syscall@0.5.18												X					
 redox_users@0.5.3												X					
-reflink-copy@0.1.33		X										X					
 regex@1.13.2		X										X					
 regex-automata@0.4.19		X										X					
 regex-syntax@0.8.12		X										X					
@@ -452,12 +387,10 @@ reqsign-openstack-keystone@4.1.0		X
 reqsign-seafile@1.0.0		X															
 reqsign-tencent-cos@4.0.0		X															
 reqsign-upyun@1.0.1		X															
-reqsign-vercel@1.0.0		X															
 reqsign-volcengine-tos@4.0.0		X															
 reqsign-yandex-disk@1.0.0		X															
 reqwest@0.13.5		X										X					
 reqwest-middleware@0.5.2		X										X					
-resolv-conf@0.7.6		X										X					
 rfc6979@0.6.0		X										X					
 ring@0.17.14		X								X							
 roxmltree@0.21.3		X										X					
@@ -468,7 +401,6 @@ russh-sftp@4.0.0		X
 russh-util@0.66.0		X															
 rust-ini@0.21.3												X					
 rustc_version@0.4.1		X										X					
-rustc_version_runtime@0.3.0												X					
 rustix@1.1.6		X	X									X					
 rustls@0.23.46		X								X		X					
 rustls-native-certs@0.8.5		X								X		X					
@@ -496,12 +428,8 @@ serde_json@1.0.154		X										X
 serde_repr@0.1.21		X										X					
 serde_spanned@1.1.3		X										X					
 serde_with@3.25.0		X										X					
-serde_with_macros@3.25.0		X										X					
-sha-1@0.10.1		X										X					
-sha1@0.10.7		X										X					
 sha1@0.11.0		X										X					
 sha1_smol@1.0.1						X											
-sha2@0.10.9		X										X					
 sha2@0.11.3		X										X					
 sha3@0.12.0		X										X					
 shake@0.1.0		X										X					
@@ -513,14 +441,11 @@ signature@3.0.0		X										X
 simd-adler32@0.3.10												X					
 simd_cesu8@1.2.0		X										X					
 simdutf8@0.1.5		X										X					
-skeptic@0.13.7		X										X					
 slab@0.4.12												X					
-sled@0.34.7		X										X					
 small_ctor@0.1.2		X															
 smallvec@1.16.6		X										X					
 socket2@0.6.5		X										X					
 spin@0.10.1												X					
-spin@0.9.9												X					
 spki@0.8.1		X										X					
 sponge-cursor@0.1.0		X										X					
 sqlx@0.9.1		X										X					
@@ -529,12 +454,10 @@ sqlx-macros@0.9.1		X										X
 sqlx-macros-core@0.9.1		X										X					
 sqlx-mysql@0.9.1		X										X					
 sqlx-postgres@0.9.1		X										X					
-sqlx-sqlite@0.9.1		X										X					
 ssh-cipher@0.4.0		X										X					
 ssh-derive@0.4.2		X										X					
 ssh-encoding@0.4.3		X										X					
 ssh-key@0.7.0		X										X					
-ssri@9.2.0		X															
 stable_deref_trait@1.2.1		X										X					
 static_assertions@1.1.0		X										X					
 statrs@0.18.0												X					
@@ -549,20 +472,14 @@ sync_wrapper@1.0.2		X
 synstructure@0.14.0												X					
 sysinfo@0.39.6												X					
 system-configuration@0.7.0		X										X					
-system-configuration@0.8.0		X										X					
 system-configuration-sys@0.6.0		X										X					
 tagptr@0.2.0		X										X					
-take_mut@0.2.2												X					
-tap@1.0.1												X					
 tempfile@3.27.0		X										X					
-thiserror@1.0.69		X										X					
 thiserror@2.0.21		X										X					
-thiserror-impl@1.0.69		X										X					
 thiserror-impl@2.0.21		X										X					
 thread_local@1.1.10		X										X					
 time@0.3.55		X										X					
 time-core@0.1.9		X										X					
-time-macros@0.2.32		X										X					
 tiny-keccak@2.0.2								X									
 tinystr@0.8.5															X		
 tinyvec@1.13.3		X										X					X
@@ -590,21 +507,15 @@ tracing-core@0.1.36												X
 tracing-log@0.2.0												X					
 tracing-serde@0.2.0												X					
 tracing-subscriber@0.3.23												X					
-triomphe@0.1.17		X										X					
 try-lock@0.2.5												X					
 twox-hash@2.1.5												X					
-typed-builder@0.22.0		X										X					
-typed-builder-macro@0.22.0		X										X					
 typenum@1.20.1		X										X					
 typewit@1.15.2																	X
-unicase@2.10.0		X										X					
 unicode-bidi@0.3.18		X										X					
 unicode-ident@1.0.27		X										X			X		
 unicode-normalization@0.1.26		X										X			X		
 unicode-properties@0.1.5		X										X			X		
-unicode-width@0.1.14		X										X					
 universal-hash@0.6.1		X										X					
-unsigned-varint@0.8.0												X					
 untrusted@0.7.1										X							
 untrusted@0.9.0										X							
 url@2.5.9		X										X					
@@ -613,7 +524,6 @@ utf8_iter@1.1.0		X										X
 utf8parse@0.2.2		X										X					
 utf_types@1.0.0		X										X					
 uuid@1.29.3		X										X					
-vcpkg@0.2.15		X										X					
 version_check@0.9.5		X										X					
 walkdir@2.5.1												X				X	
 want@0.3.2												X					
@@ -632,7 +542,6 @@ web-time@1.1.0		X										X
 webpki-root-certs@1.0.12									X								
 webpki-roots@1.0.12									X								
 whoami@2.1.3		X					X					X					
-widestring@1.2.1		X										X					
 winapi@0.3.9		X										X					
 winapi-i686-pc-windows-gnu@0.4.0		X										X					
 winapi-util@0.1.11												X				X	
@@ -668,7 +577,6 @@ winnow@1.0.5												X
 wit-bindgen@0.57.1		X	X									X					
 wnaf@0.14.1		X										X					
 writeable@0.6.4															X		
-wyz@0.5.1												X					
 xattr@1.7.0		X										X					
 xet-client@1.8.1		X															
 xet-core-structures@1.8.1		X															
@@ -677,14 +585,12 @@ xet-runtime@1.8.1		X
 xxhash-rust@0.8.21							X										
 yoke@0.8.4															X		
 yoke-derive@0.8.4															X		
-zerocopy@0.8.66		X			X							X					
 zerofrom@0.1.8															X		
 zerofrom-derive@0.1.8															X		
 zeroize@1.9.2		X										X					
 zerotrie@0.2.5															X		
 zerovec@0.11.9															X		
 zerovec-derive@0.11.7															X		
-zigzag@0.1.0												X					
 zmij@1.0.23												X					
 zstd@0.13.6						X											
 zstd-safe@7.4.2						X											

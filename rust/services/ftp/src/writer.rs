@@ -15,6 +15,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::ops::Range;
+
 use asyncband::pool::bounded;
 use bytes::Buf;
 use suppaftp::tokio::AsyncRustlsStream;
@@ -23,6 +25,7 @@ use tokio::io::AsyncWriteExt;
 
 use super::core::Manager;
 use super::core::format_ftp_error;
+use opendal_core::raw::oio::ReadStream;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -76,6 +79,9 @@ pub struct FtpWriter {
     ftp_stream: bounded::Object<Manager>,
     /// Bytes actually sent over the data stream.
     written: u64,
+    /// The source range being sent and the offset of its next unsent byte.
+    /// Sent bytes cannot be replaced, so a retry resumes from this offset.
+    source: Option<(Range<u64>, u64)>,
     /// Metadata reported once the writer reached `CloseState::Done`.
     result: Option<Metadata>,
     state: CloseState,
@@ -101,6 +107,7 @@ impl FtpWriter {
             data_stream: None,
             ftp_stream,
             written: 0,
+            source: None,
             result: None,
             state: CloseState::Transfer,
         }
@@ -131,10 +138,8 @@ impl FtpWriter {
             .as_mut()
             .expect("ftp data stream must be initialized"))
     }
-}
 
-impl oio::Write for FtpWriter {
-    async fn write(&mut self, mut bs: Buffer) -> Result<()> {
+    async fn send(&mut self, mut bs: Buffer) -> Result<()> {
         while bs.has_remaining() {
             let n = self
                 .data_stream()
@@ -145,13 +150,74 @@ impl oio::Write for FtpWriter {
                     Error::new(ErrorKind::Unexpected, "copy from ftp stream").set_source(err)
                 })?;
             self.written += n as u64;
+            if let Some((_, next)) = &mut self.source {
+                *next += n as u64;
+            }
             bs.advance(n);
         }
 
         Ok(())
     }
 
+    fn check_source_finished(&self) -> Result<()> {
+        if self.source.is_some() {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "ftp writer has an unfinished source range",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl oio::Write for FtpWriter {
+    async fn write(&mut self, bs: Buffer) -> Result<()> {
+        self.check_source_finished()?;
+        self.send(bs).await
+    }
+
+    async fn write_source(&mut self, reader: Reader, range: Range<u64>) -> Result<()> {
+        if range.start > range.end {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "inverted write source range",
+            ));
+        }
+        let next = match &self.source {
+            Some((pending, next)) if *pending == range => *next,
+            Some(_) => return self.check_source_finished(),
+            None => range.start,
+        };
+        self.source = Some((range.clone(), next));
+
+        let mut remaining = range.end - next;
+        if remaining > 0 {
+            let mut stream = open_upload_stream(reader, next..range.end).await?;
+            loop {
+                let bs = stream.read().await?;
+                if bs.is_empty() {
+                    break;
+                }
+                remaining = remaining.checked_sub(bs.len() as u64).ok_or_else(|| {
+                    Error::new(ErrorKind::Unexpected, "write source exceeded range")
+                })?;
+                self.send(bs).await?;
+            }
+            if remaining > 0 {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "write source ended early",
+                ));
+            }
+        }
+
+        self.source = None;
+        Ok(())
+    }
+
     async fn close(&mut self) -> Result<Metadata> {
+        self.check_source_finished()?;
+
         // The transfer was already consumed and its outcome failed or is
         // unknown; the remote file may hold partial data. Fail permanently
         // so a retried close can never commit it.

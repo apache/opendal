@@ -36,6 +36,9 @@ fastrace = { version = "0.7.18" }
 http = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
 [dev-dependencies]
 anyhow = "1.0"
 dotenvy = "0.15"

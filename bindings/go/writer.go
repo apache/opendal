@@ -41,7 +41,6 @@ var ErrWriterClosed = errors.New("opendal: writer is closed")
 //   - ctx: The context controlling cancellation and deadlines.
 //   - path: The destination path where the bytes will be written.
 //   - data: The byte slice containing the data to be written.
-//   - opts: Optional write options.
 //
 // # Returns
 //
@@ -59,7 +58,13 @@ var ErrWriterClosed = errors.New("opendal: writer is closed")
 //	}
 //
 // Note: This example assumes proper error handling and import statements.
-func (op *Operator) Write(ctx context.Context, path string, data []byte, opts ...WithWriteFn) (*Metadata, error) {
+func (op *Operator) Write(ctx context.Context, path string, data []byte) (*Metadata, error) {
+	return op.WriteWith(ctx, path, data, nil)
+}
+
+// WriteWith is like [Operator.Write] with explicit write options.
+// Pass nil to use defaults.
+func (op *Operator) WriteWith(ctx context.Context, path string, data []byte, opts *WriteOptions) (*Metadata, error) {
 	inner, release, err := op.acquire()
 	if err != nil {
 		return nil, err
@@ -70,9 +75,8 @@ func (op *Operator) Write(ctx context.Context, path string, data []byte, opts ..
 	}
 
 	var cOpts *opendalWriteOptions
-	if len(opts) > 0 {
-		o := parseWriteOptions(opts...)
-		cOpts, err = newOpendalWriteOptions(op.ffi, o)
+	if opts != nil {
+		cOpts, err = newOpendalWriteOptions(op.ffi, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -139,7 +143,6 @@ func (op *Operator) CreateDir(ctx context.Context, path string) error {
 //
 //   - ctx: The context controlling cancellation and deadlines for opening the writer.
 //   - path: The destination path where data will be written.
-//   - opts: Optional write options.
 //
 // # Returns
 //
@@ -160,7 +163,13 @@ func (op *Operator) CreateDir(ctx context.Context, path string) error {
 //	}
 //
 // Note: This example assumes proper error handling and import statements.
-func (op *Operator) Writer(ctx context.Context, path string, opts ...WithWriteFn) (*Writer, error) {
+func (op *Operator) Writer(ctx context.Context, path string) (*Writer, error) {
+	return op.WriterWith(ctx, path, nil)
+}
+
+// WriterWith is like [Operator.Writer] with explicit write options.
+// Pass nil to use defaults.
+func (op *Operator) WriterWith(ctx context.Context, path string, opts *WriteOptions) (*Writer, error) {
 	opInner, release, err := op.acquire()
 	if err != nil {
 		return nil, err
@@ -171,9 +180,8 @@ func (op *Operator) Writer(ctx context.Context, path string, opts ...WithWriteFn
 	}
 
 	var cOpts *opendalWriteOptions
-	if len(opts) > 0 {
-		o := parseWriteOptions(opts...)
-		cOpts, err = newOpendalWriteOptions(op.ffi, o)
+	if opts != nil {
+		cOpts, err = newOpendalWriteOptions(op.ffi, opts)
 		if err != nil {
 			return nil, err
 		}

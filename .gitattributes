@@ -1,7 +1,8 @@
 website export-ignore
 examples export-ignore
-# The Rust workspace names its example crates explicitly.
+# The Rust and Web Cargo manifests explicitly reference these examples.
 rust/examples -export-ignore
+bindings/web/core/examples -export-ignore
 
 # We will not export unreleased components.
 # If any of these are released, remove the line.

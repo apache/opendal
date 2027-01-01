@@ -26,6 +26,33 @@ def test_concurrent_limit_layer_rejects_zero():
         opendal.layers.ConcurrentLimitLayer(0)
 
 
+@pytest.mark.parametrize("name", ["read_permits", "write_permits", "list_permits"])
+def test_concurrent_limit_layer_rejects_zero_permits(name):
+    with pytest.raises(ConfigInvalid, match=name):
+        opendal.layers.ConcurrentLimitLayer(10, **{name: 0})
+
+
+@pytest.mark.parametrize("list_permits", [None, 1])
+def test_concurrent_limit_layer_allows_io_during_listing(list_permits):
+    layer = opendal.layers.ConcurrentLimitLayer(
+        1, read_permits=2, write_permits=3, list_permits=list_permits
+    )
+    op = (
+        opendal.Operator("memory")
+        .layer(layer)
+        .layer(opendal.layers.TimeoutLayer(timeout=1, io_timeout=1))
+    )
+    op.write("first", b"1")
+    op.write("second", b"2")
+
+    # Without a dedicated list limit, the iterator holds the only default permit.
+    entries = iter(op.list(""))
+    next(entries)
+    op.write("third", b"3")
+    assert op.read("third") == b"3"
+    del entries
+
+
 def test_concurrent_limit_layer_allows_sync_operations():
     op = opendal.Operator("memory").layer(opendal.layers.ConcurrentLimitLayer(1))
     op.write("test", b"hello")

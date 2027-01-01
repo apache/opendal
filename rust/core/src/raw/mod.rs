@@ -53,6 +53,9 @@ pub use ops::*;
 mod glob_matcher;
 pub use glob_matcher::GlobPattern;
 
+mod http_uri;
+pub use http_uri::RedactedHttpUri;
+
 mod http_transport_cache;
 pub use http_transport_cache::HttpTransportCache;
 pub use http_transport_cache::WeakHttpTransporter;

@@ -70,7 +70,7 @@ Keep shared cases in `org.apache.opendal.test.behavior` portable. Gate them with
 JUnit assumptions on `Capability` or `Hints`. Put backend regressions in
 `org.apache.opendal.test.service` and test JNI contracts with explicit local
 operators in ordinary binding tests. Run `just lint` at the repository
-root and remove obsolete entries from the Java allowlist.
+root and remove obsolete entries from `dev/lint/allowlists/`.
 
 For unavoidable [setup exceptions](../../rust/opendal/tests/behavior/README.md#setup-specific-skips),
 use a `TEST_HARNESS` guard for `java`. `OPENDAL_TEST_SKIP` takes comma-separated

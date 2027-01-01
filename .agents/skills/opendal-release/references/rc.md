@@ -111,7 +111,7 @@ find dist -maxdepth 1 -type f | sort
 
 Verify:
 
-- Artifacts exist for every package listed in `dev/src/release/package.rs`.
+- Artifacts exist for every package listed in `dev/release.toml`.
 - Each package group has `.tar.gz`, `.tar.gz.asc`, and `.tar.gz.sha512`.
 - Artifact filenames use package-specific versions, not necessarily `opendal_version`. For example, Java, Python, Node.js, and C/C++ can all differ from each other and from core.
 - There is no obsolete monolithic `apache-opendal-${opendal_version}-src.tar.gz` assumption.

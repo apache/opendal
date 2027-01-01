@@ -99,19 +99,23 @@ impl Service for MockService {
     }
 
     fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
-        unimplemented!()
+        let _span = span!(Level::DEBUG, "mock.read.create");
+        Ok(())
     }
 
     fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
-        unimplemented!()
+        let _span = span!(Level::DEBUG, "mock.write.create");
+        Ok(())
     }
 
     fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
-        unimplemented!()
+        let _span = span!(Level::DEBUG, "mock.delete.create");
+        Ok(())
     }
 
     fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
-        unimplemented!()
+        let _span = span!(Level::DEBUG, "mock.list.create");
+        Ok(())
     }
 
     async fn rename(
@@ -263,6 +267,41 @@ async fn registered_tracing_emits_stat_span() -> Result<()> {
     let _guard = tracing::subscriber::set_default(subscriber);
     assert_eq!(op.stat("object").await?.content_length(), 4);
     assert_eq!(recorder.closed.lock().unwrap().as_slice(), ["stat"]);
+    Ok(())
+}
+
+#[test]
+fn handle_creation_enters_operation_span_and_restores_caller() -> Result<()> {
+    let recorder = SpanRecorder::default();
+    let subscriber = tracing_subscriber::registry().with(recorder.clone());
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let service = TracingLayer::new().apply_service(Arc::new(MockService {
+        closed: recorder.closed.clone(),
+    }));
+    let ctx = OperationContext::default();
+    let caller = span!(Level::DEBUG, "caller");
+    let _enter = caller.enter();
+
+    let _reader = service.read(&ctx, "object", OpRead::default())?;
+    assert_eq!(Span::current().id(), caller.id());
+    let _writer = service.write(&ctx, "object", OpWrite::default())?;
+    assert_eq!(Span::current().id(), caller.id());
+    let _deleter = service.delete(&ctx)?;
+    assert_eq!(Span::current().id(), caller.id());
+    let _lister = service.list(&ctx, "/", OpList::default())?;
+    assert_eq!(Span::current().id(), caller.id());
+
+    let parents = recorder.created_with_parent.lock().unwrap();
+    for operation in ["read", "write", "delete", "list"] {
+        let expected = SpanLink {
+            name: format!("mock.{operation}.create"),
+            parent: Some(operation.to_string()),
+        };
+        assert!(
+            parents.contains(&expected),
+            "missing {expected:?} in {parents:?}"
+        );
+    }
     Ok(())
 }
 

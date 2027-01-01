@@ -164,7 +164,7 @@ func testRenameIfNotExists(ctx context.Context, assert *require.Assertions, op *
 	_, err := op.Write(ctx, src, []byte("winner"))
 	assert.NoError(err)
 
-	err = op.RenameWithOptions(ctx, src, dest, opendal.RenameWithIfNotExists(true))
+	err = op.RenameWith(ctx, src, dest, &opendal.RenameOptions{IfNotExists: true})
 	if !op.Info().GetCapability().RenameWithIfNotExists() {
 		assert.Error(err)
 		assert.Equal(opendal.CodeUnsupported, assertErrorCode(err))
@@ -179,7 +179,7 @@ func testRenameIfNotExists(ctx context.Context, assert *require.Assertions, op *
 
 		_, err = op.Write(ctx, src, []byte("challenger"))
 		assert.NoError(err)
-		err = op.RenameWithOptions(ctx, src, dest, opendal.RenameWithIfNotExists(true))
+		err = op.RenameWith(ctx, src, dest, &opendal.RenameOptions{IfNotExists: true})
 		assert.Error(err)
 		assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 		for path, want := range map[string]string{src: "challenger", dest: "winner"} {

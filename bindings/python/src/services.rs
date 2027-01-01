@@ -40,8 +40,6 @@ pub enum Scheme {
     B2,
     #[cfg(feature = "services-baidu-netdisk")]
     BaiduNetdisk,
-    #[cfg(feature = "services-cacache")]
-    Cacache,
     #[cfg(feature = "services-cos")]
     Cos,
     #[cfg(feature = "services-dashmap")]
@@ -64,8 +62,6 @@ pub enum Scheme {
     Ghac,
     #[cfg(feature = "services-github")]
     Github,
-    #[cfg(feature = "services-gridfs")]
-    Gridfs,
     #[cfg(feature = "services-hdfs-native")]
     HdfsNative,
     #[cfg(feature = "services-hf")]
@@ -77,12 +73,8 @@ pub enum Scheme {
     #[cfg(feature = "services-memcached")]
     Memcached,
     Memory,
-    #[cfg(feature = "services-mini-moka")]
-    MiniMoka,
     #[cfg(feature = "services-moka")]
     Moka,
-    #[cfg(feature = "services-mongodb")]
-    Mongodb,
     #[cfg(feature = "services-mysql")]
     Mysql,
     #[cfg(feature = "services-obs")]
@@ -93,8 +85,6 @@ pub enum Scheme {
     Onedrive,
     #[cfg(feature = "services-oss")]
     Oss,
-    #[cfg(feature = "services-persy")]
-    Persy,
     #[cfg(feature = "services-postgresql")]
     Postgresql,
     #[cfg(feature = "services-s3")]
@@ -111,10 +101,6 @@ pub enum Scheme {
     Seafile,
     #[cfg(feature = "services-sftp")]
     Sftp,
-    #[cfg(feature = "services-sled")]
-    Sled,
-    #[cfg(feature = "services-sqlite")]
-    Sqlite,
     #[cfg(feature = "services-s3")]
     Supabase,
     #[cfg(feature = "services-swift")]
@@ -123,8 +109,6 @@ pub enum Scheme {
     Tos,
     #[cfg(feature = "services-upyun")]
     Upyun,
-    #[cfg(feature = "services-vercel-artifacts")]
-    VercelArtifacts,
     #[cfg(feature = "services-webdav")]
     Webdav,
     #[cfg(feature = "services-webhdfs")]
@@ -185,8 +169,6 @@ impl_enum_to_str!(
         B2 => "b2",
         #[cfg(feature = "services-baidu-netdisk")]
         BaiduNetdisk => "baidu-netdisk",
-        #[cfg(feature = "services-cacache")]
-        Cacache => "cacache",
         #[cfg(feature = "services-cos")]
         Cos => "cos",
         #[cfg(feature = "services-dashmap")]
@@ -209,8 +191,6 @@ impl_enum_to_str!(
         Ghac => "ghac",
         #[cfg(feature = "services-github")]
         Github => "github",
-        #[cfg(feature = "services-gridfs")]
-        Gridfs => "gridfs",
         #[cfg(feature = "services-hdfs-native")]
         HdfsNative => "hdfs-native",
         #[cfg(feature = "services-hf")]
@@ -222,12 +202,8 @@ impl_enum_to_str!(
         #[cfg(feature = "services-memcached")]
         Memcached => "memcached",
         Memory => "memory",
-        #[cfg(feature = "services-mini-moka")]
-        MiniMoka => "mini-moka",
         #[cfg(feature = "services-moka")]
         Moka => "moka",
-        #[cfg(feature = "services-mongodb")]
-        Mongodb => "mongodb",
         #[cfg(feature = "services-mysql")]
         Mysql => "mysql",
         #[cfg(feature = "services-obs")]
@@ -238,8 +214,6 @@ impl_enum_to_str!(
         Onedrive => "onedrive",
         #[cfg(feature = "services-oss")]
         Oss => "oss",
-        #[cfg(feature = "services-persy")]
-        Persy => "persy",
         #[cfg(feature = "services-postgresql")]
         Postgresql => "postgresql",
         #[cfg(feature = "services-s3")]
@@ -256,10 +230,6 @@ impl_enum_to_str!(
         Seafile => "seafile",
         #[cfg(feature = "services-sftp")]
         Sftp => "sftp",
-        #[cfg(feature = "services-sled")]
-        Sled => "sled",
-        #[cfg(feature = "services-sqlite")]
-        Sqlite => "sqlite",
         #[cfg(feature = "services-s3")]
         Supabase => "supabase",
         #[cfg(feature = "services-swift")]
@@ -268,8 +238,6 @@ impl_enum_to_str!(
         Tos => "tos",
         #[cfg(feature = "services-upyun")]
         Upyun => "upyun",
-        #[cfg(feature = "services-vercel-artifacts")]
-        VercelArtifacts => "vercel-artifacts",
         #[cfg(feature = "services-webdav")]
         Webdav => "webdav",
         #[cfg(feature = "services-webhdfs")]

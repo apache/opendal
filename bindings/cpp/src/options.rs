@@ -121,6 +121,9 @@ pub mod ffi {
         override_content_type: OptionalString,
         override_cache_control: OptionalString,
         override_content_disposition: OptionalString,
+        limit: OptionalU64,
+        if_version_match: OptionalString,
+        if_version_not_match: OptionalString,
     }
 
     struct FfiReaderOptions {
@@ -133,6 +136,8 @@ pub mod ffi {
         concurrent: usize,
         chunk: OptionalUsize,
         prefetch: usize,
+        if_version_match: OptionalString,
+        if_version_not_match: OptionalString,
     }
 
     struct FfiWriteOptions {
@@ -148,6 +153,7 @@ pub mod ffi {
         concurrent: usize,
         chunk: OptionalUsize,
         checksum: OptionalWriteChecksum,
+        content_language: OptionalString,
     }
 
     struct FfiCopyOptions {
@@ -158,6 +164,16 @@ pub mod ffi {
         concurrent: usize,
         chunk: OptionalUsize,
         replace_metadata: bool,
+        user_metadata: OptionalStringMap,
+        content_type: OptionalString,
+        content_language: OptionalString,
+        content_disposition: OptionalString,
+        content_encoding: OptionalString,
+        cache_control: OptionalString,
+        if_none_match: OptionalString,
+        if_version_match: OptionalString,
+        if_version_not_match: OptionalString,
+        if_not_changed: OptionalMetadataCondition,
     }
 
     struct FfiRenameOptions {
@@ -376,10 +392,10 @@ impl TryFrom<ffi::FfiReadOptions> for opendal::options::ReadOptions {
         options.override_content_type = optional_string(opts.override_content_type);
         options.override_cache_control = optional_string(opts.override_cache_control);
         options.override_content_disposition = optional_string(opts.override_content_disposition);
+        options.limit = optional_u64(opts.limit);
+        options.if_version_match = optional_string(opts.if_version_match);
+        options.if_version_not_match = optional_string(opts.if_version_not_match);
         // Not exposed in C++ yet:
-        // - `limit`
-        // - `if_version_match`
-        // - `if_version_not_match`
         // - `checksum`
         Ok(options)
     }
@@ -399,9 +415,9 @@ impl TryFrom<ffi::FfiReaderOptions> for opendal::options::ReaderOptions {
         options.concurrent = opts.concurrent;
         options.chunk = optional_usize(opts.chunk);
         options.prefetch = opts.prefetch;
+        options.if_version_match = optional_string(opts.if_version_match);
+        options.if_version_not_match = optional_string(opts.if_version_not_match);
         // Not exposed in C++ yet:
-        // - `if_version_match`
-        // - `if_version_not_match`
         // - `checksum`
         Ok(options)
     }
@@ -424,8 +440,8 @@ impl TryFrom<ffi::FfiWriteOptions> for opendal::options::WriteOptions {
         options.concurrent = opts.concurrent;
         options.chunk = optional_usize(opts.chunk);
         options.checksum = optional_write_checksum(opts.checksum)?;
+        options.content_language = optional_string(opts.content_language);
         // Not exposed in C++ yet:
-        // - `content_language`
         // - `expires`
         // - `if_version_match`
         // - `if_version_not_match`
@@ -444,17 +460,16 @@ impl From<ffi::FfiCopyOptions> for opendal::options::CopyOptions {
         options.concurrent = opts.concurrent;
         options.chunk = optional_usize(opts.chunk);
         options.replace_metadata = opts.replace_metadata;
-        // Not exposed in C++ yet:
-        // - `if_none_match`
-        // - `if_version_match`
-        // - `if_version_not_match`
-        // - `if_not_changed`
-        // - `user_metadata`
-        // - `content_type`
-        // - `content_language`
-        // - `content_disposition`
-        // - `content_encoding`
-        // - `cache_control`
+        options.user_metadata = optional_string_map(opts.user_metadata);
+        options.content_type = optional_string(opts.content_type);
+        options.content_language = optional_string(opts.content_language);
+        options.content_disposition = optional_string(opts.content_disposition);
+        options.content_encoding = optional_string(opts.content_encoding);
+        options.cache_control = optional_string(opts.cache_control);
+        options.if_none_match = optional_string(opts.if_none_match);
+        options.if_version_match = optional_string(opts.if_version_match);
+        options.if_version_not_match = optional_string(opts.if_version_not_match);
+        options.if_not_changed = optional_metadata_condition(opts.if_not_changed);
         options
     }
 }

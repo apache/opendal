@@ -47,8 +47,8 @@ use super::writer::AzdlsWriters;
 use opendal_core::raw::*;
 use opendal_core::*;
 use opendal_service_azure_common::{
-    AzureStorageConfig as AzureConnectionConfig, AzureStorageService,
-    azure_account_name_from_endpoint, azure_config_from_connection_string,
+    AzureStorageConfig as AzureConnectionConfig, AzureStorageService, azure_account_name_from_uri,
+    azure_config_from_connection_string,
 };
 
 impl From<AzureConnectionConfig> for AzdlsConfig {
@@ -112,8 +112,7 @@ impl AzdlsBuilder {
     /// - Azurite: `http://127.0.0.1:10000/devstoreaccount1`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         if !endpoint.is_empty() {
-            // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
-            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+            self.config.endpoint = Some(endpoint.to_string());
         }
 
         self
@@ -276,22 +275,20 @@ impl AzdlsBuilder {
         }?;
         debug!("backend use filesystem {}", filesystem);
 
-        let endpoint = match &self.config.endpoint {
-            Some(endpoint) => {
-                validate_http_endpoint(endpoint)?;
-                Ok(endpoint.trim_end_matches('/').to_string())
-            }
-            None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
+        let endpoint = self.config.endpoint.as_deref().ok_or_else(|| {
+            Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_operation("Builder::build")
-                .with_context("service", AZDLS_SCHEME)),
-        }?;
+                .with_context("service", AZDLS_SCHEME)
+        })?;
+        let uri = parse_http_endpoint(endpoint, Some(http::uri::Scheme::HTTP))?;
+        let endpoint = format_http_endpoint(&uri);
         debug!("backend use endpoint {}", endpoint);
 
         let account_name = self
             .config
             .account_name
             .filter(|name| !name.is_empty())
-            .or_else(|| azure_account_name_from_endpoint(&endpoint));
+            .or_else(|| azure_account_name_from_uri(&uri));
         let account_key = self
             .config
             .account_key
@@ -328,8 +325,8 @@ impl AzdlsBuilder {
             client_secret = client_secret.with_client_secret(v);
         }
         if let Some(v) = authority_host {
-            parse_http_endpoint(v)?;
-            client_secret = client_secret.with_authority_host(v);
+            let authority = parse_http_endpoint(v, None)?;
+            client_secret = client_secret.with_authority_host(format_http_endpoint(&authority));
         }
 
         let has_explicit_client_secret =

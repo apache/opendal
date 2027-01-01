@@ -1,5 +1,15 @@
 # Unreleased
 
+## `OpenDal::IO` uses Ruby's default record separator
+
+Like Ruby's `IO`, `gets`, `readline`, `readlines`, and `each_line` now default
+to `$/`, even when you pass only a byte limit. Pass `"\n"` explicitly to keep
+reading newline-delimited records if your application changes `$/`.
+
+Binary streams now raise `ArgumentError` if `$/` or an explicit separator
+contains non-ASCII characters in another encoding. Pass `separator.b` to
+match its raw bytes, for example `io.gets("é".b)`.
+
 ## `OpenDal::IO` follows Ruby `IO` default encodings
 
 `OpenDal::IO` now follows Ruby's `IO` default external encoding instead of returning `ASCII-8BIT` unconditionally:

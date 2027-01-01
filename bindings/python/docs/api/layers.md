@@ -10,10 +10,13 @@ This page documents all layers in OpenDAL.
 .. autoclass:: opendal.layers.ConcurrentLimitLayer
    :show-inheritance:
 
-   .. py:method:: __new__(limit)
+   .. py:method:: __new__(limit, read_permits=None, write_permits=None, list_permits=None)
       :staticmethod:
 
-      :param limit: Maximum number of concurrent operations. Must be greater than zero.
+      :param limit: Positive number of permits shared by operations without a dedicated limit.
+      :param read_permits: Positive number of permits dedicated to reads. If omitted, reads share ``limit``.
+      :param write_permits: Positive number of permits dedicated to writes. If omitted, writes share ``limit``.
+      :param list_permits: Positive number of permits dedicated to listings. If omitted, listings share ``limit``.
 
 .. autoclass:: opendal.layers.MimeGuessLayer
    :show-inheritance:

@@ -55,13 +55,13 @@ import (
 //
 // Note: This example assumes proper error handling and import statements.
 func (op *Operator) Rename(ctx context.Context, src, dest string) error {
-	return op.RenameWithOptions(ctx, src, dest)
+	return op.RenameWith(ctx, src, dest, nil)
 }
 
-// RenameWithOptions moves src to dest. By default it overwrites an existing file
-// like [Operator.Rename]. Pass RenameWithIfNotExists(true) to require an absent
-// destination on services that support [Capability.RenameWithIfNotExists].
-func (op *Operator) RenameWithOptions(ctx context.Context, src, dest string, opts ...WithRenameFn) error {
+// RenameWith moves src to dest using opts. Passing nil is equivalent to
+// calling [Operator.Rename]. Set [RenameOptions.IfNotExists] to require an
+// absent destination on services that support [Capability.RenameWithIfNotExists].
+func (op *Operator) RenameWith(ctx context.Context, src, dest string, opts *RenameOptions) error {
 	inner, release, err := op.acquire()
 	if err != nil {
 		return err
@@ -72,8 +72,8 @@ func (op *Operator) RenameWithOptions(ctx context.Context, src, dest string, opt
 	}
 
 	var cOpts *opendalRenameOptions
-	if len(opts) > 0 {
-		cOpts, err = newOpendalRenameOptions(op.ffi, parseRenameOptions(opts...))
+	if opts != nil {
+		cOpts, err = newOpendalRenameOptions(op.ffi, opts)
 		if err != nil {
 			return err
 		}

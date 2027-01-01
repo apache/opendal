@@ -96,6 +96,33 @@ test("Web reads reject malformed range options", async (t) => {
   }
 });
 
+test("a bounded forward read checks the adapter range before opening the body", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const unsupported = new OpenDALError("Unsupported", "read", "bounded ranges are unsupported");
+  let opens = 0;
+  adapter.read = async () => ({
+    checkRange() {
+      throw unsupported;
+    },
+    async open() {
+      opens++;
+      return { stream: new Blob(["file contents"]).stream() };
+    },
+  });
+  await using op = new Operator(adapter, instance);
+  await assert.rejects(
+    op.readStream("file", { range: { kind: "forward", offset: 0n, size: 1n } }),
+    (error) => error === unsupported,
+  );
+  const empty = await op.readStream("file", { range: { kind: "forward", offset: 0n, size: 0n } });
+  assert.equal(await new Response(empty.stream).text(), "");
+  assert.equal(opens, 0);
+  const full = await op.readStream("file");
+  assert.equal(await new Response(full.stream).text(), "file contents");
+  assert.equal(opens, 1);
+});
+
 test("registration validates ABI and all aliases before installing any", async () => {
   const registry = memoryRegistry();
   assert.throws(() => registry.register({ ...memory, schemes: ["free", "MEMORY"] }), invalid);
@@ -356,6 +383,31 @@ test("bounded reads settle reader.closed after delivering the final chunk", asyn
   }
 });
 
+test("an abort after staging a single chunk stops the write before close", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const controller = new AbortController();
+  const reason = new Error("cancelled after staging");
+  const openWriter = adapter.write.bind(adapter);
+  adapter.write = async (...args) => {
+    const writer = await openWriter(...args);
+    return {
+      async write(bytes) {
+        await writer.write(bytes);
+        controller.abort(reason);
+      },
+      close: () => writer.close(),
+      abort: () => writer.abort(),
+    };
+  };
+  await using op = new Operator(adapter, instance);
+  await assert.rejects(
+    op.write("file", Uint8Array.of(1), { maxSingleWriteBytes: 1n, signal: controller.signal }),
+    (error) => error === reason,
+  );
+  await assert.rejects(op.stat("file"), { kind: "NotFound" });
+});
+
 test("an abort during writer creation stops the write and cleans up the writer", async () => {
   const instance = await memory.instantiate({});
   const adapter = await instance.createAdapter("memory", [], fetch);
@@ -417,6 +469,44 @@ test("an abort during deleter creation stops the delete", async () => {
   }
 });
 
+test("a later slice failure preserves the error details without mutating the adapter error", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const capability = adapter.capability();
+  adapter.capability = () => ({ ...capability, writeCanMulti: true });
+  const original = Object.freeze(Object.assign(
+    new OpenDALError("RateLimited", "write", "later slice failed"),
+    { retryStatus: "Temporary", context: [["part", "2"]] },
+  ));
+  let writes = 0;
+  let aborts = 0;
+  adapter.write = async () => ({
+    async write() {
+      if (++writes === 2) throw original;
+    },
+    async close() {
+      assert.fail("a failed write must not close");
+    },
+    async abort() {
+      aborts++;
+    },
+  });
+  await using op = new Operator(adapter, instance);
+  const bytes = new Uint8Array(8 * 1024 * 1024 + 1);
+  await assert.rejects(op.write("file", bytes, { maxSingleWriteBytes: BigInt(bytes.length) }), (error) => {
+    assert.ok(error instanceof OpenDALError);
+    assert.equal(error.kind, original.kind);
+    assert.equal(error.operation, original.operation);
+    assert.equal(error.message, original.message);
+    assert.equal(error.context, original.context);
+    assert.equal(error.retryStatus, "Persistent");
+    assert.equal(error.cause, original);
+    return true;
+  });
+  assert.equal(original.retryStatus, "Temporary");
+  assert.equal(aborts, 1);
+});
+
 test("a failed write keeps its original error when abort also fails", async () => {
   const instance = await memory.instantiate({});
   const adapter = await instance.createAdapter("memory", [], fetch);
@@ -465,6 +555,31 @@ test("a failed adapter open keeps its original error when disposal also fails", 
 
   await assert.rejects(registry.load("memory"), (error) => error === original);
   assert.equal(disposals, 1);
+});
+
+test("operator disposal keeps the first failure and attempts both cleanups", async () => {
+  for (const adapterFails of [true, false]) {
+    const instance = await memory.instantiate({});
+    const adapter = await instance.createAdapter("memory", [], fetch);
+    const first = new OpenDALError("PermissionDenied", "dispose", "Adapter cleanup failed");
+    const second = new Error("Instance cleanup failed");
+    const calls = [];
+    adapter[Symbol.asyncDispose] = async () => {
+      calls.push("adapter");
+      if (adapterFails) throw first;
+    };
+    instance[Symbol.asyncDispose] = async () => {
+      calls.push("instance");
+      throw second;
+    };
+    const op = new Operator(adapter, instance);
+    await assert.rejects(
+      op[Symbol.asyncDispose](),
+      (error) => error === (adapterFails ? first : second),
+    );
+    await op[Symbol.asyncDispose]();
+    assert.deepEqual(calls, ["adapter", "instance"]);
+  }
 });
 
 test("concurrent operator disposals wait for the same cleanup", async () => {

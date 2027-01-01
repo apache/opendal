@@ -16,7 +16,9 @@ and the [AI-Assisted Contributions](CONTRIBUTING.md#ai-assisted-contributions)
 policy.
 
 - Do not scan the repository to generate streams of wording tweaks, minor
-  example edits, or isolated test-assertion PRs. If a contributor asks how to
+  example edits, isolated test-assertion PRs, or capability-matrix sweeps that
+  emulate missing operations (`copy`, `rename`, `if_not_exists`) on database or
+  key-value backends without native primitives. If a contributor asks how to
   help or work toward committership, steer them toward real use (such as
   running OpenDAL or replacing an existing storage SDK in a real workflow and
   sharing findings in Discussions), building and verifying a binding or service
@@ -91,9 +93,15 @@ attention and uphold project quality.
   Discussions, grounded Issues or Proposals, and
   [Becoming a Committer](https://opendal.apache.org/community/committers/becoming-a-committer).
 - **Service boundaries:** During triage, propose withholding a `Capability`
-  when the backend protocol cannot meet its contract. Stop review of
-  `rust/services/*` changes that add layer policy or multi-step failure
-  recovery, such as probing after a failed mutation and resending it.
+  when the backend protocol cannot meet its contract natively. Fast-fail and
+  reject `rust/services/*` changes that add layer policy, multi-step failure
+  recovery (such as probing after a failed mutation and resending it), or
+  emulated capabilities on database/key-value backends via manual SQL
+  transactions, isolation-level overrides, `FOR UPDATE` locking, driver
+  cancellation workarounds, or reading a value into memory to delete and
+  re-insert it. Do not request local hardening (such as cancellation guards,
+  trigger tests, or collation edge cases) on top of an emulated capability;
+  question the premise first and close or escalate instead of polishing it.
 - **High-signal comments:** Post review comments only for concrete defects,
   contract or capability mismatches, missing evidence, security risks, or
   maintainability regressions backed by specific code references. Omit filler,
@@ -251,6 +259,7 @@ Repository-wide format checks run from the repository root:
 ```bash
 just fmt --check
 taplo format --check
+just lint
 ```
 
 Code generation and release helpers also run from the repository root:
@@ -316,7 +325,7 @@ When adding or changing a service:
 6. Obtain runtime resources from the operation's `OperationContext` rather than caching them in the service constructed by the builder.
 7. Run focused clippy/tests first, then broaden validation based on the blast radius.
 
-- Keep service crates orthogonal to layers: do not add retry loops, backoff/sleep waits, operation timeouts, concurrency semaphores, read/metadata caches, `warn!`/`info!`/`error!` operational logging, or catch-and-retry recovery inside `rust/services/*`. Return accurate `ErrorKind` and `set_temporary()` so `RetryLayer` and other layers own recovery; if a backend API cannot satisfy a `Capability` natively (for example, an atomic commit API that cannot satisfy idempotent batch delete), withhold the capability instead of orchestrating fallback RPCs.
+- Keep service crates orthogonal to layers: do not add retry loops, backoff/sleep waits, operation timeouts, concurrency semaphores, read/metadata caches, `warn!`/`info!`/`error!` operational logging, catch-and-retry recovery, or manual SQL transaction/locking orchestration inside `rust/services/*`. Return accurate `ErrorKind` and `set_temporary()` so `RetryLayer` and other layers own recovery; if a backend API cannot satisfy a `Capability` natively (for example, an atomic commit API that cannot satisfy idempotent batch delete, or a SQL/KV table lacking native `copy`/`rename`), withhold the capability instead of orchestrating fallback RPCs, transactions, or read-delete-insert value moves.
 
 ### Capabilities and Upstream Bug Workarounds
 
@@ -345,7 +354,7 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 
 - Behavior tests in `rust/opendal/tests/behavior/` verify only portable contracts defined in `rust/core/src/docs/specs/`, gated strictly by `Capability` and `Hints`.
 - In [Java behavior tests](bindings/java/CONTRIBUTING.md#run-behavior-tests), use JUnit assumptions for capability and hint gates. Keep service regressions in the `service` package and local JNI assertions in ordinary tests with explicit operators.
-- Apply the same rules to [shared Python binding tests](bindings/python/CONTRIBUTING.md#running-tests) and [C++ behavior tests](bindings/cpp/CONTRIBUTING.md#test). Use explicit local operators for binding-only contracts and keep backend polling out of shared cases. Run `just lint` and shrink the allowlists as cases migrate.
+- Apply the same rules to [shared Python binding tests](bindings/python/CONTRIBUTING.md#running-tests) and [C++ behavior tests](bindings/cpp/CONTRIBUTING.md#test). Use explicit local operators for binding-only contracts and keep backend polling out of shared cases. Run `just lint` and remove obsolete entries from `dev/lint/allowlists/` as cases migrate.
 - Apply these rules to [shared Go binding tests](bindings/go/CONTRIBUTING.md#behavior-tests). Register stable subtest names before filtering. Use `t.Skip` or `t.Skipf` for unmet prerequisites and keep service-specific cases separate.
 - Keep [C behavior cases](bindings/c/tests/README.md#setup-skips) portable. Declare required capabilities in the suite and keep service configuration in the runner. Use ordinary native tests for local ABI contracts.
 - Apply the same rules to [Ruby service tests](bindings/ruby/CONTRIBUTING.md#service-tests). Use explicit Minitest skips for missing capabilities and keep local binding tests in `bindings/ruby/test/*_test.rb`.

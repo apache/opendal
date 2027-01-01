@@ -43,6 +43,14 @@ use crate::{Copier, Deleter, Lister, Reader, Writer};
 /// thread to drive these tasks while the caller waits. If the task is
 /// cancelled or panics, the call returns [`ErrorKind::Unexpected`].
 ///
+/// Capturing a runtime does not give the operator its own HTTP connection pool.
+/// On native targets, blocking and async operators that use the default reqwest
+/// transport share connection pools. Capture the same long-lived runtime that
+/// runs the requests of the other operators. To use several runtimes, build
+/// separate clients for each one as described in [`ReqwestTransport`].
+///
+/// [`ReqwestTransport`]: https://opendal.apache.org/docs/rust/opendal_http_transport_reqwest/struct.ReqwestTransport.html#tokio-runtimes
+///
 /// # Examples
 ///
 /// ## Init in async context

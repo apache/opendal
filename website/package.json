@@ -3,7 +3,8 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "test": "node --test plugins/ecosystem.test.js plugins/layers.test.js plugins/services.test.js plugins/llms.test.js plugins/local-images.test.js plugins/social-images.test.js plugins/contributors.test.js plugins/blog.test.js src/components/contributors/lib/page.test.mjs",
+    "test": "node --test plugins/community-registry.test.js plugins/ecosystem.test.js plugins/layers.test.js plugins/services.test.js plugins/llms.test.js plugins/local-images.test.js plugins/social-images.test.js plugins/contributors.test.js plugins/blog.test.js src/components/contributors/lib/page.test.mjs",
+    "community-registry": "node scripts/community-registry.mjs",
     "contributors": "node scripts/contributors/index.mjs",
     "docusaurus": "docusaurus",
     "start": "docusaurus start",
@@ -27,7 +28,7 @@
     "@fontsource-variable/noto-sans-sc": "6.0.1",
     "@fontsource-variable/noto-sans-telugu": "6.0.0",
     "@fontsource/noto-sans-math": "6.0.0",
-    "@mdx-js/react": "^3.1.1",
+    "@mdx-js/react": "^3.2.0",
     "@napi-rs/canvas": "1.2.1",
     "badge-maker": "6.0.0",
     "cheerio": "1.2.0",

@@ -38,8 +38,8 @@ use crate::config::GcsGrpcConfig;
 use crate::copier::new_gcs_grpc_copier;
 use crate::core::{ErrorContext, GcsGrpcCore, parse_generation, parse_object, parse_status};
 use crate::deleter::GcsGrpcDeleter;
-use crate::generated::google::storage::v2::GetObjectRequest;
 use crate::lister::GcsGrpcLister;
+use crate::proto::GetObjectRequest;
 use crate::reader::GcsGrpcReader;
 use crate::writer::GcsGrpcWriter;
 
@@ -278,7 +278,7 @@ impl Builder for GcsGrpcBuilder {
 }
 
 fn build_endpoint(endpoint: &str) -> Result<Endpoint> {
-    let mut endpoint_builder = Endpoint::from(parse_http_endpoint(endpoint)?);
+    let mut endpoint_builder = Endpoint::from(parse_http_endpoint(endpoint, None)?);
     if endpoint_builder.uri().scheme() == Some(&http::uri::Scheme::HTTPS) {
         endpoint_builder = endpoint_builder
             .tls_config(ClientTlsConfig::new().with_webpki_roots())

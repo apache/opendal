@@ -21,15 +21,21 @@ import React from "react";
 import Layout from "@theme/Layout";
 import CatalogArticle from "../ui/CatalogArticle";
 import Link from "@docusaurus/Link";
+import useBrokenLinks from "@docusaurus/useBrokenLinks";
 import { useBaseUrlUtils } from "@docusaurus/useBaseUrl";
 import { CommunityBadge } from "../ui/Community";
 import { CatalogSearch, EmptyResults, FilterGroup, useCatalogFilters } from "../ui/CatalogFilters";
 import styles from "./styles.module.css";
 import catalog from "./catalog.module.css";
+import community from "../ui/community.module.css";
+
+const LISTING_GUIDE_URL =
+  "https://github.com/apache/opendal/blob/main/website/data/services/README.md";
 
 const sources = { all: "All", builtin: "Built-in", community: "Community" };
 
 export default function ServicesIndex({ data }) {
+  useBrokenLinks().collectAnchor("add-a-service");
   const { services, categories, capabilityFieldCount, capabilityServiceCount } = data;
   const { withBaseUrl } = useBaseUrlUtils();
   const { query, source, category, update, reset } = useCatalogFilters({
@@ -61,10 +67,16 @@ export default function ServicesIndex({ data }) {
     >
       <CatalogArticle className={styles.page}>
         <header className={styles.header}>
-          <h1 className={styles.title}>Services</h1>
+          <div className={community.headerRow}>
+            <h1 className={styles.title}>Services</h1>
+            <Link className={community.headerAction} to="#add-a-service">
+              Add a community service
+            </Link>
+          </div>
           <p className={styles.subtitle}>
             Choose a storage backend to see how to connect it to OpenDAL.
-            Community services ship separately from Apache OpenDAL.
+            Community services are maintained independently outside the Apache
+            Software Foundation.
           </p>
         </header>
 
@@ -150,6 +162,53 @@ export default function ServicesIndex({ data }) {
             </ul>
           </section>
         ))}
+
+        <section
+          id="add-a-service"
+          className={community.callout}
+          aria-labelledby="add-a-service-heading"
+        >
+          <h2 id="add-a-service-heading" className={community.calloutTitle}>
+            Add a community service
+          </h2>
+          <p>
+            Maintain a storage backend for OpenDAL? Open a pull request that
+            adds one JavaScript module under <code>website/data/services/</code>.
+            We list community services that:
+          </p>
+          <ul className={community.calloutList}>
+            <li>
+              have a published release on a public package registry (crates.io,
+              PyPI, or Maven Central) compatible with a released OpenDAL
+              version;
+            </li>
+            <li>
+              have a public repository with an open-source license, a README,
+              and an issue tracker;
+            </li>
+            <li>
+              state that they are community-maintained outside the ASF, note
+              that the Apache OpenDAL PMC does not maintain, endorse, support,
+              or handle security issues for them, and follow the{" "}
+              <Link to="https://www.apache.org/foundation/marks/">
+                ASF trademark policy
+              </Link>
+              ;
+            </li>
+            <li>
+              provide a verified quickstart of at most 15 lines.
+            </li>
+          </ul>
+          <p className={community.calloutNote}>
+            Community services are not ASF releases and are never added to the
+            download page. Apache OpenDAL maintainers may remove a listing if
+            the package is unavailable, unmaintained, incompatible, or violates
+            ASF trademark or conduct policies.
+          </p>
+          <Link className={community.calloutAction} to={LISTING_GUIDE_URL}>
+            Read the listing guide →
+          </Link>
+        </section>
       </CatalogArticle>
     </Layout>
   );

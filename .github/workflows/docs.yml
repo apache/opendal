@@ -69,8 +69,6 @@ jobs:
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
         with:
-          need-rocksdb: true
-          need-protoc: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Rust Nightly
@@ -506,6 +504,9 @@ jobs:
             (github.event_name == 'schedule' ||
             (github.event_name == 'workflow_dispatch' && inputs.deploy-gh-pages && !inputs.deploy-nightlies)) }}
         run: pnpm contributors
+
+      - name: Fetch community registry metadata
+        run: pnpm community-registry
 
       - name: Build
         run: |

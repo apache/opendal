@@ -18,7 +18,6 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::raw::oio::MultipartPart;
 use crate::{Error, ErrorKind, Result};
@@ -47,7 +46,7 @@ enum WriteResumeState {
         parts: Vec<MultipartPart>,
     },
     Block {
-        blocks: Vec<(Uuid, u64)>,
+        blocks: Vec<(String, u64)>,
     },
     GcsResumable {
         session_uri: String,
@@ -135,7 +134,7 @@ impl WriteResumeToken {
         Ok((upload_id.clone(), parts.clone()))
     }
 
-    pub(crate) fn block(blocks: &[(Uuid, u64)]) -> Self {
+    pub(crate) fn block(blocks: &[(String, u64)]) -> Self {
         Self {
             version: VERSION,
             state: WriteResumeState::Block {
@@ -144,7 +143,7 @@ impl WriteResumeToken {
         }
     }
 
-    pub(crate) fn blocks(&self) -> Result<Vec<(Uuid, u64)>> {
+    pub(crate) fn blocks(&self) -> Result<Vec<(String, u64)>> {
         if self.version != VERSION {
             return Err(invalid_token());
         }
@@ -155,11 +154,11 @@ impl WriteResumeToken {
             return Err(invalid_token());
         }
         let mut total = 0u64;
-        for &(_, size) in blocks {
-            if size == 0 {
+        for (id, size) in blocks {
+            if id.is_empty() || *size == 0 {
                 return Err(invalid_token());
             }
-            total = total.checked_add(size).ok_or_else(invalid_token)?;
+            total = total.checked_add(*size).ok_or_else(invalid_token)?;
         }
         Ok(blocks.clone())
     }
@@ -257,7 +256,7 @@ mod tests {
                 .is_err()
         );
 
-        let block_token = WriteResumeToken::block(&[(Uuid::nil(), 16)]);
+        let block_token = WriteResumeToken::block(&[("block".to_string(), 16)]);
         assert_eq!(
             block_token.multipart_parts().err().unwrap().kind(),
             ErrorKind::ConfigInvalid
@@ -266,15 +265,23 @@ mod tests {
 
     #[test]
     fn block_and_gcs_tokens_validate_and_redact() {
-        let id = Uuid::nil();
-        let valid = WriteResumeToken::block(&[(id, 32), (id, 64)]);
+        let id = "private/opaque+id";
+        let valid = WriteResumeToken::block(&[(id.to_string(), 32), (id.to_string(), 64)]);
         assert_eq!(valid.offset(), 96);
-        assert_eq!(valid.blocks().unwrap(), vec![(id, 32), (id, 64)]);
+        assert!(!format!("{valid:?}").contains(id));
+        assert_eq!(
+            valid.blocks().unwrap(),
+            vec![(id.to_string(), 32), (id.to_string(), 64)]
+        );
 
         assert!(WriteResumeToken::block(&[]).blocks().is_err());
-        assert!(WriteResumeToken::block(&[(id, 0)]).blocks().is_err());
         assert!(
-            WriteResumeToken::block(&[(id, u64::MAX), (id, 1)])
+            WriteResumeToken::block(&[(id.to_string(), 0)])
+                .blocks()
+                .is_err()
+        );
+        assert!(
+            WriteResumeToken::block(&[(id.to_string(), u64::MAX), (id.to_string(), 1)])
                 .blocks()
                 .is_err()
         );

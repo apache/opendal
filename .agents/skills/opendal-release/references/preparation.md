@@ -12,7 +12,7 @@ Repository paths and shell commands are relative to the repository root.
 
 2. Consult the sources relevant to the preparation work. Reuse unchanged sources already read in this checkout:
    - `website/community/release/release.md`
-   - `dev/src/release/package.rs`
+   - `dev/release.toml`
    - `.github/workflows/release_*.yml`
    - `.github/workflows/bootstrap_rust_crates.yml`
    - `.github/scripts/release_rust/bootstrap.py`
@@ -22,7 +22,7 @@ Repository paths and shell commands are relative to the repository root.
 3. Determine versions:
    - `opendal_version`: final release version, for example `0.56.0`.
    - `release_version`: RC version, for example `0.56.0-rc.4`.
-   - Package-specific versions from `dev/src/release/package.rs`.
+   - Package-specific versions from `dev/release.toml`.
    - Existing RC numbers. Use the next RC number only when the previous RC is intentionally abandoned because artifacts or release gates failed, the vote failed, or the release manager explicitly wants a new commit included.
 
 ## Weekly Version Planning

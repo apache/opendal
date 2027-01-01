@@ -28,12 +28,19 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { validateCommunityEntry, REGISTRIES } = require("./community-entry");
+const {
+  DEFAULT_REGISTRY_FILE,
+  REGISTRIES,
+  applyRegistryOverlay,
+  loadRegistryOverlay,
+  validateCommunityEntry,
+} = require("./community-entry");
 
 const ECOSYSTEM_DIR = path.resolve(__dirname, "../data/ecosystem");
 
 const KINDS = {
   integration: { label: "Integration", plural: "Integrations" },
+  extension: { label: "Extension", plural: "Extensions" },
   tool: { label: "Tool", plural: "Tools" },
 };
 
@@ -43,7 +50,7 @@ function joinUrl(parts) {
   return joined.startsWith("/") ? joined : `/${joined}`;
 }
 
-function loadEntry(file) {
+function loadEntry(file, registry) {
   // Drop the cached module so `docusaurus start` picks up edits.
   delete require.cache[require.resolve(file)];
   const entry = require(file);
@@ -58,15 +65,15 @@ function loadEntry(file) {
   if (errors.length > 0) {
     throw new Error(`${path.basename(file)}:\n  - ${errors.join("\n  - ")}`);
   }
-  return { slug, ...entry };
+  return { slug, ...applyRegistryOverlay(entry, registry) };
 }
 
 // Loads and validates every project module, sorted by name.
-function loadEcosystem(dir = ECOSYSTEM_DIR) {
+function loadEcosystem(dir = ECOSYSTEM_DIR, registry = loadRegistryOverlay()) {
   return fs
     .readdirSync(dir)
     .filter((file) => file.endsWith(".js"))
-    .map((file) => loadEntry(path.join(dir, file)))
+    .map((file) => loadEntry(path.join(dir, file), registry))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -94,7 +101,7 @@ function ecosystemDocsPlugin(context) {
     name: "opendal-ecosystem-docs",
 
     getPathsToWatch() {
-      return [path.join(ECOSYSTEM_DIR, "*.js")];
+      return [path.join(ECOSYSTEM_DIR, "*.js"), DEFAULT_REGISTRY_FILE];
     },
 
     async loadContent() {

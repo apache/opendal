@@ -17,15 +17,20 @@
 
 use std::env;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::time::Duration;
 
 use libtest_mimic::{Arguments, Completion, Trial};
-use opendal_core::{Configurator, EntryMode, Operator, Result};
+use opendal_core::{Configurator, EntryMode, ErrorKind, Operator, Result};
 use opendal_service_redis::{REDIS_SCHEME, RedisConfig};
+use tokio::runtime::Runtime;
 use uuid::Uuid;
 
-fn main() {
+fn live(
+    name: &'static str,
+    case: impl FnOnce(RedisConfig, Runtime) -> Result<Completion> + Send + 'static,
+) -> Trial {
     let selected = env::var("OPENDAL_TEST").as_deref() == Ok(REDIS_SCHEME);
-    let test = Trial::ignorable_test("test_redis_list_literal_prefix", move || {
+    Trial::ignorable_test(name, move || {
         if !selected {
             return Ok(Completion::ignored_with("requires OPENDAL_TEST=redis"));
         }
@@ -46,6 +51,16 @@ fn main() {
         #[cfg(feature = "rustls")]
         let _ = rustls::crypto::ring::default_provider().install_default();
         opendal_executor_tokio::install_default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        Ok(case(config, runtime)?)
+    })
+    .with_ignored_flag(!selected)
+}
+
+fn main() {
+    let list = live("test_redis_list_literal_prefix", |config, runtime| {
         let cluster = config.cluster_endpoints.is_some();
         let op = Operator::new(config.into_builder())?;
         if cluster && !op.info().capability().list() {
@@ -53,9 +68,6 @@ fn main() {
                 "Redis Cluster does not support listing",
             ));
         }
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
         let prefix = "literal[*]?\\/";
         let keys = [
             (format!("{prefix}a.jpg"), "data"),
@@ -83,9 +95,106 @@ fn main() {
         result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
         cleanup?;
         Ok(Completion::Completed)
+    });
+    let tests = vec![
+        list,
+        write_test("test_redis_write_if_not_exists", None, conditional_create),
+        write_test(
+            "test_redis_write_if_not_exists_default_ttl",
+            Some(Duration::from_secs(3)),
+            conditional_expiration,
+        ),
+        write_test(
+            "test_redis_write_if_not_exists_race",
+            None,
+            concurrent_create,
+        ),
+    ];
+    libtest_mimic::run(&Arguments::from_args(), tests).exit();
+}
+
+fn write_test(
+    name: &'static str,
+    default_ttl: Option<Duration>,
+    case: impl AsyncFnOnce(&Operator) -> Result<()> + Send + 'static,
+) -> Trial {
+    live(name, move |mut config, runtime| {
+        let cluster = config.cluster_endpoints.is_some();
+        config.default_ttl = default_ttl;
+        let op = Operator::new(config.into_builder())?;
+        if cluster && !op.info().capability().write_with_if_not_exists() {
+            return Ok(Completion::ignored_with(
+                "Redis conditional writes require a standalone connection",
+            ));
+        }
+        let result = catch_unwind(AssertUnwindSafe(|| runtime.block_on(case(&op))));
+        let cleanup = runtime.block_on(op.delete("key"));
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+        cleanup?;
+        Ok(Completion::Completed)
     })
-    .with_ignored_flag(!selected);
-    libtest_mimic::run(&Arguments::from_args(), vec![test]).exit();
+}
+
+async fn conditional_create(op: &Operator) -> Result<()> {
+    let mut writer = op.writer_with("key").if_not_exists(true).await?;
+    writer.write("buffered").await?;
+    op.write_with("key", "original").if_not_exists(true).await?;
+
+    let err = writer.close().await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+    assert!(!err.is_temporary());
+    let err = op
+        .write_with("key", "replacement")
+        .if_not_exists(true)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+    assert!(!err.is_temporary());
+    assert_eq!(op.read("key").await?.to_vec(), b"original");
+    Ok(())
+}
+
+async fn conditional_expiration(op: &Operator) -> Result<()> {
+    op.write_with("key", "").if_not_exists(true).await?;
+    assert!(op.read("key").await?.is_empty());
+    let err = op
+        .write_with("key", "replacement")
+        .if_not_exists(true)
+        .expires(Duration::from_secs(60))
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+    assert!(!err.is_temporary());
+    assert!(op.read("key").await?.is_empty());
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while op.exists("key").await? {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok(())
+    })
+    .await
+    .expect("the rejected write must preserve the original expiration")
+}
+
+async fn concurrent_create(op: &Operator) -> Result<()> {
+    let write = async |value: &'static str| op.write_with("key", value).if_not_exists(true).await;
+    let (a, b, c) = tokio::join!(write("a"), write("b"), write("c"));
+    let mut winners = 0;
+    for (value, result) in [("a", a), ("b", b), ("c", c)] {
+        match result {
+            Ok(_) => {
+                winners += 1;
+                assert_eq!(op.read("key").await?.to_vec(), value.as_bytes());
+            }
+            Err(err) => {
+                assert_eq!(err.kind(), ErrorKind::ConditionNotMatch, "{err:?}");
+                assert!(!err.is_temporary(), "{err:?}");
+            }
+        }
+    }
+    assert_eq!(winners, 1);
+    Ok(())
 }
 
 async fn check_listing(op: &Operator, prefix: &str) -> Result<()> {

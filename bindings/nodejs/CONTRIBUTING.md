@@ -89,7 +89,7 @@ Contains the following tools:
 
 ## Test
 
-Shared cases in `tests/suites/` verify portable contracts and Node.js guarantees such as option forwarding, native types, error mapping, and stream lifetimes. Use capability gates and explicit Vitest skips. Keep service names, environment switches, early returns that skip tests, and backend polling out of these cases. Put local Memory or fs checks in ordinary `tests/*.test.mjs` files with an explicit operator and service-specific checks in `tests/live/`. Run `just lint` from the repository root. Only remove entries from `.github/scripts/test_behavior/nodejs-allowlist.txt`.
+Shared cases in `tests/suites/` verify portable contracts and Node.js guarantees such as option forwarding, native types, error mapping, and stream lifetimes. Use capability gates and explicit Vitest skips. Keep service names, environment switches, early returns that skip tests, and backend polling out of these cases. Put local Memory or fs checks in ordinary `tests/*.test.mjs` files with an explicit operator and service-specific checks in `tests/live/`. Run `just lint` from the repository root. Only remove entries from `dev/lint/allowlists/`.
 
 For a [setup exception](../../rust/opendal/tests/behavior/README.md#setup-specific-skips), target the `nodejs` harness. List tests with `OPENDAL_TEST=memory pnpm exec vitest list tests/service.test.mjs`. Use the case-sensitive suite and test names after `Behavior Test`, joining words with underscores and replacing punctuation and spaces with a single underscore. For example, `OPENDAL_TEST_SKIP=get_capability,async_tests_test_check` skips only those cases. Unknown, ambiguous, duplicate, and malformed names fail the run. To retry a case, unset the variable and use Vitest's `-t` filter.
 

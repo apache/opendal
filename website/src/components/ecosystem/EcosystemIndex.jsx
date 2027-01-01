@@ -21,6 +21,7 @@ import React from "react";
 import Layout from "@theme/Layout";
 import CatalogArticle from "../ui/CatalogArticle";
 import Link from "@docusaurus/Link";
+import useBrokenLinks from "@docusaurus/useBrokenLinks";
 import { usePluginData } from "@docusaurus/useGlobalData";
 import languages from "@site/data/bindings";
 import { CommunityBadge, LanguageIcon, PackageLabel, RichText } from "../ui/Community";
@@ -31,6 +32,7 @@ const LISTING_GUIDE_URL =
   "https://github.com/apache/opendal/blob/main/website/data/ecosystem/README.md";
 
 export default function EcosystemIndex() {
+  useBrokenLinks().collectAnchor("add-your-project");
   const { entries, kinds } = usePluginData("opendal-ecosystem-docs");
   const { query, kind, language, update, reset } = useCatalogFilters({
     kind: entries.map((entry) => entry.kind),
@@ -60,13 +62,18 @@ export default function EcosystemIndex() {
   return (
     <Layout
       title="Ecosystem"
-      description="Community-maintained integrations and tools that build on Apache OpenDAL, with installation steps, quickstarts, and upstream links."
+      description="Community-maintained integrations, extensions, and tools that build on Apache OpenDAL, with installation steps, quickstarts, and upstream links."
     >
       <CatalogArticle className={styles.page}>
         <header className={styles.header}>
-          <h1 className={styles.title}>Ecosystem</h1>
+          <div className={styles.headerRow}>
+            <h1 className={styles.title}>Ecosystem</h1>
+            <Link className={styles.headerAction} to="#add-your-project">
+              Add your project
+            </Link>
+          </div>
           <p className={styles.subtitle}>
-            Integrations and tools that build on OpenDAL. Each page
+            Integrations, extensions, and tools that build on OpenDAL. Each page
             shows how to install the project, a minimal quickstart, and where its
             code lives.
           </p>
@@ -80,9 +87,11 @@ export default function EcosystemIndex() {
               Software Foundation (ASF).
             </strong>{" "}
             Each project&apos;s maintainers govern and release it on their own
-            schedule. Community releases are not ASF releases and carry no ASF
-            endorsement; this site links to them and hosts no community
-            artifacts. Check each repository for support and compatibility.
+            schedule. Community releases are not ASF releases, and the Apache
+            OpenDAL PMC does not maintain, audit, endorse, support, or handle
+            security issues for them. This site links to upstream packages and
+            hosts no community artifacts. Check each repository for support and
+            compatibility.
           </p>
         </aside>
 
@@ -140,8 +149,12 @@ export default function EcosystemIndex() {
           </ul>
         )}
 
-        <section className={styles.callout} aria-labelledby="add-your-project">
-          <h2 id="add-your-project" className={styles.calloutTitle}>
+        <section
+          id="add-your-project"
+          className={styles.callout}
+          aria-labelledby="add-your-project-heading"
+        >
+          <h2 id="add-your-project-heading" className={styles.calloutTitle}>
             Add your project
           </h2>
           <p>
@@ -150,24 +163,34 @@ export default function EcosystemIndex() {
             list projects that:
           </p>
           <ul className={styles.calloutList}>
-            <li>build on a released OpenDAL crate or binding;</li>
+            <li>
+              have a published release on a public package registry (crates.io,
+              PyPI, or Maven Central) that builds on a released OpenDAL crate or
+              binding;
+            </li>
             <li>
               have a public repository with an open-source license, a README,
               and an issue tracker;
             </li>
             <li>
-              state that they are community-maintained outside the ASF and
-              follow the{" "}
+              state that they are community-maintained outside the ASF, note
+              that the Apache OpenDAL PMC does not maintain, endorse, support,
+              or handle security issues for them, and follow the{" "}
               <Link to="https://www.apache.org/foundation/marks/">
                 ASF trademark policy
               </Link>
               ;
             </li>
             <li>
-              provide a quickstart of at most 15 lines that works with the
-              listed version.
+              provide a verified quickstart of at most 15 lines.
             </li>
           </ul>
+          <p className={styles.calloutNote}>
+            Community projects are not ASF releases and are never added to the
+            download page. Apache OpenDAL maintainers may remove a listing if
+            the package is unavailable, unmaintained, incompatible, or violates
+            ASF trademark or conduct policies.
+          </p>
           <Link className={styles.calloutAction} to={LISTING_GUIDE_URL}>
             Read the listing guide →
           </Link>

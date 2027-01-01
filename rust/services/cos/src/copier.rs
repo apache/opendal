@@ -228,24 +228,22 @@ impl oio::MultipartCopy for CosCopier {
             .expect("multipart copy source ETag is loaded before initiating the upload");
         let from = build_absolute_path(&self.core.root, &self.from);
         let to = build_absolute_path(&self.core.root, &self.to);
-        let (_, authority) = self
-            .core
-            .endpoint
-            .split_once("://")
-            .expect("COS endpoint has a scheme");
+        let part_number = part_number + 1;
+        let uri = format!(
+            "{}/{}?partNumber={part_number}&uploadId={}",
+            self.core.endpoint,
+            percent_encode_path(&to),
+            percent_encode_path(upload_id),
+        )
+        .parse::<http::Uri>()
+        .map_err(new_http_uri_invalid_error)?;
+        let authority = uri.authority().expect("COS requests use an absolute URI");
         let mut source = format!("{authority}/{}", percent_encode_path(&from));
         if let Some(version) = self.args.source_version() {
             source.push_str("?versionId=");
             source.push_str(&percent_encode_path(version));
         }
-        let part_number = part_number + 1;
-        let url = format!(
-            "{}/{}?partNumber={part_number}&uploadId={}",
-            self.core.endpoint,
-            percent_encode_path(&to),
-            percent_encode_path(upload_id),
-        );
-        let req = Request::put(url)
+        let req = Request::put(uri)
             .extension(Operation::Copy)
             .extension(ServiceOperation("UploadPartCopy"))
             .header(CONTENT_LENGTH, 0)

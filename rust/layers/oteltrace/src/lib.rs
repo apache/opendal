@@ -230,6 +230,7 @@ impl Service for OtelTraceService {
         span.set_attribute(KeyValue::new("path", path.to_string()));
         span.set_attribute(KeyValue::new("args", format!("{args:?}")));
         let cx = TraceContext::current_with_span(span);
+        let _guard = cx.clone().attach();
         self.inner
             .read(ctx, path, args)
             .map(|r| OtelTraceWrapper::new(cx, r))
@@ -241,6 +242,7 @@ impl Service for OtelTraceService {
         span.set_attribute(KeyValue::new("path", path.to_string()));
         span.set_attribute(KeyValue::new("args", format!("{args:?}")));
         let cx = TraceContext::current_with_span(span);
+        let _guard = cx.clone().attach();
         self.inner
             .write(ctx, path, args)
             .map(|r| OtelTraceWrapper::new(cx, r))
@@ -327,6 +329,7 @@ impl Service for OtelTraceService {
         span.set_attribute(KeyValue::new("path", path.to_string()));
         span.set_attribute(KeyValue::new("args", format!("{args:?}")));
         let cx = TraceContext::current_with_span(span);
+        let _guard = cx.clone().attach();
         self.inner
             .list(ctx, path, args)
             .map(|s| OtelTraceWrapper::new(cx, s))

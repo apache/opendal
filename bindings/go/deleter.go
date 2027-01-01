@@ -66,7 +66,7 @@ type Deleter struct {
 
 // Deleter creates a Deleter that removes many paths.
 //
-// Deleter runs one backend task at a time. Use [Operator.DeleterWithOptions]
+// Deleter runs one backend task at a time. Use [Operator.DeleterWith]
 // to set the concurrency limit.
 //
 // # Parameters
@@ -84,23 +84,23 @@ type Deleter struct {
 //   - Prefer Operator.WithDeleter, which pairs the release with the queueing for
 //     the caller.
 func (op *Operator) Deleter(ctx context.Context) (*Deleter, error) {
-	return op.DeleterWithOptions(ctx)
+	return op.DeleterWith(ctx, nil)
 }
 
-// DeleterWithOptions creates a [Deleter] with the given options.
-// For example, DeleterWithConcurrent(4) allows up to four in-flight backend
-// tasks. Without options it behaves like [Operator.Deleter].
+// DeleterWith creates a [Deleter] with the given options.
+// Passing nil is equivalent to calling [Operator.Deleter]. Set
+// [DeleterOptions.Concurrent] to limit the number of in-flight backend tasks.
 //
 // The context controls creation only. Call [Deleter.Close] to finish pending
 // deletions and release the handle, or [Deleter.Discard] to release it early.
-func (op *Operator) DeleterWithOptions(ctx context.Context, opts ...WithDeleterFn) (*Deleter, error) {
+func (op *Operator) DeleterWith(ctx context.Context, opts *DeleterOptions) (*Deleter, error) {
 	opInner, release, err := op.acquire()
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 	inner, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalDeleter, error) {
-		return op.ffi.operatorDeleter(opInner, token, opts...)
+		return op.ffi.operatorDeleter(opInner, token, opts)
 	})
 	if err != nil {
 		return nil, err
@@ -323,11 +323,11 @@ func (op *Operator) Remove(ctx context.Context, paths []string) error {
 	})
 }
 
-func (ffi *bindings) operatorDeleter(op *opendalOperator, cancel *opendalCancelToken, opts ...WithDeleterFn) (*opendalDeleter, error) {
+func (ffi *bindings) operatorDeleter(op *opendalOperator, cancel *opendalCancelToken, opts *DeleterOptions) (*opendalDeleter, error) {
 	var cOpts *opendalDeleterOptions
-	if len(opts) > 0 {
+	if opts != nil {
 		var err error
-		cOpts, err = newOpendalDeleterOptions(ffi, parseDeleterOptions(opts...))
+		cOpts, err = newOpendalDeleterOptions(ffi, opts)
 		if err != nil {
 			return nil, err
 		}

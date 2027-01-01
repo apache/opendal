@@ -51,7 +51,7 @@ func TestDeleterCreationReportsAndFreesNativeError(t *testing.T) {
 	}
 }
 
-func TestDeleterWithOptionsReachesC(t *testing.T) {
+func TestDeleterWithReachesC(t *testing.T) {
 	for _, limit := range []uint{0, 1, 4} {
 		ffi := &bindings{}
 		op := &Operator{ffi: ffi, inner: &opendalOperator{}}
@@ -79,7 +79,7 @@ func TestDeleterWithOptionsReachesC(t *testing.T) {
 			calls = append(calls, "free")
 		}
 		ffi.cDeleterFree = func(*opendalDeleter) {}
-		d, err := op.DeleterWithOptions(context.Background(), DeleterWithConcurrent(8), nil, DeleterWithConcurrent(limit))
+		d, err := op.DeleterWith(context.Background(), &DeleterOptions{Concurrent: limit})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +94,7 @@ func TestDeleterWithOptionsReachesC(t *testing.T) {
 	}
 }
 
-func TestDeleterWithOptionsOnMemory(t *testing.T) {
+func TestDeleterWithOnMemory(t *testing.T) {
 	requireLocalCLibrary(t)
 	op, err := NewOperator("memory", nil)
 	if err != nil {
@@ -108,7 +108,7 @@ func TestDeleterWithOptionsOnMemory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	d, err := op.DeleterWithOptions(ctx, DeleterWithConcurrent(2))
+	d, err := op.DeleterWith(ctx, &DeleterOptions{Concurrent: 2})
 	if err != nil {
 		t.Fatal(err)
 	}

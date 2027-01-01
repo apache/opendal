@@ -140,9 +140,10 @@ def test_c_go_docs_name_released_api(generated):
     methods = set(re.findall(r"^func \(\w+ \*?(\w+)\) (\w+)\(", sources, re.MULTILINE))
     released = {key for spec in c_options.RELEASED_OPTIONS for key, _, _ in spec.fields}
     comments = "\n".join(line for line in go.splitlines() if line.lstrip().startswith("//"))
+    option_fields = tuple(f"{name}." for name in c_options.GO_STRUCT_OPTIONS)
     for span in set(re.findall(r"`([^`\n]+)`", comments)):
         assert "::" not in span and span not in released
-        if span.startswith(("CopyOptions.", "WriteOptions.")):
+        if span.startswith(option_fields):
             struct, field = span.split(".")
             fields = go.split(f"type {struct} struct {{", 1)[1].split("\n}", 1)[0]
             assert re.search(rf"^\t{re.escape(field)} ", fields, re.MULTILINE)

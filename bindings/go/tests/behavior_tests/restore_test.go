@@ -39,11 +39,11 @@ func testRestoreWithIfNotExists(ctx context.Context, assert *require.Assertions,
 	assert.NoError(err)
 	version, ok := meta.Version()
 	assert.True(ok, "expected a stored version")
-	opts := []opendal.WithRestoreFn{opendal.RestoreWithVersion(version), opendal.RestoreWithIfNotExists(true)}
+	opts := &opendal.RestoreOptions{Version: &version, IfNotExists: true}
 
 	_, err = op.Write(ctx, path, []byte("replacement"))
 	assert.NoError(err)
-	err = op.Restore(ctx, path, opts...)
+	err = op.RestoreWith(ctx, path, opts)
 	assert.Error(err)
 	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 	data, err := op.Read(ctx, path)
@@ -51,7 +51,7 @@ func testRestoreWithIfNotExists(ctx context.Context, assert *require.Assertions,
 	assert.Equal([]byte("replacement"), data)
 
 	assert.NoError(op.Delete(ctx, path))
-	assert.NoError(op.Restore(ctx, path, opts...))
+	assert.NoError(op.RestoreWith(ctx, path, opts))
 	data, err = op.Read(ctx, path)
 	assert.NoError(err)
 	assert.Equal([]byte("original"), data)

@@ -66,8 +66,25 @@ whether you set `OPENDAL_C_LIB_PATH` or use the system loader.
 The first operator also resolves `opendal_operator_rename_with_options_and_cancel`
 and the `opendal_rename_options_*` functions, even for callers that only use
 `Operator.Rename`. Upgrade your external `libopendal_c` with the Go binding.
-Bundled releases already pair the two. Use `Operator.RenameWithOptions` with
-`RenameWithIfNotExists(true)` to protect an existing destination.
+Bundled releases already pair the two.
+
+#### Rename, deleter and restore options
+
+Calls to `Rename`, `Deleter` and `Restore` without options need no changes.
+Replace `RenameWithOptions` and `DeleterWithOptions` with `RenameWith` and
+`DeleterWith`. Move optional arguments on `Restore` to `RestoreWith`.
+Each method takes a pointer to an options struct. Passing `nil` selects
+the defaults.
+
+| Previous call | New call |
+| --- | --- |
+| `op.RenameWithOptions(ctx, src, dst, opendal.RenameWithIfNotExists(true))` | `op.RenameWith(ctx, src, dst, &opendal.RenameOptions{IfNotExists: true})` |
+| `op.DeleterWithOptions(ctx, opendal.DeleterWithConcurrent(4))` | `op.DeleterWith(ctx, &opendal.DeleterOptions{Concurrent: 4})` |
+| `op.Restore(ctx, path, opendal.RestoreWithVersion(id), opendal.RestoreWithIfNotExists(true))` | `op.RestoreWith(ctx, path, &opendal.RestoreOptions{Version: &id, IfNotExists: true})` |
+
+Replace slices of `WithRenameFn`, `WithDeleterFn` and `WithRestoreFn` with
+the corresponding structs. A nil `RestoreOptions.Version` omits the version,
+while `new("")` forwards an explicit empty string.
 
 #### Native IPFS, IPMFS, TiKV, and monoiofs service removal
 
@@ -95,9 +112,9 @@ When `ok` is true, `digest` is a Go-owned copy of the raw bytes.
 
 #### Deleter concurrency
 
-Use `op.DeleterWithOptions(ctx, opendal.DeleterWithConcurrent(4))` to allow
-up to four in-flight backend tasks. Existing `Deleter` and `WithDeleter`
-calls keep their signatures and run one backend task at a time.
+Set `DeleterOptions.Concurrent` to 4 to allow up to four in-flight backend
+tasks. Existing `Deleter` and `WithDeleter` calls keep their signatures and
+run one backend task at a time.
 
 The first operator resolves `opendal_operator_deleter_with_options` and the
 `opendal_deleter_options_*` symbols even if you omit the option. Rebuild or
@@ -130,8 +147,8 @@ for the native snapshot layout.
 #### Restore a file
 
 Use `Operator.Restore(ctx, path)` to recover a deleted file. To recover a
-specific version only while the path is empty, pass `RestoreWithVersion(id)`
-and `RestoreWithIfNotExists(true)` together.
+specific version only while the path is empty, set `RestoreOptions.Version`
+and `RestoreOptions.IfNotExists` together on `RestoreWith`.
 
 The first operator resolves `opendal_operator_restore_with_cancel` and the
 `opendal_restore_options_*` functions even if you never call `Restore`.

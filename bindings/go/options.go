@@ -755,49 +755,28 @@ func newOpendalDeleteOptions(ffi *bindings, o *deleteOptions) (*opendalDeleteOpt
 	return cOpts, nil
 }
 
-// WithDeleterFn is a functional option for creating a `Deleter`.
+// DeleterOptions configures [Operator.DeleterWith].
 //
 // # Groups
-//   - Execution: `DeleterWithConcurrent`.
-type WithDeleterFn func(*deleterOptions)
-
-// DeleterWithConcurrent sets the concurrent option.
-//
-// Maximum number of in-flight backend tasks.
-//
-// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
-// task handles an individual deletion or one batch when the service
-// supports batching. A service can use multiple requests to process a
-// single task.
-//
-// A value of 0 leaves it unset.
-func DeleterWithConcurrent(concurrent uint) WithDeleterFn {
-	return func(o *deleterOptions) {
-		o.concurrent = concurrent
-	}
-}
-
-type deleterOptions struct {
-	concurrent uint
-}
-
-func parseDeleterOptions(opts ...WithDeleterFn) *deleterOptions {
-	o := &deleterOptions{}
-	for _, opt := range opts {
-		if opt == nil {
-			continue
-		}
-		opt(o)
-	}
-	return o
+//   - Execution: `DeleterOptions.Concurrent`.
+type DeleterOptions struct {
+	// Maximum number of in-flight backend tasks.
+	//
+	// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+	// task handles an individual deletion or one batch when the service
+	// supports batching. A service can use multiple requests to process a
+	// single task.
+	//
+	// A value of 0 leaves it unset.
+	Concurrent uint
 }
 
 // newOpendalDeleterOptions builds the C options from o. On error it frees
 // them. On success, the caller frees the handle, which owns copies of its inputs.
-func newOpendalDeleterOptions(ffi *bindings, o *deleterOptions) (*opendalDeleterOptions, error) {
+func newOpendalDeleterOptions(ffi *bindings, o *DeleterOptions) (*opendalDeleterOptions, error) {
 	cOpts := ffi.cDeleterOptionsNew()
-	if o.concurrent != 0 {
-		ffi.cDeleterOptionsSetConcurrent(cOpts, o.concurrent)
+	if o.Concurrent != 0 {
+		ffi.cDeleterOptionsSetConcurrent(cOpts, o.Concurrent)
 	}
 	return cOpts, nil
 }
@@ -2440,7 +2419,7 @@ func newOpendalCopyOptions(ffi *bindings, o *CopyOptions) (*opendalCopyOptions, 
 	return cOpts, nil
 }
 
-// WithRenameFn is a functional option for rename operations.
+// RenameOptions configures [Operator.RenameWith].
 //
 // The condition checks the destination file, never the source. A missing
 // source fails the rename with an `*Error` whose `Code()` is `CodeNotFound`; when a
@@ -2449,49 +2428,30 @@ func newOpendalCopyOptions(ffi *bindings, o *CopyOptions) (*opendalCopyOptions, 
 //
 // See the conditional operation specification
 // for the complete cross-operation contract.
-type WithRenameFn func(*renameOptions)
-
-// RenameWithIfNotExists sets the if_not_exists option.
-//
-// Rename only when no file exists at the destination path.
-//
-// The condition succeeds when the destination path is empty. An
-// existing destination file fails the rename with
-// an `*Error` whose `Code()` is `CodeConditionNotMatch`.
-//
-// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
-// service does not advertise
-// `Capability.RenameWithIfNotExists`.
-func RenameWithIfNotExists(ifNotExists bool) WithRenameFn {
-	return func(o *renameOptions) {
-		o.ifNotExists = ifNotExists
-	}
-}
-
-type renameOptions struct {
-	ifNotExists bool
-}
-
-func parseRenameOptions(opts ...WithRenameFn) *renameOptions {
-	o := &renameOptions{}
-	for _, opt := range opts {
-		if opt == nil {
-			continue
-		}
-		opt(o)
-	}
-	return o
+type RenameOptions struct {
+	// Rename only when no file exists at the destination path.
+	//
+	// The condition succeeds when the destination path is empty. An
+	// existing destination file fails the rename with
+	// an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+	//
+	// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+	// service does not advertise
+	// `Capability.RenameWithIfNotExists`.
+	IfNotExists bool
 }
 
 // newOpendalRenameOptions builds the C options from o. On error it frees
 // them. On success, the caller frees the handle, which owns copies of its inputs.
-func newOpendalRenameOptions(ffi *bindings, o *renameOptions) (*opendalRenameOptions, error) {
+func newOpendalRenameOptions(ffi *bindings, o *RenameOptions) (*opendalRenameOptions, error) {
 	cOpts := ffi.cRenameOptionsNew()
-	ffi.cRenameOptionsSetIfNotExists(cOpts, o.ifNotExists)
+	ffi.cRenameOptionsSetIfNotExists(cOpts, o.IfNotExists)
 	return cOpts, nil
 }
 
-// WithRestoreFn is a functional option for restore operations.
+// RestoreOptions configures [Operator.RestoreWith].
+//
+// A nil string pointer omits the option. An empty string is an explicit value.
 //
 // The condition checks the file currently stored at the restore path. The
 // selected version remains the source of the restore, and the restore may
@@ -2499,67 +2459,37 @@ func newOpendalRenameOptions(ffi *bindings, o *renameOptions) (*opendalRenameOpt
 //
 // See the conditional operation specification
 // for the complete cross-operation contract.
-type WithRestoreFn func(*restoreOptions)
+type RestoreOptions struct {
+	// Restore this historical version as the current version.
+	//
+	// This selects which stored version the restore promotes; it is not a
+	// condition on the file at the restore path.
+	//
+	// Check `Capability.RestoreWithVersion` before using this
+	// option.
+	Version *string
 
-// RestoreWithVersion sets the version option.
-//
-// Restore this historical version as the current version.
-//
-// This selects which stored version the restore promotes; it is not a
-// condition on the file at the restore path.
-//
-// Check `Capability.RestoreWithVersion` before using this
-// option.
-//
-// An empty string is an explicit value. Omit this option to leave it unset.
-func RestoreWithVersion(version string) WithRestoreFn {
-	return func(o *restoreOptions) {
-		o.version = &version
-	}
-}
-
-// RestoreWithIfNotExists sets the if_not_exists option.
-//
-// Restore the selected version only when no file currently exists at
-// the restore path.
-//
-// The condition succeeds when the restore path is empty. An existing
-// file fails the restore with an `*Error` whose `Code()` is `CodeConditionNotMatch`,
-// which protects recovery workflows from overwriting a file recreated
-// after the version to restore was selected.
-//
-// This option requires `RestoreWithVersion`; setting it without
-// a version returns an `*Error` whose `Code()` is `CodeConfigInvalid`. The operation
-// returns an `*Error` whose `Code()` is `CodeUnsupported` when the service does not
-// advertise `Capability.RestoreWithIfNotExists`.
-func RestoreWithIfNotExists(ifNotExists bool) WithRestoreFn {
-	return func(o *restoreOptions) {
-		o.ifNotExists = ifNotExists
-	}
-}
-
-type restoreOptions struct {
-	version     *string
-	ifNotExists bool
-}
-
-func parseRestoreOptions(opts ...WithRestoreFn) *restoreOptions {
-	o := &restoreOptions{}
-	for _, opt := range opts {
-		if opt == nil {
-			continue
-		}
-		opt(o)
-	}
-	return o
+	// Restore the selected version only when no file currently exists at
+	// the restore path.
+	//
+	// The condition succeeds when the restore path is empty. An existing
+	// file fails the restore with an `*Error` whose `Code()` is `CodeConditionNotMatch`,
+	// which protects recovery workflows from overwriting a file recreated
+	// after the version to restore was selected.
+	//
+	// This option requires `RestoreOptions.Version`; setting it without
+	// a version returns an `*Error` whose `Code()` is `CodeConfigInvalid`. The operation
+	// returns an `*Error` whose `Code()` is `CodeUnsupported` when the service does not
+	// advertise `Capability.RestoreWithIfNotExists`.
+	IfNotExists bool
 }
 
 // newOpendalRestoreOptions builds the C options from o. On error it frees
 // them. On success, the caller frees the handle, which owns copies of its inputs.
-func newOpendalRestoreOptions(ffi *bindings, o *restoreOptions) (*opendalRestoreOptions, error) {
+func newOpendalRestoreOptions(ffi *bindings, o *RestoreOptions) (*opendalRestoreOptions, error) {
 	cOpts := ffi.cRestoreOptionsNew()
-	if o.version != nil {
-		ptr, err := BytePtrFromString(*o.version)
+	if o.Version != nil {
+		ptr, err := BytePtrFromString(*o.Version)
 		if err != nil {
 			ffi.cRestoreOptionsFree(cOpts)
 			return nil, err
@@ -2567,7 +2497,7 @@ func newOpendalRestoreOptions(ffi *bindings, o *restoreOptions) (*opendalRestore
 		ffi.cRestoreOptionsSetVersion(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-	ffi.cRestoreOptionsSetIfNotExists(cOpts, o.ifNotExists)
+	ffi.cRestoreOptionsSetIfNotExists(cOpts, o.IfNotExists)
 	return cOpts, nil
 }
 

@@ -16,7 +16,9 @@ and the [AI-Assisted Contributions](CONTRIBUTING.md#ai-assisted-contributions)
 policy.
 
 - Do not scan the repository to generate streams of wording tweaks, minor
-  example edits, or isolated test-assertion PRs. If a contributor asks how to
+  example edits, isolated test-assertion PRs, or capability-matrix sweeps that
+  emulate missing operations (`copy`, `rename`, `if_not_exists`) on database or
+  key-value backends without native primitives. If a contributor asks how to
   help or work toward committership, steer them toward real use (such as
   running OpenDAL or replacing an existing storage SDK in a real workflow and
   sharing findings in Discussions), building and verifying a binding or service
@@ -91,9 +93,15 @@ attention and uphold project quality.
   Discussions, grounded Issues or Proposals, and
   [Becoming a Committer](https://opendal.apache.org/community/committers/becoming-a-committer).
 - **Service boundaries:** During triage, propose withholding a `Capability`
-  when the backend protocol cannot meet its contract. Stop review of
-  `rust/services/*` changes that add layer policy or multi-step failure
-  recovery, such as probing after a failed mutation and resending it.
+  when the backend protocol cannot meet its contract natively. Fast-fail and
+  reject `rust/services/*` changes that add layer policy, multi-step failure
+  recovery (such as probing after a failed mutation and resending it), or
+  emulated capabilities on database/key-value backends via manual SQL
+  transactions, isolation-level overrides, `FOR UPDATE` locking, driver
+  cancellation workarounds, or reading a value into memory to delete and
+  re-insert it. Do not request local hardening (such as cancellation guards,
+  trigger tests, or collation edge cases) on top of an emulated capability;
+  question the premise first and close or escalate instead of polishing it.
 - **High-signal comments:** Post review comments only for concrete defects,
   contract or capability mismatches, missing evidence, security risks, or
   maintainability regressions backed by specific code references. Omit filler,
@@ -317,7 +325,7 @@ When adding or changing a service:
 6. Obtain runtime resources from the operation's `OperationContext` rather than caching them in the service constructed by the builder.
 7. Run focused clippy/tests first, then broaden validation based on the blast radius.
 
-- Keep service crates orthogonal to layers: do not add retry loops, backoff/sleep waits, operation timeouts, concurrency semaphores, read/metadata caches, `warn!`/`info!`/`error!` operational logging, or catch-and-retry recovery inside `rust/services/*`. Return accurate `ErrorKind` and `set_temporary()` so `RetryLayer` and other layers own recovery; if a backend API cannot satisfy a `Capability` natively (for example, an atomic commit API that cannot satisfy idempotent batch delete), withhold the capability instead of orchestrating fallback RPCs.
+- Keep service crates orthogonal to layers: do not add retry loops, backoff/sleep waits, operation timeouts, concurrency semaphores, read/metadata caches, `warn!`/`info!`/`error!` operational logging, catch-and-retry recovery, or manual SQL transaction/locking orchestration inside `rust/services/*`. Return accurate `ErrorKind` and `set_temporary()` so `RetryLayer` and other layers own recovery; if a backend API cannot satisfy a `Capability` natively (for example, an atomic commit API that cannot satisfy idempotent batch delete, or a SQL/KV table lacking native `copy`/`rename`), withhold the capability instead of orchestrating fallback RPCs, transactions, or read-delete-insert value moves.
 
 ### Capabilities and Upstream Bug Workarounds
 

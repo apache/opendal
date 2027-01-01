@@ -30,7 +30,7 @@ def test_list_and_filter(tmp_path):
         return {line.split(maxsplit=1)[0] for line in output.splitlines()}
 
     all_rules = names()
-    assert len(all_rules) == 19
+    assert len(all_rules) == 20
     assert names("service") == {name for name in all_rules if name.startswith("service_")}
     assert names("deps_exclude_url", "behavior_no_silent_skip") == {
         "deps_exclude_url",

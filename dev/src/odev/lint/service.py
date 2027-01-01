@@ -58,8 +58,14 @@ METRICS = Lint(
     "Service metrics bypass consistent operation labels and recording policy.",
     "Remove metrics instrumentation and use a metrics layer.",
 )
+TRANSACTION = Lint(
+    "service_no_sql_transaction",
+    "Keep manual SQL transactions and row-locking orchestration out of services.",
+    "Emulating missing capabilities with SQL transactions, isolation overrides, or row locks violates the service adapter boundary.",
+    "Execute single native backend statements and withhold capabilities the backend cannot satisfy natively.",
+)
 
-LINTS = [RETRY, RATE_LIMIT, CACHE, LOG, TRACING, METRICS, HTTP_ENDPOINT]
+LINTS = [RETRY, RATE_LIMIT, CACHE, LOG, TRACING, METRICS, TRANSACTION, HTTP_ENDPOINT]
 PACKAGES = {
     "backon": RETRY,
     "governor": RATE_LIMIT,
@@ -68,6 +74,22 @@ PACKAGES = {
     "lru": CACHE,
     "quick_cache": CACHE,
 }
+SQL_CLIENTS = {"sqlx", "tokio_postgres", "postgres", "rusqlite", "mysql_async", "mysql"}
+SQL_TRANSACTION_CLAUSES = re.compile(
+    r"(?<![A-Za-z0-9_])("
+    r"START(?:\s|\\[nrt])+TRANSACTION|"
+    r"BEGIN(?:\s|\\[nrt])+TRANSACTION|"
+    r"BEGIN(?:\s|\\[nrt])+IMMEDIATE|"
+    r"BEGIN(?:\s|\\[nrt])+EXCLUSIVE|"
+    r"BEGIN(?:\s|\\[nrt])+ISOLATION(?:\s|\\[nrt])+LEVEL|"
+    r"SET(?:\s|\\[nrt])+TRANSACTION|"
+    r"ISOLATION(?:\s|\\[nrt])+LEVEL|"
+    r"FOR(?:\s|\\[nrt])+UPDATE|"
+    r"FOR(?:\s|\\[nrt])+SHARE|"
+    r"LOCK(?:\s|\\[nrt])+IN(?:\s|\\[nrt])+SHARE(?:\s|\\[nrt])+MODE"
+    r")(?![A-Za-z0-9_])",
+    re.IGNORECASE,
+)
 
 
 def manifests(root):
@@ -158,6 +180,8 @@ def policy(path, aliases, *, imported=False, macro=False):
         return LOG
     if macro and path in {"warn", "info", "error"}:
         return LOG
+    if parts[:1] == ["sqlx"] and parts[-1] in {"Transaction", "Acquire", "Connection"}:
+        return TRANSACTION
 
 
 def paths_in(node):
@@ -181,12 +205,40 @@ def paths_in(node):
         yield node, text(node)
 
 
-def source(path, aliases, endpoints):
+def sql_string_literals(node):
+    if node.type in {"attribute_item", "inner_attribute_item"}:
+        return
+    if node.type in {"string_literal", "raw_string_literal"}:
+        yield node
+        return
+    for child in children(node):
+        yield from sql_string_literals(child)
+
+
+def source(path, aliases, endpoints, *, uses_sql_client=False):
     root = parse(path)
     reported = set()
     for node in walk(root):
         for violation in endpoints.inspect(path, node):
             yield HTTP_ENDPOINT, violation
+        if uses_sql_client and node.type == "call_expression":
+            func = node.child_by_field_name("function")
+            if func and func.type == "generic_function":
+                func = func.child_by_field_name("function")
+            if func and func.type == "field_expression":
+                field = func.child_by_field_name("field")
+                if field and text(field) in {"begin", "begin_with"}:
+                    line = field.start_point.row + 1
+                    if (TRANSACTION, line) not in reported:
+                        reported.add((TRANSACTION, line))
+                        yield (
+                            TRANSACTION,
+                            Violation.source(
+                                path,
+                                line,
+                                f"service starts manual SQL transaction via `.{text(field)}(...)`",
+                            ),
+                        )
         for site, value in paths_in(node):
             if value in {"time::sleep", "time::timeout_at"} and any(
                 item.type == "use_declaration"
@@ -207,6 +259,20 @@ def source(path, aliases, endpoints):
                     rule,
                     Violation.source(path, line, f"service uses `{value}`"),
                 )
+    if uses_sql_client:
+        for literal in sql_string_literals(root):
+            if SQL_TRANSACTION_CLAUSES.search(text(literal)):
+                line = literal.start_point.row + 1
+                if (TRANSACTION, line) not in reported:
+                    reported.add((TRANSACTION, line))
+                    yield (
+                        TRANSACTION,
+                        Violation.source(
+                            path,
+                            line,
+                            "manual SQL transaction or locking orchestration in service code",
+                        ),
+                    )
 
 
 def production_files(src):
@@ -243,7 +309,8 @@ def check(paths):
                 raise ValueError(f"{manifest}: missing package.name")
             name = doc["package"]["name"].removeprefix("opendal-service-")
             endpoints = Endpoints(name)
+            uses_sql_client = bool(SQL_CLIENTS.intersection(aliases.values()))
             for path in production_files(manifest.parent / "src"):
-                yield from source(path, aliases, endpoints)
+                yield from source(path, aliases, endpoints, uses_sql_client=uses_sql_client)
             for violation in endpoints.finish():
                 yield HTTP_ENDPOINT, violation

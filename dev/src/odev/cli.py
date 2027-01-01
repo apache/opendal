@@ -26,6 +26,7 @@ from .lint import (
     behavior_ci,
     behavior_coverage,
     behavior_portability,
+    core,
     dependencies,
     generated,
     service,
@@ -102,6 +103,7 @@ def run_lint(lint, args):
     if not portable:
         modules.extend(
             [
+                core,
                 dependencies,
                 behavior_portability,
                 behavior_coverage,

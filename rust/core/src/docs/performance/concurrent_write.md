@@ -96,6 +96,10 @@ input. `concurrent` does not change the SFTP pipeline depth.
 FTP streams the input in order over one data connection and ignores
 `concurrent`. A retry continues from the next unsent byte.
 
+HDFS Native streams the input in order to the open HDFS file writer and ignores
+`concurrent`. A temporary source error resumes from the next unsent byte; a
+failure after opening the destination can leave a partial file.
+
 The write side retains stream buffers per active request. Account separately
 for source prefetch, read concurrency, and layers that cache whole objects.
 Use separate concurrency limit pools so uploads waiting for reads cannot

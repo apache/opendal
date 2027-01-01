@@ -580,17 +580,6 @@ externally. The create-only condition protects creation alone. A later
 failure can leave an empty file or earlier chunks, and another writer can
 replace the file between creation and append.
 
-## WebHDFS does not repeat an upload with an unknown outcome
-
-If the connection breaks during an upload to WebHDFS, the reply is lost, or the
-server returns an error such as 503, the write now fails with a permanent error.
-`RetryLayer` no longer repeats it, because a DataNode can still handle the first
-attempt later and replace the complete file with a partial one.
-
-Handle the error by writing the whole file again with a new writer. A write that
-went directly to the target may have left a partial file there. With
-`atomic_write_dir`, overwriting in several chunks keeps the old file in this case.
-
 ## Remove no-op S3 and OSS config options
 
 The S3 and OSS builders no longer accept `enable_versioning`,

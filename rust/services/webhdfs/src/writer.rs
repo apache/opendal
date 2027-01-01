@@ -20,7 +20,7 @@ use std::sync::Mutex;
 use std::sync::PoisonError;
 
 use bytes::Buf;
-use http::StatusCode;
+use http::{Response, StatusCode};
 use uuid::Uuid;
 
 use super::core::parse_error;
@@ -30,8 +30,11 @@ use opendal_core::raw::oio;
 use opendal_core::raw::*;
 use opendal_core::*;
 
-pub type WebhdfsWriters =
-    TwoWays<oio::BlockWriter<WebhdfsWriter>, oio::AppendWriter<WebhdfsWriter>>;
+pub type WebhdfsWriters = ThreeWays<
+    oio::BlockWriter<WebhdfsWriter>,
+    oio::AppendWriter<WebhdfsWriter>,
+    oio::OneShotWriter<WebhdfsWriter>,
+>;
 
 /// Commit progress of a multi-block write.
 ///
@@ -94,6 +97,16 @@ impl WebhdfsWriter {
             Phase::Renaming => format!("{staged}, unless it has already moved to the target"),
         };
         err.with_context("staged_data", hint)
+    }
+
+    fn finish_create(resp: Response<Buffer>) -> Result<Metadata> {
+        match resp.status() {
+            StatusCode::CREATED | StatusCode::OK => Ok(MetadataBuilder::unknown().build()),
+            _ => Err(parse_error(
+                ErrorContext::new(ServiceOperation("Create")),
+                resp,
+            )),
+        }
     }
 
     async fn commit(&self, staged: &str, sources: Vec<String>) -> Result<Metadata> {
@@ -223,15 +236,7 @@ impl oio::BlockWrite for WebhdfsWriter {
             .core
             .webhdfs_create_object(&self.ctx, &self.path, Some(size), &self.op, body)
             .await?;
-
-        let status = resp.status();
-        match status {
-            StatusCode::CREATED | StatusCode::OK => Ok(MetadataBuilder::unknown().build()),
-            _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("Create")),
-                resp,
-            )),
-        }
+        Self::finish_create(resp)
     }
 
     async fn write_block(&self, block_id: &str, size: u64, body: Buffer) -> Result<()> {
@@ -251,15 +256,31 @@ impl oio::BlockWrite for WebhdfsWriter {
                 body,
             )
             .await?;
+        Self::finish_create(resp).map(|_| ())
+    }
 
-        let status = resp.status();
-        match status {
-            StatusCode::CREATED | StatusCode::OK => Ok(()),
-            _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("Create")),
-                resp,
-            )),
-        }
+    fn can_write_source(&self) -> bool {
+        self.core.atomic_write_dir.is_some()
+    }
+
+    async fn write_block_source(
+        &self,
+        block_id: &str,
+        reader: Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let Some(ref atomic_write_dir) = self.core.atomic_write_dir else {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "write multi is not supported when atomic is not set",
+            ));
+        };
+        let path = block_path(atomic_write_dir, block_id)?;
+        let resp = self
+            .core
+            .webhdfs_create_object_source(&self.ctx, &path, &self.op, reader, range)
+            .await?;
+        Self::finish_create(resp).map(|_| ())
     }
 
     async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata> {
@@ -326,6 +347,25 @@ impl oio::BlockWrite for WebhdfsWriter {
     }
 }
 
+/// Writes reader input straight to the target when there is no `atomic_write_dir`.
+impl oio::OneShotWrite for WebhdfsWriter {
+    async fn write_once(&self, bs: Buffer) -> Result<Metadata> {
+        oio::BlockWrite::write_once(self, bs.len() as u64, bs).await
+    }
+
+    async fn write_once_source(
+        &self,
+        reader: Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<Metadata> {
+        let resp = self
+            .core
+            .webhdfs_create_object_source(&self.ctx, &self.path, &self.op, reader, range)
+            .await?;
+        Self::finish_create(resp)
+    }
+}
+
 impl oio::AppendWrite for WebhdfsWriter {
     async fn offset(&self) -> Result<u64> {
         let resp = self
@@ -385,10 +425,13 @@ impl oio::AppendWrite for WebhdfsWriter {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
+    use std::time::Duration;
 
     use asyncband::once::OnceCell;
-    use http::{Request, Response};
-    use oio::BlockWrite;
+    use http::Request;
+    use oio::{BlockWrite, ReadStream};
+    use opendal_executor_tokio::TokioExecutor;
+    use opendal_layer_retry::RetryLayer;
 
     use super::*;
 
@@ -879,6 +922,314 @@ mod tests {
             sent(&requests),
             ["CONCAT", "MKDIRS", "DELETE", "DELETE", "DELETE"]
         );
+        Ok(())
+    }
+
+    enum Upload {
+        Status(StatusCode),
+        /// Redirect to another DataNode.
+        Redirect(StatusCode, &'static str),
+        /// Break the connection after the first bytes.
+        Broken,
+    }
+
+    #[derive(Default)]
+    struct Recorded {
+        /// Every request as `op path`.
+        requests: Vec<String>,
+        uploads: Vec<(String, Vec<u8>)>,
+    }
+
+    /// Answers metadata requests with success and scripts the data uploads.
+    struct UploadTransport {
+        uploads: Mutex<VecDeque<Upload>>,
+        recorded: Arc<Mutex<Recorded>>,
+    }
+
+    impl HttpTransport for UploadTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            assert_eq!(req.uri().host(), Some("namenode"), "upload must stream");
+            let path = req.uri().path().trim_start_matches("/webhdfs/v1/");
+            let query = req.uri().query().unwrap();
+            let op = query.split('&').next().unwrap().trim_start_matches("op=");
+            let param = |name| query.split('&').find_map(|v| v.strip_prefix(name));
+            let request = match op {
+                "CREATE" => {
+                    assert_eq!(param("overwrite="), Some("true"));
+                    assert_eq!(param("noredirect="), Some("true"));
+                    format!("{op} {path}")
+                }
+                "CONCAT" => format!("{op} {path} {}", param("sources=").unwrap()),
+                "RENAME" => format!("{op} {path} {}", param("destination=").unwrap()),
+                _ => format!("{op} {path}"),
+            };
+            self.recorded.lock().unwrap().requests.push(request);
+            let body = match op {
+                "CREATE" => format!(r#"{{"Location":"http://datanode/{path}?token=a%2Fb"}}"#),
+                _ => r#"{"boolean":true}"#.to_string(),
+            };
+            Ok(Response::new(HttpBody::from_buffer(Buffer::from(body))))
+        }
+
+        async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+            let (parts, mut body) = req.into_parts();
+            assert_eq!(parts.method, "PUT");
+            let token = match parts.uri.host() {
+                Some("datanode") => "token=a%2Fb",
+                _ => "token=c",
+            };
+            assert_eq!(parts.uri.query(), Some(token));
+            assert_eq!(
+                parts.headers[http::header::CONTENT_LENGTH],
+                body.size().unwrap().to_string()
+            );
+            assert_eq!(
+                parts.headers[http::header::CONTENT_TYPE],
+                "application/octet-stream"
+            );
+            let upload = self.uploads.lock().unwrap().pop_front();
+            let upload = upload.unwrap_or(Upload::Status(StatusCode::CREATED));
+            let target = parts.uri.to_string();
+            let target = target.split_once('?').unwrap().0.to_string();
+            let content = match upload {
+                Upload::Broken => body.read().await?,
+                _ => body.to_buffer().await?,
+            };
+            self.recorded
+                .lock()
+                .unwrap()
+                .uploads
+                .push((target, content.to_vec()));
+            let resp = Response::builder();
+            let resp = match upload {
+                Upload::Status(status) => resp.status(status),
+                Upload::Redirect(status, location) => {
+                    resp.status(status).header(http::header::LOCATION, location)
+                }
+                Upload::Broken => {
+                    return Err(
+                        Error::new(ErrorKind::Unexpected, "connection reset").set_temporary()
+                    );
+                }
+            };
+            Ok(resp.body(HttpBody::empty()).unwrap())
+        }
+    }
+
+    fn destination(
+        atomic_write_dir: Option<&str>,
+        uploads: impl IntoIterator<Item = Upload>,
+    ) -> Result<(Operator, Arc<Mutex<Recorded>>)> {
+        let recorded = Arc::new(Mutex::new(Recorded::default()));
+        let transport = UploadTransport {
+            uploads: Mutex::new(uploads.into_iter().collect()),
+            recorded: recorded.clone(),
+        };
+        let mut builder = crate::Webhdfs::default().endpoint("http://namenode");
+        if let Some(dir) = atomic_write_dir {
+            builder = builder.atomic_write_dir(dir);
+        }
+        let op = Operator::new(builder)?
+            .with_context(
+                OperationContext::new()
+                    .with_http_transport(HttpTransporter::new(transport))
+                    .with_executor(Executor::with(TokioExecutor::default())),
+            )
+            .layer(
+                RetryLayer::new()
+                    .with_min_delay(Duration::from_millis(1))
+                    .with_max_times(1),
+            );
+        Ok((op, recorded))
+    }
+
+    async fn source() -> Result<Reader> {
+        let op = Operator::new(services::Memory::default())?;
+        op.write("input", "0123456789").await?;
+        // Small chunks make every upload consist of several buffers.
+        op.reader_with("input").chunk(2).await
+    }
+
+    const OCTET_STREAM: &str = "application/octet-stream";
+
+    /// Replace the random block IDs by their position in the first upload order.
+    fn normalize(recorded: &Recorded) -> (Vec<String>, Vec<(String, String)>) {
+        let mut ids: Vec<&str> = Vec::new();
+        for (target, _) in &recorded.uploads {
+            if let Some((_, id)) = target.split_once("/tmp/")
+                && !ids.contains(&id)
+            {
+                ids.push(id);
+            }
+        }
+        let name = |v: &str| {
+            ids.iter()
+                .enumerate()
+                .fold(v.to_owned(), |v, (i, id)| v.replace(id, &format!("#{i}")))
+        };
+        (
+            recorded.requests.iter().map(|v| name(v)).collect(),
+            recorded
+                .uploads
+                .iter()
+                .map(|(target, content)| {
+                    (name(target), String::from_utf8(content.clone()).unwrap())
+                })
+                .collect(),
+        )
+    }
+
+    fn uploads<const N: usize>(expected: [(&str, &str); N]) -> Vec<(String, String)> {
+        expected
+            .iter()
+            .map(|(target, content)| (target.to_string(), content.to_string()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn reader_chunks_become_staged_blocks() -> Result<()> {
+        let (op, recorded) = destination(Some("tmp/"), [])?;
+        op.write_with("dest", (source().await?, 1..10))
+            .content_type(OCTET_STREAM)
+            .chunk(4)
+            .await?;
+        let (requests, sent) = normalize(&recorded.lock().unwrap());
+        assert_eq!(
+            requests,
+            [
+                "CREATE tmp/#0",
+                "CREATE tmp/#1",
+                "CREATE tmp/#2",
+                "CONCAT tmp/#0 /tmp/#1%2C/tmp/#2",
+                "DELETE dest",
+                "RENAME tmp/#0 /dest",
+            ]
+        );
+        assert_eq!(
+            sent,
+            uploads([
+                ("http://datanode/tmp/#0", "1234"),
+                ("http://datanode/tmp/#1", "5678"),
+                ("http://datanode/tmp/#2", "9"),
+            ])
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reader_in_one_block_is_staged_too() -> Result<()> {
+        for (range, content) in [(2..9, "2345678"), (3..3, "")] {
+            let (op, recorded) = destination(Some("tmp/"), [])?;
+            op.write_with("dest", (source().await?, range))
+                .content_type(OCTET_STREAM)
+                .await?;
+            let (requests, sent) = normalize(&recorded.lock().unwrap());
+            assert_eq!(
+                requests,
+                ["CREATE tmp/#0", "DELETE dest", "RENAME tmp/#0 /dest"]
+            );
+            assert_eq!(sent, uploads([("http://datanode/tmp/#0", content)]));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reader_without_atomic_write_dir_uses_one_create() -> Result<()> {
+        for (range, content) in [(2..9, "2345678"), (3..3, "")] {
+            let (op, recorded) = destination(None, [])?;
+            op.write_with("dest", (source().await?, range))
+                .content_type(OCTET_STREAM)
+                .chunk(4)
+                .concurrent(2)
+                .await?;
+            let (requests, sent) = normalize(&recorded.lock().unwrap());
+            assert_eq!(requests, ["CREATE dest"]);
+            assert_eq!(sent, uploads([("http://datanode/dest", content)]));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_upload_replays_only_its_range_to_the_same_file() -> Result<()> {
+        for (failure, partial) in [
+            (Upload::Status(StatusCode::SERVICE_UNAVAILABLE), "5678"),
+            (Upload::Broken, "56"),
+        ] {
+            let ok = Upload::Status(StatusCode::CREATED);
+            let (op, recorded) = destination(Some("tmp/"), [ok, failure])?;
+            op.write_with("dest", (source().await?, 1..10))
+                .content_type(OCTET_STREAM)
+                .chunk(4)
+                .await?;
+            let (requests, sent) = normalize(&recorded.lock().unwrap());
+            assert_eq!(
+                requests[..4],
+                [
+                    "CREATE tmp/#0",
+                    "CREATE tmp/#1",
+                    "CREATE tmp/#1",
+                    "CREATE tmp/#2"
+                ]
+            );
+            assert_eq!(
+                sent,
+                uploads([
+                    ("http://datanode/tmp/#0", "1234"),
+                    ("http://datanode/tmp/#1", partial),
+                    ("http://datanode/tmp/#1", "5678"),
+                    ("http://datanode/tmp/#2", "9"),
+                ])
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn redirected_upload_replays_its_range() -> Result<()> {
+        for status in [
+            StatusCode::TEMPORARY_REDIRECT,
+            StatusCode::PERMANENT_REDIRECT,
+        ] {
+            let redirect = Upload::Redirect(status, "http://other/dest?token=c");
+            let (op, recorded) = destination(None, [redirect])?;
+            op.write_with("dest", (source().await?, 2..9))
+                .content_type(OCTET_STREAM)
+                .await?;
+            let (requests, sent) = normalize(&recorded.lock().unwrap());
+            assert_eq!(requests, ["CREATE dest"]);
+            assert_eq!(
+                sent,
+                uploads([
+                    ("http://datanode/dest", "2345678"),
+                    ("http://other/dest", "2345678"),
+                ])
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_source_never_reaches_the_target() -> Result<()> {
+        // The source ends in the middle of the last block.
+        let (op, recorded) = destination(Some("tmp/"), [])?;
+        let err = op
+            .write_with("dest", (source().await?, 2..12))
+            .content_type(OCTET_STREAM)
+            .chunk(6)
+            .await
+            .unwrap_err();
+        assert!(err.is_permanent());
+        let requests = recorded.lock().unwrap().requests.clone();
+        let ops = requests
+            .iter()
+            .map(|v| v.split_once("/").map_or(v.as_str(), |(v, _)| v))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ops,
+            ["CREATE tmp", "CREATE tmp", "DELETE tmp", "DELETE tmp"]
+        );
+        assert_eq!(requests[0].replace("CREATE", "DELETE"), requests[2]);
+        assert_eq!(requests[1].replace("CREATE", "DELETE"), requests[3]);
         Ok(())
     }
 }

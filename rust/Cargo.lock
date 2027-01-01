@@ -5481,6 +5481,8 @@ dependencies = [
  "http 1.6.0",
  "log",
  "opendal-core",
+ "opendal-executor-tokio",
+ "opendal-layer-retry",
  "serde",
  "serde_json",
  "tokio",

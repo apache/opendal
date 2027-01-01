@@ -89,15 +89,15 @@ impl WebhdfsCore {
         ctx.http_transport().send(req).await
     }
 
-    /// create object
-    pub async fn webhdfs_create_object(
+    /// Ask where to upload the file and build the request for its data.
+    async fn webhdfs_create_request(
         &self,
         ctx: &OperationContext,
         path: &str,
         size: Option<u64>,
         args: &OpWrite,
         body: Buffer,
-    ) -> Result<Response<Buffer>> {
+    ) -> Result<Request<Buffer>> {
         let p = build_absolute_path(&self.root, path);
         let base = format!("{}/webhdfs/v1/{}", self.endpoint, percent_encode_path(&p));
         let url = self
@@ -142,13 +142,56 @@ impl WebhdfsCore {
         if let Some(content_type) = args.content_type() {
             req = req.header(CONTENT_TYPE, content_type);
         };
-        let req = req
-            .extension(Operation::Write)
+        req.extension(Operation::Write)
             .extension(ServiceOperation("Create"))
             .body(body)
-            .map_err(new_request_build_error)?;
+            .map_err(new_request_build_error)
+    }
 
+    /// create object
+    pub async fn webhdfs_create_object(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        size: Option<u64>,
+        args: &OpWrite,
+        body: Buffer,
+    ) -> Result<Response<Buffer>> {
+        let req = self
+            .webhdfs_create_request(ctx, path, size, args, body)
+            .await?;
         ctx.http_transport().send(req).await
+    }
+
+    /// Create a file from one source range without buffering it.
+    pub async fn webhdfs_create_object_source(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        args: &OpWrite,
+        reader: Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<Response<Buffer>> {
+        let size = range
+            .end
+            .checked_sub(range.start)
+            .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "inverted upload range"))?;
+        let req = self
+            .webhdfs_create_request(ctx, path, Some(size), args, Buffer::new())
+            .await?;
+        send_write_source(
+            ctx.http_transport(),
+            reader,
+            range,
+            req.uri().clone(),
+            |uri, _| {
+                // The upload URL carries all credentials, so none are added here.
+                let mut req = req.clone();
+                *req.uri_mut() = uri;
+                async move { Ok(req) }
+            },
+        )
+        .await
     }
 
     pub async fn webhdfs_rename_object(

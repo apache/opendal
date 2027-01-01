@@ -67,6 +67,25 @@ closing it again returns the same error. To recover the staged file:
    This service does not expose a rename operation. Alternatively, write the data again with a new writer, and delete the
    staged file only after that write has succeeded.
 
+### Streaming Writes
+
+Pass `(reader, start..end)` as [`opendal_core::WriteInput`] to `Operator::write` or `Operator::write_with` to stream an
+exact range without first collecting each chunk in memory. This requires a native target and an HTTP transport that implements
+`fetch_stream`.
+
+With `atomic_write_dir`, each `chunk` of the range becomes a temporary file, and `concurrent` controls how many are
+uploaded at once. Without `chunk`, the whole range becomes one temporary file. The target is only touched after all
+uploads have succeeded, and the rules for multi-writes above apply from then on. Buffered input that fits in one chunk
+is still written directly to the target.
+
+Without `atomic_write_dir`, the range is written directly to the target in one upload, and `chunk` and `concurrent` are
+ignored. A failure can then leave a partial file and lose the old one.
+
+Keep the source unchanged until the write completes, and do not write a file onto itself. Retries of an upload and HTTP
+307 or 308 redirects can read the affected range again.
+
+Dropping the write future does not clean up and can leave temporary files in `atomic_write_dir`.
+
 In summary, OpenDAL WebHDFS is designed for optimal compatibility with HDFS, specifically versions 2.9 and later.
 
 ## Configuration

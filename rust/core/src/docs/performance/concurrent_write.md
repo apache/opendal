@@ -96,6 +96,10 @@ input. `concurrent` does not change the SFTP pipeline depth.
 FTP streams the input in order over one data connection and ignores
 `concurrent`. A retry continues from the next unsent byte.
 
+WebHDFS with `atomic_write_dir` streams each `chunk` to its own temporary file,
+up to `concurrent` at once, and then combines them. Without `atomic_write_dir`,
+it uses one upload and ignores `chunk` and `concurrent`.
+
 The write side retains stream buffers per active request. Account separately
 for source prefetch, read concurrency, and layers that cache whole objects.
 Use separate concurrency limit pools so uploads waiting for reads cannot

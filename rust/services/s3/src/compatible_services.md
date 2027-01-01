@@ -70,6 +70,13 @@ Garage can ignore `versionId` and return or delete the current object. With
 when you specify a version for `stat`, `read` or `delete`. Versioned copies,
 version and delete marker listings, and restores still surface Garage's errors.
 
+With `provider=ceph-rgw`, `Writer::copy_from` and `Writer::copy_from_options`
+stream all source ranges through the client, including unconditional copies.
+Ceph RGW 21.2.2 can accept a stale source ETag on `UploadPartCopy` and commit
+bytes from a replacement object. A ranged `GetObject` enforces `If-Match`,
+so OpenDAL leaves `write_can_copy_from` disabled for this provider.
+This does not affect `Operator::copy`.
+
 RustFS and Swift accept only Any and Fast on ordinary signed writes and reject
 checksum intents on presigned writes. Both verify CRC32C per part and omit the
 full-object checksum on multipart completion. Swift can also omit the checksum

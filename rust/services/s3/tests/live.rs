@@ -91,6 +91,9 @@ fn main() -> Result<()> {
     if setup.is_none() || minio {
         case!(test_minio_write_without_crc64nvme_receipt);
     }
+    if setup.is_none() || setup == Some(Setup::CephRgw) {
+        case!(test_ceph_rgw_writer_copy_checks_source_etag);
+    }
     if !minio {
         case!(test_write_with_unsupported_checksum);
         case!(test_s3_writer_rejects_sha256_checksum);
@@ -469,6 +472,48 @@ async fn test_minio_write_without_crc64nvme_receipt(
         );
         assert_eq!(op.read(&path).await?.to_bytes(), content);
     }
+    Ok(())
+}
+
+// The portable source-condition test requires native writer copies. Verify
+// the same protection on RGW when OpenDAL streams the source range instead.
+async fn test_ceph_rgw_writer_copy_checks_source_etag(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let source = fixture.new_file_path();
+    let target = fixture.new_file_path();
+    let chunk = 5 * 1024 * 1024;
+    let mut content = vec![1; chunk + 1];
+    content[0] = 0;
+    let content = Bytes::from(content);
+    let meta = op.write(&source, content.clone()).await?;
+    let mut options = opendal_core::options::ReadOptions::default();
+    options.range = (1..1 + chunk as u64).into();
+    options.if_match = Some(meta.etag().context("missing source ETag")?.to_owned());
+
+    let mut writer = op.writer_with(&target).chunk(chunk).await?;
+    writer.copy_from_options(&source, options.clone()).await?;
+    writer.close().await?;
+    assert!(op.read(&target).await?.to_bytes() == content[1..]);
+
+    op.write(&source, vec![2; chunk + 1]).await?;
+    let mut writer = op.writer_with(&target).chunk(chunk).await?;
+    // Start the multipart upload before the source condition fails.
+    let part = Bytes::from(vec![3; chunk]);
+    for _ in 0..3 {
+        writer.write(part.clone()).await?;
+    }
+    let err = match writer.copy_from_options(&source, options).await {
+        Err(err) => err,
+        Ok(()) => writer
+            .close()
+            .await
+            .expect_err("stale source ETag accepted"),
+    };
+    writer.abort().await?;
+    assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+    assert!(op.read(&target).await?.to_bytes() == content[1..]);
     Ok(())
 }
 

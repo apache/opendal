@@ -215,7 +215,9 @@ def test_website_capabilities(monkeypatch):
     for field in ("stat_with_version", "read_with_version", "delete_with_version"):
         assert s3[field] == "General-purpose S3 buckets except Garage"
     assert s3["copy_with_source_version"] == "Standard S3 buckets (not S3 Express One Zone)"
-    assert s3["write_can_copy_from"] == "When `checksum_algorithm` is not set"
+    assert (
+        s3["write_can_copy_from"] == "When `checksum_algorithm` is not set and `provider` is not `ceph-rgw`"
+    )
     assert (
         s3["write_with_checksum"]
         == "General-purpose S3 buckets without a provider, Ceph RGW, Garage, MinIO, RustFS, SeaweedFS, Swift S3 API, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
@@ -223,6 +225,7 @@ def test_website_capabilities(monkeypatch):
     assert s3["file_and_dir_coexist"] == "General-purpose S3 buckets except MinIO and SeaweedFS"
     for scheme in ("r2", "oci", "supabase"):
         native = services[scheme]["native"]
+        assert native["write_can_copy_from"] == "When `checksum_algorithm` is not set"
         assert "write_with_checksum" not in native and "list_with_resume_token" not in native
         assert native["file_and_dir_coexist"] is True
     for field, value in [

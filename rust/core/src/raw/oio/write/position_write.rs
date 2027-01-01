@@ -104,12 +104,14 @@ impl<W: PositionWrite> PositionTask<W> {
 
 enum PositionState {
     Empty,
-    Buffered(Option<Buffer>),
+    Buffer,
     Source,
     // A sequential attempt may already have written a prefix. Only a replay
     // of the range or an abort can safely follow.
     IncompleteSource(Range<u64>),
     Failed,
+    Aborting,
+    Done,
 }
 
 /// PositionWriter will implement [`oio::Write`] based on position write.
@@ -164,10 +166,7 @@ impl<W: PositionWrite> PositionWriter<W> {
 impl<W: PositionWrite> oio::Write for PositionWriter<W> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         match &self.state {
-            PositionState::Empty | PositionState::Buffered(None) => {}
-            PositionState::Buffered(Some(bytes)) => {
-                self.schedule(PositionInput::Buffer(bytes.clone())).await?;
-            }
+            PositionState::Empty | PositionState::Buffer => {}
             PositionState::Source => {
                 return Err(Error::new(
                     ErrorKind::Unsupported,
@@ -177,12 +176,18 @@ impl<W: PositionWrite> oio::Write for PositionWriter<W> {
             PositionState::IncompleteSource(_) => {
                 return Err(Error::new(ErrorKind::Unexpected, "incomplete write source"));
             }
+            PositionState::Aborting | PositionState::Done => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "position writer is aborting or finished",
+                ));
+            }
             PositionState::Failed => {
                 return Err(Error::new(ErrorKind::Unexpected, "write source failed"));
             }
         }
-        self.state = PositionState::Buffered(Some(bs));
-        Ok(())
+        self.state = PositionState::Buffer;
+        self.schedule(PositionInput::Buffer(bs)).await
     }
 
     async fn write_source(
@@ -191,7 +196,7 @@ impl<W: PositionWrite> oio::Write for PositionWriter<W> {
         range: Range<u64>,
     ) -> Result<()> {
         match &self.state {
-            PositionState::Buffered(_) => {
+            PositionState::Buffer => {
                 return Err(Error::new(
                     ErrorKind::Unsupported,
                     "cannot mix reader and buffer writes",
@@ -201,6 +206,12 @@ impl<W: PositionWrite> oio::Write for PositionWriter<W> {
                 return Err(Error::new(
                     ErrorKind::Unexpected,
                     "must retry the same write source range",
+                ));
+            }
+            PositionState::Aborting | PositionState::Done => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "position writer is aborting or finished",
                 ));
             }
             PositionState::Failed => {
@@ -229,30 +240,36 @@ impl<W: PositionWrite> oio::Write for PositionWriter<W> {
 
     async fn close(&mut self) -> Result<Metadata> {
         match &self.state {
-            PositionState::Buffered(Some(bytes)) => {
-                self.schedule(PositionInput::Buffer(bytes.clone())).await?;
-                self.state = PositionState::Buffered(None);
-            }
             PositionState::IncompleteSource(_) => {
                 return Err(Error::new(ErrorKind::Unexpected, "incomplete write source"));
+            }
+            PositionState::Aborting | PositionState::Done => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "position writer is aborting or finished",
+                ));
             }
             PositionState::Failed => {
                 return Err(Error::new(ErrorKind::Unexpected, "write source failed"));
             }
-            PositionState::Empty | PositionState::Buffered(None) | PositionState::Source => {}
+            PositionState::Empty | PositionState::Buffer | PositionState::Source => {}
         }
 
         while self.tasks.next().await.transpose()?.is_some() {}
-        self.w.close(self.next_offset).await
+        let metadata = self.w.close(self.next_offset).await?;
+        self.state = PositionState::Done;
+        Ok(metadata)
     }
 
     async fn abort(&mut self) -> Result<()> {
+        if matches!(self.state, PositionState::Done) {
+            return Ok(());
+        }
         self.tasks.clear();
-        self.state = match self.state {
-            PositionState::Empty | PositionState::Buffered(_) => PositionState::Empty,
-            _ => PositionState::Failed,
-        };
-        self.w.abort().await
+        self.state = PositionState::Aborting;
+        self.w.abort().await?;
+        self.state = PositionState::Done;
+        Ok(())
     }
 }
 
@@ -403,9 +420,8 @@ mod tests {
 
         let first_error_at = first_error_at
             .expect("write must surface the backend error inside the concurrent window");
-        // One write stays in cache; ConcurrentTasks then holds at most `concurrent`
-        // tasks when prefetch is 0. The next write awaits the queue head.
-        assert_eq!(first_error_at, concurrent + 2);
+        // The first write beyond the concurrent window awaits the queue head.
+        assert_eq!(first_error_at, concurrent + 1);
     }
 
     struct RecordingWrite {
@@ -611,18 +627,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn position_close_retries_failed_chunks() -> Result<()> {
+    async fn position_retries_failed_chunks() -> Result<()> {
         // Fail the only chunk, the head of a full queue, or the final chunk.
-        for (concurrent, chunks, fail_offset) in [(1, 1, 0), (2, 1, 0), (2, 3, 0), (2, 3, 4)] {
+        for (concurrent, chunks, fail_offset, failed_write) in [
+            (1, 1, 0, Some(0)),
+            (2, 1, 0, None),
+            (2, 3, 0, Some(2)),
+            (2, 3, 4, None),
+        ] {
             let inner = RecordingWrite::new(fail_offset);
             let mut writer = PositionWriter::new(crate::test_executor(), inner.clone(), concurrent);
             let data = &b"aabbcc"[..chunks * 2];
-            for chunk in data.chunks(2) {
+            for (index, chunk) in data.chunks(2).enumerate() {
+                if failed_write == Some(index) {
+                    let err = writer.write(Buffer::from(chunk)).await.unwrap_err();
+                    assert!(err.is_temporary());
+                }
                 writer.write(Buffer::from(chunk)).await?;
             }
-
-            let err = writer.close().await.unwrap_err();
-            assert!(err.is_temporary());
+            if failed_write.is_none() {
+                let err = writer.close().await.unwrap_err();
+                assert!(err.is_temporary());
+            }
             assert_eq!(*inner.closed_size.lock().unwrap(), None);
             let meta = writer.close().await?;
             assert_eq!(meta.content_length(), data.len() as u64);

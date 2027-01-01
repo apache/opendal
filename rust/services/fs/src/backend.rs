@@ -181,7 +181,7 @@ impl Builder for FsBuilder {
                 root,
                 atomic_write_dir,
                 direct_io,
-                buf_pool: oio::PooledBuf::new(16).with_initial_capacity(256 * 1024),
+                buf_pool: crate::pooled_buf::PooledBuf::new(16).with_initial_capacity(256 * 1024),
             }),
         })
     }

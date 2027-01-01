@@ -562,7 +562,10 @@ mod tests {
                 .content
                 .slice(range.to_content_range(self.content.len())?);
             let metadata = MetadataBuilder::file(self.content.len() as u64);
-            Ok((RpRead::new(metadata.build()), Box::new(content)))
+            Ok((
+                RpRead::new(metadata.build()),
+                Box::new(Buffer::from(content)),
+            ))
         }
 
         async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {

@@ -83,9 +83,9 @@ impl<D: BatchDelete> BatchDeleter<D> {
         }
     }
 
-    async fn flush_buffer(&mut self) -> Result<usize> {
+    async fn flush_buffer(&mut self) -> Result<()> {
         if self.buffer.is_empty() {
-            return Ok(0);
+            return Ok(());
         }
 
         if self.buffer.len() == 1 {
@@ -97,7 +97,7 @@ impl<D: BatchDelete> BatchDeleter<D> {
                 .clone();
             self.inner.delete_once(path, args).await?;
             self.buffer.clear();
-            return Ok(1);
+            return Ok(());
         }
 
         let batch_len = self.buffer.len();
@@ -117,7 +117,6 @@ impl<D: BatchDelete> BatchDeleter<D> {
         for item in result.succeeded {
             self.buffer.remove(&item);
         }
-        let deleted = batch_len - self.buffer.len();
 
         // Failed paths remain queued so a later flush can retry them.
         let mut first_temporary_error = None;
@@ -131,16 +130,16 @@ impl<D: BatchDelete> BatchDeleter<D> {
             first_temporary_error.get_or_insert(err);
         }
 
-        if deleted == 0 {
-            return Err(first_temporary_error.unwrap_or_else(|| {
-                Error::new(
-                    ErrorKind::Unexpected,
-                    "batch delete removed zero buffered paths",
-                )
-            }));
+        if let Some(err) = first_temporary_error {
+            return Err(err);
         }
-
-        Ok(deleted)
+        if !self.buffer.is_empty() {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "batch delete did not account for all buffered paths",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -155,22 +154,7 @@ impl<D: BatchDelete> oio::Delete for BatchDeleter<D> {
     }
 
     async fn close(&mut self) -> Result<()> {
-        loop {
-            let deleted = self.flush_buffer().await?;
-
-            if self.buffer.is_empty() {
-                break;
-            }
-
-            if deleted == 0 {
-                return Err(Error::new(
-                    ErrorKind::Unexpected,
-                    "batch delete made no progress while buffer remains",
-                ));
-            }
-        }
-
-        Ok(())
+        self.flush_buffer().await
     }
 }
 
@@ -460,7 +444,7 @@ mod tests {
     }
 
     /// Temporary per-object errors alongside progress keep the failed
-    /// paths queued, so `close` retries them until the buffer drains.
+    /// paths queued for the caller to retry with another `close`.
     #[tokio::test]
     async fn test_batch_delete_partial_failure_temporary_retries() {
         let inner = MockBatchDelete::new();
@@ -477,10 +461,18 @@ mod tests {
         for path in ["a", "b", "c"] {
             deleter.delete(path, OpDelete::new()).await.unwrap();
         }
+        for _ in 0..2 {
+            let err = deleter.close().await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::RateLimited);
+            assert!(err.is_temporary());
+        }
         deleter.close().await.unwrap();
-        let _ = deleter.close().await;
+        deleter.close().await.unwrap();
 
-        assert_eq!(deleter.inner.delete_batch_calls.lock().unwrap().len(), 2);
+        assert_eq!(
+            deleter.inner.delete_batch_calls.lock().unwrap().as_slice(),
+            &[vec!["a", "b", "c"], vec!["b", "c"]]
+        );
         // "c" drains through the single-object `delete_once` path.
         assert_eq!(
             deleter.inner.delete_once_paths.lock().unwrap().as_slice(),

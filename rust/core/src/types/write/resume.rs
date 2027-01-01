@@ -48,8 +48,8 @@ enum WriteResumeState {
     Block {
         blocks: Vec<(String, u64)>,
     },
-    GcsResumable {
-        session_uri: String,
+    Session {
+        session: String,
         offset: u64,
     },
 }
@@ -58,24 +58,25 @@ fn invalid_token() -> Error {
     Error::new(ErrorKind::ConfigInvalid, "invalid write resume token")
 }
 
-/// Capture the confirmed prefix of a GCS JSON resumable upload.
-pub fn gcs_write_resume_token(session_uri: &str, offset: u64) -> WriteResumeToken {
+/// Capture the confirmed prefix of a resumable upload session.
+pub fn session_write_resume_token(session: &str, offset: u64) -> WriteResumeToken {
     WriteResumeToken {
         version: VERSION,
-        state: WriteResumeState::GcsResumable {
-            session_uri: session_uri.to_owned(),
+        state: WriteResumeState::Session {
+            session: session.to_owned(),
             offset,
         },
     }
 }
 
-/// Restore the sensitive session URI and offset for the GCS writer.
-pub fn gcs_write_resume_state(token: &WriteResumeToken) -> Result<(&str, u64)> {
+/// Restore the sensitive session identifier and confirmed offset.
+pub fn session_write_resume_state(token: &WriteResumeToken) -> Result<(&str, u64)> {
     match &token.state {
-        WriteResumeState::GcsResumable {
-            session_uri,
-            offset,
-        } if token.version == VERSION => Ok((session_uri, *offset)),
+        WriteResumeState::Session { session, offset }
+            if token.version == VERSION && !session.is_empty() =>
+        {
+            Ok((session, *offset))
+        }
         _ => Err(invalid_token()),
     }
 }
@@ -84,7 +85,7 @@ impl WriteResumeToken {
     /// Return the first byte to replay, excluding buffered and in-flight data.
     pub fn offset(&self) -> u64 {
         match &self.state {
-            WriteResumeState::GcsResumable { offset, .. } => *offset,
+            WriteResumeState::Session { offset, .. } => *offset,
             WriteResumeState::Multipart { parts, .. } => parts
                 .iter()
                 .filter_map(|part| part.size)
@@ -264,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn block_and_gcs_tokens_validate_and_redact() {
+    fn block_and_session_tokens_validate_and_redact() {
         let id = "private/opaque+id";
         let valid = WriteResumeToken::block(&[(id.to_string(), 32), (id.to_string(), 64)]);
         assert_eq!(valid.offset(), 96);
@@ -286,16 +287,25 @@ mod tests {
                 .is_err()
         );
 
-        let gcs = gcs_write_resume_token("https://example.com/upload?id=secret", 128);
-        assert_eq!(gcs.offset(), 128);
-        assert!(!format!("{gcs:?}").contains("secret"));
         assert_eq!(
-            gcs_write_resume_state(&gcs).unwrap(),
+            session_write_resume_state(&session_write_resume_token("", 0))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::ConfigInvalid
+        );
+        let session = session_write_resume_token("https://example.com/upload?id=secret", 128);
+        assert_eq!(session.offset(), 128);
+        assert!(!format!("{session:?}").contains("secret"));
+        assert_eq!(
+            session_write_resume_state(&session).unwrap(),
             ("https://example.com/upload?id=secret", 128)
         );
-        assert_eq!(gcs.blocks().err().unwrap().kind(), ErrorKind::ConfigInvalid);
         assert_eq!(
-            gcs_write_resume_state(&valid).err().unwrap().kind(),
+            session.blocks().err().unwrap().kind(),
+            ErrorKind::ConfigInvalid
+        );
+        assert_eq!(
+            session_write_resume_state(&valid).err().unwrap().kind(),
             ErrorKind::ConfigInvalid
         );
     }

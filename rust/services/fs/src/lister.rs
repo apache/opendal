@@ -993,7 +993,7 @@ mod glob_tests {
             root: root.path().canonicalize().unwrap(),
             atomic_write_dir: None,
             direct_io: false,
-            buf_pool: oio::PooledBuf::new(1),
+            buf_pool: crate::pooled_buf::PooledBuf::new(1),
         });
 
         // Leading literal directory jumps straight to `keep/`.

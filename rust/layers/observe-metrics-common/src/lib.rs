@@ -2420,12 +2420,7 @@ mod tests {
         let mock = MockInterceptor::default();
         let labels = MetricLabels::new(test_info(), Operation::Copy.into_static());
         mock.observe(labels.clone(), MetricValue::OperationExecuting(1));
-        let mut copier = MetricsWrapper::new(
-            oio::OneShotCopier::completed(),
-            mock.clone(),
-            labels,
-            past_instant(),
-        );
+        let mut copier = MetricsWrapper::new((), mock.clone(), labels, past_instant());
 
         assert_eq!(oio::Copy::next(&mut copier).await.unwrap(), None);
         oio::Copy::close(&mut copier).await.unwrap();

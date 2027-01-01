@@ -27,6 +27,7 @@ mod deleter;
 #[cfg(target_os = "linux")]
 mod direct_io;
 mod lister;
+mod pooled_buf;
 mod reader;
 mod writer;
 

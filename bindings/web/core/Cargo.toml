@@ -23,8 +23,8 @@ publish = false
 version = "0.1.0"
 
 [[example]]
-name = "worker_panic"
 crate-type = ["cdylib"]
+name = "worker_panic"
 
 [features]
 http = ["dep:opendal-http-transport-web"]

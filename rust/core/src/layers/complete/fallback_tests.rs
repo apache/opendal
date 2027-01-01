@@ -2223,6 +2223,34 @@ async fn disabled_suffix_read_fails_before_open_or_stat() -> Result<()> {
 }
 
 #[tokio::test]
+async fn simulated_suffix_requires_stat_for_the_requested_version() -> Result<()> {
+    let capability = Capability::new()
+        .with_read(true)
+        .with_read_with_version(true)
+        .with_stat(true);
+    let options = options::ReadOptions {
+        range: BytesRange::suffix(3),
+        version: Some("v1".into()),
+        ..Default::default()
+    };
+
+    let (op, srv) = suffix_operator(
+        capability.with_stat_with_version(true),
+        Fallbacks::default(),
+    );
+    let data = op.read_options("f", options.clone()).await?;
+    assert_eq!(data.to_bytes(), "789");
+    assert_eq!(*srv.stat_versions.lock().unwrap(), [Some("v1".into())]);
+
+    let (op, srv) = suffix_operator(capability, Fallbacks::default());
+    let err = op.read_options("f", options).await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    assert!(srv.stat_versions.lock().unwrap().is_empty());
+    assert!(srv.opened_ranges.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn presigned_suffix_requires_native_suffix_support() -> Result<()> {
     let read = Capability::new()
         .with_read(true)

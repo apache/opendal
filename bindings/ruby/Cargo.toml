@@ -38,6 +38,7 @@ magnus = { version = "0.10.0", default-features = false, features = [
   "bytes",
   "io",
   "jiff",
+  "non-fatal-panic",
 ] }
 # 1. we don't use published core but a local copy
 # 2. for a source release, this path must be the local "./core".

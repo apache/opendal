@@ -289,6 +289,8 @@ SFTP accepts `(reader, start..end)` and streams sequential ranges when you set `
 
 FTP accepts `(reader, start..end)` and streams the range in order to a temporary file, then renames it to the destination.
 
+HDFS Native accepts `(reader, start..end)` and streams the range in order to the open HDFS file. Opening the destination creates or truncates it, and a failure after opening can leave a partial file.
+
 `RouteLayer` uses the selected destination’s part sizes and total upload limit for reader input. Custom routing layers must call `OpWrite::route_source` with the target capability before forwarding the write. Dropping a write future can leave an unfinished multipart upload.
 
 Custom HTTP transports must implement single-hop `fetch_stream` for pull writes. Custom raw writers and wrapping layers must implement or forward `write_source` (`write_source_dyn` for direct dynamic implementations). The defaults return `Unsupported`. Browser streaming and prebuilt reqwest clients with opaque redirect policies are unsupported.

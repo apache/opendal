@@ -17,13 +17,9 @@
 
 use std::sync::Arc;
 
-use bytes::Buf;
-use quick_xml::de;
-
 use crate::core::parse_error;
 use crate::core::*;
 use opendal_core::Error;
-use opendal_core::ErrorKind;
 use opendal_core::MetadataBuilder;
 use opendal_core::OperationContext;
 use opendal_core::Result;
@@ -83,8 +79,7 @@ impl oio::PageList for S3ListerV1 {
         }
         let bs = resp.into_body();
 
-        let output: ListObjectsOutputV1 = de::from_reader(bs.reader())
-            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))
+        let output: ListObjectsOutputV1 = deserialize_xml(&bs)
             // Allow S3 list to retry on XML deserialization errors.
             //
             // This is because the S3 list API may return incomplete XML data under high load.
@@ -203,8 +198,7 @@ impl oio::PageList for S3ListerV2 {
         }
         let bs = resp.into_body();
 
-        let output: ListObjectsOutputV2 = de::from_reader(bs.reader())
-            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))
+        let output: ListObjectsOutputV2 = deserialize_xml(&bs)
             // Allow S3 list to retry on XML deserialization errors.
             //
             // This is because the S3 list API may return incomplete XML data under high load.
@@ -327,8 +321,7 @@ impl oio::PageList for S3ObjectVersionsLister {
         }
 
         let body = resp.into_body();
-        let output: ListObjectVersionsOutput = de::from_reader(body.reader())
-            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))
+        let output: ListObjectVersionsOutput = deserialize_xml(&body)
             // Allow S3 list to retry on XML deserialization errors.
             //
             // This is because the S3 list API may return incomplete XML data under high load.

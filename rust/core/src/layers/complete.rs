@@ -396,12 +396,7 @@ impl CompleteDeleter {
             } else {
                 get_parent(path)
             };
-            let traversal = FlatTraversal::Delete {
-                target: path,
-                // Only a self entry proves a marker exists on stores with independent object names.
-                explicit_markers: self.srv.hints().file_and_dir_coexist()
-                    || cap.delete_with_version(),
-            };
+            let traversal = FlatTraversal::Delete { target: path };
             let mut lister = ServicerFlatLister::new(
                 self.ctx.clone(),
                 self.srv.clone(),

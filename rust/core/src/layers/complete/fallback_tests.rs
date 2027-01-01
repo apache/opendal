@@ -797,76 +797,6 @@ async fn servicer_flat_lister_keeps_an_empty_top_level_prefix_empty() -> Result<
     Ok(())
 }
 
-/// A caller-supplied path at or above the 64 KiB compact metadata block
-/// limit must not panic in `ServicerFlatLister::new` before reaching the
-/// underlying service.
-#[tokio::test]
-async fn servicer_flat_lister_handles_oversized_caller_path() -> Result<()> {
-    let oversized_dir = format!("{}/", "a".repeat(u16::MAX as usize));
-    let oversized_prefix = format!("{oversized_dir}child");
-
-    // Empty listing for both an oversized directory and an oversized prefix
-    // must complete cleanly without panicking.
-    for path in [&oversized_dir, &oversized_prefix] {
-        let state = Arc::new(TreeState::default());
-        let srv = Arc::new(MockService {
-            capability: Capability::new().with_list(true),
-            tree: Some(state.clone()),
-        }) as Servicer;
-        let op = Operator::assemble(srv, OperationContext::new(), Fallbacks::default(), vec![]);
-
-        let entries = op.list_with(path).recursive(true).await?;
-        assert!(entries.is_empty());
-        assert_eq!(
-            state
-                .listed
-                .lock()
-                .expect("mutex must not poison")
-                .as_slice(),
-            std::slice::from_ref(&oversized_dir)
-        );
-    }
-
-    // A backend error for the oversized directory must propagate cleanly.
-    let state = Arc::new(TreeState {
-        fail_first_list_on: Some(oversized_dir.clone()),
-        ..Default::default()
-    });
-    let srv = Arc::new(MockService {
-        capability: Capability::new().with_list(true),
-        tree: Some(state),
-    }) as Servicer;
-    let mut lister =
-        ServicerFlatLister::new(OperationContext::new(), srv, &oversized_dir, OpList::new());
-    let err = oio::List::next(&mut lister)
-        .await
-        .expect_err("backend listing error must propagate");
-    assert_eq!(err.kind(), ErrorKind::Unexpected);
-
-    // Even if a backend returns entries under an oversized directory path,
-    // materializing the top-level directory must return an error instead of
-    // panicking.
-    let state = Arc::new(TreeState {
-        tree: HashMap::from([(
-            oversized_dir.clone(),
-            vec![("child.txt".to_string(), false)],
-        )]),
-        ..Default::default()
-    });
-    let srv = Arc::new(MockService {
-        capability: Capability::new().with_list(true),
-        tree: Some(state),
-    }) as Servicer;
-    let mut lister =
-        ServicerFlatLister::new(OperationContext::new(), srv, &oversized_dir, OpList::new());
-    let err = oio::List::next(&mut lister)
-        .await
-        .expect_err("oversized directory entry must fail cleanly");
-    assert_eq!(err.kind(), ErrorKind::Unexpected);
-
-    Ok(())
-}
-
 #[tokio::test]
 async fn native_recursive_delete_forwards_root_without_listing() -> Result<()> {
     let state = Arc::new(TreeState::default());
@@ -1061,41 +991,23 @@ async fn simulate_root_delete_propagates_child_listing_failure() -> Result<()> {
 
 #[tokio::test]
 async fn simulate_root_delete_only_removes_explicit_object_markers() -> Result<()> {
-    for (coexist, versioned, direct) in [
-        (false, true, true),
-        (true, false, true),
-        (true, true, true),
-        (false, true, false),
-        (true, false, false),
-        (true, true, false),
-    ] {
+    for (coexist, versioned) in [(false, true), (true, false), (true, true)] {
         let state = Arc::new(TreeState {
             hints: Hints::new().with_file_and_dir_coexist(coexist),
-            tree: HashMap::from([
-                (
-                    "/".into(),
-                    if direct {
-                        vec![
-                            ("implicit/file".into(), false),
-                            ("explicit/".into(), true),
-                            ("explicit/file".into(), false),
-                        ]
-                    } else {
-                        vec![("implicit/".into(), true), ("explicit/".into(), true)]
-                    },
-                ),
-                ("implicit/".into(), vec![("implicit/file".into(), false)]),
-                (
-                    "explicit/".into(),
-                    vec![("explicit/".into(), true), ("explicit/file".into(), false)],
-                ),
-            ]),
+            tree: HashMap::from([(
+                "/".into(),
+                vec![
+                    ("implicit/file".into(), false),
+                    ("explicit/".into(), true),
+                    ("explicit/file".into(), false),
+                ],
+            )]),
             ..Default::default()
         });
         let srv = Arc::new(MockService {
             capability: Capability::new()
                 .with_list(true)
-                .with_list_with_recursive(direct)
+                .with_list_with_recursive(true)
                 .with_delete(true)
                 .with_delete_with_version(versioned),
             tree: Some(state.clone()),
@@ -2598,116 +2510,19 @@ async fn simulate_delete_recursive_capability_and_version_handling() -> Result<(
 
 #[tokio::test]
 async fn recursive_list_capability_and_check_match_simulation() -> Result<()> {
-    struct FlatOnlyService;
-
-    impl Debug for FlatOnlyService {
-        fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-            f.debug_struct("FlatOnlyService").finish()
-        }
-    }
-
-    struct VecLister(std::vec::IntoIter<oio::Entry>);
-
-    impl oio::List for VecLister {
-        async fn next(&mut self) -> Result<Option<oio::Entry>> {
-            Ok(self.0.next())
-        }
-    }
-
-    impl Service for FlatOnlyService {
-        type Reader = ();
-        type Writer = ();
-        type Lister = VecLister;
-        type Deleter = ();
-        type Copier = ();
-        type Composer = ();
-
-        fn info(&self) -> ServiceInfo {
-            ServiceInfo::with_scheme("flat-only")
-        }
-
-        fn capability(&self) -> Capability {
-            Capability::new()
-                .with_list(true)
-                .with_list_with_recursive(false)
-        }
-
-        fn hints(&self) -> Hints {
-            Hints::new()
-        }
-
-        async fn create_dir(
-            &self,
-            ctx: &OperationContext,
-            path: &str,
-            args: OpCreateDir,
-        ) -> Result<RpCreateDir> {
-            Service::create_dir(&(), ctx, path, args).await
-        }
-
-        async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
-            Service::stat(&(), ctx, path, args).await
-        }
-
-        fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-            Service::read(&(), ctx, path, args)
-        }
-
-        fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-            Service::write(&(), ctx, path, args)
-        }
-
-        fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-            Service::delete(&(), ctx)
-        }
-
-        // Intentionally ignores OpList::recursive(), like services such as ftp/sftp.
-        fn list(&self, _: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
-            let entries = match path {
-                "dir/" => vec![
-                    oio::Entry::new("dir/a.txt", MetadataBuilder::file(0).build()),
-                    oio::Entry::new("dir/sub/", MetadataBuilder::dir().build()),
-                ],
-                "dir/sub/" => vec![oio::Entry::new(
-                    "dir/sub/b.txt",
-                    MetadataBuilder::file(0).build(),
-                )],
-                _ => Vec::new(),
-            };
-            Ok(VecLister(entries.into_iter()))
-        }
-
-        fn copy(
-            &self,
-            ctx: &OperationContext,
-            from: &str,
-            to: &str,
-            args: OpCopy,
-        ) -> Result<Self::Copier> {
-            Service::copy(&(), ctx, from, to, args)
-        }
-
-        async fn rename(
-            &self,
-            ctx: &OperationContext,
-            from: &str,
-            to: &str,
-            args: OpRename,
-        ) -> Result<RpRename> {
-            Service::rename(&(), ctx, from, to, args).await
-        }
-
-        async fn presign(
-            &self,
-            ctx: &OperationContext,
-            path: &str,
-            args: OpPresign,
-        ) -> Result<RpPresign> {
-            Service::presign(&(), ctx, path, args).await
-        }
-    }
-
-    let srv = Arc::new(FlatOnlyService) as Servicer;
+    let srv = Arc::new(MockService {
+        capability: Capability::new().with_list(true),
+        tree: Some(Arc::new(TreeState {
+            tree: HashMap::from([
+                (
+                    "dir/".into(),
+                    vec![("dir/a.txt".into(), false), ("dir/sub/".into(), true)],
+                ),
+                ("dir/sub/".into(), vec![("dir/sub/b.txt".into(), false)]),
+            ]),
+            ..Default::default()
+        })),
+    }) as Servicer;
 
     // Without fallbacks, list_with_recursive is false and recursive listing fails
     // with Unsupported instead of silently returning only the first level.

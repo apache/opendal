@@ -238,21 +238,22 @@ public class Operator {
         }
     }
 
-    /// Opens a seekable reader for a file. The service must support read.
-    /// Throws `OperatorError` if opening fails or the path contains a NUL
-    /// character (U+0000). A missing file can surface as an error on the
-    /// first nonempty read or a seek from the end.
-    public func blockingReader(_ path: String) throws -> BlockingReader {
+    /// Opens a seekable reader with optional version, conditions, and read-ahead settings.
+    /// Throws `OperatorError` if opening fails or the path or a string option contains a NUL character.
+    /// A positive `chunk` without `contentLengthHint` requires an initial stat.
+    /// Otherwise a missing file can surface on the first nonempty read or a seek from the end.
+    public func blockingReader(_ path: String, options: ReaderOptions = .init()) throws -> BlockingReader {
         try Self.validatePath(path)
-
-        var result: UnsafeMutablePointer<opendal_reader>? = nil
-        if let err = opendal_operator_reader(nativeOp, path, &result) {
-            throw OperatorError(consuming: err)
+        return try options.withNativeOptions { nativeOptions in
+            var result: UnsafeMutablePointer<opendal_reader>? = nil
+            if let err = opendal_operator_reader_with(nativeOp, path, nativeOptions, &result) {
+                throw OperatorError(consuming: err)
+            }
+            guard let reader = result else {
+                throw OperatorError(code: OPENDAL_UNEXPECTED, message: "Open returned no reader.")
+            }
+            return BlockingReader(consuming: reader)
         }
-        guard let reader = result else {
-            throw OperatorError(code: OPENDAL_UNEXPECTED, message: "Open returned no reader.")
-        }
-        return BlockingReader(consuming: reader)
     }
 
     /// Returns metadata for an existing path.

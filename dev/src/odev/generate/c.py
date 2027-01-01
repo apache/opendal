@@ -72,7 +72,7 @@ def generate(out: Output):
     meta = metadata_context(metadata.parse_accessors(TYPES / "metadata.rs"))
     checksum.check_checksum_variants((TYPES / "checksum.rs").read_text(encoding="utf-8"))
     parsed = {s.name: s for s in core_options.parse(TYPES / "options.rs")}
-    for name in ("ListOptions", "StatOptions", "ReadOptions", "PresignReadOptions"):
+    for name in ("ListOptions", "StatOptions", "ReadOptions", "PresignReadOptions", "ReaderOptions"):
         source = name.removeprefix("Presign")
         if source not in parsed:
             raise ValueError(f"missing core {source}")
@@ -149,7 +149,7 @@ def swift_options(name, options):
     fields = []
     for field in options.fields:
         key = field.name
-        if name in ("ReadOptions", "PresignReadOptions") and key == "checksum":
+        if name in ("ReadOptions", "PresignReadOptions", "ReaderOptions") and key == "checksum":
             continue
         if name == "PresignReadOptions" and key in ("limit", "concurrent", "chunk", "content_length_hint"):
             continue
@@ -169,6 +169,23 @@ def swift_options(name, options):
             doc.append(
                 "A limit with a positive `chunk` or `concurrent` greater than one returns `OPENDAL_CONFIG_INVALID`."
             )
+        elif name == "ReaderOptions" and key == "concurrent":
+            doc = swift_reader_doc(
+                field.doc,
+                "Without `chunk`, only [`crate::Reader::fetch`]\n"
+                "reads concurrently, with one request per merged range.",
+                "Without `chunk`, the reader does not read concurrently.",
+            )
+        elif name == "ReaderOptions" and key == "chunk":
+            doc = swift_reader_doc(
+                field.doc,
+                "Open-ended and suffix ranges have the same length lookup rules as\n"
+                "[`ReadOptions::chunk`]. OpenDAL can also plan these ranges from the\n"
+                "complete length observed by an earlier read from this reader.",
+                "A positive `chunk` makes `blockingReader` stat the file to learn its length\n"
+                "unless you supply `contentLengthHint`. The stat includes the version and\n"
+                "conditions and requires their corresponding stat capabilities.",
+            )
         elif name == "PresignReadOptions":
             doc = swift_docs(takewhile(bool, field.doc))
         else:
@@ -186,7 +203,23 @@ def swift_options(name, options):
         doc = [
             "Options for signing a read request. The service evaluates conditions when the request is used."
         ]
+    elif name == "ReaderOptions":
+        doc = swift_reader_doc(
+            options.doc,
+            "Creating the reader checks the options and capabilities\nwithout accessing storage.",
+            "Opening the reader checks the options and capabilities.\n"
+            "With a positive `chunk` and no `contentLengthHint`, opening also checks\n"
+            "the file length and can fail before the first read. Seeking from `.end`\n"
+            "can also require a stat if the length is unknown.",
+        )
     return {"name": name, "doc": doc, "fields": fields}
+
+
+def swift_reader_doc(lines, source, replacement):
+    text = "\n".join(lines)
+    if source not in text:
+        raise ValueError(f"review the Swift ReaderOptions documentation for {source!r}")
+    return swift_docs(text.replace(source, replacement).splitlines())
 
 
 def swift_docs(lines):

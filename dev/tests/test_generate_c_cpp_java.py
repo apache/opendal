@@ -84,6 +84,7 @@ def test_generated_bindings_match_repository(generated):
             "StatOptions",
             "ReadOptions",
             "PresignReadOptions",
+            "ReaderOptions",
         )
     )
     expected.update(
@@ -371,6 +372,39 @@ def test_swift_read_and_presign_parameters(options):
     next(f for f in read.fields if f.name == "limit").doc.append("New contract.")
     with pytest.raises(ValueError, match="review the Swift ReadOptions.limit"):
         c.swift_options("ReadOptions", read)
+
+
+def test_swift_reader_options(options):
+    reader = options["ReaderOptions"]
+    model = c.swift_options("ReaderOptions", reader)
+    fields = {f["name"]: f for f in model["fields"]}
+    assert list(fields) == [
+        "version",
+        "ifMatch",
+        "ifNoneMatch",
+        "ifVersionMatch",
+        "ifVersionNotMatch",
+        "ifModifiedSince",
+        "ifUnmodifiedSince",
+        "contentLengthHint",
+        "concurrent",
+        "chunk",
+        "prefetch",
+    ]
+    assert fields["ifModifiedSince"]["ty"] == fields["ifUnmodifiedSince"]["ty"] == "Date?"
+    assert fields["contentLengthHint"]["ty"] == "UInt64?"
+    assert fields["concurrent"]["default"] == fields["prefetch"]["default"] == "0"
+    assert fields["chunk"]["default"] == "nil"
+    assert "With a positive `chunk` and no `contentLengthHint`" in " ".join(model["doc"])
+    assert "Without `chunk`, the reader does not read concurrently." in " ".join(fields["concurrent"]["doc"])
+    assert (
+        "The stat includes the version and conditions and requires their corresponding stat capabilities."
+        in " ".join(fields["chunk"]["doc"])
+    )
+    assert "`Capability.readWithIfVersionMatch`" in " ".join(fields["ifVersionMatch"]["doc"])
+    next(f for f in reader.fields if f.name == "chunk").doc = ["Changed length lookup."]
+    with pytest.raises(ValueError, match="review the Swift ReaderOptions documentation"):
+        c.swift_options("ReaderOptions", reader)
 
 
 def test_swift_options_follow_core_and_reject_unsupported_fields(options):

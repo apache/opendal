@@ -131,11 +131,6 @@ impl CompactValues {
         self
     }
 
-    pub(crate) fn replace(&self, field: usize, value: &[u8]) -> Self {
-        self.try_replace(field, value)
-            .expect("fields fit in compact storage")
-    }
-
     pub(crate) fn try_replace(&self, field: usize, value: &[u8]) -> Result<Self> {
         let mut fields = self.fields::<FIELD_COUNT>();
         fields[field] = Some(value);
@@ -320,7 +315,7 @@ mod tests {
     #[test]
     fn compact_values_replace_present_field() {
         let values = CompactValues::encode(&[Some(b"first"), None, Some(b"third")]);
-        let values = values.replace(2, b"changed");
+        let values = values.try_replace(2, b"changed").unwrap();
 
         assert_eq!(
             values.fields::<3>(),
@@ -331,7 +326,7 @@ mod tests {
     #[test]
     fn compact_values_insert_absent_field() {
         let values = CompactValues::encode(&[Some(b"first"), None, Some(b"third")]);
-        let values = values.replace(1, b"second");
+        let values = values.try_replace(1, b"second").unwrap();
 
         assert_eq!(
             values.fields::<3>(),
@@ -346,7 +341,7 @@ mod tests {
     #[test]
     fn compact_values_replace_preserves_high_fields() {
         let values = CompactValues::encode(&[Some(b"first"), None, None, Some(b"fourth")]);
-        let values = values.replace(0, b"changed");
+        let values = values.try_replace(0, b"changed").unwrap();
 
         assert_eq!(values.get(0), Some(b"changed".as_slice()));
         assert_eq!(values.get(3), Some(b"fourth".as_slice()));
@@ -358,6 +353,9 @@ mod tests {
         let values = CompactValues::encode(&[Some(&value)]);
         assert_eq!(values.as_encoded().unwrap().len(), u16::MAX as usize);
         assert_eq!(values.get(0), Some(value.as_slice()));
+
+        let err = values.try_replace(1, b"").unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
     }
 
     #[test]

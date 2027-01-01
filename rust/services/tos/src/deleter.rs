@@ -73,7 +73,6 @@ impl oio::BatchDelete for TosDeleter {
         let result: DeleteObjectsResult =
             serde_json::from_reader(bs.reader()).map_err(new_json_deserialize_error)?;
 
-        let mut deleted = result.deleted;
         let mut errors = result.errors;
         let mut batched_result = BatchDeleteResult {
             succeeded: Vec::with_capacity(batch.len().saturating_sub(errors.len())),
@@ -89,21 +88,6 @@ impl oio::BatchDelete for TosDeleter {
                 batched_result
                     .failed
                     .push((path, op, parse_delete_objects_result_error(error)));
-            } else if let Some(idx) = deleted.iter().position(|e| {
-                e.key == abs_path
-                    && (op.version().is_none() || e.version_id.as_deref() == op.version())
-            }) {
-                let deleted = deleted.swap_remove(idx);
-                let op = if op.version().is_some() {
-                    if let Some(version) = &deleted.version_id {
-                        op.into_version(version)
-                    } else {
-                        op
-                    }
-                } else {
-                    op
-                };
-                batched_result.succeeded.push((path, op));
             } else {
                 batched_result.succeeded.push((path, op));
             }

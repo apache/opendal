@@ -308,14 +308,6 @@ impl OpDelete {
         self.flags &= !OP_DELETE_RECURSIVE;
         self
     }
-
-    #[doc(hidden)]
-    pub fn into_version(mut self, version: &str) -> Self {
-        self.values = self
-            .values
-            .replace(DeleteField::Version as usize, version.as_bytes());
-        self
-    }
 }
 
 /// Arguments for `list` operation.
@@ -451,18 +443,6 @@ impl OpList {
     /// Return the opaque checkpoint supplied by the caller.
     pub fn resume_token(&self) -> Option<&str> {
         string_value(self.values(), 2)
-    }
-
-    /// Set the glob pattern for this list operation.
-    ///
-    /// See [`options::ListOptions::glob`] for the pattern contract.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the compact value block, including its index, exceeds `u16::MAX` bytes.
-    pub fn with_glob(mut self, glob: &str) -> Self {
-        self.values = self.values.replace(1, glob.as_bytes());
-        self
     }
 
     /// Return the glob pattern for this list operation.
@@ -1778,23 +1758,17 @@ impl OpWrite {
         })
     }
 
-    /// Set the Content-Language value.
+    /// Set the Content-Type value.
     ///
-    /// # Panics
-    /// Panics when the compact value block, including its index, exceeds `u16::MAX` bytes.
-    pub fn with_content_language(mut self, v: &str) -> Self {
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::ConfigInvalid`] if the resulting compact block exceeds `u16::MAX` bytes.
+    pub fn with_content_type(mut self, value: &str) -> Result<Self> {
         self.values = self
             .values
-            .replace(WriteField::ContentLanguage as usize, v.as_bytes());
-        self
-    }
-
-    #[doc(hidden)]
-    pub fn into_content_type(mut self, value: &str) -> Self {
-        self.values = self
-            .values
-            .replace(WriteField::ContentType as usize, value.as_bytes());
-        self
+            .try_replace(WriteField::ContentType as usize, value.as_bytes())
+            .map_err(|err| err.with_operation(Operation::Write))?;
+        Ok(self)
     }
 }
 
@@ -2087,12 +2061,17 @@ impl OpCompose {
             || self.if_version_not_match().is_some()
     }
 
-    #[doc(hidden)]
-    pub fn into_content_type(mut self, value: &str) -> Self {
+    /// Set the Content-Type value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::ConfigInvalid`] if the resulting compact block exceeds `u16::MAX` bytes.
+    pub fn with_content_type(mut self, value: &str) -> Result<Self> {
         self.values = self
             .values
-            .replace(ComposeField::ContentType as usize, value.as_bytes());
-        self
+            .try_replace(ComposeField::ContentType as usize, value.as_bytes())
+            .map_err(|err| err.with_operation(Operation::Compose))?;
+        Ok(self)
     }
 }
 
@@ -2799,10 +2778,32 @@ mod tests {
         assert!(args.is_conditional());
         assert_eq!(args.content_language(), Some("en-US"));
         assert_eq!(OpWrite::default().content_language(), None);
-        let changed = args.clone().with_content_language("fr-CA, en");
+        let (changed, _) = OpWrite::from_options(
+            &Capability::new().with_write_with_expires(true),
+            options::WriteOptions {
+                content_language: Some("fr-CA, en".to_owned()),
+                expires: Some(expires),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(changed.content_language(), Some("fr-CA, en"));
         assert_eq!(changed.expires(), Some(expires));
         assert_eq!(args.content_language(), Some("en-US"));
+    }
+
+    #[test]
+    fn write_and_compose_content_type_check_compact_size() {
+        let oversized = "x".repeat(64 * 1024);
+        let write = OpWrite::new().with_content_type("text/plain").unwrap();
+        assert_eq!(write.content_type(), Some("text/plain"));
+        let err = write.with_content_type(&oversized).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        let compose = OpCompose::new().with_content_type("text/html").unwrap();
+        assert_eq!(compose.content_type(), Some("text/html"));
+        let err = compose.with_content_type(&oversized).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
     }
 
     #[test]
@@ -3307,7 +3308,17 @@ mod tests {
         assert!(list.versions());
         assert!(list.deleted());
 
-        let mut list = list.with_glob("é/*.txt");
+        let mut list = OpList::from_options(
+            &Capability::new()
+                .with_list_with_glob(true)
+                .with_list_with_start_after(true),
+            options::ListOptions {
+                glob: Some("é/*.txt".to_owned()),
+                start_after: Some("marker".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(list.glob(), Some("é/*.txt"));
         list.clear_glob();
         assert_eq!(list.glob(), None);

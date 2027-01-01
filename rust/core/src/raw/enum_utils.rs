@@ -40,6 +40,7 @@
 
 use crate::raw::*;
 use crate::*;
+use std::sync::Arc;
 
 /// TwoWays is used to implement traits that based on two ways.
 ///
@@ -77,7 +78,7 @@ impl<ONE: oio::Write, TWO: oio::Write> oio::Write for TwoWays<ONE, TWO> {
 
     async fn write_source(
         &mut self,
-        reader: crate::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         match self {
@@ -192,7 +193,7 @@ impl<ONE: oio::Write, TWO: oio::Write, THREE: oio::Write> oio::Write
 
     async fn write_source(
         &mut self,
-        reader: crate::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         match self {

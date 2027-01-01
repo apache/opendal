@@ -17,12 +17,25 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use opendal_core::options::WriteOptions;
 use opendal_core::raw::oio::ReadStream;
-use opendal_core::raw::{OpWrite, map_upload_stream};
-use opendal_core::{Buffer, Error, ErrorKind, Operator, Result};
+use opendal_core::raw::{OpWrite, RpRead, oio};
+use opendal_core::{Buffer, BytesRange, Error, ErrorKind, Operator, Result};
 use opendal_service_hdfs_native::HdfsNative;
+
+struct Source<R>(fn() -> R);
+
+impl<R: ReadStream + 'static> oio::StreamRead for Source<R> {
+    async fn open(&self, _: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+        Ok((RpRead::default(), Box::new((self.0)())))
+    }
+}
+
+fn source<R: ReadStream + 'static>(open: fn() -> R) -> Arc<dyn oio::ReadDyn> {
+    Arc::new(oio::StreamReader::new(Source(open)))
+}
 
 struct FixedChunks(Vec<Buffer>);
 
@@ -106,7 +119,7 @@ async fn write_source_validation_and_missing_source_do_not_connect() {
         .write_dyn(op.base_context(), "dest", append_args)
         .unwrap();
     let err = append_writer
-        .write_source_dyn(reader.clone(), 0..6)
+        .write_source_dyn(Arc::new(()), 0..6)
         .await
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Unsupported);
@@ -116,16 +129,13 @@ async fn write_source_validation_and_missing_source_do_not_connect() {
         .write_dyn(op.base_context(), "dest", OpWrite::new())
         .unwrap();
     let err = raw_writer
-        .write_source_dyn(reader.clone(), Range { start: 4, end: 2 })
+        .write_source_dyn(Arc::new(()), Range { start: 4, end: 2 })
         .await
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
 
     // Out-of-bounds source range fails before opening the HDFS destination.
-    let err = op
-        .write("dest", (reader.clone(), 10..20))
-        .await
-        .unwrap_err();
+    let err = op.write("dest", (reader, 10..20)).await.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
 
     // Missing source file fails with NotFound before opening the HDFS destination.
@@ -135,7 +145,7 @@ async fn write_source_validation_and_missing_source_do_not_connect() {
 
     // Single-chunk oversized, empty-EOF, and trailing-EOF-error sources fail and poison
     // before touching HDFS.
-    let short_reader = map_upload_stream(reader.clone(), |_| FixedChunks(vec![]));
+    let short_reader = source(|| FixedChunks(vec![]));
     let mut w = op
         .base_service()
         .write_dyn(op.base_context(), "dest", OpWrite::new())
@@ -152,9 +162,7 @@ async fn write_source_validation_and_missing_source_do_not_connect() {
         ErrorKind::Unexpected
     );
 
-    let overlong_reader = map_upload_stream(reader.clone(), |_| {
-        FixedChunks(vec![Buffer::from("abcd"), Buffer::from("extra")])
-    });
+    let overlong_reader = source(|| FixedChunks(vec![Buffer::from("abcd"), Buffer::from("extra")]));
     let mut w = op
         .base_service()
         .write_dyn(op.base_context(), "dest", OpWrite::new())
@@ -171,7 +179,7 @@ async fn write_source_validation_and_missing_source_do_not_connect() {
         ErrorKind::Unexpected
     );
 
-    let eof_err_reader = map_upload_stream(reader, |_| FailOnEof(Some(Buffer::from("abcd"))));
+    let eof_err_reader = source(|| FailOnEof(Some(Buffer::from("abcd"))));
     let mut w = op
         .base_service()
         .write_dyn(op.base_context(), "dest", OpWrite::new())

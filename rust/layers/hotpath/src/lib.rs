@@ -242,7 +242,7 @@ impl<R: oio::Write> oio::Write for HotpathWrapper<R> {
 
     async fn write_source(
         &mut self,
-        reader: opendal_core::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         hotpath::measure_async(LABEL_WRITER_WRITE, self.inner.write_source(reader, range)).await

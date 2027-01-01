@@ -18,11 +18,13 @@
 use std::collections::VecDeque;
 use std::future::ready;
 use std::ops::Range;
+use std::sync::Arc;
 
 use russh_sftp::client::rawsession::PendingWrite;
 
 use super::core::OpenHandle;
 use super::core::parse_sftp_error;
+use opendal_core::raw::oio::Read as _;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -184,12 +186,17 @@ impl oio::Write for SftpWriter {
         .await
     }
 
-    async fn write_source(&mut self, reader: Reader, range: Range<u64>) -> Result<()> {
+    async fn write_source(
+        &mut self,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: Range<u64>,
+    ) -> Result<()> {
         let size = range
             .end
             .checked_sub(range.start)
             .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "inverted write source range"))?;
-        let stream = open_upload_stream(reader, range.clone());
+        let source_range = BytesRange::from(range.clone());
+        let stream = async { Ok(reader.open(source_range).await?.1) };
         self.write_stream(size, PendingInput::Source(range), stream)
             .await
     }
@@ -311,6 +318,34 @@ mod tests {
     use crate::reader::SftpLazyWriter;
     use crate::test_server::{ControlledWrite, Faults, TEST_PASSWORD, TestServer};
 
+    struct Source<F>(Buffer, F);
+
+    impl<F, R> oio::StreamRead for Source<F>
+    where
+        F: Fn(Buffer) -> R + Send + Sync + Unpin + 'static,
+        R: ReadStream + 'static,
+    {
+        async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+            let data = self.0.slice(range.to_content_range(self.0.len())?);
+            Ok((RpRead::default(), Box::new((self.1)(data))))
+        }
+    }
+
+    fn source<R: ReadStream + 'static>(
+        data: impl Into<Buffer>,
+        open: impl Fn(Buffer) -> R + Send + Sync + Unpin + 'static,
+    ) -> Arc<dyn oio::ReadDyn> {
+        Arc::new(oio::StreamReader::new(Source(data.into(), open)))
+    }
+
+    struct Chunks(Buffer, usize);
+
+    impl ReadStream for Chunks {
+        async fn read(&mut self) -> Result<Buffer> {
+            Ok(self.0.split_to(self.0.len().min(self.1)))
+        }
+    }
+
     async fn writer(server: &TestServer) -> SftpWriter {
         let conn = Arc::new(server.core().connect().await.unwrap());
         let file = OpenHandle::open(conn, "file".into(), OpenFlags::WRITE)
@@ -343,9 +378,7 @@ mod tests {
         let err = writer.write(Buffer::from(tail.clone())).await.unwrap_err();
         assert!(err.is_temporary(), "{err:?}");
 
-        let source = Operator::new(services::Memory::default())?;
-        source.write("input", tail.clone()).await?;
-        let reader = source.reader("input").await?;
+        let reader = source(tail.clone(), |data| data);
         let err = writer
             .write_source(reader, 0..tail.len() as u64)
             .await
@@ -402,7 +435,13 @@ mod tests {
                 writer.close().await.unwrap_err();
                 writer.write(Buffer::from("dex")).await.unwrap_err();
                 writer
-                    .write_source(reader.clone(), retry_end..6)
+                    .write_source(
+                        source
+                            .service()
+                            .read(source.context(), "input", OpRead::new())?
+                            .into(),
+                        retry_end..6,
+                    )
                     .await
                     .unwrap_err();
                 writer.write(reader.read(retry_end..6).await?).await?;
@@ -449,9 +488,7 @@ mod tests {
     async fn buffer_and_reader_writes_share_the_destination_offset() -> Result<()> {
         let server = TestServer::start(Faults::default()).await;
         let mut writer = writer(&server).await;
-        let source = Operator::new(services::Memory::default())?;
-        source.write("input", "_middle_").await?;
-        let reader = source.reader("input").await?;
+        let reader = source("_middle_", |data| data);
 
         writer.write(Buffer::from("head")).await?;
         let reversed = Range { start: 5, end: 2 };
@@ -478,8 +515,7 @@ mod tests {
         })
         .await;
         let mut writer = lazy_writer(&server);
-        let source = Operator::new(services::Memory::default())?;
-        let reader = source.reader("missing").await?;
+        let reader = Arc::new(());
         tokio::select! {
             _ = started.notified() => {}
             result = writer.write_source(reader.clone(), 0..0) => {
@@ -499,9 +535,7 @@ mod tests {
 
     #[tokio::test]
     async fn open_retry_requires_a_confirmed_rejection() -> Result<()> {
-        let source = Operator::new(services::Memory::default())?;
-        source.write("input", "abc").await?;
-        let reader = source.reader("input").await?;
+        let reader = source("abc", |data| data);
         for status in [StatusCode::ConnectionLost, StatusCode::Failure] {
             let server = TestServer::start(Faults {
                 fail_open: Some(status),
@@ -534,9 +568,7 @@ mod tests {
         })
         .await;
         let mut writer = writer(&server).await;
-        let source = Operator::new(services::Memory::default())?;
-        source.write("input", "_abcdefgh_").await?;
-        let reader = source.reader_with("input").chunk(2).await?;
+        let reader = source("_abcdefgh_", |data| Chunks(data, 2));
 
         writer.write(Buffer::from("head")).await?;
         let err = writer.write_source(reader.clone(), 1..9).await.unwrap_err();
@@ -560,9 +592,7 @@ mod tests {
         })
         .await;
         let mut writer = lazy_writer(&server);
-        let source = Operator::new(services::Memory::default())?;
-        source.write("input", "abcdef").await?;
-        let reader = source.reader_with("input").chunk(3).await?;
+        let reader = source("abcdef", |data| Chunks(data, 3));
 
         let err = writer.write_source(reader.clone(), 0..6).await.unwrap_err();
         assert!(err.is_permanent(), "{err:?}");
@@ -576,7 +606,7 @@ mod tests {
 
     #[tokio::test]
     async fn stalled_acknowledgement_bounds_source_reads_and_write_payloads() -> Result<()> {
-        struct CountReads(HttpBody, Arc<AtomicUsize>);
+        struct CountReads(Chunks, Arc<AtomicUsize>);
 
         impl ReadStream for CountReads {
             async fn read(&mut self) -> Result<Buffer> {
@@ -598,16 +628,12 @@ mod tests {
                 .await
                 .unwrap();
             let mut writer = SftpWriter::new(file);
-            let source = Operator::new(services::Memory::default())?;
             let data = vec![42u8; limit * MAX_PENDING_WRITES * 2 + 1];
-            source.write("input", data.clone()).await?;
-            let reader = source
-                .reader_with("input")
-                .chunk(limit * requests_per_read)
-                .await?;
             let reads = Arc::new(AtomicUsize::new(0));
             let count = reads.clone();
-            let reader = map_upload_stream(reader, move |body| CountReads(body, count.clone()));
+            let reader = source(data.clone(), move |body| {
+                CountReads(Chunks(body, limit * requests_per_read), count.clone())
+            });
             let mut upload = Box::pin(writer.write_source(reader, 0..data.len() as u64));
             tokio::select! {
                 biased;
@@ -644,9 +670,7 @@ mod tests {
             .await
             .unwrap();
         let mut writer = SftpWriter::new(file);
-        let source = Operator::new(services::Memory::default())?;
-        source.write("input", "abc").await?;
-        let reader = source.reader("input").await?;
+        let reader = source("abc", |data| data);
 
         tokio::select! {
             _ = controlled.started.notified() => {}
@@ -664,7 +688,7 @@ mod tests {
         Ok(())
     }
 
-    struct Interrupt(HttpBody, Arc<AtomicUsize>);
+    struct Interrupt(Chunks, Arc<AtomicUsize>);
 
     impl ReadStream for Interrupt {
         async fn read(&mut self) -> Result<Buffer> {
@@ -675,14 +699,11 @@ mod tests {
         }
     }
 
-    async fn interrupted_source() -> Result<Reader> {
-        let source = Operator::new(services::Memory::default())?;
-        source.write("input", "_abcdef_").await?;
-        let reader = source.reader_with("input").chunk(3).await?;
+    fn interrupted_source() -> Arc<dyn oio::ReadDyn> {
         let reads = Arc::new(AtomicUsize::new(0));
-        Ok(map_upload_stream(reader, move |body| {
-            Interrupt(body, reads.clone())
-        }))
+        source("_abcdef_", move |body| {
+            Interrupt(Chunks(body, 3), reads.clone())
+        })
     }
 
     #[tokio::test]
@@ -702,7 +723,7 @@ mod tests {
                 .await
                 .unwrap();
             let mut writer = SftpWriter::new(file);
-            let reader = interrupted_source().await?;
+            let reader = interrupted_source();
             let err = writer.write_source(reader.clone(), 1..7).await.unwrap_err();
             assert_eq!(err.kind(), kind);
             assert!(err.is_permanent(), "{err:?}");
@@ -719,7 +740,7 @@ mod tests {
     async fn interrupted_source_reopens_at_the_original_offset() -> Result<()> {
         let server = TestServer::start(Faults::default()).await;
         let mut writer = writer(&server).await;
-        let reader = interrupted_source().await?;
+        let reader = interrupted_source();
 
         let err = writer.write_source(reader.clone(), 1..7).await.unwrap_err();
         assert!(err.is_temporary(), "{err:?}");
@@ -749,11 +770,15 @@ mod tests {
         assert!(err.is_permanent());
         assert_eq!(server.state.lock().unwrap().file, b"abc");
 
-        let interrupted = interrupted_source().await?;
-        let err = destination
-            .write("file", (interrupted, 1..7))
+        let mut writer =
+            destination
+                .service()
+                .write(destination.context(), "file", OpWrite::new())?;
+        let err = writer
+            .write_source(interrupted_source(), 1..7)
             .await
             .unwrap_err();
+        writer.abort().await.unwrap_err();
         assert!(err.is_temporary(), "{err:?}");
         assert_eq!(err.message(), "interrupted");
         assert_eq!(server.state.lock().unwrap().file, b"abc");
@@ -768,8 +793,7 @@ mod tests {
         let server = TestServer::start(Faults::default()).await;
         server.state.lock().unwrap().file = b"original".to_vec();
         let mut writer = lazy_writer(&server);
-        let source = Operator::new(services::Memory::default())?;
-        let reader = source.reader("missing").await?;
+        let reader = Arc::new(());
         let reversed = Range { start: 5, end: 2 };
         let err = writer
             .write_source(reader.clone(), reversed)
@@ -795,7 +819,7 @@ mod tests {
 
     #[tokio::test]
     async fn short_and_overlong_sources_leave_an_incomplete_file() -> Result<()> {
-        struct Truncated(HttpBody);
+        struct Truncated(Buffer);
 
         impl ReadStream for Truncated {
             async fn read(&mut self) -> Result<Buffer> {
@@ -805,7 +829,7 @@ mod tests {
             }
         }
 
-        struct ExtraByte(HttpBody);
+        struct ExtraByte(Buffer);
 
         impl ReadStream for ExtraByte {
             async fn read(&mut self) -> Result<Buffer> {
@@ -817,14 +841,12 @@ mod tests {
             }
         }
 
-        let source = Operator::new(services::Memory::default())?;
-        source.write("input", "abc").await?;
-        let reader = source.reader("input").await?;
-        let truncated = map_upload_stream(reader.clone(), Truncated);
+        let reader = source("abc", |data| data);
+        let truncated = source("abc", Truncated);
         for (reader, range, expected) in [
-            (reader.clone(), 0..4, b"headabc".as_slice()),
+            (reader, 0..4, b"headabc".as_slice()),
             (truncated, 0..3, b"headab"),
-            (map_upload_stream(reader, ExtraByte), 0..3, b"headabc"),
+            (source("abc", ExtraByte), 0..3, b"headabc"),
         ] {
             let server = TestServer::start(Faults::default()).await;
             let mut writer = writer(&server).await;
@@ -864,7 +886,7 @@ mod tests {
         })
         .await;
         let mut writer = writer(&server).await;
-        let reader = interrupted_source().await?;
+        let reader = interrupted_source();
         let err = writer.write_source(reader, 1..7).await.unwrap_err();
         assert!(err.is_temporary(), "{err:?}");
         assert_eq!(
@@ -916,8 +938,7 @@ mod tests {
             .write(Buffer::from(b"more".to_vec()))
             .await
             .unwrap_err();
-        let source = Operator::new(services::Memory::default()).unwrap();
-        let reader = source.reader("missing").await.unwrap();
+        let reader = Arc::new(());
         let err = writer.write_source(reader, 0..0).await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unexpected);
     }

@@ -15,12 +15,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use crate::raw::oio::ReadStream;
+use crate::raw::oio;
 use crate::raw::{MaybeSend, parse_host_port};
-use crate::{
-    Buffer, BufferStream, Error, ErrorKind, HttpBody, HttpBodyStream, HttpTransporter, Reader,
-    Result,
-};
+use crate::{Buffer, Error, ErrorKind, HttpBody, HttpBodyStream, HttpTransporter, Result};
 use http::uri::Scheme;
 use http::{Request, Response, StatusCode, Uri};
 use std::net::Ipv6Addr;
@@ -29,30 +26,30 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
 
-// Pending reads can be Send-only. Polling has exclusive access, so neither
-// adapter needs to acquire its mutex.
-struct UploadStream(Mutex<BufferStream>);
+// Keep the pending read across cancelled HTTP body polls. The future only
+// needs to be Send on native targets. Polling has exclusive access.
+struct ReadStreamBody<F> {
+    read: Option<Mutex<Pin<Box<F>>>>,
+    next: fn(Box<dyn oio::ReadStreamDyn>) -> F,
+}
 
-impl HttpBodyStream for UploadStream {
-    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
-        self.0.get_mut().unwrap().poll_next_inner(cx)
+fn read_stream_body(stream: Box<dyn oio::ReadStreamDyn>) -> impl HttpBodyStream {
+    async fn next(
+        mut stream: Box<dyn oio::ReadStreamDyn>,
+    ) -> (Box<dyn oio::ReadStreamDyn>, Result<Buffer>) {
+        let result = stream.as_mut().read_dyn().await;
+        (stream, result)
+    }
+
+    ReadStreamBody {
+        read: Some(Mutex::new(Box::pin(next(stream)))),
+        next,
     }
 }
 
-async fn read_mapped<R: ReadStream>(mut reader: R) -> (R, Result<Buffer>) {
-    let result = reader.read().await;
-    (reader, result)
-}
-
-struct MappedStream<R, F> {
-    read: Option<Mutex<Pin<Box<F>>>>,
-    next: fn(R) -> F,
-}
-
-impl<R, F> HttpBodyStream for MappedStream<R, F>
+impl<F> HttpBodyStream for ReadStreamBody<F>
 where
-    R: ReadStream + 'static,
-    F: Future<Output = (R, Result<Buffer>)> + MaybeSend + 'static,
+    F: Future<Output = (Box<dyn oio::ReadStreamDyn>, Result<Buffer>)> + MaybeSend + 'static,
 {
     fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
         let Some(read) = &mut self.read else {
@@ -74,14 +71,14 @@ where
     }
 }
 
-struct ExactUpload {
-    input: Box<dyn HttpBodyStream>,
+struct ExactUpload<S> {
+    input: S,
     remaining: u64,
     last: Option<Buffer>,
     progress: Arc<Mutex<Result<bool>>>,
 }
 
-impl HttpBodyStream for ExactUpload {
+impl<S: HttpBodyStream> HttpBodyStream for ExactUpload<S> {
     fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Buffer>>> {
         loop {
             if self.remaining == 0 && self.last.is_none() {
@@ -119,46 +116,8 @@ impl HttpBodyStream for ExactUpload {
     }
 }
 
-/// Wrap every range opened for an upload, including retries and redirects.
-/// The adapter travels with the source even if a route replaces the destination context.
-pub fn map_upload_stream<R: ReadStream + 'static>(
-    mut reader: Reader,
-    map: impl Fn(HttpBody) -> R + Send + Sync + 'static,
-) -> Reader {
-    let previous = reader.upload_map.take();
-    reader.upload_map = Some(Arc::new(move |body| {
-        let body = match &previous {
-            Some(wrap) => wrap(body),
-            None => body,
-        };
-
-        HttpBody::new(
-            MappedStream {
-                read: Some(Mutex::new(Box::pin(read_mapped(map(body))))),
-                next: read_mapped,
-            },
-            None,
-        )
-    }));
-    reader
-}
-
-/// Open one range with all adapters installed by [`map_upload_stream`].
-/// Writers must check the length after the adapters and read through EOF.
-pub async fn open_upload_stream(mut reader: Reader, range: Range<u64>) -> Result<HttpBody> {
-    let map = reader.upload_map.take();
-    let input = HttpBody::new(
-        UploadStream(Mutex::new(reader.into_stream(range).await?)),
-        None,
-    );
-    Ok(match map {
-        Some(map) => map(input),
-        None => input,
-    })
-}
-
 async fn source_body(
-    reader: Reader,
+    reader: &impl oio::Read,
     range: Range<u64>,
     size: u64,
     state: Arc<Mutex<Result<bool>>>,
@@ -168,10 +127,10 @@ async fn source_body(
     } else {
         // Count bytes after any adapter has split its pending buffer. A successful
         // source read alone does not mean the transport has consumed the request.
-        let input = open_upload_stream(reader, range).await?;
+        let (_, stream) = reader.open(range.into()).await?;
         Ok(HttpBody::new(
             ExactUpload {
-                input: input.into_stream(),
+                input: read_stream_body(stream),
                 remaining: size,
                 last: None,
                 progress: state,
@@ -185,7 +144,7 @@ async fn source_body(
 /// signatures never carry over. Once an origin changes, credentials stay off.
 pub async fn send_write_source<F: Future<Output = Result<Request<Buffer>>> + MaybeSend>(
     transport: &HttpTransporter,
-    reader: Reader,
+    reader: Arc<dyn oio::ReadDyn>,
     range: Range<u64>,
     mut uri: Uri,
     build: impl Fn(Uri, bool) -> F,
@@ -200,7 +159,7 @@ pub async fn send_write_source<F: Future<Output = Result<Request<Buffer>>> + May
         // Some clients turn a body failure into a retryable network error.
         // Preserve the original error and detect premature success responses.
         let progress = Arc::new(Mutex::new(Ok(size == 0)));
-        let body = source_body(reader.clone(), range.clone(), size, progress.clone()).await?;
+        let body = source_body(&reader, range.clone(), size, progress.clone()).await?;
         let result = transport.send_stream(req.map(|_| body)).await;
         let complete = std::mem::replace(&mut *progress.lock().unwrap(), Ok(false))?;
         let response = result?;
@@ -323,9 +282,9 @@ fn same_origin(base: &Uri, next: &Uri) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::raw::{OpRead, OpReader, RpRead, oio};
-    use crate::{BytesRange, Operator, services};
-    use crate::{HttpTransport, ReadContext};
+    use crate::raw::RpRead;
+    use crate::raw::oio::ReadStream;
+    use crate::{BytesRange, HttpTransport};
 
     #[test]
     fn redirect_references_preserve_signed_queries() {
@@ -391,11 +350,9 @@ mod tests {
                     .unwrap())
             }
         }
-        let op = Operator::new(services::Memory::default())?;
-        op.write("input", "").await?;
         send_write_source(
             &HttpTransporter::new(Redirects),
-            op.reader("input").await?,
+            Arc::new(()),
             0..0,
             Uri::from_static("https://host/start"),
             |uri, credentials| async move {
@@ -459,8 +416,8 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn mapped_upload_resumes_pending_reads_and_stops_after_error() -> Result<()> {
-        struct Delayed(HttpBody);
+    async fn read_stream_body_resumes_pending_reads_and_stops_after_error() -> Result<()> {
+        struct Delayed(Buffer);
         impl ReadStream for Delayed {
             async fn read(&mut self) -> Result<Buffer> {
                 let buf = self.0.read().await?;
@@ -473,10 +430,8 @@ mod tests {
             }
         }
 
-        let op = Operator::new(services::Memory::default())?;
-        op.write("input", "abc").await?;
-        let reader = map_upload_stream(op.reader("input").await?, Delayed);
-        let mut body = open_upload_stream(reader, 0..3).await?;
+        let stream = Box::new(Delayed(Buffer::from("abc")));
+        let mut body = HttpBody::new(read_stream_body(stream), None);
         let mut cx = Context::from_waker(std::task::Waker::noop());
         assert!(std::pin::pin!(body.read()).poll(&mut cx).is_pending());
         assert_eq!(body.read().await?.to_bytes(), "abc");
@@ -491,16 +446,8 @@ mod tests {
 
     #[tokio::test]
     async fn preserves_source_failure_before_releasing_last_bytes() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
         for kind in [ErrorKind::ChecksumMismatch, ErrorKind::Conflict] {
-            let reader = Reader::new(ReadContext::new(
-                op.context().clone(),
-                op.service().clone(),
-                "input".to_owned(),
-                OpRead::new(),
-                OpReader::new(),
-                Box::new(oio::StreamReader::new(Source(kind))),
-            ));
+            let reader = Arc::new(oio::StreamReader::new(Source(kind)));
             let err = send_write_source(
                 &HttpTransporter::new(Transport),
                 reader,

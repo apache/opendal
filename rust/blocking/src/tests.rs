@@ -289,10 +289,10 @@ fn test_write_inputs() -> Result<()> {
 
         async fn write_source(
             &mut self,
-            reader: Reader,
+            reader: Arc<dyn oio::ReadDyn>,
             range: std::ops::Range<u64>,
         ) -> Result<()> {
-            self.0 = reader.read(range).await?;
+            (_, self.0) = oio::Read::read(&reader, range.into()).await?;
             Ok(())
         }
 

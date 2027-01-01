@@ -16,6 +16,7 @@
 // under the License.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use asyncband::pool::bounded;
 use bytes::Buf;
@@ -25,7 +26,7 @@ use tokio::io::AsyncWriteExt;
 
 use super::core::Manager;
 use super::core::format_ftp_error;
-use opendal_core::raw::oio::ReadStream;
+use opendal_core::raw::oio::{Read as _, ReadStream};
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -176,7 +177,11 @@ impl oio::Write for FtpWriter {
         self.send(bs).await
     }
 
-    async fn write_source(&mut self, reader: Reader, range: Range<u64>) -> Result<()> {
+    async fn write_source(
+        &mut self,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: Range<u64>,
+    ) -> Result<()> {
         if range.start > range.end {
             return Err(Error::new(
                 ErrorKind::ConfigInvalid,
@@ -192,7 +197,7 @@ impl oio::Write for FtpWriter {
 
         let mut remaining = range.end - next;
         if remaining > 0 {
-            let mut stream = open_upload_stream(reader, next..range.end).await?;
+            let (_, mut stream) = reader.open((next..range.end).into()).await?;
             loop {
                 let bs = stream.read().await?;
                 if bs.is_empty() {

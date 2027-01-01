@@ -429,7 +429,7 @@ impl<R: oio::Write> oio::Write for FastraceWrapper<R> {
 
     fn write_source(
         &mut self,
-        reader: opendal_core::Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> impl Future<Output = Result<()>> + MaybeSend {
         let span = Span::enter_with_parent(Operation::Write.into_static(), &self.span);

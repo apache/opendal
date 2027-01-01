@@ -383,7 +383,7 @@ impl oio::MultipartWrite for S3Writer {
 
     async fn write_once_source(
         &self,
-        reader: Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<Metadata> {
         let req = self.core.s3_put_object_request(
@@ -401,7 +401,7 @@ impl oio::MultipartWrite for S3Writer {
         &self,
         upload_id: &str,
         part_number: usize,
-        reader: Reader,
+        reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<oio::MultipartPart> {
         let part_number = part_number + 1;

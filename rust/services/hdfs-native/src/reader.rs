@@ -25,7 +25,7 @@ use asyncband::once::OnceCell;
 use bytes::Bytes;
 use bytes::BytesMut;
 use futures_core::Stream;
-use opendal_core::raw::oio::ReadStream;
+use opendal_core::raw::oio::{Read as _, ReadStream};
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -194,7 +194,11 @@ impl oio::Write for HdfsNativeLazyWriter {
         self.inner().await?.write(bs).await
     }
 
-    async fn write_source(&mut self, reader: Reader, range: std::ops::Range<u64>) -> Result<()> {
+    async fn write_source(
+        &mut self,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
         if self.args.append() {
             return Err(Error::new(
                 ErrorKind::Unsupported,
@@ -221,8 +225,8 @@ impl oio::Write for HdfsNativeLazyWriter {
             return Ok(());
         }
 
-        let mut stream = match open_upload_stream(reader, range.clone()).await {
-            Ok(stream) => stream,
+        let mut stream = match reader.open(range.clone().into()).await {
+            Ok((_, stream)) => stream,
             Err(err) => {
                 if !err.is_temporary() {
                     self.state = LazyWriterState::Failed;

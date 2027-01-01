@@ -489,12 +489,49 @@ def test_cpp_read_options_layout_and_docs(options, cpp_names):
         assert "presign" not in doc and "copy_from_options" not in doc
 
 
-@pytest.mark.parametrize("name", ["limit", "if_version_match", "if_version_not_match"])
-def test_cpp_read_options_reject_missing_fields(options, cpp_names, name):
-    spec = next(s for s in cpp.OPTIONS if s.name == "ReadOptions")
+def test_cpp_reader_options_layout_and_docs(options, cpp_names):
+    spec = next(s for s in cpp.OPTIONS if s.name == "ReaderOptions")
+    model = cpp.options_model(options[spec.name], spec, cpp_names)
+    members = model["members"]
+    assert [m["name"] for m in members] == [
+        "version",
+        "if_match",
+        "if_none_match",
+        "if_modified_since",
+        "if_unmodified_since",
+        "content_length_hint",
+        "concurrent",
+        "chunk",
+        "prefetch",
+        "if_version_match",
+        "if_version_not_match",
+    ]
+    assert model["unexposed"] == ["checksum"]
+    for member in members[-2:]:
+        name = member["name"]
+        assert member["hpp_member"] == f"std::optional<std::string> {name}{{}};"
+        assert (
+            "The operation returns `Unsupported` when the service does not advertise "
+            f"`opendal::Capability::read_with_{name}`, or, unless `content_length_hint` is set, "
+            f"`opendal::Capability::stat_with_{name}`." in " ".join(member["hpp_doc_lines"])
+        )
+
+
+@pytest.mark.parametrize(
+    ("struct", "name"),
+    [
+        ("ReadOptions", "limit"),
+        ("ReadOptions", "if_version_match"),
+        ("ReadOptions", "if_version_not_match"),
+        ("ReaderOptions", "if_version_match"),
+        ("ReaderOptions", "if_version_not_match"),
+    ],
+)
+def test_cpp_read_options_reject_missing_fields(options, cpp_names, struct, name):
+    spec = next(s for s in cpp.OPTIONS if s.name == struct)
     core = options[spec.name]
     core.fields = [f for f in core.fields if f.name != name]
-    with pytest.raises(ValueError, match=f"ReadOptions::{name} is missing from core"):
+    with pytest.raises(ValueError, match=f"{struct}::{name} is missing from core"):
         cpp.options_model(core, spec, cpp_names)
 
 

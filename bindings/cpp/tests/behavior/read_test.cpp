@@ -174,6 +174,65 @@ OPENDAL_TEST_F(ReadBehaviorTest, ReadWithIfVersionNotMatch) {
                   ::testing::StartsWith("NotFound")));
 }
 
+OPENDAL_TEST_F(ReadBehaviorTest, ReaderWithIfVersionMatch) {
+  if (!capability_.read || !capability_.read_with_if_version_match ||
+      !capability_.stat || !capability_.stat_with_if_version_match ||
+      !supports_write()) {
+    GTEST_SKIP() << "Requires read and stat with if_version_match and write";
+  }
+
+  ScopedReadTestCleanup cleanup(op_);
+  const auto path = random_path();
+  cleanup.TrackPath(path);
+  op_.Write(path, "first");
+  ReaderOptions options;
+  options.if_version_match = op_.Stat(path).version;
+  ASSERT_TRUE(options.if_version_match.has_value());
+  auto reader = op_.GetReader(path, options);
+
+  // The object can change between the initial stat and the first range read.
+  op_.Write(path, "other");
+  char buf[5];
+  EXPECT_THAT([&] { reader.ReadAt(buf, sizeof(buf), 0); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
+  EXPECT_THAT([&] { op_.GetReader(path, options); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
+}
+
+OPENDAL_TEST_F(ReadBehaviorTest, ReaderWithIfVersionNotMatch) {
+  if (!capability_.read || !capability_.read_with_if_version_not_match ||
+      !capability_.stat || !capability_.stat_with_if_version_not_match ||
+      !supports_write()) {
+    GTEST_SKIP()
+        << "Requires read and stat with if_version_not_match and write";
+  }
+
+  ScopedReadTestCleanup cleanup(op_);
+  const auto path = random_path();
+  cleanup.TrackPath(path);
+  op_.Write(path, "first");
+  ReaderOptions options;
+  options.if_version_not_match = op_.Stat(path).version;
+  ASSERT_TRUE(options.if_version_not_match.has_value());
+  EXPECT_THAT([&] { op_.GetReader(path, options); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
+
+  options.content_length_hint = 5;
+  auto reader = op_.GetReader(path, options);
+  char buf[5];
+  EXPECT_THAT([&] { reader.Read(buf, sizeof(buf)); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
+
+  op_.Write(path, "other");
+  auto updated = op_.GetReader(path, options);
+  ASSERT_EQ(updated.Read(buf, sizeof(buf)), 5);
+  EXPECT_EQ(std::string(buf, sizeof(buf)), "other");
+}
+
 // Test reading large file
 OPENDAL_TEST_F(ReadBehaviorTest, ReadLargeFile) {
     OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();

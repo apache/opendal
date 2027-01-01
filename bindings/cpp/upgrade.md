@@ -71,6 +71,27 @@ Add three names to structured bindings in the order above or use named member
 access. Rebuild all C++ objects with matching headers and libraries because
 the layout changed.
 
+## ReaderOptions layout
+
+`opendal::ReaderOptions` appends `if_version_match` and `if_version_not_match`
+after `prefetch`, in that order. Both default to `std::nullopt`. Existing
+nine-member C++17 positional initializers keep their meaning. Add both names
+to structured bindings or use named member access. Rebuild all C++ objects
+with matching headers and libraries because the layout changed.
+
+For example, a caller reading ranges of a large file can require the version
+recorded in its manifest to avoid mixing bytes from different versions.
+
+```cpp
+opendal::ReaderOptions options;
+options.if_version_match = manifest_version;
+auto reader = op.GetReader("data.bin", options);
+```
+
+`GetReader` applies the condition to the initial stat and each subsequent read.
+Setting `content_length_hint` skips the stat. To read only when the current
+version differs from a saved version, use `if_version_not_match` instead.
+
 ## Capabilities and storage hints
 
 `Operator::Info()` returns the supported operations and their constraints as

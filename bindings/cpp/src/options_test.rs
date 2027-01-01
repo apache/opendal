@@ -444,6 +444,8 @@ fn absent_reader_options() -> ffi::FfiReaderOptions {
         concurrent: 0,
         chunk: bridge_usize(None),
         prefetch: 0,
+        if_version_match: bridge_string(None),
+        if_version_not_match: bridge_string(None),
     }
 }
 
@@ -459,6 +461,8 @@ fn test_reader_options_carry_every_field() {
         concurrent: 4,
         chunk: bridge_usize(Some(16)),
         prefetch: 8,
+        if_version_match: bridge_string(Some("v1")),
+        if_version_not_match: bridge_string(Some("v2")),
     };
 
     // The options that C++ does not expose keep their core defaults, as on
@@ -473,6 +477,8 @@ fn test_reader_options_carry_every_field() {
     expected.concurrent = 4;
     expected.chunk = Some(16);
     expected.prefetch = 8;
+    expected.if_version_match = Some("v1".to_string());
+    expected.if_version_not_match = Some("v2".to_string());
     assert_eq!(ReaderOptions::try_from(opts).unwrap(), expected);
 }
 

@@ -250,6 +250,8 @@ OPTIONS = [
             ("concurrent", OptionKind.USIZE),
             ("chunk", OptionKind.OPTION_USIZE),
             ("prefetch", OptionKind.USIZE),
+            ("if_version_match", OptionKind.OPTION_STRING),
+            ("if_version_not_match", OptionKind.OPTION_STRING),
         ],
         cpp_member_docs={
             "chunk": [
@@ -295,6 +297,22 @@ OPTIONS = [
                     "[`crate::Capability::read_with_if_none_match`], or, unless "
                     "`content_length_hint` is set, "
                     "[`crate::Capability::stat_with_if_none_match`]."
+                ),
+            ),
+            (
+                "[`crate::Capability::read_with_if_version_match`].",
+                (
+                    "[`crate::Capability::read_with_if_version_match`], or, unless "
+                    "`content_length_hint` is set, "
+                    "[`crate::Capability::stat_with_if_version_match`]."
+                ),
+            ),
+            (
+                "[`crate::Capability::read_with_if_version_not_match`].",
+                (
+                    "[`crate::Capability::read_with_if_version_not_match`], or, unless "
+                    "`content_length_hint` is set, "
+                    "[`crate::Capability::stat_with_if_version_not_match`]."
                 ),
             ),
             (
@@ -515,6 +533,8 @@ APPENDED_OPTIONALS = {
     ("ReadOptions", "limit"),
     ("ReadOptions", "if_version_match"),
     ("ReadOptions", "if_version_not_match"),
+    ("ReaderOptions", "if_version_match"),
+    ("ReaderOptions", "if_version_not_match"),
     ("WriteOptions", "content_language"),
     ("CopyOptions", "user_metadata"),
     ("CopyOptions", "content_type"),

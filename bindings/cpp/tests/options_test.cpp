@@ -823,6 +823,10 @@ TEST(OptionsTest, ReadOptionsErrorsStartWithErrorKind) {
   }
 }
 
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wmissing-field-initializers"
+#endif
 TEST(OptionsTest, ReaderOptionsPositionalInitializerReachesBridge) {
   const std::chrono::system_clock::time_point modified{
       std::chrono::seconds{1700000000} + std::chrono::microseconds{250}};
@@ -863,24 +867,43 @@ TEST(OptionsTest, ReaderOptionsPositionalInitializerReachesBridge) {
   EXPECT_TRUE(ffi.chunk.has_value);
   EXPECT_EQ(ffi.chunk.value, std::size_t{16});
   EXPECT_EQ(ffi.prefetch, std::size_t{8});
+  EXPECT_FALSE(ffi.if_version_match.has_value);
+  EXPECT_FALSE(ffi.if_version_not_match.has_value);
+}
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+TEST(OptionsTest, ReaderVersionConditionsReachBridge) {
+  opendal::ReaderOptions options;
+  options.if_version_match = "v1";
+  options.if_version_not_match = "v2";
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+  ASSERT_TRUE(ffi.if_version_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_version_match.value), "v1");
+  ASSERT_TRUE(ffi.if_version_not_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_version_not_match.value), "v2");
 }
 
 TEST(OptionsTest, ReaderOptionsStructuredBindingsKeepMemberOrder) {
   opendal::ReaderOptions options;
   auto &[version, if_match, if_none_match, if_modified_since,
-         if_unmodified_since, content_length_hint, concurrent, chunk,
-         prefetch] = options;
+         if_unmodified_since, content_length_hint, concurrent, chunk, prefetch,
+         if_version_match, if_version_not_match] = options;
 
-  static_assert(std::is_same_v<
-                std::tuple<decltype(version), decltype(if_match),
-                           decltype(if_none_match), decltype(if_modified_since),
-                           decltype(if_unmodified_since),
-                           decltype(content_length_hint), decltype(concurrent),
-                           decltype(chunk), decltype(prefetch)>,
-                std::tuple<OptionalString, OptionalString, OptionalString,
-                           OptionalTimestamp, OptionalTimestamp,
-                           std::optional<std::uint64_t>, std::size_t,
-                           std::optional<std::size_t>, std::size_t>>);
+  static_assert(
+      std::is_same_v<
+          std::tuple<
+              decltype(version), decltype(if_match), decltype(if_none_match),
+              decltype(if_modified_since), decltype(if_unmodified_since),
+              decltype(content_length_hint), decltype(concurrent),
+              decltype(chunk), decltype(prefetch), decltype(if_version_match),
+              decltype(if_version_not_match)>,
+          std::tuple<OptionalString, OptionalString, OptionalString,
+                     OptionalTimestamp, OptionalTimestamp,
+                     std::optional<std::uint64_t>, std::size_t,
+                     std::optional<std::size_t>, std::size_t, OptionalString,
+                     OptionalString>>);
 
   EXPECT_EQ(&version, &options.version);
   EXPECT_EQ(&if_match, &options.if_match);
@@ -891,6 +914,8 @@ TEST(OptionsTest, ReaderOptionsStructuredBindingsKeepMemberOrder) {
   EXPECT_EQ(&concurrent, &options.concurrent);
   EXPECT_EQ(&chunk, &options.chunk);
   EXPECT_EQ(&prefetch, &options.prefetch);
+  EXPECT_EQ(&if_version_match, &options.if_version_match);
+  EXPECT_EQ(&if_version_not_match, &options.if_version_not_match);
 }
 
 TEST(OptionsTest, DefaultReaderOptionsReachBridgeAbsent) {
@@ -907,6 +932,8 @@ TEST(OptionsTest, DefaultReaderOptionsReachBridgeAbsent) {
   EXPECT_EQ(ffi.concurrent, std::size_t{0});
   EXPECT_FALSE(ffi.chunk.has_value);
   EXPECT_EQ(ffi.prefetch, std::size_t{0});
+  EXPECT_FALSE(ffi.if_version_match.has_value);
+  EXPECT_FALSE(ffi.if_version_not_match.has_value);
 }
 
 namespace {
@@ -1094,6 +1121,10 @@ TEST(OptionsTest, ReaderOptionsErrorsStartWithErrorKind) {
   ASSERT_FALSE(info.stat_with_version || info.read_with_version);
   ASSERT_FALSE(info.stat_with_if_match || info.read_with_if_match);
   ASSERT_FALSE(info.stat_with_if_none_match || info.read_with_if_none_match);
+  ASSERT_FALSE(info.stat_with_if_version_match ||
+               info.read_with_if_version_match);
+  ASSERT_FALSE(info.stat_with_if_version_not_match ||
+               info.read_with_if_version_not_match);
   ASSERT_FALSE(info.stat_with_if_modified_since ||
                info.read_with_if_modified_since);
   ASSERT_FALSE(info.stat_with_if_unmodified_since ||
@@ -1104,6 +1135,10 @@ TEST(OptionsTest, ReaderOptionsErrorsStartWithErrorKind) {
   if_match.if_match = "etag";
   opendal::ReaderOptions if_none_match;
   if_none_match.if_none_match = "etag";
+  opendal::ReaderOptions if_version_match;
+  if_version_match.if_version_match = "v1";
+  opendal::ReaderOptions if_version_not_match;
+  if_version_not_match.if_version_not_match = "v1";
   opendal::ReaderOptions if_modified_since;
   if_modified_since.if_modified_since = std::chrono::system_clock::now();
   opendal::ReaderOptions if_unmodified_since;
@@ -1112,6 +1147,8 @@ TEST(OptionsTest, ReaderOptionsErrorsStartWithErrorKind) {
       {"version", version},
       {"if_match", if_match},
       {"if_none_match", if_none_match},
+      {"if_version_match", if_version_match},
+      {"if_version_not_match", if_version_not_match},
       {"if_modified_since", if_modified_since},
       {"if_unmodified_since", if_unmodified_since},
   };

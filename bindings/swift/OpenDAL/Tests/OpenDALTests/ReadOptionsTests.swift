@@ -57,7 +57,8 @@ final class ReadOptionsTests: XCTestCase {
         }
         var data = Data([1, 2, 3])
         try op.blockingWrite(&data, to: "file")
-        let modified = try XCTUnwrap(op.blockingStat("file").lastModified)
+        let info = try op.blockingStat("file")
+        let modified = try XCTUnwrap(info.lastModified)
         let before = modified.addingTimeInterval(-0.002)
         let after = modified.addingTimeInterval(0.002)
         let options = ReadOptions(ifModifiedSince: before, ifUnmodifiedSince: after)
@@ -65,6 +66,72 @@ final class ReadOptionsTests: XCTestCase {
         for condition in [ReadOptions(ifModifiedSince: after), ReadOptions(ifUnmodifiedSince: before)] {
             XCTAssertThrowsError(try op.blockingRead("file", options: condition)) {
                 XCTAssertEqual(($0 as? OperatorError)?.code, OPENDAL_CONDITION_NOT_MATCH.rawValue)
+            }
+        }
+
+        let reader = try op.blockingReader(
+            "file",
+            options: .init(
+                ifModifiedSince: before, ifUnmodifiedSince: after, contentLengthHint: info.contentLength, chunk: 1
+            )
+        )
+        var byte: UInt8 = 0
+        XCTAssertEqual(try withUnsafeMutableBytes(of: &byte) { try reader.read(into: $0) }, 1)
+        XCTAssertEqual(byte, 1)
+        for options in [ReaderOptions(ifModifiedSince: after), ReaderOptions(ifUnmodifiedSince: before)] {
+            let stale = try op.blockingReader("file", options: options)
+            XCTAssertThrowsError(try withUnsafeMutableBytes(of: &byte) { try stale.read(into: $0) }) {
+                XCTAssertEqual(($0 as? OperatorError)?.code, OPENDAL_CONDITION_NOT_MATCH.rawValue)
+            }
+        }
+    }
+
+    func testReaderOptionsControlLengthLookupAndSeeking() throws {
+        let op = try Operator(scheme: "memory")
+        let options = ReaderOptions(concurrent: 2, chunk: 2, prefetch: 1)
+        XCTAssertThrowsError(try op.blockingReader("missing", options: options)) {
+            XCTAssertEqual(($0 as? OperatorError)?.code, OPENDAL_NOT_FOUND.rawValue)
+        }
+        let empty = try op.blockingReader("missing", options: .init(contentLengthHint: 0, chunk: 2))
+        XCTAssertEqual(try empty.seek(0, from: .end), 0)
+
+        var data = Data([1, 2, 3, 4, 5])
+        try op.blockingWrite(&data, to: "file")
+        let reader = try op.blockingReader("file", options: options)
+        XCTAssertEqual(try reader.seek(-3, from: .end), 2)
+        var result = [UInt8]()
+        var buffer = [UInt8](repeating: 0, count: 2)
+        while true {
+            let count = try buffer.withUnsafeMutableBytes { try reader.read(into: $0) }
+            if count == 0 { break }
+            result.append(contentsOf: buffer.prefix(count))
+        }
+        XCTAssertEqual(result, [3, 4, 5])
+    }
+
+    func testReaderOptionErrors() throws {
+        let op = try Operator(scheme: "memory")
+        for options in [
+            ReaderOptions(version: "v1"), ReaderOptions(ifMatch: "etag"), ReaderOptions(ifNoneMatch: "etag"),
+            ReaderOptions(ifVersionMatch: "v1"), ReaderOptions(ifVersionNotMatch: "v1"),
+        ] {
+            XCTAssertThrowsError(try op.blockingReader("file", options: options)) {
+                XCTAssertEqual(($0 as? OperatorError)?.code, OPENDAL_UNSUPPORTED.rawValue)
+            }
+        }
+        let invalid = "value\0suffix"
+        for options in [
+            ReaderOptions(version: invalid), ReaderOptions(ifMatch: invalid), ReaderOptions(ifNoneMatch: invalid),
+            ReaderOptions(ifVersionMatch: invalid), ReaderOptions(ifVersionNotMatch: invalid),
+        ] {
+            XCTAssertThrowsError(try op.blockingReader("file", options: options)) {
+                XCTAssertEqual(($0 as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+            }
+        }
+        let invalidDate = Date(timeIntervalSince1970: .infinity)
+        for options in [ReaderOptions(ifModifiedSince: invalidDate), ReaderOptions(ifUnmodifiedSince: invalidDate)] {
+            XCTAssertThrowsError(try op.blockingReader("file", options: options)) {
+                XCTAssertEqual(($0 as? OperatorError)?.code, OPENDAL_CONFIG_INVALID.rawValue)
             }
         }
     }

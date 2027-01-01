@@ -235,6 +235,23 @@ while true {
 }
 ```
 
+An archive reader can fetch chunks concurrently and require
+the generation recorded in a catalog. On a service with
+`readWithIfVersionMatch`, pass the saved version and length together.
+
+```swift
+let options = ReaderOptions(
+    ifVersionMatch: savedGeneration, contentLengthHint: savedLength,
+    concurrent: 2, chunk: 1_048_576, prefetch: 1
+)
+let archive = try op.blockingReader("archive.tar", options: options)
+```
+
+A positive `chunk` without `contentLengthHint` triggers a stat when opening
+the reader. This stat carries the version and conditions and requires the
+corresponding stat capabilities. A length hint skips that lookup. Use a
+condition to guard against changes even when the length stays the same.
+
 Use `seek(_:from:)` to move relative to `.start`, `.current`, or `.end`.
 It returns the new byte position from the start of the file. Seeking from
 `.end` may require a stat request to determine the file size.

@@ -99,12 +99,11 @@ impl TestServer {
             faults,
             ..Default::default()
         }));
-        let config = Arc::new(russh::server::Config {
-            keys: vec![PrivateKey::from_openssh(HOST_KEY).unwrap()],
-            auth_rejection_time: Duration::ZERO,
-            auth_rejection_time_initial: Some(Duration::ZERO),
-            ..Default::default()
-        });
+        let mut config = russh::server::Config::default();
+        config.keys = vec![PrivateKey::from_openssh(HOST_KEY).unwrap()];
+        config.auth_rejection_time = Duration::ZERO;
+        config.auth_rejection_time_initial = Some(Duration::ZERO);
+        let config = Arc::new(config);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
 

@@ -38,7 +38,7 @@ asyncband = { workspace = true, features = ["pool", "semaphore"] }
 hmac = "0.13"
 log = { workspace = true }
 percent-encoding = "2.3"
-russh = "0.66.2"
+russh = "0.67.1"
 russh-sftp = { version = "4.0.0", features = ["raw-string"] }
 serde = { workspace = true, features = ["derive"] }
 sha1 = "0.11"

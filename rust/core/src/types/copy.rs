@@ -63,7 +63,7 @@ enum State {
     Closed(Metadata),
     /// The copy was aborted by the caller.
     Aborted,
-    /// The copy, or the final `close_dyn`, failed.
+    /// The copy failed or cleanup started.
     ///
     /// The copier is kept so the caller can still abort a partially created
     /// server-side copy.
@@ -111,7 +111,8 @@ impl fmt::Debug for Copier {
 
 /// # Safety
 ///
-/// Copier will only be accessed by `&mut Self`.
+/// Only `&mut self` accesses the inner copier and in-flight future.
+/// `fmt::Debug` reads only the state discriminant through `&self`.
 unsafe impl Sync for Copier {}
 
 impl Copier {
@@ -145,17 +146,10 @@ impl Copier {
 
     /// Abort the pending copy operation.
     ///
-    /// Aborting a completed copier is a no-op. After a successful abort, later
-    /// [`Copier::next`] calls and stream polls return `None`, and
-    /// [`Copier::close`] fails.
+    /// Aborting a completed copier is a no-op. Once backend cleanup starts,
+    /// [`Copier::next`] and stream polls return `None`, and [`Copier::close`]
+    /// fails. Retry `abort` if cleanup fails or is cancelled.
     pub async fn abort(&mut self) -> Result<()> {
-        match &self.state {
-            // The copy already completed or was aborted, there is nothing left
-            // to abort.
-            State::Closed(_) | State::Aborted => return Ok(()),
-            State::Idle(_) | State::InFlight(_) | State::Failed(_) => {}
-        }
-
         if matches!(self.state, State::InFlight(_)) {
             // Await the in-flight step before aborting: the step owns the inner
             // copier, so aborting without it would silently do nothing. The
@@ -165,18 +159,16 @@ impl Copier {
             let _ = self.step().await;
         }
 
-        // A failed close keeps the copier, so both states can still hold a copy
-        // that needs to be aborted.
-        let copier = match &mut self.state {
-            State::Idle(copier) | State::Failed(copier) => copier,
-            // The step completed the copy, so there is nothing left to abort.
-            _ => return Ok(()),
+        // Disable progress before awaiting cleanup. A failed or cancelled
+        // abort retains the copier for another cleanup attempt.
+        self.state = match std::mem::replace(&mut self.state, State::Aborted) {
+            State::Idle(copier) => State::Failed(copier),
+            state => state,
         };
-
-        // Keep the copier when the abort fails: the inner copier is retryable,
-        // so the next `abort` call can clean up the same server-side copy.
-        copier.abort_dyn().await?;
-        self.state = State::Aborted;
+        if let State::Failed(copier) = &mut self.state {
+            copier.abort_dyn().await?;
+            self.state = State::Aborted;
+        }
         Ok(())
     }
 
@@ -328,6 +320,7 @@ mod tests {
         pending_once: bool,
         /// Whether `close` fails instead of returning metadata.
         close_fails: bool,
+        fail_first_abort: bool,
         calls: Arc<MockCalls>,
     }
 
@@ -340,6 +333,7 @@ mod tests {
                 steps: steps.into_iter().collect(),
                 pending_once: false,
                 close_fails: false,
+                fail_first_abort: false,
                 calls: calls.clone(),
             }
         }
@@ -371,6 +365,10 @@ mod tests {
 
         async fn abort(&mut self) -> Result<()> {
             self.calls.abort.fetch_add(1, Ordering::Relaxed);
+            if std::mem::take(&mut self.fail_first_abort) {
+                yield_once().await;
+                return Err(Error::new(ErrorKind::Unexpected, "abort failed").set_temporary());
+            }
             Ok(())
         }
     }
@@ -486,6 +484,34 @@ mod tests {
         // Aborting again is a no-op.
         copier.abort().await.unwrap();
         assert_eq!(calls.abort(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_interrupted_abort_only_allows_retrying_abort() -> Result<()> {
+        for cancel in [false, true] {
+            let calls = Arc::new(MockCalls::default());
+            let mut copier = mock_copier(MockCopy {
+                fail_first_abort: true,
+                ..MockCopy::new(&calls, [Ok(Some(4))])
+            });
+
+            if cancel {
+                assert!(futures::poll!(std::pin::pin!(copier.abort())).is_pending());
+            } else {
+                assert!(copier.abort().await.unwrap_err().is_temporary());
+            }
+
+            assert_eq!(copier.next().await?, None);
+            assert_eq!(
+                copier.close().await.unwrap_err().kind(),
+                ErrorKind::Unexpected
+            );
+            assert_eq!(calls.next(), 0);
+            assert_eq!(calls.close(), 0);
+            copier.abort().await?;
+            assert_eq!(calls.abort(), 2);
+        }
+        Ok(())
     }
 
     #[tokio::test]

@@ -18,6 +18,7 @@
 use std::fmt::Debug;
 
 use moka::future::Cache;
+use moka::ops::compute::Op;
 
 use opendal_core::*;
 
@@ -49,13 +50,38 @@ impl MokaCore {
         Ok(self.cache.get(key).await)
     }
 
-    pub async fn set(&self, key: &str, value: MokaValue) -> Result<()> {
-        self.cache.insert(key.to_string(), value).await;
+    pub async fn set(&self, key: &str, value: MokaValue, if_not_exists: bool) -> Result<()> {
+        if if_not_exists {
+            self.cache
+                .entry(key.to_string())
+                .and_try_compute_with(|maybe_entry| async move {
+                    if maybe_entry.is_some() {
+                        Err(Error::new(
+                            ErrorKind::ConditionNotMatch,
+                            "key already exists in moka",
+                        ))
+                    } else {
+                        Ok(Op::Put(value))
+                    }
+                })
+                .await?;
+            return Ok(());
+        }
+
+        // Route unconditional writes through the entry API so they share
+        // Moka's per-key serialization with conditional writes.
+        self.cache
+            .entry(key.to_string())
+            .and_upsert_with(|_| async move { value })
+            .await;
         Ok(())
     }
 
     pub async fn delete(&self, key: &str) -> Result<()> {
-        self.cache.invalidate(key).await;
+        self.cache
+            .entry(key.to_string())
+            .and_compute_with(|_| async { Op::Remove })
+            .await;
         Ok(())
     }
 }

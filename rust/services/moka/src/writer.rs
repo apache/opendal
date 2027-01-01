@@ -76,7 +76,9 @@ impl oio::Write for MokaWriter {
             content: buf,
         };
 
-        self.core.set(&self.path, value).await?;
+        self.core
+            .set(&self.path, value, self.op.if_not_exists())
+            .await?;
         Ok(metadata)
     }
 

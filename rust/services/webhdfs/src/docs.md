@@ -47,6 +47,14 @@ However, it's essential to be aware of HDFS concat restrictions for earlier vers
 where the target file must not be empty, and its last block must be full. Due to these constraints, the concat operation might fail for HDFS 2.6.
 This issue, identified as [HDFS-6641](https://issues.apache.org/jira/browse/HDFS-6641), has been addressed in later versions of HDFS.
 
+Despite the option's name, a multi-write overwrite is not atomic. Closing the writer deletes the existing file and then
+renames the new file into place. Readers can find no file in between, and if the rename fails, the old file is lost.
+
+Once the deletion may have taken effect, aborting the writer fails instead of removing the staged file from
+`atomic_write_dir`. Errors from closing or aborting the writer name that file in `staged_data`, relative to `root`. A
+canceled or timed-out close cannot report it. If the reply to the rename was lost, the file may already be at the target,
+so check both places before you recover or remove anything.
+
 In summary, OpenDAL WebHDFS is designed for optimal compatibility with HDFS, specifically versions 2.9 and later.
 
 ## Configuration

@@ -5492,6 +5492,7 @@ name = "opendal-service-yandex-disk"
 version = "0.60.0"
 dependencies = [
  "bytes",
+ "futures",
  "http 1.6.0",
  "log",
  "opendal-core",

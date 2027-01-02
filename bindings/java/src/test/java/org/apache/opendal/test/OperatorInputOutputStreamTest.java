@@ -561,9 +561,6 @@ public class OperatorInputOutputStreamTest {
             try (final OperatorOutputStream out = op.createOutputStream(path)) {
                 out.write(prefix);
                 out.flush();
-                // The Fs writer holds back one chunk. A second flush writes the prefix to disk.
-                out.write(new byte[4]);
-                out.flush();
                 try (Stream<Path> files = Files.list(staging)) {
                     assertThat(files).singleElement().satisfies(file -> assertThat(file)
                             .hasBinaryContent(prefix));
@@ -618,7 +615,6 @@ public class OperatorInputOutputStreamTest {
             assertThatThrownBy(() -> {
                         try (final OperatorOutputStream stream = out) {
                             stream.write(prefix);
-                            stream.write(new byte[4]);
                             stream.write(5);
                             if (!failDuringClose) {
                                 // Filling the buffer fails in write() before close() is called.

@@ -86,6 +86,31 @@ pub trait BlockWrite: Send + Sync + Unpin + 'static {
         body: Buffer,
     ) -> impl Future<Output = Result<()>> + MaybeSend;
 
+    /// Whether this writer accepts reader input. Other writers reject it before
+    /// scheduling a block.
+    fn can_write_source(&self) -> bool {
+        false
+    }
+
+    /// Stage one absolute source range under the supplied ID, with the same retry
+    /// contract as [`BlockWrite::write_block`].
+    ///
+    /// `BlockWriter` stages every range, even one that covers the entire input, so
+    /// a source that fails midway never reaches the target.
+    fn write_block_source(
+        &self,
+        _block_id: &str,
+        _reader: Arc<dyn oio::ReadDyn>,
+        _range: std::ops::Range<u64>,
+    ) -> impl Future<Output = Result<()>> + MaybeSend {
+        async {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                "block writer does not support reader input",
+            ))
+        }
+    }
+
     /// Commit the ordered (ID, byte length) pairs after all blocks succeed.
     fn complete_block(
         &self,
@@ -97,10 +122,16 @@ pub trait BlockWrite: Send + Sync + Unpin + 'static {
     -> impl Future<Output = Result<()>> + MaybeSend;
 }
 
+#[derive(Clone)]
+enum BlockInput {
+    Buffer(Buffer),
+    Source(Arc<dyn oio::ReadDyn>, std::ops::Range<u64>),
+}
+
 struct WriteInput<W: BlockWrite> {
     w: Arc<W>,
     block_id: String,
-    bytes: Buffer,
+    input: BlockInput,
 }
 
 /// BlockWriter will implement [`oio::Write`] based on block
@@ -139,14 +170,18 @@ impl<W: BlockWrite> BlockWriter<W> {
 
             tasks: ConcurrentTasks::new(executor, concurrent, 0, |input| {
                 Box::pin(async move {
-                    let result = input
-                        .w
-                        .write_block(
-                            &input.block_id,
-                            input.bytes.len() as u64,
-                            input.bytes.clone(),
-                        )
-                        .await;
+                    let result = match input.input.clone() {
+                        BlockInput::Buffer(bytes) => {
+                            let size = bytes.len() as u64;
+                            input.w.write_block(&input.block_id, size, bytes).await
+                        }
+                        BlockInput::Source(reader, range) => {
+                            input
+                                .w
+                                .write_block_source(&input.block_id, reader, range)
+                                .await
+                        }
+                    };
                     (input, result)
                 })
             }),
@@ -179,8 +214,17 @@ impl<W: BlockWrite> BlockWriter<W> {
         self.confirmed = 0;
     }
 
-    async fn schedule(&mut self, bytes: Buffer) -> Result<()> {
-        let size = bytes.len() as u64;
+    fn confirm_completed(&mut self) {
+        while self.tasks.pop_result().is_some() {
+            self.confirmed += 1;
+        }
+    }
+
+    async fn schedule(&mut self, input: BlockInput) -> Result<()> {
+        let size = match &input {
+            BlockInput::Buffer(bytes) => bytes.len() as u64,
+            BlockInput::Source(_, range) => range.end - range.start,
+        };
         // Inline execution can fail after dispatch. Retain the ID for retry or abort.
         // Concurrent execution can fail collecting an earlier task before dispatch.
         let block_id = if self.tasks.is_concurrent() {
@@ -195,7 +239,7 @@ impl<W: BlockWrite> BlockWriter<W> {
             .execute(WriteInput {
                 w: self.w.clone(),
                 block_id: block_id.clone(),
-                bytes,
+                input,
             })
             .await?;
         if self.tasks.is_concurrent() {
@@ -229,12 +273,47 @@ impl<W: BlockWrite> oio::Write for BlockWriter<W> {
             ));
         };
         if let Some(bytes) = cache {
-            self.schedule(bytes.clone()).await?;
-            while self.tasks.pop_result().is_some() {
-                self.confirmed += 1;
-            }
+            self.schedule(BlockInput::Buffer(bytes.clone())).await?;
+            self.confirm_completed();
         }
         self.state = State::Open(Some(bs));
+        Ok(())
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        if !self.w.can_write_source() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "block writer does not support reader input",
+            ));
+        }
+        match &self.state {
+            State::Open(None) => {}
+            State::Open(Some(_)) => {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "cannot mix reader input with pending data",
+                ));
+            }
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "block writer cannot accept more data while closing or aborting",
+                ));
+            }
+        }
+        if range.start > range.end {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "inverted write source range",
+            ));
+        }
+        self.schedule(BlockInput::Source(reader, range)).await?;
+        self.confirm_completed();
         Ok(())
     }
 
@@ -254,7 +333,7 @@ impl<W: BlockWrite> oio::Write for BlockWriter<W> {
             }
             State::Open(cache) => {
                 if let Some(bytes) = cache {
-                    self.schedule(bytes.clone()).await?;
+                    self.schedule(BlockInput::Buffer(bytes.clone())).await?;
                 }
                 self.state = State::Closing;
             }
@@ -263,6 +342,13 @@ impl<W: BlockWrite> oio::Write for BlockWriter<W> {
         while let Some(result) = self.tasks.next().await {
             result?;
             self.confirmed += 1;
+        }
+        // An inline reader upload can fail without being retried before close.
+        if self.confirmed != self.blocks.len() {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "block writer has an incomplete block",
+            ));
         }
         let meta = self.w.complete_block(&self.blocks).await?;
         self.finish();
@@ -286,7 +372,7 @@ impl<W: BlockWrite> oio::Write for BlockWriter<W> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::sync::Mutex;
 
     use pretty_assertions::assert_eq;
@@ -295,6 +381,7 @@ mod tests {
 
     use super::*;
     use crate::raw::oio::Write;
+    use crate::{Operator, services};
 
     struct TestWrite {
         length: u64,
@@ -784,6 +871,151 @@ mod tests {
         assert!(state.complete_calls.is_empty());
         assert_eq!(state.abort_calls, vec![written.clone(), written.clone()]);
         assert_eq!(state.aborted, [written.clone(), written].concat());
+        Ok(())
+    }
+
+    #[derive(Default)]
+    struct SourceState {
+        attempts: Vec<(String, String)>,
+        failures: usize,
+        completed: Vec<(String, u64)>,
+        aborted: Vec<(String, u64)>,
+    }
+
+    struct SourceWrite(Arc<Mutex<SourceState>>);
+
+    impl BlockWrite for SourceWrite {
+        fn new_block_id(&self) -> String {
+            format!("opaque-{}", rand::random::<u64>())
+        }
+
+        fn can_write_source(&self) -> bool {
+            true
+        }
+
+        async fn write_once(&self, _: u64, _: Buffer) -> Result<Metadata> {
+            panic!("reader input must be staged")
+        }
+
+        async fn write_block(&self, _: &str, _: u64, _: Buffer) -> Result<()> {
+            panic!("reader input must not be buffered")
+        }
+
+        async fn write_block_source(
+            &self,
+            block_id: &str,
+            reader: Arc<dyn oio::ReadDyn>,
+            range: std::ops::Range<u64>,
+        ) -> Result<()> {
+            let (_, content) = oio::Read::read(&reader, range.into()).await?;
+            let mut state = self.0.lock().unwrap();
+            state.attempts.push((
+                block_id.to_owned(),
+                String::from_utf8(content.to_vec()).unwrap(),
+            ));
+            if state.failures > 0 {
+                state.failures -= 1;
+                return Err(Error::new(ErrorKind::Unexpected, "retry block").set_temporary());
+            }
+            Ok(())
+        }
+
+        async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata> {
+            self.0.lock().unwrap().completed = blocks.to_vec();
+            Ok(MetadataBuilder::unknown().build())
+        }
+
+        async fn abort_block(&self, blocks: &[(String, u64)]) -> Result<()> {
+            self.0.lock().unwrap().aborted = blocks.to_vec();
+            Ok(())
+        }
+    }
+
+    async fn source(content: &'static str) -> Result<Arc<dyn oio::ReadDyn>> {
+        let op = Operator::new(services::Memory::default())?;
+        op.write("input", content).await?;
+        Ok(op.reader("input").await?.into_write_source())
+    }
+
+    #[tokio::test]
+    async fn source_ranges_commit_in_order_and_retry_under_the_same_id() -> Result<()> {
+        let reader = source("0123456789").await?;
+        for concurrent in [1, 2, 4] {
+            let state = Arc::new(Mutex::new(SourceState {
+                failures: 1,
+                ..Default::default()
+            }));
+            let inner = SourceWrite(state.clone());
+            let mut w = BlockWriter::new(crate::test_executor(), inner, concurrent);
+            for range in [1..5, 5..9, 9..10] {
+                while let Err(err) = w.write_source(reader.clone(), range.clone()).await {
+                    assert!(err.is_temporary());
+                }
+            }
+            while let Err(err) = w.close().await {
+                assert!(err.is_temporary());
+            }
+
+            let state = state.lock().unwrap();
+            assert_eq!(state.attempts.len(), 4);
+            let failed = &state.attempts[0];
+            assert_eq!(state.attempts.iter().filter(|v| *v == failed).count(), 2);
+            let ids = state.attempts.iter().map(|(id, _)| id);
+            assert_eq!(ids.collect::<HashSet<_>>().len(), 3);
+            let blocks = state
+                .completed
+                .iter()
+                .map(|(id, size)| {
+                    let mut contents = state.attempts.iter().filter(|(v, _)| v == id);
+                    let content = &contents.next().unwrap().1;
+                    assert!(contents.all(|(_, v)| v == content));
+                    (content.as_str(), *size)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(blocks, [("1234", 4), ("5678", 4), ("9", 1)]);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_source_is_not_committed_by_close() -> Result<()> {
+        let state = Arc::new(Mutex::new(SourceState {
+            failures: 1,
+            ..Default::default()
+        }));
+        let mut w = BlockWriter::new(crate::test_executor(), SourceWrite(state.clone()), 1);
+        w.write_source(source("0123").await?, 0..4)
+            .await
+            .unwrap_err();
+        w.close().await.unwrap_err();
+        w.abort().await?;
+
+        let state = state.lock().unwrap();
+        assert!(state.completed.is_empty());
+        assert_eq!(state.aborted, [(state.attempts[0].0.clone(), 4)]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn source_input_is_rejected_before_scheduling() -> Result<()> {
+        let reader = source("0123").await?;
+
+        let (inner, state) = RecordingWrite::new();
+        let mut w = BlockWriter::new(crate::test_executor(), inner, 1);
+        let err = w.write_source(reader.clone(), 0..4).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        w.abort().await?;
+        assert!(state.lock().unwrap().abort_calls.is_empty());
+
+        let state = Arc::new(Mutex::new(SourceState::default()));
+        let mut w = BlockWriter::new(crate::test_executor(), SourceWrite(state.clone()), 1);
+        w.write(Buffer::from("pending")).await?;
+        let err = w.write_source(reader.clone(), 0..4).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        w.abort().await?;
+        let err = w.write_source(reader, 0..4).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(state.lock().unwrap().attempts.is_empty());
         Ok(())
     }
 }

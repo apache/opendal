@@ -435,6 +435,8 @@ FTP accepts `(reader, start..end)` and streams the range in order to a temporary
 
 HDFS Native accepts `(reader, start..end)` and streams the range in order to the open HDFS file. Opening the destination creates or truncates it, and a failure after opening can leave a partial file.
 
+WebHDFS accepts `(reader, start..end)`. With `atomic_write_dir`, it streams the range to temporary files, one per chunk, before it replaces the target. Without it, the range goes directly to the target, and a failure can leave a partial file.
+
 Dropping a write future can leave an unfinished multipart upload.
 
 Custom HTTP transports must implement single-hop `fetch_stream` for pull writes. Custom raw writers and wrapping layers must implement or forward `write_source` (`write_source_dyn` for direct dynamic implementations). The typed `Write::write_source` default returns `Unsupported`. Raw source methods take `Arc<dyn oio::ReadDyn>` and an absolute range. Wrap the reader to intercept replays and call `oio::Read::open` on every attempt, checking the exact length through EOF. Browser streaming and prebuilt reqwest clients with opaque redirect policies are unsupported.

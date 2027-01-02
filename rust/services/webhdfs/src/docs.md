@@ -67,6 +67,28 @@ closing it again returns the same error. To recover the staged file:
    This service does not expose a rename operation. Alternatively, write the data again with a new writer, and delete the
    staged file only after that write has succeeded.
 
+### Streaming Writes
+
+Pass `(reader, start..end)` as [`opendal_core::WriteInput`] to `Operator::write` or `Operator::write_with` to stream an
+exact range without first collecting each chunk in memory. This requires a native target and an HTTP transport that implements
+`fetch_stream`.
+
+With `atomic_write_dir`, each `chunk` of the range becomes a temporary file, and `concurrent` controls how many are
+uploaded at once. Without `chunk`, the whole range becomes one temporary file. The target is only touched after all
+uploads have succeeded, and the rules for multi-writes above apply from then on. Buffered input that fits in one chunk
+is still written directly to the target.
+
+Without `atomic_write_dir`, the range is written directly to the target in one upload, and `chunk` and `concurrent` are
+ignored. A failure can then leave a partial file and lose the old one.
+
+Keep the source unchanged until the write completes, and do not write a file onto itself. Safe retries and HTTP 307 or
+308 redirects can read the affected range again. An upload with an unknown outcome is not repeated, see
+[Failed Uploads](#failed-uploads). That includes a source that fails during an upload, so add `RetryLayer` to the source
+operator as well. It also includes a connection that is refused after the source has been read, for example by the
+target of a redirect.
+
+Dropping the write future does not clean up and can leave temporary files in `atomic_write_dir`.
+
 ### Failed Uploads
 
 Every `CREATE` is sent with `overwrite=true`. If the connection breaks, a DataNode can still handle that upload after a
@@ -81,9 +103,9 @@ If such an upload fails while the writer is being closed, closing it again retur
 `write`, closing the writer fails too, but the error may only say that the writer must be aborted.
 
 The late upload can even overwrite a separate, later write to the same path that has already succeeded. This affects
-all writes that go directly to the target, including those that fit in one chunk when `atomic_write_dir` is set. A late
-upload of a staged chunk only affects its temporary file, but can leave that file in `atomic_write_dir` after the writer
-was aborted.
+all writes that go directly to the target, including buffered input that fits in one chunk when `atomic_write_dir` is
+set. A late upload of a staged chunk only affects its temporary file, but can leave that file in `atomic_write_dir`
+after the writer was aborted.
 
 Appends are not protected in this way. `RetryLayer` can repeat them after a lost reply.
 

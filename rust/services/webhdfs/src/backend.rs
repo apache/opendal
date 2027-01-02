@@ -360,7 +360,9 @@ impl Service for WebhdfsBackend {
         );
 
         let w = if args.append() {
-            WebhdfsWriters::Two(oio::AppendWriter::new(w))
+            WebhdfsWriters::Two(TwoWays::One(oio::AppendWriter::new(w)))
+        } else if args.source().is_some() && self.core.atomic_write_dir.is_none() {
+            WebhdfsWriters::Two(TwoWays::Two(oio::OneShotWriter::new(w)))
         } else {
             WebhdfsWriters::One(WebhdfsBlockWriter::new(
                 ctx.executor().clone(),

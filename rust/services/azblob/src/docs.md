@@ -53,6 +53,34 @@ version available as a previous version. Azure lists previous versions and
 snapshots through separate list options.
 [Azure Blob soft-delete behavior](https://learn.microsoft.com/en-us/azure/storage/blobs/soft-delete-blob-overview)
 
+### Streaming writes
+
+Pass `(reader, start..end)` as [`opendal_core::WriteInput`] to `Operator::write`
+or `Operator::write_with` to stream an exact range without buffering each chunk
+in memory. Reader writes require a native target and an HTTP transport that
+implements `fetch_stream`; otherwise, the write returns `Unsupported`.
+
+Non-empty ranges are staged as uncommitted blocks with `PutBlock` (up to 4,000
+MiB per block and 50,000 blocks per blob) and committed with `PutBlockList`, so
+a source failure never modifies the target blob. Set `chunk` to split large
+inputs into blocks and `concurrent` to stream multiple blocks in parallel.
+Without `chunk`, a non-empty range is staged as one block (at most 4,000 MiB).
+Empty ranges are written with a single empty `PutBlob`.
+
+Streamed writes reject `append`, `resume_token`, and write checksums before I/O.
+Keep the source unchanged until the write completes. Retries and HTTP 307 or 308
+redirects reopen the affected range for staged `PutBlock` uploads under the same
+block ID. Commit requests (`PutBlockList` and `PutBlob`) still retry explicit
+pre-commit rejections such as HTTP 429 (`RateLimited`), while commits with an
+unknown outcome (such as a lost response before headers arrive, a failed
+response body read, a gateway error, or a canceled close) are marked persistent
+and are not replayed by `RetryLayer`. After a cross-origin redirect, `azblob`
+omits credentials for the rest of the redirect chain and rejects redirects that
+would carry sensitive headers such as customer-provided encryption keys
+(`x-ms-encryption-*`). Aborted or dropped non-empty writes leave uncommitted
+blocks until Azure garbage-collects them after a week without a successful
+Put Block or Put Block List on the blob.
+
 ### Resuming block uploads
 
 Save updated checkpoints as the writer confirms contiguous staged blocks.

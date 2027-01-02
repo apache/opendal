@@ -1,0 +1,3402 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>
+  Class: OpenDal::Operator
+  
+    &mdash; Documentation by YARD 0.9.49
+  
+</title>
+
+  <link rel="stylesheet" href="../css/style.css" type="text/css">
+
+  <link rel="stylesheet" href="../css/common.css" type="text/css">
+
+<script type="text/javascript">
+  pathId = "OpenDal::Operator";
+  relpath = '../';
+</script>
+
+
+  <script type="text/javascript" charset="utf-8" src="../js/jquery.js"></script>
+
+  <script type="text/javascript" charset="utf-8" src="../js/app.js"></script>
+
+
+  </head>
+  <body>
+    <div id="main_progress" aria-hidden="true"></div>
+
+    <div class="nav_wrap">
+      <iframe id="nav" src="../class_list.html?1"></iframe>
+      <div id="resizer"></div>
+    </div>
+
+    <div id="main" tabindex="-1">
+      <div id="header">
+        <div id="menu">
+  
+    <a href="../_index.html">Index (O)</a> &raquo;
+    <span class='title'><span class='object_link'><a href="../OpenDal.html" title="OpenDal (module)">OpenDal</a></span></span>
+     &raquo; 
+    <span class="title">Operator</span>
+  
+</div>
+
+        <div id="search">
+  
+    <a class="full_list_link" id="class_list_link"
+        href="../class_list.html">
+
+        <svg width="24" height="24">
+          <rect x="0" y="4" width="24" height="4" rx="1" ry="1"></rect>
+          <rect x="0" y="12" width="24" height="4" rx="1" ry="1"></rect>
+          <rect x="0" y="20" width="24" height="4" rx="1" ry="1"></rect>
+        </svg>
+    </a>
+  
+</div>
+        <div class="clear"></div>
+      </div>
+
+      <div id="content"><h1>Class: OpenDal::Operator
+  
+  
+  
+</h1>
+<div class="box_info">
+  
+  <dl>
+    <dt>Inherits:</dt>
+    <dd>
+      <span class="inheritName">Object</span>
+      
+        <ul class="fullTree">
+          <li>Object</li>
+          
+            <li class="next">OpenDal::Operator</li>
+          
+        </ul>
+        <a href="#" class="inheritanceTree">show all</a>
+      
+    </dd>
+  </dl>
+  
+
+  
+  
+  
+  
+  
+
+  
+
+  
+  <dl>
+    <dt>Defined in:</dt>
+    <dd>src/operator.rs<span class="defines">,<br>
+  lib/opendal_ruby/operator.rb</span>
+
+</dd>
+  </dl>
+  
+</div>
+
+<h2>Overview</h2><div class="docstring">
+  <div class="discussion">
+    <p>The entrypoint for operating with file services and files.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+
+</div>
+
+
+
+
+
+
+  
+    <h2>
+      Class Method Summary
+      <small><a href="#" class="summary_toggle">collapse</a></small>
+    </h2>
+
+    <ul class="summary">
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#from_uri-class_method" title="from_uri (class method)">.<strong>from_uri</strong>(uri, options = {})  &#x21d2; Operator </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Creates an operator from a storage URI.</p></div></span>
+  
+</li>
+
+      
+    </ul>
+    
+  
+    <h2>
+      Instance Method Summary
+      <small><a href="#" class="summary_toggle">collapse</a></small>
+    </h2>
+
+    <ul class="summary">
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#capability-instance_method" title="#capability (instance method)">#<strong>capability</strong>  &#x21d2; Capability </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Gets capabilities of the current operator.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#copy-instance_method" title="#copy (instance method)">#<strong>copy</strong>(from, to)  &#x21d2; nil </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Copies a file from <code>from</code> to <code>to</code>.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#create_dir-instance_method" title="#create_dir (instance method)">#<strong>create_dir</strong>(path)  &#x21d2; nil </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Creates directory recursively similar as <code>mkdir -p</code> The trailing <code>/</code> is optional.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#delete-instance_method" title="#delete (instance method)">#<strong>delete</strong>(path, recursive: false)  &#x21d2; nil </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Deletes a single path by default.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#exist%3F-instance_method" title="#exist? (instance method)">#<strong>exist?</strong>(path)  &#x21d2; Boolean </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns if this path exists.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#hints-instance_method" title="#hints (instance method)">#<strong>hints</strong>  &#x21d2; OpenDal::Hints </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Gets the storage properties of the composed operator.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#info-instance_method" title="#info (instance method)">#<strong>info</strong>  &#x21d2; OperatorInfo </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Gets meta information of the underlying accessor.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#list-instance_method" title="#list (instance method)">#<strong>list</strong>(limit: nil, start_after: nil, recursive: nil)  &#x21d2; Lister </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Lists the directory.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#middleware-instance_method" title="#middleware (instance method)">#<strong>middleware</strong>(middleware)  &#x21d2; Operator </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Applies a middleware to the operator.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#open-instance_method" title="#open (instance method)">#<strong>open</strong>(path, mode = &quot;r&quot;, perm = nil, **opts)  &#x21d2; OpenDal::IO, Object </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Opens a unidirectional <span class='object_link'><a href="IO.html" title="OpenDal::IO (class)">IO</a></span> stream for the given path.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#presign_delete-instance_method" title="#presign_delete (instance method)">#<strong>presign_delete</strong>(path, expire, version: nil, if_match: nil, if_none_match: nil, if_version_match: nil, if_version_not_match: nil)  &#x21d2; PresignedRequest </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Creates a presigned request for deleting an object.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#presign_read-instance_method" title="#presign_read (instance method)">#<strong>presign_read</strong>(path, expire, offset: nil, size: nil, version: nil, if_match: nil, if_none_match: nil, if_version_match: nil, if_version_not_match: nil, if_modified_since: nil, if_unmodified_since: nil, override_content_type: nil, override_cache_control: nil, override_content_disposition: nil)  &#x21d2; PresignedRequest </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Creates a presigned request for reading an object.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#presign_stat-instance_method" title="#presign_stat (instance method)">#<strong>presign_stat</strong>(path, expire, version: nil, if_match: nil, if_none_match: nil, if_version_match: nil, if_version_not_match: nil, if_modified_since: nil, if_unmodified_since: nil, override_content_type: nil, override_cache_control: nil, override_content_disposition: nil)  &#x21d2; PresignedRequest </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Creates a presigned request for retrieving object metadata.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#presign_write-instance_method" title="#presign_write (instance method)">#<strong>presign_write</strong>(path, expire, content_type: nil, content_disposition: nil, content_encoding: nil, content_language: nil, cache_control: nil, user_metadata: nil, if_match: nil, if_none_match: nil, if_version_match: nil, if_version_not_match: nil, if_not_exists: nil)  &#x21d2; PresignedRequest </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Creates a presigned request for writing an object.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#read-instance_method" title="#read (instance method)">#<strong>read</strong>(path)  &#x21d2; String </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Reads the whole path into string.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#rename-instance_method" title="#rename (instance method)">#<strong>rename</strong>(from, to)  &#x21d2; nil </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Renames a file from <code>from</code> to <code>to</code>.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#stat-instance_method" title="#stat (instance method)">#<strong>stat</strong>(path)  &#x21d2; Metadata </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Gets current path's metadata <strong>without cache</strong> directly.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#write-instance_method" title="#write (instance method)">#<strong>write</strong>(path, buffer)  &#x21d2; nil </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Writes string into given path.</p></div></span>
+  
+</li>
+
+      
+    </ul>
+    
+  
+
+
+
+  <div id="class_method_details" class="method_details_list">
+    <h2>Class Method Details</h2>
+
+    
+      <div class="method_details first">
+  <h3 class="signature first" id="from_uri-class_method">
+  
+    .<strong>from_uri</strong>(uri, options = {})  &#x21d2; <tt><span class='object_link'><a href="" title="OpenDal::Operator (class)">Operator</a></span></tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Creates an operator from a storage URI.</p>
+<p>Use only trusted URIs and options. Options override query parameters
+with matching keys, ignoring ASCII case. Other query parameters still
+apply and can configure the service, runtime context, and layers.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+  <div class="examples">
+    <h4 class="tag_title">Examples:</h4>
+    
+      
+      <pre class="example code"><code><span class='const'><span class='object_link'><a href="../OpenDal.html" title="OpenDal (module)">OpenDal</a></span></span><span class='op'>::</span><span class='const'><span class='object_link'><a href="" title="OpenDal::Operator (class)">Operator</a></span></span><span class='period'>.</span><span class='id identifier rubyid_from_uri'>from_uri</span><span class='lparen'>(</span><span class='tstring'><span class='tstring_beg'>&quot;</span><span class='tstring_content'>s3://example-bucket/data?region=us-east-1</span><span class='tstring_end'>&quot;</span></span><span class='rparen'>)</span></code></pre>
+    
+  </div>
+<p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>uri</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>Storage URI.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>options</span>
+      
+      
+        <span class='type'>(<tt>Hash{String =&gt; String}</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>{}</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Additional operator configuration.</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="" title="OpenDal::Operator (class)">Operator</a></span></tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>RuntimeError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>if OpenDAL cannot parse the URI or build the operator.</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+34
+35
+36</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'lib/opendal_ruby/operator.rb', line 34</span>
+
+<span class='kw'>def</span> <span class='kw'>self</span><span class='period'>.</span><span class='id identifier rubyid_from_uri'>from_uri</span><span class='lparen'>(</span><span class='id identifier rubyid_uri'>uri</span><span class='comma'>,</span> <span class='id identifier rubyid_options'>options</span> <span class='op'>=</span> <span class='lbrace'>{</span><span class='rbrace'>}</span><span class='rparen'>)</span>
+  <span class='id identifier rubyid_new'>new</span><span class='lparen'>(</span><span class='id identifier rubyid_uri'>uri</span><span class='comma'>,</span> <span class='id identifier rubyid_options'>options</span><span class='rparen'>)</span>
+<span class='kw'>end</span></pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+  </div>
+
+  <div id="instance_method_details" class="method_details_list">
+    <h2>Instance Method Details</h2>
+
+    
+      <div class="method_details first">
+  <h3 class="signature first" id="capability-instance_method">
+  
+    #<strong>capability</strong>  &#x21d2; <tt><span class='object_link'><a href="Capability.html" title="OpenDal::Capability (class)">Capability</a></span></tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Gets capabilities of the current operator</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="Capability.html" title="OpenDal::Capability (class)">Capability</a></span></tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+219
+220
+221
+222</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 219</span>
+
+fn capability(&amp;self) -&gt; Result&lt;Capability, Error&gt; {
+    let capability = self.blocking_op.info().capability();
+    Ok(Capability::new(capability))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="copy-instance_method">
+  
+    #<strong>copy</strong>(from, to)  &#x21d2; <tt>nil</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Copies a file from <code>from</code> to <code>to</code>.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>from</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>a file path</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>to</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>a file path</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+305
+306
+307
+308
+309
+310
+311</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 305</span>
+
+fn copy(ruby: &amp;Ruby, rb_self: &amp;Self, from: String, to: String) -&gt; Result&lt;(), Error&gt; {
+    rb_self
+        .blocking_op
+        .copy(&amp;from, &amp;to)
+        .map(|_| ())
+        .map_err(|err| Error::new(ruby.exception_runtime_error(), err.to_string()))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="create_dir-instance_method">
+  
+    #<strong>create_dir</strong>(path)  &#x21d2; <tt>nil</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Creates directory recursively similar as <code>mkdir -p</code>
+The trailing <code>/</code> is optional.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>path</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+238
+239
+240
+241
+242
+243</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 238</span>
+
+fn create_dir(ruby: &amp;Ruby, rb_self: &amp;Self, path: String) -&gt; Result&lt;(), Error&gt; {
+    rb_self
+        .blocking_op
+        .create_dir(&amp;path)
+        .map_err(|err| Error::new(ruby.exception_runtime_error(), err.to_string()))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="delete-instance_method">
+  
+    #<strong>delete</strong>(path, recursive: false)  &#x21d2; <tt>nil</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Deletes a single path by default.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>path</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>Use a trailing slash to limit recursive deletion to a directory.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>recursive</span>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>false</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Delete matching descendants as well.</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+251
+252
+253
+254
+255
+256
+257
+258
+259
+260
+261
+262
+263
+264
+265
+266
+267
+268
+269
+270
+271
+272</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 251</span>
+
+fn delete(ruby: &amp;Ruby, rb_self: &amp;Self, args: &amp;[Value]) -&gt; Result&lt;(), Error&gt; {
+    let args = scan_args::&lt;(String,), (), (), (), _, ()&gt;(args)?;
+    let (path,) = args.required;
+    let kwargs = get_kwargs::&lt;_, (), (Option&lt;Value&gt;,), ()&gt;(args.keywords, &amp;[], &amp;[&quot;recursive&quot;])?;
+    let (recursive,) = kwargs.optional;
+    let mut options = ocore::options::DeleteOptions::default();
+    options.recursive = match recursive {
+        None =&gt; false,
+        Some(v) if v.is_kind_of(ruby.class_false_class()) =&gt; false,
+        Some(v) if v.is_kind_of(ruby.class_true_class()) =&gt; true,
+        Some(_) =&gt; {
+            return Err(Error::new(
+                ruby.exception_type_error(),
+                &quot;recursive must be true or false&quot;,
+            ));
+        }
+    };
+    rb_self
+        .blocking_op
+        .delete_options(&amp;path, options)
+        .map_err(|err| Error::new(ruby.exception_runtime_error(), err.to_string()))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="exist?-instance_method">
+  
+    #<strong>exist?</strong>(path)  &#x21d2; <tt>Boolean</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns if this path exists</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>path</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+279
+280
+281
+282
+283
+284</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 279</span>
+
+fn exists(ruby: &amp;Ruby, rb_self: &amp;Self, path: String) -&gt; Result&lt;bool, Error&gt; {
+    rb_self
+        .blocking_op
+        .exists(&amp;path)
+        .map_err(|err| Error::new(ruby.exception_runtime_error(), err.to_string()))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="hints-instance_method">
+  
+    #<strong>hints</strong>  &#x21d2; <tt><span class='object_link'><a href="Hints.html" title="OpenDal::Hints (class)">OpenDal::Hints</a></span></tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Gets the storage properties of the composed operator.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="Hints.html" title="OpenDal::Hints (class)">OpenDal::Hints</a></span></tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+228
+229
+230</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 228</span>
+
+fn hints(&amp;self) -&gt; Hints {
+    Hints::new(self.blocking_op.info().hints())
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="info-instance_method">
+  
+    #<strong>info</strong>  &#x21d2; <tt><span class='object_link'><a href="OperatorInfo.html" title="OpenDal::OperatorInfo (class)">OperatorInfo</a></span></tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Gets meta information of the underlying accessor.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="OperatorInfo.html" title="OpenDal::OperatorInfo (class)">OperatorInfo</a></span></tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+417
+418
+419</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 417</span>
+
+fn info(&amp;self) -&gt; Result&lt;OperatorInfo, Error&gt; {
+    Ok(OperatorInfo(self.blocking_op.info()))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="list-instance_method">
+  
+    #<strong>list</strong>(limit: nil, start_after: nil, recursive: nil)  &#x21d2; <tt><span class='object_link'><a href="Lister.html" title="OpenDal::Lister (class)">Lister</a></span></tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Lists the directory.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>limit</span>
+      
+      
+        <span class='type'>(<tt>usize</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>per-request max results</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>start_after</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>the specified key to start listing from.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>recursive</span>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>lists the directory recursively.</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="Lister.html" title="OpenDal::Lister (class)">Lister</a></span></tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+384
+385
+386
+387
+388
+389
+390
+391
+392
+393
+394
+395
+396
+397
+398
+399
+400
+401
+402
+403
+404
+405
+406
+407
+408
+409
+410
+411</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 384</span>
+
+pub fn list(ruby: &amp;Ruby, rb_self: &amp;Self, args: &amp;[Value]) -&gt; Result&lt;Lister, Error&gt; {
+    let args = scan_args::&lt;(String,), (), (), (), _, ()&gt;(args)?;
+    let (path,) = args.required;
+    let kwargs = get_kwargs::&lt;
+        _,
+        (),
+        (
+            Option&lt;Option&lt;usize&gt;&gt;,
+            Option&lt;Option&lt;String&gt;&gt;,
+            Option&lt;Option&lt;bool&gt;&gt;,
+        ),
+        (),
+    &gt;(args.keywords, &amp;[], &amp;[&quot;limit&quot;, &quot;start_after&quot;, &quot;recursive&quot;])?;
+    let (limit, start_after, recursive) = kwargs.optional;
+
+    let lister = rb_self
+        .blocking_op
+        .lister_options(&amp;path, {
+            let mut options = ocore::options::ListOptions::default();
+            options.limit = limit.flatten();
+            options.start_after = start_after.flatten();
+            options.recursive = recursive.flatten().unwrap_or(false);
+            options
+        })
+        .map_err(|err| Error::new(ruby.exception_runtime_error(), err.to_string()))?;
+
+    Ok(Lister::new(lister))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="middleware-instance_method">
+  
+    #<strong>middleware</strong>(middleware)  &#x21d2; <tt><span class='object_link'><a href="" title="OpenDal::Operator (class)">Operator</a></span></tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Applies a middleware to the operator.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>middleware</span>
+      
+      
+        <span class='type'>(<tt>Middleware</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="" title="OpenDal::Operator (class)">Operator</a></span></tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+41
+42
+43</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'lib/opendal_ruby/operator.rb', line 41</span>
+
+<span class='kw'>def</span> <span class='id identifier rubyid_middleware'>middleware</span><span class='lparen'>(</span><span class='id identifier rubyid_middleware'>middleware</span><span class='rparen'>)</span>
+  <span class='id identifier rubyid_middleware'>middleware</span><span class='period'>.</span><span class='id identifier rubyid_apply_to'>apply_to</span><span class='lparen'>(</span><span class='kw'>self</span><span class='rparen'>)</span> <span class='comment'># duck typing, expects a middleware to implement `#apply_to`
+</span><span class='kw'>end</span></pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="open-instance_method">
+  
+    #<strong>open</strong>(path, mode = &quot;r&quot;, perm = nil, **opts)  &#x21d2; <tt><span class='object_link'><a href="IO.html" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt>, <tt>Object</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Opens a unidirectional <span class='object_link'><a href="IO.html" title="OpenDal::IO (class)">IO</a></span> stream for the given path.</p>
+<p>When called with a block, yields the stream to the block. Normal exit and <code>break</code>
+close and commit the stream (propagating any close error). If the block raises an
+exception, the stream is closed without committing or calling backend <code>abort</code> so the
+original exception escapes; rollback is not guaranteed if writes are already visible
+on the backend.</p>
+<p>Mode flags follow Ruby's <code>IO</code> defaults: text-mode reads (<code>&quot;r&quot;</code>) use
+<code>Encoding.default_external</code>, text-mode writes (<code>&quot;w&quot;</code>, <code>&quot;a&quot;</code>, <code>&quot;wx&quot;</code>) write string
+bytes as-is, and binary modes (<code>&quot;rb&quot;</code>, <code>&quot;wb&quot;</code>, <code>&quot;ab&quot;</code>, <code>&quot;wbx&quot;</code>) use <code>ASCII-8BIT</code>.
+Explicit <code>:ENCODING</code> modes and encoding conversion options raise <code>ArgumentError</code>
+until streaming transcoding is implemented. Supported modes include reading (<code>&quot;r&quot;</code>,
+<code>&quot;rb&quot;</code>, <code>File::RDONLY</code>), overwriting writes (<code>&quot;w&quot;</code>, <code>&quot;wb&quot;</code>, <code>File::WRONLY</code>), append
+(<code>&quot;a&quot;</code>, <code>File::WRONLY | File::APPEND</code>), and exclusive creation (<code>&quot;wx&quot;</code>,
+<code>File::WRONLY | File::EXCL</code>). Because OpenDAL targets object storage backends
+without partial in-place updates or POSIX mode bits, plain <code>File::WRONLY</code>
+overwrites the full object and <code>perm</code> is parsed only for Ruby signature
+compatibility. Read-write modes (<code>&quot;r+&quot;</code>, <code>&quot;w+&quot;</code>, <code>&quot;a+&quot;</code>, <code>File::RDWR</code>) raise
+<code>ArgumentError</code> because OpenDAL exposes separate reader and writer handles.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>path</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>file path</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>mode</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>Integer</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>&quot;r&quot;</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>operation mode, e.g., <code>&quot;r&quot;</code>, <code>&quot;w&quot;</code>, <code>&quot;a&quot;</code>, <code>&quot;rb&quot;</code>, or <code>File::WRONLY | File::APPEND</code>.</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="IO.html" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt>, <tt>Object</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>ArgumentError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>invalid mode, or when a read-write mode is requested</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+339
+340
+341
+342
+343
+344
+345
+346
+347
+348
+349
+350
+351
+352
+353
+354
+355
+356
+357
+358
+359
+360
+361
+362
+363
+364
+365
+366
+367
+368
+369
+370
+371
+372
+373
+374
+375</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 339</span>
+
+fn open(ruby: &amp;Ruby, rb_self: &amp;Self, args: &amp;[Value]) -&gt; Result&lt;Value, Error&gt; {
+    let args = scan_args::&lt;(String,), (Option&lt;Value&gt;, Option&lt;Value&gt;), (), (), RHash, ()&gt;(args)?;
+    let (path,) = args.required;
+    let (option_mode, option_permission) = args.optional;
+    let kwargs = args.keywords;
+
+    let mode = option_mode.unwrap_or(ruby.qnil().as_value());
+    let permission = option_permission.unwrap_or(ruby.qnil().as_value());
+
+    let operator = rb_self.blocking_op.clone();
+    let io = Io::new(ruby, operator, path, mode, permission, kwargs)?;
+    let io_val = ruby.obj_wrap(io);
+
+    if !ruby.block_given() {
+        return Ok(io_val.as_value());
+    }
+
+    let block_result: Result&lt;Value, Error&gt; = ruby.yield_value(io_val);
+    match block_result {
+        Ok(val) =&gt; {
+            io_val.close_stream(ruby)?;
+            Ok(val)
+        }
+        Err(err) if matches!(err.error_type(), ErrorType::Jump(_)) =&gt; {
+            // Non-local jumps such as `break` or `return` still commit the stream
+            // and surface any close error before resuming the jump.
+            io_val.close_stream(ruby)?;
+            Err(err)
+        }
+        Err(err) =&gt; {
+            // Drop uncommitted writes without calling `close` or backend `abort`
+            // so a failing block does not publish partial data.
+            io_val.discard_stream();
+            Err(err)
+        }
+    }
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="presign_delete-instance_method">
+  
+    #<strong>presign_delete</strong>(path, expire, version: nil, if_match: nil, if_none_match: nil, if_version_match: nil, if_version_not_match: nil)  &#x21d2; <tt><span class='object_link'><a href="PresignedRequest.html" title="OpenDal::PresignedRequest (class)">PresignedRequest</a></span></tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Creates a presigned request for deleting an object.</p>
+<p>Send the returned request's <code>http_method</code>, <code>uri</code>, and <code>headers</code> with an
+HTTP client. Requires the service to support <code>capability.presign_delete</code>.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>path</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>Object path.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>expire</span>
+      
+      
+        <span class='type'>(<tt>Numeric</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>Request lifetime in seconds.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>version</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Object version to delete.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Delete only when the object matches this ETag.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_none_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Delete only when the object does not match this ETag.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_version_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Delete only when the object matches this version.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_version_not_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Delete only when the object does not match this version.</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="PresignedRequest.html" title="OpenDal::PresignedRequest (class)">PresignedRequest</a></span></tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+715
+716
+717
+718
+719
+720
+721
+722
+723
+724
+725
+726
+727
+728
+729
+730
+731
+732
+733
+734
+735
+736
+737
+738
+739
+740
+741
+742
+743
+744
+745
+746
+747
+748
+749
+750
+751
+752
+753
+754
+755
+756
+757
+758
+759
+760</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 715</span>
+
+fn presign_delete(
+        ruby: &amp;Ruby,
+        rb_self: &amp;Self,
+        args: &amp;[Value],
+    ) -&gt; Result&lt;PresignedRequest, Error&gt; {
+        let args = scan_args::&lt;(String, Value), (), (), (), RHash, ()&gt;(args)?;
+        let (path, expire) = args.required;
+        let expire = parse_expire(ruby, expire)?;
+
+        let mut options = ocore::options::DeleteOptions::default();
+
+        args.keywords.foreach(|key: Value, val: Value| {
+            let Some(sym) = Symbol::from_value(key) else {
+                return Err(Error::new(
+                    ruby.exception_arg_error(),
+                    format!(&quot;unknown keyword: {}&quot;, key.inspect()),
+                ));
+            };
+            let name = sym.name()?;
+            match name.as_ref() {
+                &quot;version&quot; =&gt; options.version = Option::&lt;String&gt;::try_convert(val)?,
+                &quot;if_match&quot; =&gt; options.if_match = Option::&lt;String&gt;::try_convert(val)?,
+                &quot;if_none_match&quot; =&gt; options.if_none_match = Option::&lt;String&gt;::try_convert(val)?,
+                &quot;if_version_match&quot; =&gt; {
+                    options.if_version_match = Option::&lt;String&gt;::try_convert(val)?;
+                }
+                &quot;if_version_not_match&quot; =&gt; {
+                    options.if_version_not_match = Option::&lt;String&gt;::try_convert(val)?;
+                }
+                unknown =&gt; {
+                    return Err(Error::new(
+                        ruby.exception_arg_error(),
+                        format!(&quot;unknown keyword: :{unknown}&quot;),
+                    ));
+                }
+            }
+            Ok(ForEach::Continue)
+        })?;
+
+        let req = rb_self
+            .blocking_op
+            .presign_delete_options(&amp;path, expire, options)
+            .map_err(|err| format_magnus_error(ruby, err))?;
+        PresignedRequest::try_new(ruby, req)
+    }
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="presign_read-instance_method">
+  
+    #<strong>presign_read</strong>(path, expire, offset: nil, size: nil, version: nil, if_match: nil, if_none_match: nil, if_version_match: nil, if_version_not_match: nil, if_modified_since: nil, if_unmodified_since: nil, override_content_type: nil, override_cache_control: nil, override_content_disposition: nil)  &#x21d2; <tt><span class='object_link'><a href="PresignedRequest.html" title="OpenDal::PresignedRequest (class)">PresignedRequest</a></span></tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Creates a presigned request for reading an object.</p>
+<p>Send the returned request's <code>http_method</code>, <code>uri</code>, and <code>headers</code> with an
+HTTP client. Requires the service to support <code>capability.presign_read</code>.
+Response header overrides are best effort: a service may ignore a
+requested override or reject signing if adding it would invalidate the
+protocol signature.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>path</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>Object path.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>expire</span>
+      
+      
+        <span class='type'>(<tt>Numeric</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>Request lifetime in seconds.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>offset</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Starting byte offset.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>size</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Number of bytes to read.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>version</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Object version to read.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Read only when the object matches this ETag.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_none_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Read only when the object does not match this ETag.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_version_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Read only when the object matches this version.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_version_not_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Read only when the object does not match this version.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_modified_since</span>
+      
+      
+        <span class='type'>(<tt>Time</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Read only when modified after this time.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_unmodified_since</span>
+      
+      
+        <span class='type'>(<tt>Time</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Read only when not modified after this time.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>override_content_type</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Best-effort <code>Content-Type</code> response header override.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>override_cache_control</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Best-effort <code>Cache-Control</code> response header override.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>override_content_disposition</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Best-effort <code>Content-Disposition</code> response header override.</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="PresignedRequest.html" title="OpenDal::PresignedRequest (class)">PresignedRequest</a></span></tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+445
+446
+447
+448
+449
+450
+451
+452
+453
+454
+455
+456
+457
+458
+459
+460
+461
+462
+463
+464
+465
+466
+467
+468
+469
+470
+471
+472
+473
+474
+475
+476
+477
+478
+479
+480
+481
+482
+483
+484
+485
+486
+487
+488
+489
+490
+491
+492
+493
+494
+495
+496
+497
+498
+499
+500
+501
+502
+503
+504
+505
+506
+507
+508
+509
+510
+511
+512
+513
+514
+515
+516
+517
+518
+519
+520
+521
+522
+523
+524
+525
+526
+527
+528
+529</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 445</span>
+
+fn presign_read(
+    ruby: &amp;Ruby,
+    rb_self: &amp;Self,
+    args: &amp;[Value],
+) -&gt; Result&lt;PresignedRequest, Error&gt; {
+    let args = scan_args::&lt;(String, Value), (), (), (), RHash, ()&gt;(args)?;
+    let (path, expire) = args.required;
+    let expire = parse_expire(ruby, expire)?;
+
+    let mut offset: Option&lt;u64&gt; = None;
+    let mut size: Option&lt;u64&gt; = None;
+    let mut options = ocore::options::ReadOptions::default();
+
+    args.keywords.foreach(|key: Value, val: Value| {
+        let Some(sym) = Symbol::from_value(key) else {
+            return Err(Error::new(
+                ruby.exception_arg_error(),
+                format!(&quot;unknown keyword: {}&quot;, key.inspect()),
+            ));
+        };
+        let name = sym.name()?;
+        match name.as_ref() {
+            &quot;offset&quot; =&gt; {
+                if !val.is_nil() {
+                    offset = Some(parse_u64_option(ruby, val, &quot;offset&quot;)?);
+                }
+            }
+            &quot;size&quot; =&gt; {
+                if !val.is_nil() {
+                    size = Some(parse_u64_option(ruby, val, &quot;size&quot;)?);
+                }
+            }
+            &quot;version&quot; =&gt; options.version = Option::&lt;String&gt;::try_convert(val)?,
+            &quot;if_match&quot; =&gt; options.if_match = Option::&lt;String&gt;::try_convert(val)?,
+            &quot;if_none_match&quot; =&gt; options.if_none_match = Option::&lt;String&gt;::try_convert(val)?,
+            &quot;if_version_match&quot; =&gt; {
+                options.if_version_match = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            &quot;if_version_not_match&quot; =&gt; {
+                options.if_version_not_match = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            &quot;if_modified_since&quot; =&gt; {
+                options.if_modified_since = parse_timestamp(ruby, val)?;
+            }
+            &quot;if_unmodified_since&quot; =&gt; {
+                options.if_unmodified_since = parse_timestamp(ruby, val)?;
+            }
+            &quot;override_content_type&quot; =&gt; {
+                options.override_content_type = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            &quot;override_cache_control&quot; =&gt; {
+                options.override_cache_control = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            &quot;override_content_disposition&quot; =&gt; {
+                options.override_content_disposition = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            unknown =&gt; {
+                return Err(Error::new(
+                    ruby.exception_arg_error(),
+                    format!(&quot;unknown keyword: :{unknown}&quot;),
+                ));
+            }
+        }
+        Ok(ForEach::Continue)
+    })?;
+
+    if offset.is_some() || size.is_some() {
+        let range = ocore::BytesRange::new(offset.unwrap_or(0), size);
+        // Core renders zero-size and overflowing bounded ranges as an empty
+        // header, which would otherwise sign a full-object read.
+        if range.size().is_some() &amp;&amp; range.to_header().is_empty() {
+            return Err(Error::new(
+                ruby.exception_arg_error(),
+                &quot;offset and size must form a valid HTTP byte range&quot;,
+            ));
+        }
+        options.range = range;
+    }
+
+    let req = rb_self
+        .blocking_op
+        .presign_read_options(&amp;path, expire, options)
+        .map_err(|err| format_magnus_error(ruby, err))?;
+    PresignedRequest::try_new(ruby, req)
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="presign_stat-instance_method">
+  
+    #<strong>presign_stat</strong>(path, expire, version: nil, if_match: nil, if_none_match: nil, if_version_match: nil, if_version_not_match: nil, if_modified_since: nil, if_unmodified_since: nil, override_content_type: nil, override_cache_control: nil, override_content_disposition: nil)  &#x21d2; <tt><span class='object_link'><a href="PresignedRequest.html" title="OpenDal::PresignedRequest (class)">PresignedRequest</a></span></tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Creates a presigned request for retrieving object metadata.</p>
+<p>Send the returned request's <code>http_method</code>, <code>uri</code>, and <code>headers</code> with an
+HTTP client. Requires the service to support <code>capability.presign_stat</code>.
+Response header overrides are best effort: a service may ignore a
+requested override or reject signing if adding it would invalidate the
+protocol signature.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>path</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>Object path.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>expire</span>
+      
+      
+        <span class='type'>(<tt>Numeric</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>Request lifetime in seconds.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>version</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Object version to stat.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Stat only when the object matches this ETag.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_none_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Stat only when the object does not match this ETag.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_version_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Stat only when the object matches this version.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_version_not_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Stat only when the object does not match this version.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_modified_since</span>
+      
+      
+        <span class='type'>(<tt>Time</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Stat only when modified after this time.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_unmodified_since</span>
+      
+      
+        <span class='type'>(<tt>Time</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Stat only when not modified after this time.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>override_content_type</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Best-effort <code>Content-Type</code> response header override.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>override_cache_control</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Best-effort <code>Cache-Control</code> response header override.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>override_content_disposition</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Best-effort <code>Content-Disposition</code> response header override.</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="PresignedRequest.html" title="OpenDal::PresignedRequest (class)">PresignedRequest</a></span></tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+640
+641
+642
+643
+644
+645
+646
+647
+648
+649
+650
+651
+652
+653
+654
+655
+656
+657
+658
+659
+660
+661
+662
+663
+664
+665
+666
+667
+668
+669
+670
+671
+672
+673
+674
+675
+676
+677
+678
+679
+680
+681
+682
+683
+684
+685
+686
+687
+688
+689
+690
+691
+692
+693
+694
+695
+696
+697
+698
+699</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 640</span>
+
+fn presign_stat(
+    ruby: &amp;Ruby,
+    rb_self: &amp;Self,
+    args: &amp;[Value],
+) -&gt; Result&lt;PresignedRequest, Error&gt; {
+    let args = scan_args::&lt;(String, Value), (), (), (), RHash, ()&gt;(args)?;
+    let (path, expire) = args.required;
+    let expire = parse_expire(ruby, expire)?;
+
+    let mut options = ocore::options::StatOptions::default();
+
+    args.keywords.foreach(|key: Value, val: Value| {
+        let Some(sym) = Symbol::from_value(key) else {
+            return Err(Error::new(
+                ruby.exception_arg_error(),
+                format!(&quot;unknown keyword: {}&quot;, key.inspect()),
+            ));
+        };
+        let name = sym.name()?;
+        match name.as_ref() {
+            &quot;version&quot; =&gt; options.version = Option::&lt;String&gt;::try_convert(val)?,
+            &quot;if_match&quot; =&gt; options.if_match = Option::&lt;String&gt;::try_convert(val)?,
+            &quot;if_none_match&quot; =&gt; options.if_none_match = Option::&lt;String&gt;::try_convert(val)?,
+            &quot;if_version_match&quot; =&gt; {
+                options.if_version_match = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            &quot;if_version_not_match&quot; =&gt; {
+                options.if_version_not_match = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            &quot;if_modified_since&quot; =&gt; {
+                options.if_modified_since = parse_timestamp(ruby, val)?;
+            }
+            &quot;if_unmodified_since&quot; =&gt; {
+                options.if_unmodified_since = parse_timestamp(ruby, val)?;
+            }
+            &quot;override_content_type&quot; =&gt; {
+                options.override_content_type = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            &quot;override_cache_control&quot; =&gt; {
+                options.override_cache_control = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            &quot;override_content_disposition&quot; =&gt; {
+                options.override_content_disposition = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            unknown =&gt; {
+                return Err(Error::new(
+                    ruby.exception_arg_error(),
+                    format!(&quot;unknown keyword: :{unknown}&quot;),
+                ));
+            }
+        }
+        Ok(ForEach::Continue)
+    })?;
+
+    let req = rb_self
+        .blocking_op
+        .presign_stat_options(&amp;path, expire, options)
+        .map_err(|err| format_magnus_error(ruby, err))?;
+    PresignedRequest::try_new(ruby, req)
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="presign_write-instance_method">
+  
+    #<strong>presign_write</strong>(path, expire, content_type: nil, content_disposition: nil, content_encoding: nil, content_language: nil, cache_control: nil, user_metadata: nil, if_match: nil, if_none_match: nil, if_version_match: nil, if_version_not_match: nil, if_not_exists: nil)  &#x21d2; <tt><span class='object_link'><a href="PresignedRequest.html" title="OpenDal::PresignedRequest (class)">PresignedRequest</a></span></tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Creates a presigned request for writing an object.</p>
+<p>Send the returned request's <code>http_method</code>, <code>uri</code>, and <code>headers</code> along
+with the upload body. Requires the service to support
+<code>capability.presign_write</code>.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>path</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>Object path.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>expire</span>
+      
+      
+        <span class='type'>(<tt>Numeric</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>Request lifetime in seconds.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>content_type</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p><code>Content-Type</code> header for the upload.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>content_disposition</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p><code>Content-Disposition</code> header for the upload.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>content_encoding</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p><code>Content-Encoding</code> header for the upload.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>content_language</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p><code>Content-Language</code> header for the upload.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>cache_control</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p><code>Cache-Control</code> header for the upload.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>user_metadata</span>
+      
+      
+        <span class='type'>(<tt>Hash{String =&gt; String}</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Custom user metadata to attach.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Write only when the object matches this ETag.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_none_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Write only when the object does not match this ETag.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_version_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Write only when the object matches this version.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_version_not_match</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Write only when the object does not match this version.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>if_not_exists</span>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Write only when no object exists at the path.</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="PresignedRequest.html" title="OpenDal::PresignedRequest (class)">PresignedRequest</a></span></tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+552
+553
+554
+555
+556
+557
+558
+559
+560
+561
+562
+563
+564
+565
+566
+567
+568
+569
+570
+571
+572
+573
+574
+575
+576
+577
+578
+579
+580
+581
+582
+583
+584
+585
+586
+587
+588
+589
+590
+591
+592
+593
+594
+595
+596
+597
+598
+599
+600
+601
+602
+603
+604
+605
+606
+607
+608
+609
+610
+611
+612
+613
+614
+615
+616</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 552</span>
+
+fn presign_write(
+    ruby: &amp;Ruby,
+    rb_self: &amp;Self,
+    args: &amp;[Value],
+) -&gt; Result&lt;PresignedRequest, Error&gt; {
+    let args = scan_args::&lt;(String, Value), (), (), (), RHash, ()&gt;(args)?;
+    let (path, expire) = args.required;
+    let expire = parse_expire(ruby, expire)?;
+
+    let mut options = ocore::options::WriteOptions::default();
+
+    args.keywords.foreach(|key: Value, val: Value| {
+        let Some(sym) = Symbol::from_value(key) else {
+            return Err(Error::new(
+                ruby.exception_arg_error(),
+                format!(&quot;unknown keyword: {}&quot;, key.inspect()),
+            ));
+        };
+        let name = sym.name()?;
+        match name.as_ref() {
+            &quot;content_type&quot; =&gt; options.content_type = Option::&lt;String&gt;::try_convert(val)?,
+            &quot;content_disposition&quot; =&gt; {
+                options.content_disposition = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            &quot;content_encoding&quot; =&gt; {
+                options.content_encoding = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            &quot;content_language&quot; =&gt; {
+                options.content_language = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            &quot;cache_control&quot; =&gt; options.cache_control = Option::&lt;String&gt;::try_convert(val)?,
+            &quot;user_metadata&quot; =&gt; {
+                options.user_metadata = Option::&lt;HashMap&lt;String, String&gt;&gt;::try_convert(val)?;
+            }
+            &quot;if_match&quot; =&gt; options.if_match = Option::&lt;String&gt;::try_convert(val)?,
+            &quot;if_none_match&quot; =&gt; options.if_none_match = Option::&lt;String&gt;::try_convert(val)?,
+            &quot;if_version_match&quot; =&gt; {
+                options.if_version_match = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            &quot;if_version_not_match&quot; =&gt; {
+                options.if_version_not_match = Option::&lt;String&gt;::try_convert(val)?;
+            }
+            &quot;if_not_exists&quot; =&gt; {
+                options.if_not_exists = if val.is_nil() {
+                    false
+                } else {
+                    parse_strict_bool(ruby, val, &quot;if_not_exists&quot;)?
+                };
+            }
+            unknown =&gt; {
+                return Err(Error::new(
+                    ruby.exception_arg_error(),
+                    format!(&quot;unknown keyword: :{unknown}&quot;),
+                ));
+            }
+        }
+        Ok(ForEach::Continue)
+    })?;
+
+    let req = rb_self
+        .blocking_op
+        .presign_write_options(&amp;path, expire, options)
+        .map_err(|err| format_magnus_error(ruby, err))?;
+    PresignedRequest::try_new(ruby, req)
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="read-instance_method">
+  
+    #<strong>read</strong>(path)  &#x21d2; <tt>String</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Reads the whole path into string.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>path</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+180
+181
+182
+183
+184
+185
+186</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 180</span>
+
+fn read(ruby: &amp;Ruby, rb_self: &amp;Self, path: String) -&gt; Result&lt;bytes::Bytes, Error&gt; {
+    let buffer = rb_self
+        .blocking_op
+        .read(&amp;path)
+        .map_err(|err| Error::new(ruby.exception_runtime_error(), err.to_string()))?;
+    Ok(buffer.to_bytes())
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="rename-instance_method">
+  
+    #<strong>rename</strong>(from, to)  &#x21d2; <tt>nil</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Renames a file from <code>from</code> to <code>to</code></p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>from</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>a file path</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>to</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>a file path</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+292
+293
+294
+295
+296
+297</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 292</span>
+
+fn rename(ruby: &amp;Ruby, rb_self: &amp;Self, from: String, to: String) -&gt; Result&lt;(), Error&gt; {
+    rb_self
+        .blocking_op
+        .rename(&amp;from, &amp;to)
+        .map_err(|err| Error::new(ruby.exception_runtime_error(), err.to_string()))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="stat-instance_method">
+  
+    #<strong>stat</strong>(path)  &#x21d2; <tt><span class='object_link'><a href="Metadata.html" title="OpenDal::Metadata (class)">Metadata</a></span></tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Gets current path's metadata <strong>without cache</strong> directly.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>path</span>
+      
+      
+        <span class='type'></span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="Metadata.html" title="OpenDal::Metadata (class)">Metadata</a></span></tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+207
+208
+209
+210
+211
+212
+213</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 207</span>
+
+fn stat(ruby: &amp;Ruby, rb_self: &amp;Self, path: String) -&gt; Result&lt;Metadata, Error&gt; {
+    rb_self
+        .blocking_op
+        .stat(&amp;path)
+        .map_err(|err| Error::new(ruby.exception_runtime_error(), err.to_string()))
+        .map(Metadata::new)
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="write-instance_method">
+  
+    #<strong>write</strong>(path, buffer)  &#x21d2; <tt>nil</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Writes string into given path.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>path</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>buffer</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+194
+195
+196
+197
+198
+199
+200</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/operator.rs', line 194</span>
+
+fn write(ruby: &amp;Ruby, rb_self: &amp;Self, path: String, bs: RString) -&gt; Result&lt;(), Error&gt; {
+    rb_self
+        .blocking_op
+        .write(&amp;path, bs.to_bytes())
+        .map(|_| ())
+        .map_err(|err| Error::new(ruby.exception_runtime_error(), err.to_string()))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+  </div>
+
+</div>
+
+      <div id="footer">
+  Generated on Sat Jan  2 18:53:13 2027 by
+  <a href="https://yardoc.org" title="Yay! A Ruby Documentation Tool" target="_parent">yard</a>
+  0.9.49 (ruby-4.0.10).
+</div>
+
+    </div>
+  </body>
+</html>

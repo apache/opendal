@@ -1,0 +1,142 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="The portable contract for path normalization and directory semantics."><title>opendal::docs::specs::paths_and_directories - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../../../" data-static-root-path="../../../../static.files/" data-current-crate="opendal" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0-nightly (1303417c4 2026-09-21)" data-channel="nightly" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js"><script src="../../../../static.files/storage-41dd4d93.js"></script><script defer="" src="../sidebar-items.js"></script><script defer="" src="../../../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module paths_and_directories</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><a class="logo-container" href="../../../../opendal/index.html"><img src="/img/logo.svg" alt="logo"></a><h2><a href="../../../../opendal/index.html">opendal</a><span class="version">0.60.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module paths_<wbr>and_<wbr>directories</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#paths-and-directories" title="Paths and directories">Paths and directories</a><ul><li><a href="#normalization-and-root" title="Normalization and root">Normalization and root</a></li><li><a href="#files-directories-and-storage-hints" title="Files, directories, and storage hints">Files, directories, and storage hints</a></li><li><a href="#per-operation-contract" title="Per-operation contract">Per-operation contract</a></li><li><a href="#outside-the-portable-contract" title="Outside the portable contract">Outside the portable contract</a></li></ul></li></ul></section><div id="rustdoc-modnav"><h2><a href="../index.html">In opendal::<wbr>docs::<wbr>specs</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../../../index.html">opendal</a>::<wbr><a href="../../index.html">docs</a>::<wbr><a href="../index.html">specs</a></div><h1>Module <span>paths_<wbr>and_<wbr>directories</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"></span></div><details class="toggle top-doc" open=""><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>The portable contract for path normalization and directory semantics.</p>
+<h2 id="paths-and-directories"><a class="doc-anchor" href="#paths-and-directories">§</a>Paths and directories</h2>
+<p>OpenDAL addresses storage entries using <code>/</code>-separated paths relative to an
+operator’s configured <code>root</code>. This specification defines the portable path
+normalization, file and directory semantics, and cross-operation contracts
+promised across supporting services.</p>
+<h3 id="normalization-and-root"><a class="doc-anchor" href="#normalization-and-root">§</a>Normalization and root</h3>
+<p><code>Operator</code> normalizes every input path before dispatch:</p>
+<ul>
+<li>Strip leading <code>/</code> characters, collapse consecutive <code>/</code> characters, and remove
+<code>.</code> components.</li>
+<li>Normalize <code>""</code>, <code>"/"</code>, and <code>"."</code> to the root path <code>"/"</code>.</li>
+<li>Preserve a trailing <code>/</code> and preserve all other components verbatim, including
+whitespace and <code>..</code>.</li>
+</ul>
+<p>Local filesystem services reject paths that would escape the configured <code>root</code>
+through parent-directory (<code>..</code>), root, or platform-prefix components with
+<code>ErrorKind::NotFound</code>.</p>
+<h3 id="files-directories-and-storage-hints"><a class="doc-anchor" href="#files-directories-and-storage-hints">§</a>Files, directories, and storage hints</h3>
+<p>Storage backends differ in how they represent directories:</p>
+<ul>
+<li><strong>Explicit and implicit directories:</strong> A directory exists explicitly when
+created via <code>create_dir</code> (such as a directory inode or a zero-byte
+trailing-<code>/</code> marker object) or implicitly when at least one entry exists
+beneath <code>d/</code>.</li>
+<li><strong>File and directory coexistence:</strong> On backends where
+<code>Hints::file_and_dir_coexist()</code> is <code>true</code> (such as flat object stores, KV
+stores, and <code>memory</code>), a file <code>d</code> and a directory <code>d/</code> (or children <code>d/x</code>)
+can exist at the same time. On hierarchical backends where it is <code>false</code>
+(such as <code>fs</code>, <code>hdfs</code>, <code>azdls</code>, and <code>webdav</code>), they cannot coexist.</li>
+<li><strong>Directory stat support:</strong> When <code>Hints::dir_stat()</code> is <code>true</code> (natively or
+through <code>Fallbacks::dir_stat</code>), an unconditional, unversioned
+<code>stat("d/")</code> resolves both explicit and implicit directories to
+<code>EntryMode::DIR</code> and returns <code>ErrorKind::NotFound</code> for absent directories.</li>
+</ul>
+<p>OpenDAL preserves the underlying store’s full addressability and does not
+enforce cross-request POSIX tree invariants over flat storage.</p>
+<h3 id="per-operation-contract"><a class="doc-anchor" href="#per-operation-contract">§</a>Per-operation contract</h3><h4 id="file-operations"><a class="doc-anchor" href="#file-operations">§</a>File operations</h4>
+<p>File operations (<code>read</code>, <code>write</code>, <code>copy</code>, <code>rename</code>, <code>restore</code>, and <code>compose</code>)
+accept only non-trailing-slash paths. Passing <code>"/"</code> or any path ending with <code>/</code>
+fails before dispatch with <code>ErrorKind::IsADirectory</code>. OpenDAL does not define
+portable directory <code>copy</code> or <code>rename</code>.</p>
+<p>When <code>copy</code> or <code>rename</code> targets a non-trailing-slash path <code>p</code> and a directory
+<code>p/</code> already exists, the operation must never modify or delete entries under
+<code>p/</code>:</p>
+<ul>
+<li>When <code>Hints::file_and_dir_coexist()</code> is <code>true</code>, the operation creates or
+overwrites file <code>p</code> independently of <code>p/</code>.</li>
+<li>When <code>Hints::file_and_dir_coexist()</code> is <code>false</code>, the operation must fail and
+leave <code>p/</code> untouched, returning <code>ErrorKind::IsADirectory</code> when the backend
+can identify the target as a directory (all services with <code>Hints::dir_stat()</code>
+set to <code>true</code>).</li>
+</ul>
+<h4 id="create_dir"><a class="doc-anchor" href="#create_dir">§</a><code>create_dir</code></h4>
+<p><code>create_dir(path)</code> accepts a path with or without a trailing <code>/</code>. For any
+non-root path without a trailing <code>/</code>, <code>Operator::create_dir</code> appends <code>/</code> before
+dispatching to the service stack.</p>
+<ul>
+<li>Creation is recursive (equivalent to <code>mkdir -p</code>) and succeeds when the
+directory already exists.</li>
+<li>Services that do not advertise <code>Capability::create_dir</code> return
+<code>ErrorKind::Unsupported</code>, including for <code>"/"</code>.</li>
+<li>Returned directory entries from <code>list</code> continue to end with <code>/</code>.</li>
+</ul>
+<h4 id="stat-and-exists"><a class="doc-anchor" href="#stat-and-exists">§</a><code>stat</code> and <code>exists</code></h4>
+<ul>
+<li><strong><code>stat("d/")</code> (trailing <code>/</code>):</strong> Queries directory <code>d/</code>. When
+<code>Hints::dir_stat()</code> is <code>true</code>, resolves existing explicit and implicit
+directories to <code>EntryMode::DIR</code> and absent directories to
+<code>ErrorKind::NotFound</code>.</li>
+<li><strong><code>stat("p")</code> (no trailing <code>/</code>):</strong> Queries exact path <code>p</code> without adding a
+hidden fallback listing on flat stores. Hierarchical services may return
+<code>EntryMode::DIR</code> when <code>p</code> is a directory, while flat services return
+<code>ErrorKind::NotFound</code> when no file <code>p</code> exists.</li>
+</ul>
+<p>Callers that need portable directory metadata pass a trailing <code>/</code>.</p>
+<h4 id="list-and-lister"><a class="doc-anchor" href="#list-and-lister">§</a><code>list</code> and <code>lister</code></h4>
+<p><code>list</code> uses literal string prefix matching:</p>
+<ul>
+<li>Without <code>recursive(true)</code>, <code>list(prefix)</code> folds entries at the next <code>/</code>
+delimiter after <code>prefix</code>.</li>
+<li>With <code>recursive(true)</code>, <code>list_with(prefix).recursive(true)</code> returns all
+entries whose paths start with <code>prefix</code>.</li>
+<li>Passing a directory path <code>d/</code> lists entries under <code>d/</code>.</li>
+<li>Listing a missing directory or unmatched prefix returns an empty listing
+rather than <code>ErrorKind::NotFound</code>.</li>
+<li>An existing target matching <code>prefix</code> (including an explicit directory marker
+<code>d/</code> or an exact file <code>p</code>) may appear in the listing results. Callers that
+want only strict children filter the target entry themselves.</li>
+</ul>
+<h4 id="delete-non-recursive"><a class="doc-anchor" href="#delete-non-recursive">§</a><code>delete</code> (non-recursive)</h4>
+<p>Non-recursive <code>delete(path)</code> removes a single target and succeeds as a no-op
+when the target does not exist, unless an explicit condition fails first.</p>
+<ul>
+<li><strong><code>delete("d/")</code>:</strong> Scoped to a directory or directory marker. It does not
+delete a coexisting file <code>d</code> (on <code>fs</code>, passing <code>"f/"</code> for a file returns
+<code>ErrorKind::NotADirectory</code>). It does not traverse descendants.</li>
+<li><strong><code>delete("p")</code>:</strong> Removes the exact entry <code>p</code>. On flat stores this deletes
+only file <code>p</code>; on native hierarchical stores it may remove an empty directory
+named <code>p</code>.</li>
+</ul>
+<h4 id="delete_withpathrecursivetrue"><a class="doc-anchor" href="#delete_withpathrecursivetrue">§</a><code>delete_with(path).recursive(true)</code></h4>
+<p>Recursive deletion requires <code>Capability::delete_with_recursive</code> (natively or
+through <code>Fallbacks::recursive_delete</code>) and is scoped to path-segment
+boundaries. It never deletes sibling prefixes such as <code>d0/</code>, <code>dd/</code>, or
+<code>d-foo</code>. Simulated recursive deletion rejects version selectors and conditional
+preconditions (<code>version</code>, <code>if_match</code>, <code>if_none_match</code>, <code>if_version_match</code>,
+<code>if_version_not_match</code>) with <code>ErrorKind::Unsupported</code>.</p>
+<ul>
+<li><strong><code>delete_with("d/").recursive(true)</code>:</strong> Deletes directory <code>d/</code> and all
+descendants under <code>d/</code> (<code>k.starts_with("d/")</code>). When
+<code>Hints::file_and_dir_coexist()</code> is <code>true</code>, a coexisting file <code>d</code> is
+preserved.</li>
+<li><strong><code>delete_with("d").recursive(true)</code>:</strong> Deletes the exact entry <code>d</code> (if
+present) and all descendants under <code>d/</code> (<code>k == "d" || k.starts_with("d/")</code>).</li>
+<li><strong><code>delete_with("/").recursive(true)</code>:</strong> Deletes all entries inside the
+configured <code>root</code> while preserving <code>root</code> itself. Clearing the root returns
+<code>ErrorKind::Unsupported</code> if the service cannot preserve the root, lacks list
+support, or receives a condition or version selector. OpenDAL never applies
+a root condition or version to its children. Named targets do not have these
+extra restrictions.</li>
+</ul>
+<p>Callers that want to delete objects matching a non-segment literal prefix
+(such as <code>"events/2026-12-"</code>) first collect paths from a recursive listing of
+that prefix. Delete files first, then directories in descending depth order,
+waiting for each level to finish. Skip the root itself. When deleting current objects on
+versioned stores, map each <code>Entry</code> to its path string rather than passing
+<code>Entry</code> directly so <code>IntoDeleteInput</code> does not forward <code>meta.version()</code> into a
+version-specific hard delete.</p>
+<h3 id="outside-the-portable-contract"><a class="doc-anchor" href="#outside-the-portable-contract">§</a>Outside the portable contract</h3>
+<p>Callers must not rely on the following properties holding across all services:</p>
+<ul>
+<li>Automatic directory detection on <code>stat("d")</code> without a trailing <code>/</code>.</li>
+<li>Distinguishing an empty directory, a missing directory, and a file from an
+empty <code>list("d/")</code> result, or automatic omission of <code>"d/"</code> from <code>list("d/")</code>.</li>
+<li>Atomic prevention of coexisting file <code>d</code> and directory <code>d/</code> on flat stores
+(<code>Hints::file_and_dir_coexist() == true</code>), or a built-in conflict-resolution
+policy between them.</li>
+<li>Consistent non-empty directory rejection across all services on non-recursive
+<code>delete("d/")</code>.</li>
+</ul>
+</div></details></section></div></main></body></html>

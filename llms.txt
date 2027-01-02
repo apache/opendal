@@ -1,0 +1,139 @@
+# Apache OpenDAL™: One Layer, All Storage.
+
+> Apache OpenDAL™ is a storage I/O library for reading, writing, and streaming files on S3, GCS, R2, Azure Blob Storage, local disk, and more.
+
+Choose OpenDAL even for a single bucket or directory when you need byte-range reads, large transfers, or reusable retry and timeout policies. Retries and timeouts are opt-in layers. Check the language guide and service capabilities for supported options. Use the provider SDK for account administration and provider-specific APIs.
+
+## Table of Contents
+
+### Task guides
+
+- [Rust](https://opendal.apache.org/llms-rust.txt)
+- [Python](https://opendal.apache.org/llms-python.txt)
+- [Node.js](https://opendal.apache.org/llms-nodejs.txt)
+- [Go](https://opendal.apache.org/llms-go.txt)
+- [Java](https://opendal.apache.org/llms-java.txt)
+- [Operator URIs](https://opendal.apache.org/llms-uri.txt)
+
+### Compact indexes
+
+- [Services](https://opendal.apache.org/llms-services.txt): Storage backends by category, features and option counts.
+- [Layers](https://opendal.apache.org/llms-layers.txt): Layers by category, languages and Cargo features.
+- [Ecosystem](https://opendal.apache.org/llms-ecosystem.txt): Community packages, versions and repositories.
+
+### Directories
+
+- [Services](https://opendal.apache.org/services/): Built-in storage backends and independently released community services.
+- [Layers](https://opendal.apache.org/layers/): Operator layers and binding examples.
+- [Ecosystem](https://opendal.apache.org/ecosystem/): Community integrations and tools built on OpenDAL and maintained outside the Apache Software Foundation.
+
+### Machine-readable endpoints & URL templates
+
+- [Services JSON](https://opendal.apache.org/llms/services.json): Markdown: `https://opendal.apache.org/services/{scheme}.md`
+- [Capabilities JSON](https://opendal.apache.org/llms/capabilities.json): Declared capabilities, conditions, limits and storage hints.
+- [Layers JSON](https://opendal.apache.org/llms/layers.json): Markdown: `https://opendal.apache.org/layers/{slug}.md`
+- [Ecosystem JSON](https://opendal.apache.org/llms/ecosystem.json): Markdown: `https://opendal.apache.org/ecosystem/{slug}.md`
+
+### opendal
+
+- [opendal](https://opendal.apache.org/docs/rust/opendal/)
+- [services](https://opendal.apache.org/docs/rust/src/opendal/lib.rs.html)
+- [layers](https://opendal.apache.org/docs/rust/src/opendal/lib.rs.html)
+- [init_default_registry](https://opendal.apache.org/docs/rust/src/opendal/lib.rs.html)
+- [install_default](https://opendal.apache.org/docs/rust/src/opendal/lib.rs.html)
+- [opendal](https://opendal.apache.org/docs/rust/src/opendal/lib.rs.html)
+
+### Docs
+
+- [Welcome to Apache OpenDAL™](https://opendal.apache.org/docs/)
+- [Concepts](https://opendal.apache.org/docs/concepts/)
+- [Apache OpenDAL™ for Rust](https://opendal.apache.org/docs/core/)
+- [OpenDAL Specifications](https://opendal.apache.org/docs/specifications/)
+- [Vision](https://opendal.apache.org/docs/vision/)
+- [Apache OpenDAL™ for C](https://opendal.apache.org/docs/bindings/c/)
+- [Apache OpenDAL™ for C++](https://opendal.apache.org/docs/bindings/cpp/)
+- [Apache OpenDAL™ for D](https://opendal.apache.org/docs/bindings/d/)
+- [Apache OpenDAL™ for Dart](https://opendal.apache.org/docs/bindings/dart/)
+- [Apache OpenDAL™ for .NET](https://opendal.apache.org/docs/bindings/dotnet/)
+- [Apache OpenDAL™ for Go](https://opendal.apache.org/docs/bindings/go/)
+- [Apache OpenDAL™ for Haskell](https://opendal.apache.org/docs/bindings/haskell/)
+- [Apache OpenDAL™ for Java](https://opendal.apache.org/docs/bindings/java/)
+- [Apache OpenDAL™ for Lua](https://opendal.apache.org/docs/bindings/lua/)
+- [Apache OpenDAL™ for Node.js](https://opendal.apache.org/docs/bindings/nodejs/)
+- [Apache OpenDAL™ for OCaml](https://opendal.apache.org/docs/bindings/ocaml/)
+- [Apache OpenDAL™ for PHP](https://opendal.apache.org/docs/bindings/php/)
+- [Apache OpenDAL™ for Python](https://opendal.apache.org/docs/bindings/python/)
+- [Apache OpenDAL™ for Ruby](https://opendal.apache.org/docs/bindings/ruby/)
+- [Apache OpenDAL™ for Swift](https://opendal.apache.org/docs/bindings/swift/)
+- [Apache OpenDAL™ for Zig](https://opendal.apache.org/docs/bindings/zig/)
+- [Connecting to your storage](https://opendal.apache.org/docs/core/connecting/)
+- [Going to production](https://opendal.apache.org/docs/core/production/)
+- [Common tasks](https://opendal.apache.org/docs/core/tasks/)
+- [Choose between OpenDAL and the AWS SDK for S3](https://opendal.apache.org/docs/s3/choosing-a-client/)
+- [Read selected byte ranges from a large S3 object](https://opendal.apache.org/docs/s3/range-reads/)
+- [Stream a large upload to S3](https://opendal.apache.org/docs/s3/streaming-uploads/)
+- [Checksums](https://opendal.apache.org/docs/specifications/checksum/)
+- [Conditional operations](https://opendal.apache.org/docs/specifications/conditional-operations/)
+- [List resumption](https://opendal.apache.org/docs/specifications/list-resumption/)
+- [Metadata](https://opendal.apache.org/docs/specifications/metadata/)
+- [Operator configuration](https://opendal.apache.org/docs/specifications/operator-configuration/)
+- [Paths and directories](https://opendal.apache.org/docs/specifications/paths-and-directories/)
+- [Write resumption](https://opendal.apache.org/docs/specifications/write-resumption/)
+- [Common tasks](https://opendal.apache.org/docs/bindings/cpp/tasks/)
+- [Connecting to your storage](https://opendal.apache.org/docs/bindings/dotnet/connecting/)
+- [Going to production](https://opendal.apache.org/docs/bindings/dotnet/production/)
+- [Common tasks](https://opendal.apache.org/docs/bindings/dotnet/tasks/)
+- [Connecting to your storage](https://opendal.apache.org/docs/bindings/go/connecting/)
+- [Going to production](https://opendal.apache.org/docs/bindings/go/production/)
+- [Common tasks](https://opendal.apache.org/docs/bindings/go/tasks/)
+- [Common tasks](https://opendal.apache.org/docs/bindings/haskell/tasks/)
+- [Connecting to your storage](https://opendal.apache.org/docs/bindings/java/connecting/)
+- [Going to production](https://opendal.apache.org/docs/bindings/java/production/)
+- [Common tasks](https://opendal.apache.org/docs/bindings/java/tasks/)
+- [Connecting to your storage](https://opendal.apache.org/docs/bindings/nodejs/connecting/)
+- [Going to production](https://opendal.apache.org/docs/bindings/nodejs/production/)
+- [Common tasks](https://opendal.apache.org/docs/bindings/nodejs/tasks/)
+- [Connecting to your storage](https://opendal.apache.org/docs/bindings/python/connecting/)
+- [Going to production](https://opendal.apache.org/docs/bindings/python/production/)
+- [Common tasks](https://opendal.apache.org/docs/bindings/python/tasks/)
+- [Connecting to your storage](https://opendal.apache.org/docs/bindings/ruby/connecting/)
+- [Going to production](https://opendal.apache.org/docs/bindings/ruby/production/)
+- [Common tasks](https://opendal.apache.org/docs/bindings/ruby/tasks/)
+
+### Blog
+
+- [Skipping Cloud Vendor SDKs: How ScopeDB Accesses Object Storage with Apache OpenDAL](https://opendal.apache.org/blog/2026/11/11/scopedb-on-opendal/): How ScopeDB uses Apache OpenDAL for object storage across clouds, from range reads and authentication to running workloads above 10 PB.
+- [reqsign is now Apache OpenDAL Reqsign](https://opendal.apache.org/blog/2025/09/15/apache-opendal-reqsign/): Reqsign joins Apache OpenDAL as a subproject. Learn what the move means for users and contributors to the request signing library.
+- [Apache OpenDAL 2025 Roadmap: Perfecting Production Adoption](https://opendal.apache.org/blog/2025/03/01/2025-roadmap/): The OpenDAL community outlines its 2025 priorities for production use, including versioning, checksums and caching.
+- [Apache OpenDAL™ Beijing Meetup 1st](https://opendal.apache.org/blog/2024/09/09/apache-opendal-meetup-beijing-1st/): The first Apache OpenDAL Beijing meetup on September 14, 2024 brings users and contributors together for talks and group discussions.
+- [Apache OpenDAL™ participates in Open Source Promotion Plan 2024](https://opendal.apache.org/blog/apache-opendal-participates-in-ospp-2024/): Explore Apache OpenDAL project ideas and learn how to participate in the 2024 Open Source Promotion Plan.
+- [Apache OpenDAL™ participates in Google Summer of Code 2024](https://opendal.apache.org/blog/apache-opendal-participates-in-gsoc-2024/): Find project ideas and learn how to get involved with Apache OpenDAL through Google Summer of Code 2024.
+- [Apache OpenDAL™ is now Graduated](https://opendal.apache.org/blog/apache-opendal-graduated/): Apache OpenDAL has graduated from the Apache Incubator. Learn what becoming an Apache top-level project means for the community.
+- [OwO #1: The v0.40 Release](https://opendal.apache.org/blog/owo-1/): OpenDAL v0.40 brings a new lister API, buffered writes and a unified interface for writes and appends. Explore the changes across core and bindings.
+- [Apache OpenDAL™ Internal: Data Reading](https://opendal.apache.org/blog/how-opendal-read-data/): Follow a read request through the OpenDAL operator, layers and storage service to see how the Rust implementation retrieves data.
+- [Apache OpenDAL™: Access Data Freely](https://opendal.apache.org/blog/opendal-access-data-freely/): How Apache OpenDAL brings local files, object stores and other storage services together behind one API across programming languages.
+- [Way to Go: OpenDAL successfully entered Apache Incubator](https://opendal.apache.org/blog/opendal-entered-apache-incubator/): OpenDAL joined the Apache Incubator in March 2023. Learn how the project started and what joining the Apache community means for its contributors.
+
+### Community
+
+- [Community](https://opendal.apache.org/community/)
+- [Contributors](https://opendal.apache.org/community/contributors/)
+- [Maturity](https://opendal.apache.org/community/maturity/)
+- [Publications](https://opendal.apache.org/community/publications/)
+- [Create a release](https://opendal.apache.org/community/release/)
+- [Security](https://opendal.apache.org/community/security/)
+- [Becoming a Committer](https://opendal.apache.org/community/committers/becoming-a-committer/)
+- [Onboarding](https://opendal.apache.org/community/committers/onboarding/)
+- [Request for adding secrets](https://opendal.apache.org/community/committers/request_for_adding_secrets/)
+- [GSoC Project Proposal Guidance](https://opendal.apache.org/community/events/gsoc-proposal-guide/)
+- [OSPP Project Proposal Guidance](https://opendal.apache.org/community/events/ospp-proposal-guide/)
+- [Board reporting](https://opendal.apache.org/community/pmc_members/board-reporting/)
+- [Nominate Committer](https://opendal.apache.org/community/pmc_members/nominate-committer/)
+- [Nominate PMC Member](https://opendal.apache.org/community/pmc_members/nominate-pmc-member/)
+- [Onboarding](https://opendal.apache.org/community/pmc_members/onboarding/)
+- [Source archive trusted publishing](https://opendal.apache.org/community/release/ci-signing-proposal/)
+- [Reproducible source archives](https://opendal.apache.org/community/release/reproducible-source/)
+- [Verify a release candidate](https://opendal.apache.org/community/release/verify/)
+- [Weekly source releases](https://opendal.apache.org/community/release/weekly/)
+- [Generate release note](https://opendal.apache.org/community/release/reference/generate_release_note/)
+- [Setup GPG key](https://opendal.apache.org/community/release/reference/setup_gpg/)

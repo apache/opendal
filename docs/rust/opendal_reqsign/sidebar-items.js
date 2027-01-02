@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["context","new_crypto_provider_missing_error","new_request_credential_error","new_request_sign_error"],"struct":["HttpSendAdapter","WeakHttpSendAdapter"]};

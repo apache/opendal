@@ -1,0 +1,91 @@
+# OpenDAL services
+
+Community projects are maintained independently outside the Apache Software Foundation. The Apache OpenDAL PMC does not endorse, maintain, support, or handle security issues for them. Community releases are not ASF releases.
+
+[Capability matrix](https://opendal.apache.org/services/capabilities/) · [JSON](https://opendal.apache.org/llms/capabilities.json)
+
+## Object Storage
+
+- [azblob](https://opendal.apache.org/services/azblob.md): Azure Blob Storage. Built-in (Cargo feature `services-azblob`). Options: 14. HTML: https://opendal.apache.org/services/azblob/
+- [azdls](https://opendal.apache.org/services/azdls.md): Azure Data Lake Storage. Built-in (Cargo feature `services-azdls`). Options: 11. HTML: https://opendal.apache.org/services/azdls/
+- [b2](https://opendal.apache.org/services/b2.md): Backblaze B2. Built-in (Cargo feature `services-b2`). Options: 5. HTML: https://opendal.apache.org/services/b2/
+- [cos](https://opendal.apache.org/services/cos.md): Tencent Cloud COS. Built-in (Cargo feature `services-cos`). Options: 7. HTML: https://opendal.apache.org/services/cos/
+- [gcs](https://opendal.apache.org/services/gcs.md): Google Cloud Storage. Built-in (Cargo feature `services-gcs`). Options: 15. HTML: https://opendal.apache.org/services/gcs/
+- [gcs-grpc](https://opendal.apache.org/services/gcs-grpc.md): Google Cloud Storage (gRPC). Built-in (Cargo feature `services-gcs-grpc`). Options: 11. HTML: https://opendal.apache.org/services/gcs-grpc/
+- [obs](https://opendal.apache.org/services/obs.md): Huawei Cloud OBS. Built-in (Cargo feature `services-obs`). Options: 9. HTML: https://opendal.apache.org/services/obs/
+- [oci](https://opendal.apache.org/services/oci.md): Oracle Cloud Object Storage. Built-in (Cargo feature `services-s3`). Options: 8. HTML: https://opendal.apache.org/services/oci/
+- [oss](https://opendal.apache.org/services/oss.md): Alibaba Cloud OSS. Built-in (Cargo feature `services-oss`). Options: 20. HTML: https://opendal.apache.org/services/oss/
+- [r2](https://opendal.apache.org/services/r2.md): Cloudflare R2. Built-in (Cargo feature `services-s3`). Options: 9. HTML: https://opendal.apache.org/services/r2/
+- [s3](https://opendal.apache.org/services/s3.md): Amazon S3. Built-in (Cargo feature `services-s3`). Options: 36. HTML: https://opendal.apache.org/services/s3/
+- [supabase](https://opendal.apache.org/services/supabase.md): Supabase Storage. Built-in (Cargo feature `services-s3`). Options: 9. HTML: https://opendal.apache.org/services/supabase/
+- [swift](https://opendal.apache.org/services/swift.md): OpenStack Swift. Built-in (Cargo feature `services-swift`). Options: 12. HTML: https://opendal.apache.org/services/swift/
+- [tos](https://opendal.apache.org/services/tos.md): Volcengine TOS. Built-in (Cargo feature `services-tos`). Options: 9. HTML: https://opendal.apache.org/services/tos/
+- [upyun](https://opendal.apache.org/services/upyun.md): Upyun. Built-in (Cargo feature `services-upyun`). Options: 4. HTML: https://opendal.apache.org/services/upyun/
+- [vercel-blob](https://opendal.apache.org/services/vercel-blob.md): Vercel Blob. Community-maintained by opendal-contrib. crates.io `opendal-service-vercel-blob` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/vercel-blob/
+
+## File Storage
+
+- [azfile](https://opendal.apache.org/services/azfile.md): Azure Files. Built-in (Cargo feature `services-azfile`). Options: 11. HTML: https://opendal.apache.org/services/azfile/
+- [fs](https://opendal.apache.org/services/fs.md): Local file system. Built-in (Cargo feature `services-fs`). Options: 3. HTML: https://opendal.apache.org/services/fs/
+- [goosefs](https://opendal.apache.org/services/goosefs.md): Tencent Cloud GooseFS. Built-in (Cargo feature `services-goosefs`). Options: 7. HTML: https://opendal.apache.org/services/goosefs/
+- [hdfs](https://opendal.apache.org/services/hdfs.md): Hadoop Distributed File System. Built-in (Cargo feature `services-hdfs`). Options: 5. HTML: https://opendal.apache.org/services/hdfs/
+- [hdfs-native](https://opendal.apache.org/services/hdfs-native.md): Hadoop HDFS (native). Built-in (Cargo feature `services-hdfs-native`). Options: 8. HTML: https://opendal.apache.org/services/hdfs-native/
+- [memory](https://opendal.apache.org/services/memory.md): In-memory storage. Built-in. Options: 1. HTML: https://opendal.apache.org/services/memory/
+- [opfs](https://opendal.apache.org/services/opfs.md): Origin Private File System. Built-in (Cargo feature `services-opfs`). Options: 1. HTML: https://opendal.apache.org/services/opfs/
+- [webhdfs](https://opendal.apache.org/services/webhdfs.md): Hadoop WebHDFS. Built-in (Cargo feature `services-webhdfs`). Options: 6. HTML: https://opendal.apache.org/services/webhdfs/
+- [compfs](https://opendal.apache.org/services/compfs.md): Local files with compio. Community-maintained by opendal-contrib. crates.io `opendal-service-compfs` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/compfs/
+- [dbfs](https://opendal.apache.org/services/dbfs.md): Databricks File System. Community-maintained by opendal-contrib. crates.io `opendal-service-dbfs` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/dbfs/
+- [hf3fs](https://opendal.apache.org/services/hf3fs.md): DeepSeek 3FS. Community-maintained by opendal-contrib. crates.io `opendal-service-hf3fs` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/hf3fs/
+- [lakefs](https://opendal.apache.org/services/lakefs.md): lakeFS. Community-maintained by opendal-contrib. crates.io `opendal-service-lakefs` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/lakefs/
+
+## Protocols
+
+- [ftp](https://opendal.apache.org/services/ftp.md): File Transfer Protocol. Built-in (Cargo feature `services-ftp`). Options: 4. HTML: https://opendal.apache.org/services/ftp/
+- [http](https://opendal.apache.org/services/http.md): HTTP and HTTPS. Built-in (Cargo feature `services-http`). Options: 5. HTML: https://opendal.apache.org/services/http/
+- [remotestorage](https://opendal.apache.org/services/remotestorage.md): remoteStorage. Built-in (Cargo feature `services-remotestorage`). Options: 4. HTML: https://opendal.apache.org/services/remotestorage/
+- [sftp](https://opendal.apache.org/services/sftp.md): SSH File Transfer Protocol. Built-in (Cargo feature `services-sftp`). Options: 6. HTML: https://opendal.apache.org/services/sftp/
+- [webdav](https://opendal.apache.org/services/webdav.md): WebDAV. Built-in (Cargo feature `services-webdav`). Options: 9. HTML: https://opendal.apache.org/services/webdav/
+- [git](https://opendal.apache.org/services/git.md): Git repositories. Community-maintained by opendal-contrib. crates.io `opendal-service-git` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/git/
+
+## Cloud SaaS
+
+- [aliyun-drive](https://opendal.apache.org/services/aliyun-drive.md): Aliyun Drive. Built-in (Cargo feature `services-aliyun-drive`). Options: 6. HTML: https://opendal.apache.org/services/aliyun-drive/
+- [baidu-netdisk](https://opendal.apache.org/services/baidu-netdisk.md): Baidu Netdisk. Built-in (Cargo feature `services-baidu-netdisk`). Options: 2. HTML: https://opendal.apache.org/services/baidu-netdisk/
+- [dropbox](https://opendal.apache.org/services/dropbox.md): Dropbox. Built-in (Cargo feature `services-dropbox`). Options: 5. HTML: https://opendal.apache.org/services/dropbox/
+- [gdrive](https://opendal.apache.org/services/gdrive.md): Google Drive. Built-in (Cargo feature `services-gdrive`). Options: 9. HTML: https://opendal.apache.org/services/gdrive/
+- [ghac](https://opendal.apache.org/services/ghac.md): GitHub Actions Cache. Built-in (Cargo feature `services-ghac`). Options: 4. HTML: https://opendal.apache.org/services/ghac/
+- [github](https://opendal.apache.org/services/github.md): GitHub. Built-in (Cargo feature `services-github`). Options: 4. HTML: https://opendal.apache.org/services/github/
+- [hf](https://opendal.apache.org/services/hf.md): Hugging Face Hub. Built-in (Cargo feature `services-hf`). Options: 9. HTML: https://opendal.apache.org/services/hf/
+- [koofr](https://opendal.apache.org/services/koofr.md): Koofr. Built-in (Cargo feature `services-koofr`). Options: 4. HTML: https://opendal.apache.org/services/koofr/
+- [onedrive](https://opendal.apache.org/services/onedrive.md): Microsoft OneDrive. Built-in (Cargo feature `services-onedrive`). Options: 5. HTML: https://opendal.apache.org/services/onedrive/
+- [pcloud](https://opendal.apache.org/services/pcloud.md): pCloud. Built-in (Cargo feature `services-pcloud`). Options: 4. HTML: https://opendal.apache.org/services/pcloud/
+- [seafile](https://opendal.apache.org/services/seafile.md): Seafile. Built-in (Cargo feature `services-seafile`). Options: 5. HTML: https://opendal.apache.org/services/seafile/
+- [yandex-disk](https://opendal.apache.org/services/yandex-disk.md): Yandex Disk. Built-in (Cargo feature `services-yandex-disk`). Options: 2. HTML: https://opendal.apache.org/services/yandex-disk/
+- [vercel-artifacts](https://opendal.apache.org/services/vercel-artifacts.md): Vercel Remote Cache. Community-maintained by opendal-contrib. crates.io `opendal-service-vercel-artifacts` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/vercel-artifacts/
+
+## Databases
+
+- [mysql](https://opendal.apache.org/services/mysql.md): MySQL. Built-in (Cargo feature `services-mysql`). Options: 5. HTML: https://opendal.apache.org/services/mysql/
+- [postgresql](https://opendal.apache.org/services/postgresql.md): PostgreSQL. Built-in (Cargo feature `services-postgresql`). Options: 5. HTML: https://opendal.apache.org/services/postgresql/
+- [d1](https://opendal.apache.org/services/d1.md): Cloudflare D1. Community-maintained by opendal-contrib. crates.io `opendal-service-d1` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/d1/
+- [gridfs](https://opendal.apache.org/services/gridfs.md): MongoDB GridFS. Community-maintained by opendal-contrib. crates.io `opendal-service-gridfs` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/gridfs/
+- [mongodb](https://opendal.apache.org/services/mongodb.md): MongoDB. Community-maintained by opendal-contrib. crates.io `opendal-service-mongodb` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/mongodb/
+- [sqlite](https://opendal.apache.org/services/sqlite.md): SQLite. Community-maintained by opendal-contrib. crates.io `opendal-service-sqlite` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/sqlite/
+- [surrealdb](https://opendal.apache.org/services/surrealdb.md): SurrealDB. Community-maintained by opendal-contrib. crates.io `opendal-service-surrealdb` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/surrealdb/
+
+## Key-Value
+
+- [dashmap](https://opendal.apache.org/services/dashmap.md): DashMap. Built-in (Cargo feature `services-dashmap`). Options: 1. HTML: https://opendal.apache.org/services/dashmap/
+- [foyer](https://opendal.apache.org/services/foyer.md): Foyer hybrid cache. Built-in (Cargo feature `services-foyer`). Options: 8. HTML: https://opendal.apache.org/services/foyer/
+- [memcached](https://opendal.apache.org/services/memcached.md): Memcached. Built-in (Cargo feature `services-memcached`). Options: 7. HTML: https://opendal.apache.org/services/memcached/
+- [moka](https://opendal.apache.org/services/moka.md): Moka cache. Built-in (Cargo feature `services-moka`). Options: 5. HTML: https://opendal.apache.org/services/moka/
+- [redb](https://opendal.apache.org/services/redb.md): redb. Built-in (Cargo feature `services-redb`). Options: 3. HTML: https://opendal.apache.org/services/redb/
+- [redis](https://opendal.apache.org/services/redis.md): Redis. Built-in (Cargo feature `services-redis`). Options: 9. HTML: https://opendal.apache.org/services/redis/
+- [cacache](https://opendal.apache.org/services/cacache.md): Content-addressable cache. Community-maintained by opendal-contrib. crates.io `opendal-service-cacache` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/cacache/
+- [cloudflare-kv](https://opendal.apache.org/services/cloudflare-kv.md): Cloudflare Workers KV. Community-maintained by opendal-contrib. crates.io `opendal-service-cloudflare-kv` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/cloudflare-kv/
+- [etcd](https://opendal.apache.org/services/etcd.md): etcd. Community-maintained by opendal-contrib. crates.io `opendal-service-etcd` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/etcd/
+- [foundationdb](https://opendal.apache.org/services/foundationdb.md): FoundationDB. Community-maintained by opendal-contrib. crates.io `opendal-service-foundationdb` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/foundationdb/
+- [mini-moka](https://opendal.apache.org/services/mini-moka.md): Mini Moka cache. Community-maintained by opendal-contrib. crates.io `opendal-service-mini-moka` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/mini-moka/
+- [persy](https://opendal.apache.org/services/persy.md): Persy. Community-maintained by opendal-contrib. crates.io `opendal-service-persy` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/persy/
+- [rocksdb](https://opendal.apache.org/services/rocksdb.md): RocksDB. Community-maintained by opendal-contrib. crates.io `opendal-service-rocksdb` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/rocksdb/
+- [sled](https://opendal.apache.org/services/sled.md): sled. Community-maintained by opendal-contrib. crates.io `opendal-service-sled` 0.60.0 requires opendal-core ^0.60.0. Examples verified with 0.60.0. HTML: https://opendal.apache.org/services/sled/

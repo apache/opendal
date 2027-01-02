@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["OCI_SCHEME","R2_SCHEME","S3_SCHEME","SUPABASE_SCHEME"],"fn":["register_oci_service","register_r2_service","register_s3_service","register_supabase_service"],"struct":["Oci","OciConfig","R2","R2Config","S3","S3Config","Supabase","SupabaseConfig"]};

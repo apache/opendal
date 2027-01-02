@@ -1,0 +1,41 @@
+# OpenDAL layers
+
+## Resilience & Traffic
+
+- [retry](https://opendal.apache.org/layers/retry.md): Retries temporarily failed operations. Languages: Rust, Java, Python, Node.js, Ruby, Go, C, C++, .NET. Feature: `layers-retry`.
+- [timeout](https://opendal.apache.org/layers/timeout.md): Adds deadlines to operations so slow or stalled work cannot hang indefinitely. Languages: Rust, Java, Python, Node.js, Ruby, Go, C, C++, .NET. Feature: `layers-timeout`.
+- [concurrent-limit](https://opendal.apache.org/layers/concurrent-limit.md): Limits concurrent storage operations. Languages: Rust, Java, Python, Node.js, Ruby, C, .NET. Feature: `layers-concurrent-limit`.
+- [throttle](https://opendal.apache.org/layers/throttle.md): Limits bandwidth for storage services. Languages: Rust, Java, Node.js, Ruby, .NET. Feature: `layers-throttle`.
+- [aimd](https://opendal.apache.org/layers/aimd.md): Adaptively pace HTTP storage requests using additive increase and multiplicative decrease (AIMD). Languages: Rust. Feature: `layers-aimd`.
+- [hedge](https://opendal.apache.org/layers/hedge.md): Issues duplicate attempts for slow stat and read requests. Languages: Rust, Java. Feature: `layers-hedge`.
+- [tail-cut](https://opendal.apache.org/layers/tail-cut.md): Monitors request latency and cancels requests that run significantly slower than the historical baseline (for example, slower than P95). Languages: Rust, Java. Feature: `layers-tail-cut`.
+
+## Observability
+
+- [logging](https://opendal.apache.org/layers/logging.md): Records OpenDAL operations and outbound HTTP requests with log. Languages: Rust, Java, Node.js, C. Feature: `layers-logging`.
+- [metrics](https://opendal.apache.org/layers/metrics.md): Records every operation with metrics. Languages: Rust. Feature: `layers-metrics`.
+- [tracing](https://opendal.apache.org/layers/tracing.md): Traces every operation with tracing. Languages: Rust. Feature: `layers-tracing`.
+- [otel-metrics](https://opendal.apache.org/layers/otel-metrics.md): Records OpenDAL operation and HTTP fetch metrics with opentelemetry::metrics. Languages: Rust. Feature: `layers-otel-metrics`.
+- [otel-trace](https://opendal.apache.org/layers/otel-trace.md): Traces OpenDAL operations with OpenTelemetry. Languages: Rust. Feature: `layers-otel-trace`.
+- [prometheus](https://opendal.apache.org/layers/prometheus.md): Records OpenDAL operation and HTTP fetch metrics with prometheus. Languages: Rust. Feature: `layers-prometheus`.
+- [prometheus-client](https://opendal.apache.org/layers/prometheus-client.md): Records OpenDAL operation and HTTP fetch metrics with prometheus-client. Languages: Rust. Feature: `layers-prometheus-client`.
+- [fastmetrics](https://opendal.apache.org/layers/fastmetrics.md): Records OpenDAL operation and HTTP fetch metrics with fastmetrics. Languages: Rust. Feature: `layers-fastmetrics`.
+- [fastrace](https://opendal.apache.org/layers/fastrace.md): Traces OpenDAL operations with fastrace. Languages: Rust. Feature: `layers-fastrace`.
+- [dtrace](https://opendal.apache.org/layers/dtrace.md): Supports User Statically-Defined Tracing (USDT) on Linux. Languages: Rust. Feature: `layers-dtrace`.
+- [await-tree](https://opendal.apache.org/layers/await-tree.md): Instruments service operations, HTTP requests and response bodies, and background tasks for actor-based applications. Languages: Rust. Feature: `layers-await-tree`.
+- [hotpath](https://opendal.apache.org/layers/hotpath.md): Profiles every operation with hotpath. Languages: Rust. Feature: `layers-hotpath`.
+
+## Caching & Routing
+
+- [cache](https://opendal.apache.org/layers/cache.md): Cache aligned source read chunks in another OpenDAL operator. Languages: Rust, Java. Feature: `layers-cache`.
+- [foyer](https://opendal.apache.org/layers/foyer.md): Caches OpenDAL data with foyer. Languages: Rust. Feature: `layers-foyer`.
+- [route](https://opendal.apache.org/layers/route.md): Routes operations to different operators by matching paths against glob patterns. Languages: Rust, Java. Feature: `layers-route`.
+- [immutable-index](https://opendal.apache.org/layers/immutable-index.md): Adds an immutable in-memory index to a storage service. Languages: Rust, Java. Feature: `layers-immutable-index`.
+
+## Data & Compatibility
+
+- [checksum](https://opendal.apache.org/layers/checksum.md): Request native write checksums and verify stored full-object checksums during reads. Languages: Rust. Feature: `layers-checksum`.
+- [mime-guess](https://opendal.apache.org/layers/mime-guess.md): Sets Content-Type from a path's file extension. Languages: Rust, Java, Python, .NET. Feature: `layers-mime-guess`.
+- [capability-override](https://opendal.apache.org/layers/capability-override.md): Layer for overriding an operator's effective capability and hints. Languages: Rust, Java, Python, Node.js, C, .NET. Feature: built-in.
+- [sanity-check](https://opendal.apache.org/layers/sanity-check.md): Detects duplicate entries during a listing. Languages: Rust, Java. Feature: `layers-sanity-check`.
+- [chaos](https://opendal.apache.org/layers/chaos.md): Injects errors into services to test robustness. Languages: Rust, Java. Feature: `layers-chaos`.

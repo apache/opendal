@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkopendal_website=self.webpackChunkopendal_website||[]).push([["77658"],{41344(e){e.exports=JSON.parse('{"metadata":{"permalink":"/blog","page":1,"postsPerPage":11,"totalPages":1,"totalCount":11,"blogDescription":"Release highlights, storage engineering and stories from the Apache OpenDAL community.","blogTitle":"Engineering Blog"}}')}}]);

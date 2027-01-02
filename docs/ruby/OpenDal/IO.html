@@ -1,0 +1,6080 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>
+  Class: OpenDal::IO
+  
+    &mdash; Documentation by YARD 0.9.49
+  
+</title>
+
+  <link rel="stylesheet" href="../css/style.css" type="text/css">
+
+  <link rel="stylesheet" href="../css/common.css" type="text/css">
+
+<script type="text/javascript">
+  pathId = "OpenDal::IO";
+  relpath = '../';
+</script>
+
+
+  <script type="text/javascript" charset="utf-8" src="../js/jquery.js"></script>
+
+  <script type="text/javascript" charset="utf-8" src="../js/app.js"></script>
+
+
+  </head>
+  <body>
+    <div id="main_progress" aria-hidden="true"></div>
+
+    <div class="nav_wrap">
+      <iframe id="nav" src="../class_list.html?1"></iframe>
+      <div id="resizer"></div>
+    </div>
+
+    <div id="main" tabindex="-1">
+      <div id="header">
+        <div id="menu">
+  
+    <a href="../_index.html">Index (I)</a> &raquo;
+    <span class='title'><span class='object_link'><a href="../OpenDal.html" title="OpenDal (module)">OpenDal</a></span></span>
+     &raquo; 
+    <span class="title">IO</span>
+  
+</div>
+
+        <div id="search">
+  
+    <a class="full_list_link" id="class_list_link"
+        href="../class_list.html">
+
+        <svg width="24" height="24">
+          <rect x="0" y="4" width="24" height="4" rx="1" ry="1"></rect>
+          <rect x="0" y="12" width="24" height="4" rx="1" ry="1"></rect>
+          <rect x="0" y="20" width="24" height="4" rx="1" ry="1"></rect>
+        </svg>
+    </a>
+  
+</div>
+        <div class="clear"></div>
+      </div>
+
+      <div id="content"><h1>Class: OpenDal::IO
+  
+  
+  
+</h1>
+<div class="box_info">
+  
+  <dl>
+    <dt>Inherits:</dt>
+    <dd>
+      <span class="inheritName">Object</span>
+      
+        <ul class="fullTree">
+          <li>Object</li>
+          
+            <li class="next">OpenDal::IO</li>
+          
+        </ul>
+        <a href="#" class="inheritanceTree">show all</a>
+      
+    </dd>
+  </dl>
+  
+
+  
+  
+  
+  
+  
+
+  
+
+  
+  <dl>
+    <dt>Defined in:</dt>
+    <dd>src/io.rs<span class="defines">,<br>
+  lib/opendal_ruby/io.rb</span>
+
+</dd>
+  </dl>
+  
+</div>
+
+<h2>Overview</h2><div class="docstring">
+  <div class="discussion">
+    <p><code>OpenDal::IO</code> implements a Ruby <code>IO</code>-compatible interface on top of OpenDAL storage streams.</p>
+<p>You can't create an instance of <code>OpenDal::IO</code> except using <span class='object_link'><a href="Operator.html#open-instance_method" title="OpenDal::Operator#open (method)">Operator#open</a></span>.</p>
+<p>Default behavior follows Ruby's <code>IO</code> conventions rather than raw OpenDAL byte operations:</p>
+<ul>
+<li>Readers opened in text mode (<code>&quot;r&quot;</code>) tag returned strings with <code>Encoding.default_external</code>;
+use <code>&quot;rb&quot;</code> or <span class='object_link'><a href="#binmode-instance_method" title="OpenDal::IO#binmode (method)">#binmode</a></span> for raw <code>ASCII-8BIT</code> bytes.</li>
+<li>Writers opened in text mode (<code>&quot;w&quot;</code>, <code>&quot;a&quot;</code>, <code>&quot;wx&quot;</code>) or binary mode (<code>&quot;wb&quot;</code>, <code>&quot;ab&quot;</code>, <code>&quot;wbx&quot;</code>)
+write string bytes directly without transcoding.</li>
+<li>Explicit <code>:ENCODING</code> modes and encoding conversion options are currently rejected with
+<code>ArgumentError</code> until streaming transcoding is implemented.</li>
+</ul>
+<p>Differences from Ruby's <code>IO</code> and why:</p>
+<ul>
+<li><strong>Unidirectional streams</strong>: OpenDAL exposes separate <code>Reader</code> and <code>Writer</code> handles rather than bidirectional descriptors, so read-write modes (<code>r+</code>, <code>w+</code>, <code>a+</code>) raise <code>ArgumentError</code>.</li>
+<li><strong>Sequential full-object writes</strong>: Object storage backends do not support random in-place updates, so write streams do not support <span class='object_link'><a href="#seek-instance_method" title="OpenDal::IO#seek (method)">#seek</a></span> or <span class='object_link'><a href="#tell-instance_method" title="OpenDal::IO#tell (method)">#tell</a></span> (append mode would also require an extra <code>stat</code> RPC to report a position) and plain write modes overwrite the entire object unless opened in append mode.</li>
+<li><strong>No implicit host-OS newline translation</strong>: Objects are shared across platforms, so text mode never silently rewrites <code>\n</code> &lt;-&gt; <code>\r\n</code> on Windows.</li>
+<li><strong>Commit on <span class='object_link'><a href="#close-instance_method" title="OpenDal::IO#close (method)">#close</a></span></strong>: Many OpenDAL backends only publish objects on completion, so write visibility before <span class='object_link'><a href="#close-instance_method" title="OpenDal::IO#close (method)">#close</a></span> is backend-dependent; always call <span class='object_link'><a href="#close-instance_method" title="OpenDal::IO#close (method)">#close</a></span> (or pass a block to <span class='object_link'><a href="Operator.html#open-instance_method" title="OpenDal::Operator#open (method)">Operator#open</a></span>) to commit data and observe close errors.</li>
+<li><strong>No OS/FD or durability methods</strong>: OpenDAL streams have no OS file descriptor, terminal, non-blocking readiness, or <code>fsync</code> guarantee, so methods like <code>fileno</code>, <code>fsync</code>, <code>read_nonblock</code>, and <code>pwrite</code> are omitted.</li>
+</ul>
+
+  </div>
+</div>
+<div class="tags">
+  
+
+</div>
+
+
+
+
+
+
+  
+    <h2>
+      Instance Method Summary
+      <small><a href="#" class="summary_toggle">collapse</a></small>
+    </h2>
+
+    <ul class="summary">
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#<<-instance_method" title="#&lt;&lt; (instance method)">#<strong>&lt;&lt;</strong>(obj)  &#x21d2; OpenDal::IO </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Writes <code>obj</code> (converted via <code>#to_s</code> if needed) to the stream and returns <code>self</code>.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#binmode-instance_method" title="#binmode (instance method)">#<strong>binmode</strong>  &#x21d2; nil </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Enables binary mode for the stream so subsequent reads use <code>ASCII-8BIT</code>.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#binmode%3F-instance_method" title="#binmode? (instance method)">#<strong>binmode?</strong>  &#x21d2; Boolean </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns if the stream is on binary mode.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#close-instance_method" title="#close (instance method)">#<strong>close</strong>  &#x21d2; nil </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Close streams.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#close_read-instance_method" title="#close_read (instance method)">#<strong>close_read</strong>  &#x21d2; nil </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Closes the read stream.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#close_write-instance_method" title="#close_write (instance method)">#<strong>close_write</strong>  &#x21d2; nil </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Closes the write stream.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#closed%3F-instance_method" title="#closed? (instance method)">#<strong>closed?</strong>  &#x21d2; Boolean </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns if streams are closed.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#closed_read%3F-instance_method" title="#closed_read? (instance method)">#<strong>closed_read?</strong>  &#x21d2; Boolean </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns if the read stream is closed.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#closed_write%3F-instance_method" title="#closed_write? (instance method)">#<strong>closed_write?</strong>  &#x21d2; Boolean </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns if the write stream is closed.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#each_byte-instance_method" title="#each_byte (instance method)">#<strong>each_byte</strong>  &#x21d2; OpenDal::IO, Enumerator </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Yields each 8-bit byte (<code>Integer</code>) from the stream, or returns an <code>Enumerator</code>.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#each_char-instance_method" title="#each_char (instance method)">#<strong>each_char</strong>  &#x21d2; OpenDal::IO, Enumerator </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Yields each character (<code>String</code>) from the stream, or returns an <code>Enumerator</code>.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#each_codepoint-instance_method" title="#each_codepoint (instance method)">#<strong>each_codepoint</strong>  &#x21d2; OpenDal::IO, Enumerator </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Yields each integer codepoint from the stream, or returns an <code>Enumerator</code>.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#each_line-instance_method" title="#each_line (instance method)">#<strong>each_line</strong>(*args, chomp: false)  &#x21d2; OpenDal::IO, Enumerator </a>
+    
+
+    
+      (also: #each)
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Yields each record and returns the stream at EOF, or returns an <code>Enumerator</code> without a block.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#eof-instance_method" title="#eof (instance method)">#<strong>eof</strong>  &#x21d2; Boolean </a>
+    
+
+    
+      (also: #eof?)
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Checks if the stream is at the end of the file.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#external_encoding-instance_method" title="#external_encoding (instance method)">#<strong>external_encoding</strong>  &#x21d2; Encoding<sup>?</sup> </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns the external <code>Encoding</code> of the stream, matching Ruby <code>IO#external_encoding</code>.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#flush-instance_method" title="#flush (instance method)">#<strong>flush</strong>  &#x21d2; OpenDal::IO </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Validates the stream is open and returns <code>self</code>.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#getbyte-instance_method" title="#getbyte (instance method)">#<strong>getbyte</strong>  &#x21d2; Integer<sup>?</sup> </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Reads and returns the next 8-bit byte as an <code>Integer</code>, or <code>nil</code> at end of file.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#getc-instance_method" title="#getc (instance method)">#<strong>getc</strong>  &#x21d2; String<sup>?</sup> </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Reads and returns the next character from the stream, or <code>nil</code> at end of file.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#gets-instance_method" title="#gets (instance method)">#<strong>gets</strong>(sep = $/, limit = nil, chomp: false)  &#x21d2; String<sup>?</sup> </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Reads the next line or record from the stream, returning <code>nil</code> at end of file.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#inspect-instance_method" title="#inspect (instance method)">#<strong>inspect</strong>  &#x21d2; String </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns a human-readable description of this stream.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#internal_encoding-instance_method" title="#internal_encoding (instance method)">#<strong>internal_encoding</strong>  &#x21d2; Encoding<sup>?</sup> </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns the internal <code>Encoding</code> of the stream, or <code>nil</code> if none is set.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#isatty-instance_method" title="#isatty (instance method)">#<strong>isatty</strong>  &#x21d2; Boolean </a>
+    
+
+    
+      (also: #tty?)
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns <code>false</code> because OpenDAL streams are not connected to a terminal.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#length-instance_method" title="#length (instance method)">#<strong>length</strong>  &#x21d2; Integer </a>
+    
+
+    
+      (also: #size)
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns the total length of the stream in bytes without changing the stream position or pushback buffer (modeled after <code>StringIO#length</code>; not present on core <code>IO</code>).</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#lineno-instance_method" title="#lineno (instance method)">#<strong>lineno</strong>  &#x21d2; Integer </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns the current line number for the stream.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#lineno=-instance_method" title="#lineno= (instance method)">#<strong>lineno=</strong>(integer)  &#x21d2; Integer </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Manually sets the current line number for the stream.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#path-instance_method" title="#path (instance method)">#<strong>path</strong>  &#x21d2; String </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns the path used to open this stream.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#pos=-instance_method" title="#pos= (instance method)">#<strong>pos=</strong>(new_position)  &#x21d2; Object </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Sets the file position to <code>new_position</code>.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#pread-instance_method" title="#pread (instance method)">#<strong>pread</strong>(maxlen, offset, outbuf = nil)  &#x21d2; String </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Reads at most <code>maxlen</code> bytes starting at <code>offset</code> without changing the stream position.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#print-instance_method" title="#print (instance method)">#<strong>print</strong>(*objects)  &#x21d2; nil </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Writes each object with <span class='object_link'><a href="#write-instance_method" title="OpenDal::IO#write (method)">#write</a></span>.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#printf-instance_method" title="#printf (instance method)">#<strong>printf</strong>(format_string, *args)  &#x21d2; nil </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Formats <code>args</code> using <code>Kernel.sprintf</code> and writes the result to the stream.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#putc-instance_method" title="#putc (instance method)">#<strong>putc</strong>(obj)  &#x21d2; String, Integer </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Writes a single character (if <code>obj</code> is a <code>String</code>) or low byte (if <code>obj</code> is numeric) and returns <code>obj</code>.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#puts-instance_method" title="#puts (instance method)">#<strong>puts</strong>(*objects)  &#x21d2; nil </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Writes each object to the stream, adding a newline after any entry that does not already end with one.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#read-instance_method" title="#read (instance method)">#<strong>read</strong>(size = nil, buffer = nil)  &#x21d2; String<sup>?</sup> </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Reads data from the stream.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#readbyte-instance_method" title="#readbyte (instance method)">#<strong>readbyte</strong>  &#x21d2; Integer </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Reads and returns the next 8-bit byte as an <code>Integer</code>, raising <code>EOFError</code> at end of file.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#readchar-instance_method" title="#readchar (instance method)">#<strong>readchar</strong>  &#x21d2; String </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Reads and returns the next character from the stream, raising <code>EOFError</code> at end of file.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#readline-instance_method" title="#readline (instance method)">#<strong>readline</strong>(sep = $/, limit = nil, chomp: false)  &#x21d2; String </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Reads the next line or record from the stream, raising <code>EOFError</code> at end of file.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#readlines-instance_method" title="#readlines (instance method)">#<strong>readlines</strong>(*args, chomp: false)  &#x21d2; Array&lt;String&gt; </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Reads all remaining records into an array.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#readpartial-instance_method" title="#readpartial (instance method)">#<strong>readpartial</strong>(maxlen, outbuf = nil)  &#x21d2; String </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Reads at most <code>maxlen</code> bytes from the stream in a single read operation.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#rewind-instance_method" title="#rewind (instance method)">#<strong>rewind</strong>  &#x21d2; Integer </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Positions the stream to the beginning of input, clears pushback bytes, and resets <span class='object_link'><a href="#lineno-instance_method" title="OpenDal::IO#lineno (method)">#lineno</a></span> to <code>0</code>.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#seek-instance_method" title="#seek (instance method)">#<strong>seek</strong>(offset, whence = IO::SEEK_SET)  &#x21d2; Integer </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Moves the file position based on the offset and whence.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#sync-instance_method" title="#sync (instance method)">#<strong>sync</strong>  &#x21d2; Boolean </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns the stream's sync flag.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#sync=-instance_method" title="#sync= (instance method)">#<strong>sync=</strong>(flag)  &#x21d2; Boolean </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Sets the stream's sync flag.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#tell-instance_method" title="#tell (instance method)">#<strong>tell</strong>  &#x21d2; Integer </a>
+    
+
+    
+      (also: #pos)
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns the current reader position of the file pointer in the stream.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#to_io-instance_method" title="#to_io (instance method)">#<strong>to_io</strong>  &#x21d2; OpenDal::IO </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Returns <code>self</code>.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#ungetbyte-instance_method" title="#ungetbyte (instance method)">#<strong>ungetbyte</strong>(byte_or_string)  &#x21d2; nil </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Pushes back bytes onto the stream so subsequent reads return them first.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#ungetc-instance_method" title="#ungetc (instance method)">#<strong>ungetc</strong>(string_or_int)  &#x21d2; nil </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Pushes back a character or string onto the stream so subsequent reads return it first.</p></div></span>
+  
+</li>
+
+      
+        <li class="public ">
+  <span class="summary_signature">
+    
+      <a href="#write-instance_method" title="#write (instance method)">#<strong>write</strong>(*objects)  &#x21d2; Integer </a>
+    
+
+    
+  </span>
+  
+  
+  
+  
+  
+  
+  
+
+  
+    <span class="summary_desc"><div class='inline'><p>Writes one or more objects to the stream, converting non-strings via <code>#to_s</code>.</p></div></span>
+  
+</li>
+
+      
+    </ul>
+    
+  
+
+
+
+  <div id="instance_method_details" class="method_details_list">
+    <h2>Instance Method Details</h2>
+
+    
+      <div class="method_details first">
+  <h3 class="signature first" id="<<-instance_method">
+  
+    #<strong>&lt;&lt;</strong>(obj)  &#x21d2; <tt><span class='object_link'><a href="" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Writes <code>obj</code> (converted via <code>#to_s</code> if needed) to the stream and returns <code>self</code>.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>obj</span>
+      
+      
+        <span class='type'>(<tt>Object</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+102
+103
+104
+105</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'lib/opendal_ruby/io.rb', line 102</span>
+
+<span class='kw'>def</span> <span class='op'>&lt;&lt;</span><span class='lparen'>(</span><span class='id identifier rubyid_obj'>obj</span><span class='rparen'>)</span>
+  <span class='id identifier rubyid_write'>write</span><span class='lparen'>(</span><span class='id identifier rubyid_obj'>obj</span><span class='rparen'>)</span>
+  <span class='kw'>self</span>
+<span class='kw'>end</span></pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="binmode-instance_method">
+  
+    #<strong>binmode</strong>  &#x21d2; <tt>nil</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Enables binary mode for the stream so subsequent reads use <code>ASCII-8BIT</code>.</p>
+<p>Returns <code>nil</code> instead of <code>self</code> (unlike Ruby's <code>IO#binmode</code>) to preserve
+backwards compatibility with existing <code>OpenDal::IO</code> callers.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+478
+479
+480
+481
+482
+483
+484
+485</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 478</span>
+
+fn binary_mode(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;(), Error&gt; {
+    let mut handle = rb_self.0.borrow_mut();
+    if let FileState::Closed = handle.state {
+        return Err(closed_stream_error(ruby));
+    }
+    handle.fmode = FMode::new(handle.fmode.bits() | FMode::BINARY_MODE);
+    Ok(())
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="binmode?-instance_method">
+  
+    #<strong>binmode?</strong>  &#x21d2; <tt>Boolean</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns if the stream is on binary mode.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+492
+493
+494
+495
+496
+497
+498</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 492</span>
+
+fn is_binary_mode(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;bool, Error&gt; {
+    let handle = rb_self.0.borrow();
+    if let FileState::Closed = handle.state {
+        return Err(closed_stream_error(ruby));
+    }
+    Ok(handle.fmode.contains(FMode::BINARY_MODE))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="close-instance_method">
+  
+    #<strong>close</strong>  &#x21d2; <tt>nil</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Close streams.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+504
+505
+506</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 504</span>
+
+fn close(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;(), Error&gt; {
+    rb_self.close_stream(ruby)
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="close_read-instance_method">
+  
+    #<strong>close_read</strong>  &#x21d2; <tt>nil</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Closes the read stream.</p>
+<p>Acts as a no-op on write-only streams instead of raising <code>IOError</code> (unlike Ruby's
+<code>IO#close_read</code>) because <code>OpenDal::IO</code> is unidirectional and callers may close
+read/write halves defensively without inspecting the open mode.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+516
+517
+518
+519
+520
+521
+522
+523</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 516</span>
+
+fn close_read(&amp;self) -&gt; Result&lt;(), Error&gt; {
+    let mut handle = self.0.borrow_mut();
+    if let FileState::Reader(_) = &amp;handle.state {
+        handle.pushback.clear();
+        handle.state = FileState::Closed;
+    }
+    Ok(())
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="close_write-instance_method">
+  
+    #<strong>close_write</strong>  &#x21d2; <tt>nil</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Closes the write stream.</p>
+<p>Acts as a no-op on read-only streams instead of raising <code>IOError</code> (unlike Ruby's
+<code>IO#close_write</code>) because <code>OpenDal::IO</code> is unidirectional and callers may close
+read/write halves defensively without inspecting the open mode.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+533
+534
+535
+536
+537
+538
+539
+540
+541
+542</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 533</span>
+
+fn close_write(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;(), Error&gt; {
+    let mut handle = rb_self.0.borrow_mut();
+    if let FileState::Writer(writer) = &amp;mut handle.state {
+        writer
+            .close()
+            .map_err(|err| format_magnus_error(ruby, err))?;
+        handle.state = FileState::Closed;
+    }
+    Ok(())
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="closed?-instance_method">
+  
+    #<strong>closed?</strong>  &#x21d2; <tt>Boolean</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns if streams are closed.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+548
+549
+550
+551</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 548</span>
+
+fn is_closed(&amp;self) -&gt; Result&lt;bool, Error&gt; {
+    let handle = self.0.borrow();
+    Ok(matches!(handle.state, FileState::Closed))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="closed_read?-instance_method">
+  
+    #<strong>closed_read?</strong>  &#x21d2; <tt>Boolean</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns if the read stream is closed.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+557
+558
+559
+560</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 557</span>
+
+fn is_closed_read(&amp;self) -&gt; Result&lt;bool, Error&gt; {
+    let handle = self.0.borrow();
+    Ok(!matches!(handle.state, FileState::Reader(_)))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="closed_write?-instance_method">
+  
+    #<strong>closed_write?</strong>  &#x21d2; <tt>Boolean</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns if the write stream is closed.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+566
+567
+568
+569</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 566</span>
+
+fn is_closed_write(&amp;self) -&gt; Result&lt;bool, Error&gt; {
+    let handle = self.0.borrow();
+    Ok(!matches!(handle.state, FileState::Writer(_)))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="each_byte-instance_method">
+  
+    #<strong>each_byte</strong>  &#x21d2; <tt><span class='object_link'><a href="" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt>, <tt>Enumerator</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Yields each 8-bit byte (<code>Integer</code>) from the stream, or returns an <code>Enumerator</code>.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt>, <tt>Enumerator</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+68
+69
+70
+71
+72
+73
+74
+75</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'lib/opendal_ruby/io.rb', line 68</span>
+
+<span class='kw'>def</span> <span class='id identifier rubyid_each_byte'>each_byte</span>
+  <span class='kw'>return</span> <span class='id identifier rubyid_enum_for'>enum_for</span><span class='lparen'>(</span><span class='symbol'>:each_byte</span><span class='rparen'>)</span> <span class='kw'>unless</span> <span class='id identifier rubyid_block_given?'>block_given?</span>
+
+  <span class='kw'>while</span> <span class='lparen'>(</span><span class='id identifier rubyid_byte'>byte</span> <span class='op'>=</span> <span class='id identifier rubyid_getbyte'>getbyte</span><span class='rparen'>)</span>
+    <span class='kw'>yield</span> <span class='id identifier rubyid_byte'>byte</span>
+  <span class='kw'>end</span>
+  <span class='kw'>self</span>
+<span class='kw'>end</span></pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="each_char-instance_method">
+  
+    #<strong>each_char</strong>  &#x21d2; <tt><span class='object_link'><a href="" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt>, <tt>Enumerator</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Yields each character (<code>String</code>) from the stream, or returns an <code>Enumerator</code>.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt>, <tt>Enumerator</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+79
+80
+81
+82
+83
+84
+85
+86</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'lib/opendal_ruby/io.rb', line 79</span>
+
+<span class='kw'>def</span> <span class='id identifier rubyid_each_char'>each_char</span>
+  <span class='kw'>return</span> <span class='id identifier rubyid_enum_for'>enum_for</span><span class='lparen'>(</span><span class='symbol'>:each_char</span><span class='rparen'>)</span> <span class='kw'>unless</span> <span class='id identifier rubyid_block_given?'>block_given?</span>
+
+  <span class='kw'>while</span> <span class='lparen'>(</span><span class='id identifier rubyid_char'>char</span> <span class='op'>=</span> <span class='id identifier rubyid_getc'>getc</span><span class='rparen'>)</span>
+    <span class='kw'>yield</span> <span class='id identifier rubyid_char'>char</span>
+  <span class='kw'>end</span>
+  <span class='kw'>self</span>
+<span class='kw'>end</span></pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="each_codepoint-instance_method">
+  
+    #<strong>each_codepoint</strong>  &#x21d2; <tt><span class='object_link'><a href="" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt>, <tt>Enumerator</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Yields each integer codepoint from the stream, or returns an <code>Enumerator</code>.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt>, <tt>Enumerator</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+90
+91
+92
+93
+94
+95
+96
+97</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'lib/opendal_ruby/io.rb', line 90</span>
+
+<span class='kw'>def</span> <span class='id identifier rubyid_each_codepoint'>each_codepoint</span>
+  <span class='kw'>return</span> <span class='id identifier rubyid_enum_for'>enum_for</span><span class='lparen'>(</span><span class='symbol'>:each_codepoint</span><span class='rparen'>)</span> <span class='kw'>unless</span> <span class='id identifier rubyid_block_given?'>block_given?</span>
+
+  <span class='kw'>while</span> <span class='lparen'>(</span><span class='id identifier rubyid_char'>char</span> <span class='op'>=</span> <span class='id identifier rubyid_getc'>getc</span><span class='rparen'>)</span>
+    <span class='kw'>yield</span> <span class='id identifier rubyid_char'>char</span><span class='period'>.</span><span class='id identifier rubyid_ord'>ord</span>
+  <span class='kw'>end</span>
+  <span class='kw'>self</span>
+<span class='kw'>end</span></pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="each_line-instance_method">
+  
+    #<strong>each_line</strong>(*args, chomp: false)  &#x21d2; <tt><span class='object_link'><a href="" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt>, <tt>Enumerator</tt> 
+  
+
+  
+    <span class="aliases">Also known as:
+    <span class="names"><span id='each-instance_method'>each</span></span>
+    </span>
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Yields each record and returns the stream at EOF, or returns an <code>Enumerator</code> without a block.</p>
+<p>Accepts the same arguments as <span class='object_link'><a href="#gets-instance_method" title="OpenDal::IO#gets (method)">#gets</a></span>. Reads the default separator <code>$/</code>
+when iteration starts. Each complete record updates <span class='object_link'><a href="#lineno-instance_method" title="OpenDal::IO#lineno (method)">#lineno</a></span> and <code>$.</code>
+before yielding. Leaves <code>$_</code> unchanged.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>chomp</span>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>false</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>strip the trailing record separator when true</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt>, <tt>Enumerator</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>ArgumentError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when <code>limit</code> is <code>0</code></p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+51
+52
+53
+54
+55
+56
+57
+58
+59
+60
+61
+62</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'lib/opendal_ruby/io.rb', line 51</span>
+
+<span class='kw'>def</span> <span class='id identifier rubyid_each_line'>each_line</span><span class='lparen'>(</span><span class='op'>*</span><span class='id identifier rubyid_args'>args</span><span class='comma'>,</span> <span class='label'>chomp:</span> <span class='kw'>false</span><span class='rparen'>)</span>
+  <span class='kw'>return</span> <span class='id identifier rubyid_enum_for'>enum_for</span><span class='lparen'>(</span><span class='symbol'>:each_line</span><span class='comma'>,</span> <span class='op'>*</span><span class='id identifier rubyid_args'>args</span><span class='comma'>,</span> <span class='label'>chomp:</span> <span class='id identifier rubyid_chomp'>chomp</span><span class='rparen'>)</span> <span class='kw'>unless</span> <span class='id identifier rubyid_block_given?'>block_given?</span>
+
+  <span class='id identifier rubyid_sep'>sep</span><span class='comma'>,</span> <span class='id identifier rubyid_limit'>limit</span> <span class='op'>=</span> <span class='id identifier rubyid_parse_gets_args'>parse_gets_args</span><span class='lparen'>(</span><span class='id identifier rubyid_args'>args</span><span class='rparen'>)</span>
+  <span class='id identifier rubyid_raise'>raise</span> <span class='const'>ArgumentError</span><span class='comma'>,</span> <span class='tstring'><span class='tstring_beg'>&quot;</span><span class='tstring_content'>invalid limit: 0 for each_line</span><span class='tstring_end'>&quot;</span></span> <span class='kw'>if</span> <span class='id identifier rubyid_limit'>limit</span> <span class='op'>==</span> <span class='int'>0</span>
+
+  <span class='id identifier rubyid_chomp_flag'>chomp_flag</span> <span class='op'>=</span> <span class='id identifier rubyid_chomp'>chomp</span> <span class='op'>?</span> <span class='kw'>true</span> <span class='op'>:</span> <span class='kw'>false</span>
+  <span class='kw'>while</span> <span class='lparen'>(</span><span class='id identifier rubyid_line'>line</span> <span class='op'>=</span> <span class='id identifier rubyid__read_record'>_read_record</span><span class='lparen'>(</span><span class='id identifier rubyid_sep'>sep</span><span class='comma'>,</span> <span class='id identifier rubyid_limit'>limit</span><span class='comma'>,</span> <span class='id identifier rubyid_chomp_flag'>chomp_flag</span><span class='rparen'>)</span><span class='rparen'>)</span>
+    <span class='kw'>yield</span> <span class='id identifier rubyid_line'>line</span>
+  <span class='kw'>end</span>
+  <span class='kw'>self</span>
+<span class='kw'>end</span></pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="eof-instance_method">
+  
+    #<strong>eof</strong>  &#x21d2; <tt>Boolean</tt> 
+  
+
+  
+    <span class="aliases">Also known as:
+    <span class="names"><span id='eof?-instance_method'>eof?</span></span>
+    </span>
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Checks if the stream is at the end of the file.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or non-readable stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+1669
+1670
+1671
+1672
+1673
+1674
+1675
+1676
+1677
+1678
+1679
+1680
+1681
+1682
+1683
+1684</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 1669</span>
+
+fn is_eof(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;bool, Error&gt; {
+    let mut handle = rb_self.0.borrow_mut();
+    if !handle.pushback.is_empty() {
+        handle.reader_mut(ruby)?;
+        return Ok(false);
+    }
+    let reader = handle.reader_mut(ruby)?;
+    let position = reader
+        .stream_position()
+        .map_err(|err| format_io_error(ruby, err))?;
+    let end_res = reader.seek(SeekFrom::End(0));
+    let restore_res = reader.seek(SeekFrom::Start(position));
+    let end_pos = end_res.map_err(|err| format_io_error(ruby, err))?;
+    restore_res.map_err(|err| format_io_error(ruby, err))?;
+    Ok(position &gt;= end_pos)
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="external_encoding-instance_method">
+  
+    #<strong>external_encoding</strong>  &#x21d2; <tt>Encoding</tt><sup>?</sup> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns the external <code>Encoding</code> of the stream, matching Ruby <code>IO#external_encoding</code>.</p>
+<p>For binary streams (<code>&quot;rb&quot;</code>, <code>&quot;wb&quot;</code>, or after <span class='object_link'><a href="#binmode-instance_method" title="OpenDal::IO#binmode (method)">#binmode</a></span>), this returns <code>Encoding::ASCII_8BIT</code>.
+For text-mode readers (<code>&quot;r&quot;</code>), this tracks <code>Encoding.default_external</code>. For text-mode
+writers (<code>&quot;w&quot;</code>, <code>&quot;a&quot;</code>, <code>&quot;wx&quot;</code>), this returns <code>nil</code>.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Encoding</tt>, <tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+656
+657
+658
+659
+660
+661
+662
+663
+664
+665</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 656</span>
+
+fn external_encoding(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Option&lt;Encoding&gt; {
+    let handle = rb_self.0.borrow();
+    if handle.fmode.contains(FMode::BINARY_MODE) {
+        return Some(ruby.ascii8bit_encoding().into());
+    }
+    if handle.fmode.contains(FMode::READ) {
+        return Some(ruby.enc_default_external());
+    }
+    None
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="flush-instance_method">
+  
+    #<strong>flush</strong>  &#x21d2; <tt><span class='object_link'><a href="" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Validates the stream is open and returns <code>self</code>.</p>
+<p>Writes are passed directly to OpenDAL's <code>Writer</code> without a separate Ruby-side
+buffer, and flushing does not guarantee visibility to concurrent readers on
+backends that publish objects on completion. Always call <span class='object_link'><a href="#close-instance_method" title="OpenDal::IO#close (method)">#close</a></span> (or pass a
+block to <span class='object_link'><a href="Operator.html#open-instance_method" title="OpenDal::Operator#open (method)">Operator#open</a></span>) to commit written data and surface close errors.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>self</p></div>
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+581
+582
+583
+584
+585
+586
+587
+588
+589</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 581</span>
+
+fn flush(ruby: &amp;Ruby, rb_self: Obj&lt;Self&gt;) -&gt; Result&lt;Obj&lt;Self&gt;, Error&gt; {
+    {
+        let handle = rb_self.0.borrow();
+        if let FileState::Closed = handle.state {
+            return Err(closed_stream_error(ruby));
+        }
+    }
+    Ok(rb_self)
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="getbyte-instance_method">
+  
+    #<strong>getbyte</strong>  &#x21d2; <tt>Integer</tt><sup>?</sup> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Reads and returns the next 8-bit byte as an <code>Integer</code>, or <code>nil</code> at end of file.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Integer</tt>, <tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or non-readable stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+990
+991
+992
+993</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 990</span>
+
+fn getbyte(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;Option&lt;u8&gt;, Error&gt; {
+    let mut handle = rb_self.0.borrow_mut();
+    handle.read_next_byte(ruby)
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="getc-instance_method">
+  
+    #<strong>getc</strong>  &#x21d2; <tt>String</tt><sup>?</sup> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Reads and returns the next character from the stream, or <code>nil</code> at end of file.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or non-readable stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+1014
+1015
+1016
+1017
+1018
+1019
+1020
+1021
+1022
+1023
+1024
+1025
+1026
+1027
+1028
+1029
+1030
+1031
+1032
+1033
+1034
+1035
+1036
+1037
+1038
+1039
+1040
+1041
+1042
+1043
+1044
+1045
+1046
+1047
+1048
+1049
+1050
+1051
+1052</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 1014</span>
+
+fn getc(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;Option&lt;RString&gt;, Error&gt; {
+    let mut handle = rb_self.0.borrow_mut();
+    handle.reader_mut(ruby)?;
+    let ext_enc = RbEncoding::from(handle.read_encindex(ruby));
+    let max_len = ext_enc.mbmaxlen();
+    let min_len = ext_enc.mbminlen();
+
+    let Some(first) = handle.read_next_byte(ruby)? else {
+        return Ok(None);
+    };
+
+    let mut buf = Vec::with_capacity(max_len);
+    buf.push(first);
+
+    if max_len &gt; 1 {
+        loop {
+            match ext_enc.precise_mbclen(&amp;buf) {
+                MbcLen::NeedMore(_) if buf.len() &lt; max_len =&gt; {
+                    match handle.read_next_byte(ruby)? {
+                        Some(b) =&gt; buf.push(b),
+                        None =&gt; break,
+                    }
+                }
+                MbcLen::NeedMore(_) | MbcLen::CharFound(_) =&gt; break,
+                MbcLen::Invalid =&gt; {
+                    // Preserve bytes read past the minimal invalid prefix so
+                    // subsequent `getc` / `each_char` calls still see them.
+                    if buf.len() &gt; min_len {
+                        handle.pushback_bytes(&amp;buf[min_len..]);
+                        buf.truncate(min_len);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    Ok(Some(ruby.enc_str_new(buf.as_slice(), ext_enc)))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="gets-instance_method">
+  
+    #<strong>gets</strong>(sep = $/, limit = nil, chomp: false)  &#x21d2; <tt>String</tt><sup>?</sup> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Reads the next line or record from the stream, returning <code>nil</code> at end of file.</p>
+<p>Uses <code>$/</code> when the separator is omitted, including in <code>gets(limit)</code>.
+Sets the caller's <code>$_</code> to the returned string or <code>nil</code> at EOF.
+A complete record increments <span class='object_link'><a href="#lineno-instance_method" title="OpenDal::IO#lineno (method)">#lineno</a></span> and sets <code>$.</code> to that number.
+A byte limit that cuts a record short leaves both numbers unchanged.
+A zero limit returns an empty string without advancing the stream.
+Binary streams accept ASCII-only separators or strings encoded as <code>ASCII-8BIT</code>.
+Use <code>separator.b</code> to match the separator's raw bytes.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>sep</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>Integer</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>$/</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>record separator, byte limit, or <code>nil</code> to read to EOF</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>limit</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>maximum bytes per read</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>chomp</span>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>false</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>strip the trailing record separator when true</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>ArgumentError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when the separator is incompatible with a binary stream</p></div>
+      
+    </li>
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or non-readable stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+1298
+1299
+1300
+1301
+1302
+1303</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 1298</span>
+
+fn gets(ruby: &amp;Ruby, rb_self: &amp;Self, args: &amp;[Value]) -&gt; Result&lt;Option&lt;RString&gt;, Error&gt; {
+    let (sep, limit, chomp) = parse_gets_args(ruby, args)?;
+    let line = Self::read_record(ruby, rb_self, sep, limit, chomp)?;
+    ruby.lastline_set(line)?;
+    Ok(line)
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="inspect-instance_method">
+  
+    #<strong>inspect</strong>  &#x21d2; <tt>String</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns a human-readable description of this stream.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+163
+164
+165
+166</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'lib/opendal_ruby/io.rb', line 163</span>
+
+<span class='kw'>def</span> <span class='id identifier rubyid_inspect'>inspect</span>
+  <span class='id identifier rubyid_status'>status</span> <span class='op'>=</span> <span class='id identifier rubyid_closed?'>closed?</span> <span class='op'>?</span> <span class='tstring'><span class='tstring_beg'>&quot;</span><span class='tstring_content'> (closed)</span><span class='tstring_end'>&quot;</span></span> <span class='op'>:</span> <span class='tstring'><span class='tstring_beg'>&quot;</span><span class='tstring_end'>&quot;</span></span>
+  <span class='tstring'><span class='tstring_beg'>&quot;</span><span class='tstring_content'>#&lt;</span><span class='embexpr_beg'>#{</span><span class='kw'>self</span><span class='period'>.</span><span class='id identifier rubyid_class'>class</span><span class='period'>.</span><span class='id identifier rubyid_name'>name</span><span class='embexpr_end'>}</span><span class='tstring_content'>:</span><span class='embexpr_beg'>#{</span><span class='id identifier rubyid_path'>path</span><span class='embexpr_end'>}</span><span class='embexpr_beg'>#{</span><span class='id identifier rubyid_status'>status</span><span class='embexpr_end'>}</span><span class='tstring_content'>&gt;</span><span class='tstring_end'>&quot;</span></span>
+<span class='kw'>end</span></pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="internal_encoding-instance_method">
+  
+    #<strong>internal_encoding</strong>  &#x21d2; <tt>Encoding</tt><sup>?</sup> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns the internal <code>Encoding</code> of the stream, or <code>nil</code> if none is set.</p>
+<p>Currently always returns <code>nil</code> because explicit internal encodings and transcoding
+are not supported yet.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Encoding</tt>, <tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+674
+675
+676</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 674</span>
+
+fn internal_encoding(&amp;self) -&gt; Option&lt;Encoding&gt; {
+    None
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="isatty-instance_method">
+  
+    #<strong>isatty</strong>  &#x21d2; <tt>Boolean</tt> 
+  
+
+  
+    <span class="aliases">Also known as:
+    <span class="names"><span id='tty?-instance_method'>tty?</span></span>
+    </span>
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns <code>false</code> because OpenDAL streams are not connected to a terminal.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+640
+641
+642
+643
+644
+645
+646</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 640</span>
+
+fn is_tty(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;bool, Error&gt; {
+    let handle = rb_self.0.borrow();
+    if let FileState::Closed = handle.state {
+        return Err(closed_stream_error(ruby));
+    }
+    Ok(false)
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="length-instance_method">
+  
+    #<strong>length</strong>  &#x21d2; <tt>Integer</tt> 
+  
+
+  
+    <span class="aliases">Also known as:
+    <span class="names"><span id='size-instance_method'>size</span></span>
+    </span>
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns the total length of the stream in bytes without changing the stream position
+or pushback buffer (modeled after <code>StringIO#length</code>; not present on core <code>IO</code>).</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or non-readable stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+1692
+1693
+1694
+1695
+1696
+1697
+1698
+1699
+1700
+1701
+1702
+1703
+1704</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 1692</span>
+
+fn length(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;u64, Error&gt; {
+        let mut handle = rb_self.0.borrow_mut();
+        let reader = handle.reader_mut(ruby)?;
+        let position = reader
+            .stream_position()
+            .map_err(|err| format_io_error(ruby, err))?;
+        let end_res = reader.seek(SeekFrom::End(0));
+        let restore_res = reader.seek(SeekFrom::Start(position));
+        let end_pos = end_res.map_err(|err| format_io_error(ruby, err))?;
+        restore_res.map_err(|err| format_io_error(ruby, err))?;
+        Ok(end_pos)
+    }
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="lineno-instance_method">
+  
+    #<strong>lineno</strong>  &#x21d2; <tt>Integer</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns the current line number for the stream.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or non-readable stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+683
+684
+685
+686
+687
+688
+689
+690</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 683</span>
+
+fn lineno(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;i64, Error&gt; {
+    let handle = rb_self.0.borrow();
+    match &amp;handle.state {
+        FileState::Reader(_) =&gt; Ok(handle.lineno),
+        FileState::Writer(_) =&gt; Err(not_readable_error(ruby)),
+        FileState::Closed =&gt; Err(closed_stream_error(ruby)),
+    }
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="lineno=-instance_method">
+  
+    #<strong>lineno=</strong>(integer)  &#x21d2; <tt>Integer</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Manually sets the current line number for the stream.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>integer</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or non-readable stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+698
+699
+700
+701
+702
+703
+704
+705
+706
+707
+708
+709</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 698</span>
+
+fn set_lineno(ruby: &amp;Ruby, rb_self: &amp;Self, lineno: i64) -&gt; Result&lt;i64, Error&gt; {
+        let mut handle = rb_self.0.borrow_mut();
+        match &amp;handle.state {
+            FileState::Reader(_) =&gt; {
+                handle.lineno = lineno;
+                Ok(lineno)
+            }
+            FileState::Writer(_) =&gt; Err(not_readable_error(ruby)),
+            FileState::Closed =&gt; Err(closed_stream_error(ruby)),
+        }
+    }
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="path-instance_method">
+  
+    #<strong>path</strong>  &#x21d2; <tt>String</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns the path used to open this stream.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+631
+632
+633</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 631</span>
+
+fn path(&amp;self) -&gt; String {
+    self.0.borrow().path.clone()
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="pos=-instance_method">
+  
+    #<strong>pos=</strong>(new_position)  &#x21d2; <tt>Object</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Sets the file position to <code>new_position</code>.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>new_position</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+146
+147
+148</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'lib/opendal_ruby/io.rb', line 146</span>
+
+<span class='kw'>def</span> <span class='id identifier rubyid_pos='>pos=</span><span class='lparen'>(</span><span class='id identifier rubyid_new_position'>new_position</span><span class='rparen'>)</span>
+  <span class='id identifier rubyid_seek'>seek</span><span class='lparen'>(</span><span class='id identifier rubyid_new_position'>new_position</span><span class='comma'>,</span> <span class='op'>::</span><span class='const'>IO</span><span class='op'>::</span><span class='const'>SEEK_SET</span><span class='rparen'>)</span>
+<span class='kw'>end</span></pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="pread-instance_method">
+  
+    #<strong>pread</strong>(maxlen, offset, outbuf = nil)  &#x21d2; <tt>String</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Reads at most <code>maxlen</code> bytes starting at <code>offset</code> without changing the stream position.
+Raises <code>EOFError</code> if <code>offset</code> is at or past end of file.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>maxlen</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>maximum number of bytes to read</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>offset</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>byte offset from the start of the stream</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>outbuf</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>optional output buffer to replace with the read bytes</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>EOFError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when <code>offset</code> is at or past end of file</p></div>
+      
+    </li>
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>ArgumentError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when <code>maxlen</code> is negative</p></div>
+      
+    </li>
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Errno::EINVAL</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when <code>offset</code> is negative</p></div>
+      
+    </li>
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or non-readable stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+913
+914
+915
+916
+917
+918
+919
+920
+921
+922
+923
+924
+925
+926
+927
+928
+929
+930
+931
+932
+933
+934
+935
+936
+937
+938
+939
+940
+941
+942
+943
+944
+945
+946
+947
+948
+949
+950
+951
+952
+953
+954
+955
+956
+957
+958
+959
+960
+961
+962
+963
+964
+965
+966
+967
+968
+969
+970
+971
+972
+973
+974
+975
+976
+977
+978
+979
+980
+981
+982
+983</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 913</span>
+
+fn pread(ruby: &amp;Ruby, rb_self: &amp;Self, args: &amp;[Value]) -&gt; Result&lt;RString, Error&gt; {
+    let args = scan_args::&lt;(i64, i64), (Option&lt;RString&gt;,), (), (), (), ()&gt;(args)?;
+    let (maxlen, offset) = args.required;
+    let (option_outbuf,) = args.optional;
+
+    if maxlen &lt; 0 {
+        return Err(Error::new(
+            ruby.exception_arg_error(),
+            format!(&quot;negative length {maxlen} given&quot;),
+        ));
+    }
+    if offset &lt; 0 {
+        let exc_class = ruby
+            .module_errno()
+            .const_get_at::&lt;_, ExceptionClass&gt;(*EINVAL)
+            .unwrap_or_else(|_| ruby.exception_arg_error());
+        return Err(Error::new(
+            exc_class,
+            format!(&quot;Invalid argument - pread: Invalid offset argument: {offset}&quot;),
+        ));
+    }
+
+    if let Some(outbuf) = option_outbuf {
+        outbuf.check_frozen()?;
+    }
+
+    let bs: Vec&lt;u8&gt; = {
+        let mut handle = rb_self.0.borrow_mut();
+        let reader = handle.reader_mut(ruby)?;
+
+        if maxlen == 0 {
+            drop(handle);
+            if let Some(outbuf) = option_outbuf {
+                outbuf.drop_bytes(outbuf.len())?;
+                return Ok(outbuf);
+            }
+            return Ok(ruby.str_from_slice(b&quot;&quot;));
+        }
+
+        let saved_pos = reader
+            .stream_position()
+            .map_err(|err| format_io_error(ruby, err))?;
+
+        let read_res = (|| -&gt; std::io::Result&lt;Vec&lt;u8&gt;&gt; {
+            reader.seek(SeekFrom::Start(offset as u64))?;
+            let mut buf = Vec::new();
+            reader.by_ref().take(maxlen as u64).read_to_end(&amp;mut buf)?;
+            Ok(buf)
+        })();
+
+        let restore_res = reader.seek(SeekFrom::Start(saved_pos));
+        let data = read_res.map_err(|err| format_io_error(ruby, err))?;
+        restore_res.map_err(|err| format_io_error(ruby, err))?;
+        data
+    };
+
+    if bs.is_empty() {
+        if let Some(outbuf) = option_outbuf {
+            outbuf.drop_bytes(outbuf.len())?;
+        }
+        return Err(eof_error(ruby));
+    }
+
+    let str_data = ruby.str_from_slice(&amp;bs);
+    if let Some(outbuf) = option_outbuf {
+        outbuf.replace(str_data)?;
+        Ok(outbuf)
+    } else {
+        Ok(str_data)
+    }
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="print-instance_method">
+  
+    #<strong>print</strong>(*objects)  &#x21d2; <tt>nil</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Writes each object with <span class='object_link'><a href="#write-instance_method" title="OpenDal::IO#write (method)">#write</a></span>. With no arguments, writes the caller's <code>$_</code>.
+Reads <code>$,</code> between objects and <code>$\</code> after the last object.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>if the stream is closed or read-only</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+1396
+1397
+1398
+1399
+1400
+1401
+1402
+1403
+1404
+1405
+1406
+1407
+1408
+1409
+1410
+1411
+1412
+1413
+1414
+1415
+1416
+1417
+1418
+1419
+1420
+1421
+1422
+1423
+1424
+1425</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 1396</span>
+
+fn print(ruby: &amp;Ruby, rb_self: Obj&lt;Self&gt;, args: &amp;[Value]) -&gt; Result&lt;(), Error&gt; {
+    match rb_self.0.borrow().state {
+        FileState::Closed =&gt; return Err(closed_stream_error(ruby)),
+        FileState::Reader(_) =&gt; {
+            return Err(Error::new(
+                ruby.exception_io_error(),
+                &quot;not opened for writing&quot;,
+            ));
+        }
+        FileState::Writer(_) =&gt; {}
+    }
+
+    // Ruby dispatches each write separately. An object&#39;s #to_s can change the separators.
+    let write = |value: Value| rb_self.funcall::&lt;_, _, Value&gt;(&quot;write&quot;, (value,));
+    if args.is_empty() {
+        write(ruby.lastline_get()?)?;
+    }
+    for (index, &amp;arg) in args.iter().enumerate() {
+        if index &gt; 0
+            &amp;&amp; let Some(separator) = ruby.gv_get(&quot;$,&quot;)?
+        {
+            write(separator)?;
+        }
+        write(arg)?;
+    }
+    if let Some(terminator) = ruby.gv_get(&quot;$\\&quot;)? {
+        write(terminator)?;
+    }
+    Ok(())
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="printf-instance_method">
+  
+    #<strong>printf</strong>(format_string, *args)  &#x21d2; <tt>nil</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Formats <code>args</code> using <code>Kernel.sprintf</code> and writes the result to the stream.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>format_string</span>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+139
+140
+141
+142</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'lib/opendal_ruby/io.rb', line 139</span>
+
+<span class='kw'>def</span> <span class='id identifier rubyid_printf'>printf</span><span class='lparen'>(</span><span class='id identifier rubyid_format_string'>format_string</span><span class='comma'>,</span> <span class='op'>*</span><span class='id identifier rubyid_args'>args</span><span class='rparen'>)</span>
+  <span class='id identifier rubyid_write'>write</span><span class='lparen'>(</span><span class='const'>Kernel</span><span class='period'>.</span><span class='id identifier rubyid_sprintf'>sprintf</span><span class='lparen'>(</span><span class='id identifier rubyid_format_string'>format_string</span><span class='comma'>,</span> <span class='op'>*</span><span class='id identifier rubyid_args'>args</span><span class='rparen'>)</span><span class='rparen'>)</span>
+  <span class='kw'>nil</span>
+<span class='kw'>end</span></pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="putc-instance_method">
+  
+    #<strong>putc</strong>(obj)  &#x21d2; <tt>String</tt>, <tt>Integer</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Writes a single character (if <code>obj</code> is a <code>String</code>) or low byte (if <code>obj</code> is numeric)
+and returns <code>obj</code>.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>obj</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>Integer</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>Integer</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+111
+112
+113
+114
+115
+116
+117
+118
+119
+120</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'lib/opendal_ruby/io.rb', line 111</span>
+
+<span class='kw'>def</span> <span class='id identifier rubyid_putc'>putc</span><span class='lparen'>(</span><span class='id identifier rubyid_obj'>obj</span><span class='rparen'>)</span>
+  <span class='kw'>if</span> <span class='id identifier rubyid_obj'>obj</span><span class='period'>.</span><span class='id identifier rubyid_is_a?'>is_a?</span><span class='lparen'>(</span><span class='const'>String</span><span class='rparen'>)</span>
+    <span class='id identifier rubyid_write'>write</span><span class='lparen'>(</span><span class='id identifier rubyid_obj'>obj</span><span class='lbracket'>[</span><span class='int'>0</span><span class='rbracket'>]</span><span class='rparen'>)</span> <span class='kw'>unless</span> <span class='id identifier rubyid_obj'>obj</span><span class='period'>.</span><span class='id identifier rubyid_empty?'>empty?</span>
+  <span class='kw'>elsif</span> <span class='lparen'>(</span><span class='id identifier rubyid_int'>int</span> <span class='op'>=</span> <span class='const'>Integer</span><span class='period'>.</span><span class='id identifier rubyid_try_convert'>try_convert</span><span class='lparen'>(</span><span class='id identifier rubyid_obj'>obj</span><span class='rparen'>)</span><span class='rparen'>)</span>
+    <span class='id identifier rubyid_write'>write</span><span class='lparen'>(</span><span class='lparen'>(</span><span class='id identifier rubyid_int'>int</span> <span class='op'>&amp;</span> <span class='int'>0xff</span><span class='rparen'>)</span><span class='period'>.</span><span class='id identifier rubyid_chr'>chr</span><span class='lparen'>(</span><span class='const'>Encoding</span><span class='op'>::</span><span class='const'>ASCII_8BIT</span><span class='rparen'>)</span><span class='rparen'>)</span>
+  <span class='kw'>else</span>
+    <span class='id identifier rubyid_raise'>raise</span> <span class='const'>TypeError</span><span class='comma'>,</span> <span class='tstring'><span class='tstring_beg'>&quot;</span><span class='tstring_content'>no implicit conversion of </span><span class='embexpr_beg'>#{</span><span class='id identifier rubyid_obj'>obj</span><span class='period'>.</span><span class='id identifier rubyid_class'>class</span><span class='embexpr_end'>}</span><span class='tstring_content'> into Integer</span><span class='tstring_end'>&quot;</span></span>
+  <span class='kw'>end</span>
+  <span class='id identifier rubyid_obj'>obj</span>
+<span class='kw'>end</span></pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="puts-instance_method">
+  
+    #<strong>puts</strong>(*objects)  &#x21d2; <tt>nil</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Writes each object to the stream, adding a newline after any entry that does not
+already end with one. Arrays are written recursively.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+125
+126
+127
+128
+129
+130
+131
+132
+133
+134</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'lib/opendal_ruby/io.rb', line 125</span>
+
+<span class='kw'>def</span> <span class='id identifier rubyid_puts'>puts</span><span class='lparen'>(</span><span class='op'>*</span><span class='id identifier rubyid_objects'>objects</span><span class='rparen'>)</span>
+  <span class='kw'>if</span> <span class='id identifier rubyid_objects'>objects</span><span class='period'>.</span><span class='id identifier rubyid_empty?'>empty?</span>
+    <span class='id identifier rubyid_write'>write</span><span class='lparen'>(</span><span class='tstring'><span class='tstring_beg'>&quot;</span><span class='tstring_content'>\n</span><span class='tstring_end'>&quot;</span></span><span class='rparen'>)</span>
+    <span class='kw'>return</span> <span class='kw'>nil</span>
+  <span class='kw'>end</span>
+
+  <span class='id identifier rubyid_seen'>seen</span> <span class='op'>=</span> <span class='lbrace'>{</span><span class='rbrace'>}</span>
+  <span class='id identifier rubyid_objects'>objects</span><span class='period'>.</span><span class='id identifier rubyid_each'>each</span> <span class='lbrace'>{</span> <span class='op'>|</span><span class='id identifier rubyid_obj'>obj</span><span class='op'>|</span> <span class='id identifier rubyid_puts_object'>puts_object</span><span class='lparen'>(</span><span class='id identifier rubyid_obj'>obj</span><span class='comma'>,</span> <span class='id identifier rubyid_seen'>seen</span><span class='rparen'>)</span> <span class='rbrace'>}</span>
+  <span class='kw'>nil</span>
+<span class='kw'>end</span></pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="read-instance_method">
+  
+    #<strong>read</strong>(size = nil, buffer = nil)  &#x21d2; <tt>String</tt><sup>?</sup> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Reads data from the stream.</p>
+<p>When <code>size</code> is <code>nil</code> or omitted, reads all remaining bytes and tags the returned
+string with <code>Encoding.default_external</code> in text mode or <code>ASCII-8BIT</code> in binary mode.
+Returns <code>&quot;&quot;</code> at end of file.</p>
+<p>When <code>size</code> is a positive integer, reads at most <code>size</code> bytes as an <code>ASCII-8BIT</code>
+string and returns <code>nil</code> at end of file. When <code>size</code> is <code>0</code>, returns <code>&quot;&quot;</code> (or clears
+and returns <code>buffer</code>) without advancing the stream.</p>
+<p>Non-empty reads append to <code>buffer</code> and return a new <code>String</code>, and invalid-mode
+reads raise <code>RuntimeError</code> (rather than replacing/returning <code>buffer</code> and raising
+<code>IOError</code> as in Ruby's <code>IO#read</code>) to preserve backwards compatibility with
+existing <code>OpenDal::IO</code> callers. Zero-length reads clear and return <code>buffer</code>, and
+EOF clears <code>buffer</code>.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>size</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Maximum number of bytes to read, or <code>nil</code> to read to EOF.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>buffer</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>Optional mutable output buffer.</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>ArgumentError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when <code>size</code> is negative</p></div>
+      
+    </li>
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>FrozenError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when <code>buffer</code> is frozen</p></div>
+      
+    </li>
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>RuntimeError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or write-only stream, or on storage failure</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+736
+737
+738
+739
+740
+741
+742
+743
+744
+745
+746
+747
+748
+749
+750
+751
+752
+753
+754
+755
+756
+757
+758
+759
+760
+761
+762
+763
+764
+765
+766
+767
+768
+769
+770
+771
+772
+773
+774
+775
+776
+777
+778
+779
+780
+781
+782
+783
+784
+785
+786
+787
+788
+789
+790
+791
+792
+793
+794
+795
+796
+797
+798
+799
+800
+801
+802
+803
+804
+805
+806
+807
+808
+809
+810
+811
+812
+813
+814
+815
+816
+817
+818
+819
+820
+821
+822</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 736</span>
+
+fn read(ruby: &amp;Ruby, rb_self: &amp;Self, args: &amp;[Value]) -&gt; Result&lt;Option&lt;RString&gt;, Error&gt; {
+    let args = scan_args::&lt;(), (Option&lt;Option&lt;i64&gt;&gt;, Option&lt;RString&gt;), (), (), (), ()&gt;(args)?;
+    let (option_size, option_output_buffer) = args.optional;
+    let size = option_size.unwrap_or_default(); // allow nil
+
+    let (buffer, ext_idx): (Option&lt;bytes::Bytes&gt;, EncIndex) = {
+        let mut handle = rb_self.0.borrow_mut();
+
+        if !matches!(handle.state, FileState::Reader(_)) {
+            return Err(Error::new(
+                ruby.exception_runtime_error(),
+                &quot;I/O operation failed for reading on write-only file.&quot;,
+            ));
+        }
+
+        if let Some(size) = size
+            &amp;&amp; size &lt; 0
+        {
+            return Err(Error::new(
+                ruby.exception_arg_error(),
+                format!(&quot;negative length {size} given&quot;),
+            ));
+        }
+
+        // Reject frozen output buffers before advancing the reader so a
+        // frozen buffer raises without consuming stream bytes.
+        if let Some(output_buffer) = option_output_buffer {
+            output_buffer.check_frozen()?;
+        }
+
+        let ext_idx = handle.read_encindex(ruby);
+
+        let data = match size {
+            Some(0) =&gt; {
+                drop(handle);
+                // Ruby returns the given output buffer object for a zero-length read.
+                if let Some(output_buffer) = option_output_buffer {
+                    output_buffer.drop_bytes(output_buffer.len())?;
+                    return Ok(Some(output_buffer));
+                }
+                Some(bytes::Bytes::new())
+            }
+            Some(size) =&gt; {
+                let mut bs = Vec::new();
+                handle.read_exact_up_to(ruby, size as u64, &amp;mut bs)?;
+                if bs.is_empty() {
+                    // when called at end of file, read(positive_integer) returns nil.
+                    None
+                } else {
+                    Some(bs.into())
+                }
+            }
+            None =&gt; {
+                let mut buffer = Vec::new();
+                handle.read_all_bytes(ruby, &amp;mut buffer)?;
+                Some(buffer.into())
+            }
+        };
+        (data, ext_idx)
+    };
+
+    let result = match (size, buffer) {
+        // Sized reads return ASCII-8BIT strings, matching Ruby `IO#read(n)`.
+        (Some(_), Some(inner)) =&gt; Some(ruby.str_from_slice(&amp;inner)),
+        // Unsized `read` / `read(nil)` tags the string with the stream&#39;s external encoding.
+        (None, Some(inner)) =&gt; {
+            Some(ruby.enc_str_new(inner.as_ref(), RbEncoding::from(ext_idx)))
+        }
+        (_, None) =&gt; None,
+    };
+
+    if let Some(output_buffer) = option_output_buffer {
+        match result {
+            Some(res_str) =&gt; {
+                let out_bytes = res_str.to_bytes();
+                // `RString::cat` calls `rb_str_cat` without `rb_sys::protect`.
+                // Call protected `modify_expand` first after releasing the `RefCell`
+                // borrow to validate mutability and reserve capacity cleanly.
+                output_buffer.modify_expand(out_bytes.len())?;
+                output_buffer.cat(&amp;out_bytes);
+            }
+            None =&gt; output_buffer.drop_bytes(output_buffer.len())?,
+        }
+    }
+
+    Ok(result)
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="readbyte-instance_method">
+  
+    #<strong>readbyte</strong>  &#x21d2; <tt>Integer</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Reads and returns the next 8-bit byte as an <code>Integer</code>, raising <code>EOFError</code> at end of file.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>EOFError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when end of file is reached</p></div>
+      
+    </li>
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or non-readable stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+1001
+1002
+1003
+1004
+1005
+1006
+1007</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 1001</span>
+
+fn readbyte(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;u8, Error&gt; {
+    let mut handle = rb_self.0.borrow_mut();
+    match handle.read_next_byte(ruby)? {
+        Some(b) =&gt; Ok(b),
+        None =&gt; Err(eof_error(ruby)),
+    }
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="readchar-instance_method">
+  
+    #<strong>readchar</strong>  &#x21d2; <tt>String</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Reads and returns the next character from the stream, raising <code>EOFError</code> at end of file.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>EOFError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when end of file is reached</p></div>
+      
+    </li>
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or non-readable stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+1060
+1061
+1062
+1063
+1064
+1065</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 1060</span>
+
+fn readchar(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;RString, Error&gt; {
+    match Self::getc(ruby, rb_self)? {
+        Some(ch) =&gt; Ok(ch),
+        None =&gt; Err(eof_error(ruby)),
+    }
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="readline-instance_method">
+  
+    #<strong>readline</strong>(sep = $/, limit = nil, chomp: false)  &#x21d2; <tt>String</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Reads the next line or record from the stream, raising <code>EOFError</code> at end of file.</p>
+<p>Uses the same separator, limit, and line tracking as <span class='object_link'><a href="#gets-instance_method" title="OpenDal::IO#gets (method)">#gets</a></span>.
+Sets the caller's <code>$_</code> to the returned string. At EOF, clears <code>$_</code>
+before raising <code>EOFError</code> and leaves <code>$.</code> unchanged.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>sep</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>Integer</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>$/</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>record separator, byte limit, or <code>nil</code> to read to EOF</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>limit</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>maximum bytes per read</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>chomp</span>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>false</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>strip the trailing record separator when true</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>EOFError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when end of file is reached</p></div>
+      
+    </li>
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or non-readable stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+1318
+1319
+1320</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 1318</span>
+
+fn readline(ruby: &amp;Ruby, rb_self: &amp;Self, args: &amp;[Value]) -&gt; Result&lt;RString, Error&gt; {
+    Self::gets(ruby, rb_self, args)?.ok_or_else(|| eof_error(ruby))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="readlines-instance_method">
+  
+    #<strong>readlines</strong>(*args, chomp: false)  &#x21d2; <tt>Array&lt;String&gt;</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Reads all remaining records into an array. Returns an empty array at EOF.</p>
+<p>Accepts the same arguments as <span class='object_link'><a href="#gets-instance_method" title="OpenDal::IO#gets (method)">#gets</a></span> and defaults to <code>$/</code>.
+Each complete record updates <span class='object_link'><a href="#lineno-instance_method" title="OpenDal::IO#lineno (method)">#lineno</a></span> and <code>$.</code>. Leaves <code>$_</code> unchanged.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>chomp</span>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>false</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>strip the trailing record separator when true</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Array&lt;String&gt;</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>ArgumentError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when <code>limit</code> is <code>0</code></p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+30
+31
+32
+33
+34
+35
+36
+37
+38
+39
+40</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'lib/opendal_ruby/io.rb', line 30</span>
+
+<span class='kw'>def</span> <span class='id identifier rubyid_readlines'>readlines</span><span class='lparen'>(</span><span class='op'>*</span><span class='id identifier rubyid_args'>args</span><span class='comma'>,</span> <span class='label'>chomp:</span> <span class='kw'>false</span><span class='rparen'>)</span>
+  <span class='id identifier rubyid_sep'>sep</span><span class='comma'>,</span> <span class='id identifier rubyid_limit'>limit</span> <span class='op'>=</span> <span class='id identifier rubyid_parse_gets_args'>parse_gets_args</span><span class='lparen'>(</span><span class='id identifier rubyid_args'>args</span><span class='rparen'>)</span>
+  <span class='id identifier rubyid_raise'>raise</span> <span class='const'>ArgumentError</span><span class='comma'>,</span> <span class='tstring'><span class='tstring_beg'>&quot;</span><span class='tstring_content'>invalid limit: 0 for readlines</span><span class='tstring_end'>&quot;</span></span> <span class='kw'>if</span> <span class='id identifier rubyid_limit'>limit</span> <span class='op'>==</span> <span class='int'>0</span>
+
+  <span class='id identifier rubyid_results'>results</span> <span class='op'>=</span> <span class='lbracket'>[</span><span class='rbracket'>]</span>
+  <span class='id identifier rubyid_chomp_flag'>chomp_flag</span> <span class='op'>=</span> <span class='id identifier rubyid_chomp'>chomp</span> <span class='op'>?</span> <span class='kw'>true</span> <span class='op'>:</span> <span class='kw'>false</span>
+  <span class='kw'>while</span> <span class='lparen'>(</span><span class='id identifier rubyid_line'>line</span> <span class='op'>=</span> <span class='id identifier rubyid__read_record'>_read_record</span><span class='lparen'>(</span><span class='id identifier rubyid_sep'>sep</span><span class='comma'>,</span> <span class='id identifier rubyid_limit'>limit</span><span class='comma'>,</span> <span class='id identifier rubyid_chomp_flag'>chomp_flag</span><span class='rparen'>)</span><span class='rparen'>)</span>
+    <span class='id identifier rubyid_results'>results</span> <span class='op'>&lt;&lt;</span> <span class='id identifier rubyid_line'>line</span>
+  <span class='kw'>end</span>
+  <span class='id identifier rubyid_results'>results</span>
+<span class='kw'>end</span></pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="readpartial-instance_method">
+  
+    #<strong>readpartial</strong>(maxlen, outbuf = nil)  &#x21d2; <tt>String</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Reads at most <code>maxlen</code> bytes from the stream in a single read operation.
+Raises <code>EOFError</code> if the stream is already at end of file.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>maxlen</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>maximum number of bytes to read</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>outbuf</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>nil</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>optional output buffer to replace with the read bytes</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>String</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>EOFError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when end of file is reached</p></div>
+      
+    </li>
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>ArgumentError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when <code>maxlen</code> is negative</p></div>
+      
+    </li>
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or non-readable stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+834
+835
+836
+837
+838
+839
+840
+841
+842
+843
+844
+845
+846
+847
+848
+849
+850
+851
+852
+853
+854
+855
+856
+857
+858
+859
+860
+861
+862
+863
+864
+865
+866
+867
+868
+869
+870
+871
+872
+873
+874
+875
+876
+877
+878
+879
+880
+881
+882
+883
+884
+885
+886
+887
+888
+889
+890
+891
+892
+893
+894
+895
+896
+897
+898
+899</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 834</span>
+
+fn readpartial(ruby: &amp;Ruby, rb_self: &amp;Self, args: &amp;[Value]) -&gt; Result&lt;RString, Error&gt; {
+    let args = scan_args::&lt;(i64,), (Option&lt;RString&gt;,), (), (), (), ()&gt;(args)?;
+    let (maxlen,) = args.required;
+    let (option_outbuf,) = args.optional;
+
+    if maxlen &lt; 0 {
+        return Err(Error::new(
+            ruby.exception_arg_error(),
+            format!(&quot;negative length {maxlen} given&quot;),
+        ));
+    }
+
+    if let Some(outbuf) = option_outbuf {
+        outbuf.check_frozen()?;
+    }
+
+    let bs: Vec&lt;u8&gt; = {
+        let mut handle = rb_self.0.borrow_mut();
+        handle.reader_mut(ruby)?;
+
+        if maxlen == 0 {
+            drop(handle);
+            if let Some(outbuf) = option_outbuf {
+                outbuf.drop_bytes(outbuf.len())?;
+                return Ok(outbuf);
+            }
+            return Ok(ruby.str_from_slice(b&quot;&quot;));
+        }
+
+        let maxlen = maxlen as usize;
+        if !handle.pushback.is_empty() {
+            let take = maxlen.min(handle.pushback.len());
+            let mut out = Vec::with_capacity(take);
+            for _ in 0..take {
+                if let Some(b) = handle.pushback.pop() {
+                    out.push(b);
+                }
+            }
+            out
+        } else {
+            let reader = handle.reader_mut(ruby)?;
+            let avail = reader
+                .fill_buf()
+                .map_err(|err| format_io_error(ruby, err))?;
+            let take = avail.len().min(maxlen);
+            let out = avail[..take].to_vec();
+            reader.consume(take);
+            out
+        }
+    };
+
+    if bs.is_empty() {
+        if let Some(outbuf) = option_outbuf {
+            outbuf.drop_bytes(outbuf.len())?;
+        }
+        return Err(eof_error(ruby));
+    }
+
+    let str_data = ruby.str_from_slice(&amp;bs);
+    if let Some(outbuf) = option_outbuf {
+        outbuf.replace(str_data)?;
+        Ok(outbuf)
+    } else {
+        Ok(str_data)
+    }
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="rewind-instance_method">
+  
+    #<strong>rewind</strong>  &#x21d2; <tt>Integer</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Positions the stream to the beginning of input, clears pushback bytes, and resets <span class='object_link'><a href="#lineno-instance_method" title="OpenDal::IO#lineno (method)">#lineno</a></span> to <code>0</code>.</p>
+<p>Only supported on read streams because OpenDAL writers cannot seek back to offset 0.
+Raises <code>RuntimeError</code> (rather than <code>IOError</code>) on write-only or closed streams to
+preserve backwards compatibility.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>always 0</p></div>
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>RuntimeError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a write-only or closed stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+1647
+1648
+1649
+1650
+1651
+1652
+1653
+1654
+1655
+1656
+1657
+1658
+1659
+1660
+1661
+1662</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 1647</span>
+
+fn rewind(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;u8, Error&gt; {
+    let mut handle = rb_self.0.borrow_mut();
+    if let FileState::Reader(reader) = &amp;mut handle.state {
+        reader
+            .seek(SeekFrom::Start(0))
+            .map_err(|err| format_io_error(ruby, err))?;
+        handle.pushback.clear();
+        handle.lineno = 0;
+        Ok(0)
+    } else {
+        Err(Error::new(
+            ruby.exception_runtime_error(),
+            &quot;Cannot seek from end on write-only stream.&quot;,
+        ))
+    }
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="seek-instance_method">
+  
+    #<strong>seek</strong>(offset, whence = IO::SEEK_SET)  &#x21d2; <tt>Integer</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Moves the file position based on the offset and whence.</p>
+<p>Only supported on read streams because OpenDAL writers do not support random-access
+writes. Raises <code>RuntimeError</code> (rather than <code>IOError</code> or <code>Errno::EINVAL</code>) on invalid
+modes or out-of-range positions to preserve backwards compatibility.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>offset</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>The position offset.</p></div>
+      
+    </li>
+  
+    <li>
+      
+        <span class='name'>whence</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>, <tt>Symbol</tt>)</span>
+      
+      
+        <em class="default">(defaults to: <tt>IO::SEEK_SET</tt>)</em>
+      
+      
+        &mdash;
+        <div class='inline'><p>The reference point:</p>
+<ul>
+<li><code>0</code> / <code>IO::SEEK_SET</code> / <code>:SET</code> (Start)</li>
+<li><code>1</code> / <code>IO::SEEK_CUR</code> / <code>:CUR</code> (Current position)</li>
+<li><code>2</code> / <code>IO::SEEK_END</code> / <code>:END</code> (From the end)</li>
+</ul></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>always 0 if the seek operation is successful</p></div>
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>ArgumentError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when <code>whence</code> is invalid</p></div>
+      
+    </li>
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>RuntimeError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed/write-only stream or on out-of-range seek</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+1495
+1496
+1497
+1498
+1499
+1500
+1501
+1502
+1503
+1504
+1505
+1506
+1507
+1508
+1509
+1510
+1511
+1512
+1513
+1514
+1515
+1516
+1517
+1518
+1519
+1520
+1521
+1522
+1523
+1524
+1525
+1526
+1527
+1528
+1529
+1530
+1531
+1532
+1533
+1534
+1535
+1536
+1537
+1538
+1539
+1540
+1541
+1542
+1543
+1544
+1545
+1546
+1547
+1548
+1549
+1550
+1551
+1552
+1553
+1554
+1555
+1556
+1557
+1558
+1559
+1560
+1561
+1562
+1563
+1564
+1565
+1566
+1567
+1568
+1569
+1570
+1571
+1572
+1573
+1574
+1575
+1576
+1577
+1578
+1579
+1580
+1581
+1582
+1583
+1584
+1585
+1586
+1587
+1588
+1589
+1590
+1591
+1592
+1593
+1594
+1595
+1596
+1597
+1598
+1599</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 1495</span>
+
+fn seek(ruby: &amp;Ruby, rb_self: &amp;Self, args: &amp;[Value]) -&gt; Result&lt;u8, Error&gt; {
+    let args = scan_args::&lt;(i64,), (Option&lt;Value&gt;,), (), (), (), ()&gt;(args)?;
+    let (offset,) = args.required;
+    let (whence_val,) = args.optional;
+
+    let whence: u8 = match whence_val {
+        None =&gt; 0,
+        Some(val) =&gt; {
+            if let Some(sym) = Symbol::from_value(val) {
+                if sym == SET {
+                    0
+                } else if sym == CUR {
+                    1
+                } else if sym == END {
+                    2
+                } else {
+                    return Err(Error::new(ruby.exception_arg_error(), &quot;invalid whence&quot;));
+                }
+            } else {
+                TryConvert::try_convert(val)?
+            }
+        }
+    };
+
+    let mut handle = rb_self.0.borrow_mut();
+    let pushback_len = handle.pushback.len() as u64;
+
+    if let FileState::Reader(reader) = &amp;mut handle.state {
+        // Calculate the new position first
+        let new_reader_position = match whence {
+            0 =&gt; {
+                // SEEK_SET - absolute position
+                if offset &lt; 0 {
+                    return Err(Error::new(
+                        ruby.exception_runtime_error(),
+                        &quot;Cannot seek to negative reader_position.&quot;,
+                    ));
+                }
+                offset as u64
+            }
+            1 =&gt; {
+                // SEEK_CUR - match CRuby&#39;s `io_unread` + `lseek(SEEK_CUR)`: rewind
+                // by the pushback length when that stays non-negative, otherwise
+                // seek relative to the underlying reader position.
+                let raw_position = reader
+                    .stream_position()
+                    .map_err(|err| format_io_error(ruby, err))?;
+                let position = if raw_position &gt;= pushback_len {
+                    raw_position - pushback_len
+                } else {
+                    raw_position
+                };
+                let target = i128::from(position) + i128::from(offset);
+                if target &lt; 0 {
+                    return Err(Error::new(
+                        ruby.exception_runtime_error(),
+                        &quot;Cannot seek before start of stream.&quot;,
+                    ));
+                }
+                let target = i64::try_from(target).map_err(|_| {
+                    Error::new(ruby.exception_runtime_error(), &quot;Seek position overflow.&quot;)
+                })?;
+                target as u64
+            }
+            2 =&gt; {
+                // SEEK_END
+                let current_pos = reader
+                    .stream_position()
+                    .map_err(|err| format_io_error(ruby, err))?;
+                let end_pos = reader
+                    .seek(SeekFrom::End(0))
+                    .map_err(|err| format_io_error(ruby, err))?;
+                let target = i128::from(end_pos) + i128::from(offset);
+                if target &lt; 0 {
+                    let _ = reader.seek(SeekFrom::Start(current_pos));
+                    return Err(Error::new(
+                        ruby.exception_runtime_error(),
+                        &quot;Cannot seek before start of stream.&quot;,
+                    ));
+                }
+                let Ok(target) = i64::try_from(target) else {
+                    let _ = reader.seek(SeekFrom::Start(current_pos));
+                    return Err(Error::new(
+                        ruby.exception_runtime_error(),
+                        &quot;Seek position overflow.&quot;,
+                    ));
+                };
+                target as u64
+            }
+            _ =&gt; return Err(Error::new(ruby.exception_arg_error(), &quot;invalid whence&quot;)),
+        };
+
+        reader
+            .seek(SeekFrom::Start(new_reader_position))
+            .map_err(|err| format_io_error(ruby, err))?;
+        handle.pushback.clear();
+    } else {
+        return Err(Error::new(
+            ruby.exception_runtime_error(),
+            &quot;Cannot seek from end on write-only stream.&quot;,
+        ));
+    }
+
+    Ok(0)
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="sync-instance_method">
+  
+    #<strong>sync</strong>  &#x21d2; <tt>Boolean</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns the stream's sync flag.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+596
+597
+598
+599
+600
+601
+602</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 596</span>
+
+fn sync(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;bool, Error&gt; {
+    let handle = rb_self.0.borrow();
+    if let FileState::Closed = handle.state {
+        return Err(closed_stream_error(ruby));
+    }
+    Ok(handle.fmode.contains(FMode::SYNC))
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="sync=-instance_method">
+  
+    #<strong>sync=</strong>(flag)  &#x21d2; <tt>Boolean</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Sets the stream's sync flag.</p>
+<p>Enabling <code>sync</code> does not guarantee object visibility before <span class='object_link'><a href="#close-instance_method" title="OpenDal::IO#close (method)">#close</a></span>; callers must
+still close the stream to commit written data.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>flag</span>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Boolean</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+613
+614
+615
+616
+617
+618
+619
+620
+621
+622
+623
+624
+625</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 613</span>
+
+fn set_sync(ruby: &amp;Ruby, rb_self: &amp;Self, flag: Value) -&gt; Result&lt;Value, Error&gt; {
+    let mut handle = rb_self.0.borrow_mut();
+    if let FileState::Closed = handle.state {
+        return Err(closed_stream_error(ruby));
+    }
+    let bits = if flag.to_bool() {
+        handle.fmode.bits() | FMode::SYNC
+    } else {
+        handle.fmode.bits() &amp; !FMode::SYNC
+    };
+    handle.fmode = FMode::new(bits);
+    Ok(flag)
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="tell-instance_method">
+  
+    #<strong>tell</strong>  &#x21d2; <tt>Integer</tt> 
+  
+
+  
+    <span class="aliases">Also known as:
+    <span class="names"><span id='pos-instance_method'>pos</span></span>
+    </span>
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns the current reader position of the file pointer in the stream.
+May be negative if more bytes have been pushed back via <span class='object_link'><a href="#ungetbyte-instance_method" title="OpenDal::IO#ungetbyte (method)">#ungetbyte</a></span> or <span class='object_link'><a href="#ungetc-instance_method" title="OpenDal::IO#ungetc (method)">#ungetc</a></span>
+than have been read from the stream.</p>
+<p>Only supported on read streams (unlike Ruby's <code>IO#tell</code>): append-mode writers do
+not know the existing object's starting length without an extra <code>stat</code> RPC. Raises
+<code>RuntimeError</code> (rather than <code>IOError</code>) on write-only or closed streams to preserve
+backwards compatibility.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>the current reader position in bytes</p></div>
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>RuntimeError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a write-only or closed stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+1613
+1614
+1615
+1616
+1617
+1618
+1619
+1620
+1621
+1622
+1623
+1624
+1625
+1626
+1627
+1628
+1629
+1630
+1631
+1632
+1633
+1634
+1635
+1636</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 1613</span>
+
+fn tell(ruby: &amp;Ruby, rb_self: &amp;Self) -&gt; Result&lt;i64, Error&gt; {
+    let mut handle = rb_self.0.borrow_mut();
+    let pushback_len = handle.pushback.len();
+
+    match &amp;mut handle.state {
+        FileState::Reader(reader) =&gt; {
+            let raw_pos = reader
+                .stream_position()
+                .map_err(|err| format_io_error(ruby, err))?;
+            let logical_pos = i128::from(raw_pos) - (pushback_len as i128);
+            i64::try_from(logical_pos).map_err(|_| {
+                Error::new(ruby.exception_runtime_error(), &quot;Stream position overflow.&quot;)
+            })
+        }
+        FileState::Writer(_) =&gt; Err(Error::new(
+            ruby.exception_runtime_error(),
+            &quot;I/O operation failed for reading on write only file.&quot;,
+        )),
+        FileState::Closed =&gt; Err(Error::new(
+            ruby.exception_runtime_error(),
+            &quot;I/O operation failed for tell on closed stream.&quot;,
+        )),
+    }
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="to_io-instance_method">
+  
+    #<strong>to_io</strong>  &#x21d2; <tt><span class='object_link'><a href="" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Returns <code>self</code>.</p>
+
+  </div>
+</div>
+<div class="tags">
+  
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt><span class='object_link'><a href="" title="OpenDal::IO (class)">OpenDal::IO</a></span></tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+157
+158
+159</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'lib/opendal_ruby/io.rb', line 157</span>
+
+<span class='kw'>def</span> <span class='id identifier rubyid_to_io'>to_io</span>
+  <span class='kw'>self</span>
+<span class='kw'>end</span></pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="ungetbyte-instance_method">
+  
+    #<strong>ungetbyte</strong>(byte_or_string)  &#x21d2; <tt>nil</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Pushes back bytes onto the stream so subsequent reads return them first.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>byte_or_string</span>
+      
+      
+        <span class='type'>(<tt>Integer</tt>, <tt>String</tt>, <tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or non-readable stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+1328
+1329
+1330
+1331
+1332
+1333
+1334
+1335
+1336
+1337
+1338
+1339
+1340
+1341
+1342
+1343
+1344
+1345
+1346
+1347
+1348
+1349
+1350</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 1328</span>
+
+fn ungetbyte(ruby: &amp;Ruby, rb_self: &amp;Self, obj: Value) -&gt; Result&lt;(), Error&gt; {
+    {
+        let mut handle = rb_self.0.borrow_mut();
+        handle.reader_mut(ruby)?;
+    }
+
+    if obj.is_nil() {
+        return Ok(());
+    }
+
+    let bytes: Vec&lt;u8&gt; = if let Some(int) = Integer::from_value(obj) {
+        let v: i64 = int.to_i64()?;
+        vec![(v &amp; 0xff) as u8]
+    } else {
+        let s: RString = TryConvert::try_convert(obj)?;
+        s.to_bytes().to_vec()
+    };
+
+    let mut handle = rb_self.0.borrow_mut();
+    handle.reader_mut(ruby)?;
+    handle.pushback_bytes(&amp;bytes);
+    Ok(())
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="ungetc-instance_method">
+  
+    #<strong>ungetc</strong>(string_or_int)  &#x21d2; <tt>nil</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Pushes back a character or string onto the stream so subsequent reads return it first.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>string_or_int</span>
+      
+      
+        <span class='type'>(<tt>String</tt>, <tt>Integer</tt>, <tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>nil</tt>)</span>
+      
+      
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>IOError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or non-readable stream</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+1358
+1359
+1360
+1361
+1362
+1363
+1364
+1365
+1366
+1367
+1368
+1369
+1370
+1371
+1372
+1373
+1374
+1375
+1376
+1377
+1378
+1379
+1380
+1381
+1382
+1383
+1384
+1385
+1386
+1387
+1388</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 1358</span>
+
+fn ungetc(ruby: &amp;Ruby, rb_self: &amp;Self, obj: Value) -&gt; Result&lt;(), Error&gt; {
+    let ext_idx = {
+        let mut handle = rb_self.0.borrow_mut();
+        handle.reader_mut(ruby)?;
+        handle.read_encindex(ruby)
+    };
+
+    if obj.is_nil() {
+        return Ok(());
+    }
+
+    let binary_idx = ruby.ascii8bit_encindex();
+    let ext_enc = RbEncoding::from(ext_idx);
+    let s: RString = if let Some(int) = Integer::from_value(obj) {
+        let code: u32 = int.to_u32()?;
+        ruby.chr(code, ext_enc)?
+    } else {
+        let raw = RString::try_convert(obj)?;
+        if ext_idx != binary_idx &amp;&amp; raw.enc_get() != ext_idx {
+            raw.conv_enc(ext_enc)?
+        } else {
+            raw
+        }
+    };
+
+    let bytes = s.to_bytes().to_vec();
+    let mut handle = rb_self.0.borrow_mut();
+    handle.reader_mut(ruby)?;
+    handle.pushback_bytes(&amp;bytes);
+    Ok(())
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+      <div class="method_details ">
+  <h3 class="signature " id="write-instance_method">
+  
+    #<strong>write</strong>(*objects)  &#x21d2; <tt>Integer</tt> 
+  
+
+  
+
+  
+</h3><div class="docstring">
+  <div class="discussion">
+    <p>Writes one or more objects to the stream, converting non-strings via <code>#to_s</code>.</p>
+<p>Writes the resulting string bytes directly without transcoding. Raises
+<code>RuntimeError</code> instead of <code>IOError</code> on closed or read-only streams to preserve
+backwards compatibility with existing <code>OpenDal::IO</code> callers.</p>
+
+  </div>
+</div>
+<div class="tags">
+  <p class="tag_title">Parameters:</p>
+<ul class="param">
+  
+    <li>
+      
+        <span class='name'>objects</span>
+      
+      
+        <span class='type'>(<tt>Array&lt;Object&gt;</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>values to write</p></div>
+      
+    </li>
+  
+</ul>
+
+<p class="tag_title">Returns:</p>
+<ul class="return">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>Integer</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>the total number of bytes written</p></div>
+      
+    </li>
+  
+</ul>
+<p class="tag_title">Raises:</p>
+<ul class="raise">
+  
+    <li>
+      
+      
+        <span class='type'>(<tt>RuntimeError</tt>)</span>
+      
+      
+      
+        &mdash;
+        <div class='inline'><p>when operate on a closed or read-only stream, or on storage failure</p></div>
+      
+    </li>
+  
+</ul>
+
+</div><table class="source_code">
+  <tr>
+    <td>
+      <pre class="lines">
+
+
+1437
+1438
+1439
+1440
+1441
+1442
+1443
+1444
+1445
+1446
+1447
+1448
+1449
+1450
+1451
+1452
+1453
+1454
+1455
+1456
+1457
+1458
+1459
+1460
+1461
+1462
+1463
+1464
+1465
+1466
+1467
+1468
+1469
+1470
+1471
+1472
+1473
+1474
+1475
+1476</pre>
+    </td>
+    <td>
+      <pre class="code"><span class="info file"># File 'src/io.rs', line 1437</span>
+
+fn write(ruby: &amp;Ruby, rb_self: &amp;Self, args: &amp;[Value]) -&gt; Result&lt;usize, Error&gt; {
+        {
+            let handle = rb_self.0.borrow();
+            if !matches!(handle.state, FileState::Writer(_)) {
+                return Err(Error::new(
+                    ruby.exception_runtime_error(),
+                    &quot;I/O operation failed for writing on read-only file.&quot;,
+                ));
+            }
+        }
+
+        // Convert all arguments while no `RefCell` borrow is held so custom `#to_s`
+        // implementations cannot trigger borrow conflicts.
+        let mut chunks = Vec::with_capacity(args.len());
+        for &amp;arg in args {
+            let s = arg.to_r_string()?;
+            chunks.push(s.to_bytes());
+        }
+
+        let mut handle = rb_self.0.borrow_mut();
+        if let FileState::Writer(writer) = &amp;mut handle.state {
+            let mut total_written = 0usize;
+            for bytes in chunks {
+                let len = bytes.len();
+                if len &gt; 0 {
+                    writer
+                        .write(bytes)
+                        .map_err(|err| format_magnus_error(ruby, err))?;
+                    total_written += len;
+                }
+            }
+            Ok(total_written)
+        } else {
+            Err(Error::new(
+                ruby.exception_runtime_error(),
+                &quot;I/O operation failed for writing on read-only file.&quot;,
+            ))
+        }
+    }
+}</pre>
+    </td>
+  </tr>
+</table>
+</div>
+    
+  </div>
+
+</div>
+
+      <div id="footer">
+  Generated on Sat Jan  2 18:53:13 2027 by
+  <a href="https://yardoc.org" title="Yay! A Ruby Documentation Tool" target="_parent">yard</a>
+  0.9.49 (ruby-4.0.10).
+</div>
+
+    </div>
+  </body>
+</html>

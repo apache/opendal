@@ -1,0 +1,41 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="The portable contract for resuming a listing."><title>opendal::docs::specs::list_resumption - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../../../" data-static-root-path="../../../../static.files/" data-current-crate="opendal" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0-nightly (1303417c4 2026-09-21)" data-channel="nightly" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js"><script src="../../../../static.files/storage-41dd4d93.js"></script><script defer="" src="../sidebar-items.js"></script><script defer="" src="../../../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module list_resumption</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><a class="logo-container" href="../../../../opendal/index.html"><img src="/img/logo.svg" alt="logo"></a><h2><a href="../../../../opendal/index.html">opendal</a><span class="version">0.60.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module list_<wbr>resumption</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#list-resumption" title="List resumption">List resumption</a><ul><li><a href="#using-a-checkpoint" title="Using a checkpoint">Using a checkpoint</a></li><li><a href="#page-boundaries-and-consistency" title="Page boundaries and consistency">Page boundaries and consistency</a></li><li><a href="#errors" title="Errors">Errors</a></li></ul></li></ul></section><div id="rustdoc-modnav"><h2><a href="../index.html">In opendal::<wbr>docs::<wbr>specs</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../../../index.html">opendal</a>::<wbr><a href="../../index.html">docs</a>::<wbr><a href="../index.html">specs</a></div><h1>Module <span>list_<wbr>resumption</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"></span></div><details class="toggle top-doc" open=""><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>The portable contract for resuming a listing.</p>
+<h2 id="list-resumption"><a class="doc-anchor" href="#list-resumption">§</a>List resumption</h2>
+<p>A stack with <code>list_with_resume_token</code> can continue a native listing after the
+caller closes the handle or restarts the process. Save the opaque string
+returned by <code>resume_token</code> after processing an entry. A new listing with that
+token starts at the next entry. Reading the checkpoint performs no I/O.</p>
+<h3 id="using-a-checkpoint"><a class="doc-anchor" href="#using-a-checkpoint">§</a>Using a checkpoint</h3>
+<ul>
+<li>Before the first read, the handle returns a start token or the supplied token.
+This also applies to an empty listing. Only a read that observes the end of
+the listing makes the checkpoint absent. Reading the last entry alone does
+not establish the end.</li>
+<li>Reuse the same service, root, path and options, including page size, traversal,
+version and deletion settings. Omit <code>start_after</code> when resuming, even if the
+original scan used it. OpenDAL does not compare requests across handles.</li>
+<li>Treat the token as sensitive. Do not parse, construct, edit or log it.
+OpenDAL keeps no session registry. The service determines cursor validity
+and expiration. OpenDAL propagates service errors when it uses a cursor.</li>
+</ul>
+<h3 id="page-boundaries-and-consistency"><a class="doc-anchor" href="#page-boundaries-and-consistency">§</a>Page boundaries and consistency</h3>
+<p>When a page has a successor and no entries remain buffered, the next request
+uses the successor cursor directly. Otherwise, resumption fetches the current
+page again and skips the entries already consumed. This includes a final page
+with no successor before the caller observes the end. An empty page with a
+successor does not end the listing.</p>
+<p>A checkpoint provides no snapshot or ordering guarantee. If the caller has
+consumed <code>n</code> entries in a page, changes earlier in that page can cause replay
+to duplicate or omit up to <code>n</code> entries. The skip can span pages if a page
+shrinks. Applications that need exactly-once processing must account for
+changes to the listing and coordinate saved progress with their own side effects.</p>
+<h3 id="errors"><a class="doc-anchor" href="#errors">§</a>Errors</h3>
+<ul>
+<li>Combining <code>start_after</code> and <code>resume_token</code> or supplying a malformed OpenDAL
+checkpoint returns <code>ConfigInvalid</code>.</li>
+<li>Unsupported stacks and modes, including simulated glob and recursive
+traversal, reject a supplied token with <code>Unsupported</code>. Their handles also
+return <code>Unsupported</code> when queried for a checkpoint, even after exhaustion.</li>
+<li>Reading a checkpoint while a read is pending or after a terminal stream
+error returns <code>Unexpected</code>. Cancelling a wait can leave a read pending.</li>
+</ul>
+</div></details></section></div></main></body></html>

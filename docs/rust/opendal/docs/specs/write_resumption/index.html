@@ -1,0 +1,46 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Write resumption"><title>opendal::docs::specs::write_resumption - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../../../" data-static-root-path="../../../../static.files/" data-current-crate="opendal" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0-nightly (1303417c4 2026-09-21)" data-channel="nightly" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js"><script src="../../../../static.files/storage-41dd4d93.js"></script><script defer="" src="../sidebar-items.js"></script><script defer="" src="../../../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module write_resumption</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><a class="logo-container" href="../../../../opendal/index.html"><img src="/img/logo.svg" alt="logo"></a><h2><a href="../../../../opendal/index.html">opendal</a><span class="version">0.60.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module write_<wbr>resumption</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#write-resumption" title="Write resumption">Write resumption</a><ul><li><a href="#saving-a-checkpoint" title="Saving a checkpoint">Saving a checkpoint</a></li><li><a href="#restarting-a-transfer" title="Restarting a transfer">Restarting a transfer</a></li><li><a href="#errors" title="Errors">Errors</a></li></ul></li></ul></section><div id="rustdoc-modnav"><h2><a href="../index.html">In opendal::<wbr>docs::<wbr>specs</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../../../index.html">opendal</a>::<wbr><a href="../../index.html">docs</a>::<wbr><a href="../index.html">specs</a></div><h1>Module <span>write_<wbr>resumption</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"></span></div><details class="toggle top-doc" open=""><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><h2 id="write-resumption"><a class="doc-anchor" href="#write-resumption">§</a>Write resumption</h2>
+<p>A stack with <code>write_with_resume_token</code> can reopen an interrupted upload in
+another process. A <code>WriteResumeToken</code> is an opaque serializable checkpoint.
+<code>token.offset()</code> is the exact length of the contiguous prefix the writer has
+confirmed, starting at byte zero.</p>
+<h3 id="saving-a-checkpoint"><a class="doc-anchor" href="#saving-a-checkpoint">§</a>Saving a checkpoint</h3>
+<p>Reading a checkpoint performs no I/O. A fresh writer returns no token until
+it has enough state to reopen the upload. A session can have a checkpoint
+at offset zero. Small writes may finish in a single request without ever
+producing a checkpoint.</p>
+<p>Save updated tokens as writes progress. A successful write can leave bytes
+buffered or in flight. Parts that finish out of order do not advance the
+offset across a gap. A failed write or close may still leave a usable
+checkpoint. Save it before dropping the writer or handing it to an adapter
+that takes ownership.</p>
+<p>Serialize and store the checkpoint privately with the source and destination
+identity using any <code>serde</code> format. Tokens can contain sensitive upload
+identifiers and grow with the number of parts. Do not construct or inspect
+the serialized fields directly, and use only checkpoints from a trusted
+source.</p>
+<h3 id="restarting-a-transfer"><a class="doc-anchor" href="#restarting-a-transfer">§</a>Restarting a transfer</h3>
+<ol>
+<li>Stop the previous writer. Keep the source unchanged and use one writer
+at a time. Deserialize the saved checkpoint and reopen the same service,
+root and path with matching metadata, conditions and checksum intent.</li>
+<li>Opening validates the checkpoint locally. It never lists remote parts or
+discovers bytes beyond the saved prefix. Replay the source starting at
+<code>token.offset()</code>, even if later writes had succeeded. Chunk size and
+concurrency can change within service limits.</li>
+<li>Close to commit the complete object, or abort to request cleanup.
+Successful close or abort clears the writer’s checkpoint. Discard saved
+copies. Dropping a writer leaves cleanup to the service or caller.</li>
+</ol>
+<p>A checkpoint does not guarantee that the upload still exists. An expired
+or already committed upload can fail during subsequent I/O. If the outcome
+of an earlier commit is uncertain, verify the destination before retrying.</p>
+<h3 id="errors"><a class="doc-anchor" href="#errors">§</a>Errors</h3>
+<ul>
+<li>An invalid or incompatible checkpoint returns <code>ConfigInvalid</code>. OpenDAL does
+not compare destination or options across handles; the caller is responsible
+for matching the service, root, path and options.</li>
+<li>Combining append and a checkpoint returns <code>ConfigInvalid</code>.</li>
+<li>Unsupported stacks return <code>Unsupported</code> for checkpoint access or resumption.
+One-shot writes and presigned writes reject checkpoints with <code>Unsupported</code>.</li>
+</ul>
+</div></details></section></div></main></body></html>

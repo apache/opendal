@@ -38,6 +38,7 @@ OpenDAL WebHDFS is optimized for Hadoop Distributed File System (HDFS) versions 
 This involves two API calls in webhdfs, where the initial `put` call to the namenode is redirected to the datanode handling the file data.
 The optional `noredirect` flag can be set to prevent redirection. If used, the API response body contains the datanode URL, which is then utilized for the subsequent `put` call with the actual file data.
 OpenDAL automatically sets the `noredirect` flag with the first `put` call. This feature is supported starting from HDFS version 2.9.
+HttpFS supports the flag since Hadoop 3.2.1. Writes and appends through an older HttpFS fail.
 
 ### Multi-Write Support
 

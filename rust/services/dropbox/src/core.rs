@@ -635,6 +635,8 @@ pub fn parse_dropbox_error_summary(summary: &str) -> Option<(ErrorKind, bool)> {
         || summary.starts_with("from_lookup/not_found")
     {
         Some((ErrorKind::NotFound, false))
+    } else if summary == "to/conflict/folder" || summary.starts_with("to/conflict/folder/") {
+        Some((ErrorKind::IsADirectory, false))
     } else if summary.starts_with("path/conflict") {
         Some((ErrorKind::AlreadyExists, false))
     } else if summary.starts_with("too_many_write_operations") {
@@ -822,6 +824,112 @@ mod tests {
         }
         assert!(err.message().contains("OAuth token response"));
         assert_eq!(requests.lock().unwrap().len(), 1);
+        Ok(())
+    }
+
+    struct FixedConflictTransport {
+        body: String,
+    }
+
+    impl HttpTransport for FixedConflictTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            assert!(
+                matches!(req.uri().path(), "/2/files/copy_v2" | "/2/files/move_v2"),
+                "unexpected Dropbox request to {}",
+                req.uri().path()
+            );
+            Ok(Response::builder()
+                .status(StatusCode::CONFLICT)
+                .header(CONTENT_LENGTH, self.body.len())
+                .body(HttpBody::from_buffer(Buffer::from(self.body.clone())))
+                .unwrap())
+        }
+    }
+
+    fn operator_with_conflict(body: String) -> Result<Operator> {
+        Ok(
+            Operator::new(Dropbox::default().root("/").access_token("fixture-access"))?
+                .with_context(
+                    OperationContext::new()
+                        .with_http_transport(HttpTransporter::new(FixedConflictTransport { body })),
+                ),
+        )
+    }
+
+    #[tokio::test]
+    async fn copy_and_rename_map_folder_conflict_to_is_a_directory() -> Result<()> {
+        for summary in [
+            "to/conflict/folder",
+            "to/conflict/folder/",
+            "to/conflict/folder/..",
+        ] {
+            let body = serde_json::json!({
+                "error_summary": summary,
+                "error": {
+                    ".tag": "to",
+                    "to": {
+                        ".tag": "conflict",
+                        "conflict": { ".tag": "folder" }
+                    }
+                }
+            })
+            .to_string();
+            let op = operator_with_conflict(body)?;
+
+            let copy_err = op.copy("src", "p").await.unwrap_err();
+            assert_eq!(copy_err.kind(), ErrorKind::IsADirectory, "{summary}");
+            assert!(!copy_err.is_temporary(), "{summary}");
+
+            let rename_err = op.rename("src", "p").await.unwrap_err();
+            assert_eq!(rename_err.kind(), ErrorKind::IsADirectory, "{summary}");
+            assert!(rename_err.is_permanent(), "{summary}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn folder_conflict_mapping_preserves_unrelated_errors() -> Result<()> {
+        for (summary, expected_kind) in [
+            ("to/conflict/file/", ErrorKind::Unexpected),
+            ("to/conflict/file_ancestor/", ErrorKind::Unexpected),
+            ("to/conflict/folder_other/", ErrorKind::Unexpected),
+            ("from_lookup/not_found/", ErrorKind::NotFound),
+        ] {
+            let body = serde_json::json!({ "error_summary": summary }).to_string();
+            let op = operator_with_conflict(body)?;
+
+            let copy_err = op.copy("src", "p").await.unwrap_err();
+            assert_eq!(copy_err.kind(), expected_kind, "{summary}");
+            assert!(!copy_err.is_temporary(), "{summary}");
+
+            let rename_err = op.rename("src", "p").await.unwrap_err();
+            assert_eq!(rename_err.kind(), expected_kind, "{summary}");
+            assert!(rename_err.is_permanent(), "{summary}");
+        }
+
+        struct CreateDirConflictTransport;
+
+        impl HttpTransport for CreateDirConflictTransport {
+            async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+                let body = match req.uri().path() {
+                    "/2/files/get_metadata" => r#"{"error_summary":"path/not_found/"}"#,
+                    "/2/files/create_folder_v2" => r#"{"error_summary":"path/conflict/folder/"}"#,
+                    path => panic!("unexpected Dropbox request to {path}"),
+                };
+                Ok(Response::builder()
+                    .status(StatusCode::CONFLICT)
+                    .header(CONTENT_LENGTH, body.len())
+                    .body(HttpBody::from_buffer(Buffer::from(body)))
+                    .unwrap())
+            }
+        }
+
+        let op = Operator::new(Dropbox::default().root("/").access_token("fixture-access"))?
+            .with_context(
+                OperationContext::new()
+                    .with_http_transport(HttpTransporter::new(CreateDirConflictTransport)),
+            );
+        op.create_dir("p/").await?;
         Ok(())
     }
 }

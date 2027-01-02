@@ -154,6 +154,27 @@ components and supply your own credentials, context and layers.
 See [Operator configuration](../../04-specifications/04-operator-configuration.mdx)
 for precedence and errors.
 
+## Executors
+
+An `AsyncOperator` runs on a shared default executor unless you pass it an
+`AsyncExecutor`. A dedicated executor doesn't give the operator its own HTTP
+connection pool. By default, operators for services such as S3 share HTTP
+connections, even across executors.
+
+A connection depends on the executor that opened it. Operators, resources created
+from them, and operations in progress keep their executor alive. A dedicated
+executor also stays alive until you close it. Once nothing keeps an executor
+alive, it shuts down, and requests from other operators that are using its
+connections can fail. Bind all operators that share connections to the same
+long-lived executor, or let them all use the default.
+
+Don't block in completion callbacks. They can run on the executor's threads, and
+blocking those can stall requests from other executors that use its connections.
+
+If you need several executors, give each operator its own HTTP connections. Set
+at least one supported `context.http.*` option when you construct it, for example
+`conf.put("context.http.connect_timeout", "10s")`.
+
 ## Local development and tests
 
 Use `Operator.of("fs", java.util.Collections.singletonMap("root", "/tmp/opendal"))`

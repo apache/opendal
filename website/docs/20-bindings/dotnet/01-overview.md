@@ -105,9 +105,8 @@ operators that reuse the connection can then fail. Bind all operators that share
 connections to the same long-lived executor, or let them all use the shared
 default.
 
-If you need several executors, bindings built with the upcoming Rust 0.61 let you
-give an operator its own HTTP connections. Set at least one supported
-`context.http.*` option when you construct it, for example
+If you need several executors, give each operator its own HTTP connections. Set
+at least one supported `context.http.*` option when you construct it, for example
 `["context.http.connect_timeout"] = "10s"`.
 
 ## Build from source

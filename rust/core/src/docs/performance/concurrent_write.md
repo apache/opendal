@@ -110,8 +110,10 @@ at once, and commits them with `PutBlockList`. Without `chunk`, a non-empty
 range is staged as one block. Empty ranges use a single empty `PutBlob`.
 
 Google Cloud Storage (`gcs`) streams unconditional ranges up to the effective
-`chunk` size (5 MiB by default) in one request, and uploads larger unconditional
-ranges as concurrent XML multipart parts (up to 10,000 parts). Conditional
+`chunk` size (5 MiB by default) in one JSON media request unless object metadata
+or `default_storage_class` requires a resumable session. Sessions stream chunks
+of up to 8 MiB sequentially. Larger unconditional ranges use concurrent XML
+multipart uploads (up to 10,000 parts). Conditional
 writes (`if_not_exists`, `if_version_match`, `if_version_not_match`) stream
 sequentially through the JSON media or resumable upload API in 8 MiB chunks and
 ignore `chunk` and `concurrent`.

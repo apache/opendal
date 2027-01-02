@@ -213,11 +213,10 @@ impl GcsBuilder {
     /// - `projectPrivate`
     /// - `publicRead`
     ///
-    /// Presigning a PUT, initiating an XML multipart upload, or performing an
-    /// unconditional single-shot streamed write with metadata or
-    /// `default_storage_class` returns [`ErrorKind::ConfigInvalid`] for any
-    /// other nonempty value. JSON API requests pass the configured value to GCS
-    /// for validation.
+    /// An invalid nonempty value returns [`ErrorKind::ConfigInvalid`] when
+    /// presigning a PUT, initiating an XML multipart upload, or streaming an
+    /// unconditional write with metadata or `default_storage_class`. Other
+    /// JSON requests pass the configured value to GCS for validation.
     pub fn predefined_acl(mut self, acl: &str) -> Self {
         if !acl.is_empty() {
             self.config.predefined_acl = Some(acl.to_string())
@@ -550,6 +549,7 @@ impl Service for GcsBackend {
         let conditional = args.if_not_exists()
             || args.if_version_match().is_some()
             || args.if_version_not_match().is_some();
+        let mut use_resumable = conditional || args.checksum().is_some();
         if let Some((size, chunk)) = args.source() {
             if args.append() || args.checksum().is_some() || args.resume_token().is_some() {
                 return Err(Error::new(
@@ -580,9 +580,22 @@ impl Service for GcsBackend {
                     )
                     .with_operation(Operation::Write));
                 }
+                // XML PUT can return an ETag that JSON reads and stats reject.
+                // A resumable session streams the body and returns a JSON ETag.
+                if size <= chunk
+                    && !self
+                        .core
+                        .gcs_insert_request_metadata(&args, None)
+                        .is_empty()
+                {
+                    if let Some(acl) = &self.core.predefined_acl {
+                        parse_predefined_acl(acl)?;
+                    }
+                    use_resumable = true;
+                }
             }
         }
-        let output: GcsWriters = if conditional || args.checksum().is_some() {
+        let output: GcsWriters = if use_resumable {
             TwoWays::Two(ResumableWriter::new(
                 self.core.clone(),
                 ctx.clone(),

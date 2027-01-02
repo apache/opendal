@@ -66,11 +66,14 @@ in memory. Reader writes require a native target and an HTTP transport that
 implements `fetch_stream`; otherwise, the write returns `Unsupported`.
 
 Unconditional writes up to the effective `chunk` size (5 MiB by default, up to
-5 GiB), including empty ranges, stream in a single request (JSON `uploadType=media`
-when no object metadata headers are set, or XML `PUT` when metadata headers or
-`default_storage_class` are set). Larger unconditional ranges use GCS XML
-multipart uploads (up to 10,000 parts), and `concurrent` controls how many parts
-stream in parallel.
+5 GiB), including empty ranges, use the JSON API. Without object metadata or
+`default_storage_class`, the writer streams one `uploadType=media` request.
+With either option, it opens a resumable session and streams the data in
+chunks of up to 8 MiB. Both paths return a JSON ETag that the caller can
+pass to `if_match` on reads and stats.
+
+Larger unconditional ranges use GCS XML multipart uploads (up to 10,000 parts).
+The `concurrent` option controls how many parts stream in parallel.
 
 Conditional writes (`if_not_exists`, `if_version_match`, `if_version_not_match`)
 stream through the GCS JSON API: `if_not_exists` and `if_version_match` ranges up
@@ -91,9 +94,9 @@ errors and refused connections), pre-EOF source failures, redirects, and
 explicit pre-commit HTTP 429 (`RateLimited`) rejections, while commits with an
 unknown outcome (such as a lost response before headers arrive, a failed
 response body read, a gateway 5xx error, or a canceled close) are marked
-persistent and are not replayed by `RetryLayer`. Conditional writes reconcile
-lost replies using `X-Goog-Gcs-Idempotency-Token` or resumable session status
-queries.
+persistent and are not replayed by `RetryLayer`. Resumable uploads check
+session status after a lost final reply. Conditional media uploads use
+`X-Goog-Gcs-Idempotency-Token` for retries.
 
 ## CRC32C checksums
 

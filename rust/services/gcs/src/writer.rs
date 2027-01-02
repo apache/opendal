@@ -34,9 +34,7 @@ use super::core::GcsCore;
 use super::core::InitiateMultipartUploadResult;
 use super::core::constants::GCS_MAX_OBJECT_SIZE;
 use super::core::constants::X_GOOG_GENERATION;
-use super::core::constants::X_GOOG_HASH;
 use super::core::is_connection_refused;
-use super::core::parse_crc32c;
 use super::core::parse_error;
 use super::core::persist_if_temporary;
 use opendal_core::raw::*;
@@ -156,43 +154,11 @@ impl HttpTransport for PutTransport {
     }
 }
 
-fn parse_xml_upload_metadata(path: &str, headers: &http::HeaderMap) -> Result<Metadata> {
-    let mut metadata = if path.ends_with('/') {
-        MetadataBuilder::dir()
-    } else {
-        MetadataBuilder::unknown()
-    };
-    if let Some(etag) = parse_etag(headers)?.filter(|v| !v.is_empty()) {
-        metadata.etag(etag);
-    }
-    if let Some(generation) =
-        parse_header_to_str(headers, X_GOOG_GENERATION)?.filter(|v| !v.is_empty())
-    {
-        metadata.version(generation);
-    }
-    for value in headers
-        .get_all(X_GOOG_HASH)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-    {
-        for hash in value.split(',') {
-            let hash = hash.trim();
-            if let Some(md5) = hash.strip_prefix("md5=").filter(|v| !v.is_empty()) {
-                metadata.content_md5(md5);
-            } else if let Some(checksum) = hash.strip_prefix("crc32c=").and_then(parse_crc32c) {
-                metadata.checksum(checksum);
-            }
-        }
-    }
-    Ok(metadata.build())
-}
-
 pub struct GcsWriter {
     core: Arc<GcsCore>,
     ctx: OperationContext,
     path: String,
     op: OpWrite,
-    source_used: AtomicBool,
     commit_attempted: Arc<AtomicBool>,
 }
 
@@ -203,7 +169,6 @@ impl GcsWriter {
             ctx,
             path: path.to_string(),
             op,
-            source_used: AtomicBool::new(false),
             commit_attempted: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -290,23 +255,14 @@ impl oio::MultipartWrite for GcsWriter {
             .end
             .checked_sub(range.start)
             .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "inverted upload range"))?;
-        let use_json_media = self
-            .core
-            .gcs_insert_request_metadata(&self.op, None)
-            .is_empty();
-        let req = if use_json_media {
-            self.core.gcs_insert_object_request(
-                &self.path,
-                Some(size),
-                &self.op,
-                Buffer::new(),
-                None,
-                None,
-            )?
-        } else {
-            self.core
-                .gcs_insert_object_xml_source_request(&self.path, size, &self.op)?
-        };
+        let req = self.core.gcs_insert_object_request(
+            &self.path,
+            Some(size),
+            &self.op,
+            Buffer::new(),
+            None,
+            None,
+        )?;
         let transport = HttpTransporter::new(PutTransport {
             inner: self.ctx.http_transport().clone(),
             commit_attempted: self.commit_attempted.clone(),
@@ -318,11 +274,7 @@ impl oio::MultipartWrite for GcsWriter {
         {
             Ok(resp) => match resp.status() {
                 StatusCode::CREATED | StatusCode::OK => {
-                    if use_json_media {
-                        GcsCore::build_metadata_from_object_response(&self.path, resp.into_body())
-                    } else {
-                        parse_xml_upload_metadata(&self.path, resp.headers())
-                    }
+                    GcsCore::build_metadata_from_object_response(&self.path, resp.into_body())
                 }
                 _ => Err(self.finish_commit_error(parse_error(
                     ErrorContext::new(ServiceOperation("InsertObject"))
@@ -411,7 +363,6 @@ impl oio::MultipartWrite for GcsWriter {
                 "GCS reader input does not support resume_token or write checksums",
             ));
         }
-        self.source_used.store(true, Ordering::Relaxed);
         // Gcs requires part number must between [1..=10000]
         let part_number = part_number + 1;
         let size = range
@@ -461,7 +412,7 @@ impl oio::MultipartWrite for GcsWriter {
             })
             .collect();
 
-        let guard_commit = self.op.source().is_some() || self.source_used.load(Ordering::Relaxed);
+        let guard_commit = self.op.source().is_some();
         let resp = if guard_commit {
             self.core
                 .gcs_complete_multipart_upload_guarded(
@@ -2936,6 +2887,7 @@ mod write_source_tests {
     enum WriterWrapMode {
         Retry(usize),
         SkipSource,
+        CancelClose,
     }
 
     #[derive(Debug, Clone, Copy)]
@@ -3036,7 +2988,7 @@ mod write_source_tests {
         async fn write(&mut self, bs: Buffer) -> Result<()> {
             let mut left = match self.mode {
                 WriterWrapMode::Retry(n) => n,
-                WriterWrapMode::SkipSource => 0,
+                WriterWrapMode::SkipSource | WriterWrapMode::CancelClose => 0,
             };
             loop {
                 match self.inner.write_dyn(bs.clone()).await {
@@ -3054,6 +3006,7 @@ mod write_source_tests {
         ) -> Result<()> {
             let mut left = match self.mode {
                 WriterWrapMode::SkipSource => return Ok(()),
+                WriterWrapMode::CancelClose => 0,
                 WriterWrapMode::Retry(n) => n,
             };
             loop {
@@ -3073,6 +3026,17 @@ mod write_source_tests {
             let mut left = match self.mode {
                 WriterWrapMode::Retry(n) => n,
                 WriterWrapMode::SkipSource => 0,
+                WriterWrapMode::CancelClose => {
+                    // The scripted transport yields after accepting the commit.
+                    let mut first = std::pin::pin!(self.inner.close_dyn());
+                    assert!(
+                        first
+                            .as_mut()
+                            .poll(&mut TaskContext::from_waker(Waker::noop()))
+                            .is_pending()
+                    );
+                    0
+                }
             };
             loop {
                 match self.inner.close_dyn().await {
@@ -3148,7 +3112,7 @@ mod write_source_tests {
     }
 
     #[tokio::test]
-    async fn write_source_unconditional_single_shot_json_media_and_xml_metadata() -> Result<()> {
+    async fn write_source_unconditional_json_media_and_resumable_metadata() -> Result<()> {
         // 1. Metadata-free (non-empty and empty) uses JSON uploadType=media via fetch_stream.
         for (range, expected_body) in [(1..5, b"bcde".as_slice()), (2..2, b"".as_slice())] {
             let transport = ScriptedStreamTransport::new(vec![ok_json(
@@ -3190,17 +3154,16 @@ mod write_source_tests {
             assert_eq!(&recorded[0].body[..], expected_body);
         }
 
-        // 2. Metadata-bearing single-shot uses XML PUT with GCS path encoding so dot-segments
-        //    such as `album/../photo.jpg` target the same object name as metadata-free JSON writes.
-        let transport = ScriptedStreamTransport::new(vec![reply_headers(
-            StatusCode::OK,
-            &[
-                ("etag", "\"xml-etag\""),
-                (X_GOOG_GENERATION, "99"),
-                (X_GOOG_HASH, "crc32c=z8aakA==, md5=xmlmd5"),
-            ],
-            Bytes::new(),
-        )]);
+        // 2. A metadata-bearing upload must return a token usable by JSON reads and stats.
+        let transport = ScriptedStreamTransport::new(vec![
+            session_ok(),
+            ok_json(
+                4,
+                r#""etag":"json-etag","generation":"99","md5Hash":"object-md5","crc32c":"z8aakA==""#,
+            ),
+            reply_headers(StatusCode::OK, &[("content-length", "4")], "bcde"),
+            ok_json(4, r#""etag":"json-etag","generation":"99""#),
+        ]);
         let requests = transport.requests.clone();
         let op = gcs_stream_operator(
             gcs_token_builder()
@@ -3219,9 +3182,9 @@ mod write_source_tests {
             .user_metadata([("env".to_string(), "prod".to_string())])
             .await?;
         assert_eq!(meta.content_length(), 4);
-        assert_eq!(meta.etag(), Some("\"xml-etag\""));
+        assert_eq!(meta.etag(), Some("json-etag"));
         assert_eq!(meta.version(), Some("99"));
-        assert_eq!(meta.content_md5(), Some("xmlmd5"));
+        assert_eq!(meta.content_md5(), Some("object-md5"));
         assert_eq!(
             meta.checksum(),
             Some(Checksum::new(
@@ -3230,34 +3193,65 @@ mod write_source_tests {
             ))
         );
 
+        let etag = meta.etag().unwrap();
+        let data = op.read_with("album/../photo.jpg").if_match(etag).await?;
+        assert_eq!(data.to_bytes(), "bcde");
+        let stat = op.stat_with("album/../photo.jpg").if_match(etag).await?;
+        assert_eq!(stat.version(), meta.version());
+
         {
             let recorded = requests.lock().unwrap();
-            assert_eq!(recorded.len(), 1);
-            assert!(recorded[0].streamed);
-            assert_eq!(recorded[0].method, http::Method::PUT);
-            assert_eq!(
-                recorded[0].uri,
-                "https://storage.googleapis.com/test-bucket/album%2F..%2Fphoto.jpg"
+            assert_eq!(recorded.len(), 4);
+            let init = &recorded[0];
+            assert!(!init.streamed);
+            assert_eq!(init.method, http::Method::POST);
+            assert!(init.uri.contains("uploadType=resumable"));
+            assert!(init.uri.contains("name=album%2F..%2Fphoto.jpg"));
+            assert!(init.uri.contains("userProject=bill-proj"));
+            assert!(init.uri.contains("predefinedAcl=publicRead"));
+            let metadata: serde_json::Value = serde_json::from_slice(&init.body).unwrap();
+            assert_eq!(metadata["contentType"], "text/plain");
+            assert_eq!(metadata["contentDisposition"], "inline");
+            assert_eq!(metadata["contentEncoding"], "gzip");
+            assert_eq!(metadata["cacheControl"], "max-age=60");
+            assert_eq!(metadata["metadata"]["env"], "prod");
+            assert_eq!(metadata["storageClass"], "NEARLINE");
+            let upload = &recorded[1];
+            assert!(upload.streamed);
+            assert_eq!(upload.uri, SESSION_URI);
+            assert_eq!(upload.method, http::Method::PUT);
+            assert_eq!(upload.headers[CONTENT_LENGTH], "4");
+            assert_eq!(&upload.body[..], b"bcde");
+            for get in &recorded[2..] {
+                assert_eq!(get.method, http::Method::GET);
+                assert_eq!(get.headers[http::header::IF_MATCH], etag);
+            }
+        }
+
+        // The storage class alone requires a session, even for an empty range.
+        {
+            let transport = ScriptedStreamTransport::new(vec![
+                session_ok(),
+                ok_json(0, r#""etag":"empty","generation":"100""#),
+            ]);
+            let requests = transport.requests.clone();
+            let op = gcs_stream_operator(
+                gcs_token_builder().default_storage_class("STANDARD"),
+                transport,
             );
-            assert_eq!(recorded[0].headers[CONTENT_LENGTH], "4");
+            let meta = op.write("empty.bin", (reader.clone(), 2..2)).await?;
+            assert_eq!(meta.etag(), Some("empty"));
+            assert_eq!(meta.version(), Some("100"));
+            let recorded = requests.lock().unwrap();
+            assert_eq!(recorded.len(), 2);
+            assert!(recorded[0].uri.contains("uploadType=resumable"));
+            let init: serde_json::Value = serde_json::from_slice(&recorded[0].body).unwrap();
+            assert_eq!(init["storageClass"], "STANDARD");
             assert_eq!(
-                recorded[0].headers[http::header::CONTENT_TYPE],
-                "text/plain"
+                recorded[1].headers[http::header::CONTENT_RANGE],
+                "bytes */0"
             );
-            assert_eq!(
-                recorded[0].headers[http::header::CONTENT_DISPOSITION],
-                "inline"
-            );
-            assert_eq!(recorded[0].headers[http::header::CONTENT_ENCODING], "gzip");
-            assert_eq!(
-                recorded[0].headers[http::header::CACHE_CONTROL],
-                "max-age=60"
-            );
-            assert_eq!(recorded[0].headers["x-goog-meta-env"], "prod");
-            assert_eq!(recorded[0].headers["x-goog-acl"], "public-read");
-            assert_eq!(recorded[0].headers["x-goog-storage-class"], "NEARLINE");
-            assert_eq!(recorded[0].headers["x-goog-user-project"], "bill-proj");
-            assert_eq!(&recorded[0].body[..], b"bcde");
+            assert!(recorded[1].streamed && recorded[1].body.is_empty());
         }
 
         // 3. Post-2xx response-body read failure on write_once_source is marked persistent.
@@ -3761,7 +3755,8 @@ mod write_source_tests {
         for (if_not_exists, content_type, range, expect_session_cancel) in [
             (false, None, 0..4, false),
             (false, None, 0..0, false),
-            (false, Some("text/plain"), 0..4, false),
+            (false, Some("text/plain"), 0..4, true),
+            (false, Some("text/plain"), 0..0, true),
             (true, None, 0..4, false),
             (true, None, 0..0, false),
             (true, Some("text/plain"), 0..0, true),
@@ -4113,27 +4108,6 @@ mod write_source_tests {
     async fn write_source_commit_guards_pre_dispatch_retries_and_source_errors() -> Result<()> {
         let reader = memory_reader(b"0123456789abcdef", 2).await?;
         let source = pattern_src(16, 4);
-        let ok_xml = || {
-            reply_headers(
-                StatusCode::OK,
-                &[
-                    ("etag", ""),
-                    (X_GOOG_GENERATION, ""),
-                    (X_GOOG_HASH, "md5=, crc32c=invalid"),
-                ],
-                Bytes::new(),
-            )
-        };
-
-        // 0. parse_xml_upload_metadata ignores empty etag, generation, and md5 values.
-        {
-            let ScriptedStreamReply::Response(resp) = ok_xml() else {
-                unreachable!()
-            };
-            let meta = parse_xml_upload_metadata("file.bin", resp.headers())?;
-            assert!(meta.etag().is_none() && meta.version().is_none());
-            assert!(meta.content_md5().is_none() && meta.checksum().is_none());
-        }
 
         // 1. Existing buffered single-shot and multipart writes preserve pre-dispatch retries.
         for first_reply in [ScriptedStreamReply::LostHeaders, rate_limited()] {
@@ -4187,38 +4161,44 @@ mod write_source_tests {
             assert_eq!(requests.lock().unwrap().len(), 1);
         }
 
-        for (range, content_type, first_reply, ok_resp) in [
+        for (range, first_reply, ok_resp) in [
+            (0..4, ScriptedStreamReply::FailBeforeBody, ok_json(4, "")),
+            (0..0, ScriptedStreamReply::ConnectionRefused, ok_json(0, "")),
+            (0..4, rate_limited(), ok_json(4, "")),
             (
                 0..4,
-                None,
-                ScriptedStreamReply::FailBeforeBody,
-                ok_json(4, ""),
-            ),
-            (
-                0..0,
-                None,
-                ScriptedStreamReply::ConnectionRefused,
-                ok_json(0, ""),
-            ),
-            (0..4, None, rate_limited(), ok_json(4, "")),
-            (
-                0..4,
-                None,
                 ScriptedStreamReply::BrokenBody(StatusCode::TOO_MANY_REQUESTS),
                 ok_json(4, ""),
             ),
-            (0..4, Some("text/plain"), rate_limited(), ok_xml()),
         ] {
             let transport = ScriptedStreamTransport::new(vec![first_reply, ok_resp]);
             let requests = transport.requests.clone();
             let op = gcs_stream_operator(gcs_token_builder(), transport)
                 .layer(WrapWriterLayer(WriterWrapMode::Retry(1)));
-            let mut write = op.write_with("once-retry.bin", (reader.clone(), range));
-            if let Some(ct) = content_type {
-                write = write.content_type(ct);
-            }
-            write.await?;
+            op.write_with("once-retry.bin", (reader.clone(), range))
+                .await?;
             assert_eq!(requests.lock().unwrap().len(), 2);
+        }
+
+        {
+            let transport = ScriptedStreamTransport::new(vec![
+                rate_limited(),
+                session_ok(),
+                ok_json(4, r#""etag":"retry-ok""#),
+            ]);
+            let requests = transport.requests.clone();
+            let op = gcs_stream_operator(gcs_token_builder(), transport)
+                .layer(WrapWriterLayer(WriterWrapMode::Retry(1)));
+            let meta = op
+                .write_with("meta-retry.bin", (reader.clone(), 0..4))
+                .content_type("text/plain")
+                .await?;
+            assert_eq!(meta.etag(), Some("retry-ok"));
+            let recorded = requests.lock().unwrap();
+            assert_eq!(recorded.len(), 3);
+            assert_eq!(recorded[0].uri, recorded[1].uri);
+            assert!(recorded[1].uri.contains("uploadType=resumable"));
+            assert_eq!(&recorded[2].body[..], b"0123");
         }
 
         // Pre-EOF transient source error on write_once_source stays temporary and retries cleanly.
@@ -4326,67 +4306,42 @@ mod write_source_tests {
             let transport =
                 ScriptedStreamTransport::new(vec![ScriptedStreamReply::PendingThenLost]);
             let requests = transport.requests.clone();
-            let op = gcs_stream_operator(gcs_token_builder(), transport);
-            let writer = GcsWriter::new(
-                make_core(),
-                op.context().clone(),
-                "cancel-once.bin",
-                OpWrite::default(),
-            );
-            {
-                let mut fut = std::pin::pin!(oio::MultipartWrite::write_once_source(
-                    &writer,
-                    source.clone(),
-                    0..4
-                ));
-                assert!(
-                    fut.as_mut()
-                        .poll(&mut TaskContext::from_waker(Waker::noop()))
-                        .is_pending()
-                );
-            }
-            assert!(
-                oio::MultipartWrite::write_once_source(&writer, source.clone(), 0..4)
-                    .await
-                    .unwrap_err()
-                    .is_persistent()
-            );
+            let op = gcs_stream_operator(gcs_token_builder(), transport)
+                .layer(WrapWriterLayer(WriterWrapMode::CancelClose));
+            let err = op
+                .write("cancel-once.bin", (reader.clone(), 0..4))
+                .await
+                .unwrap_err();
+            assert!(err.is_persistent(), "{err}");
             assert_eq!(requests.lock().unwrap().len(), 1);
         }
         {
-            let transport =
-                ScriptedStreamTransport::new(vec![ScriptedStreamReply::PendingThenLost]);
+            let part_size = 5 * 1024 * 1024;
+            let total = part_size + 1;
+            let mp_reader = memory_reader(&vec![b'x'; total], 1024 * 1024).await?;
+            let transport = ScriptedStreamTransport::new(vec![
+                init_mp("u-cancel"),
+                part_ok("\"p1\""),
+                part_ok("\"p2\""),
+                ScriptedStreamReply::PendingThenLost,
+                reply_status(StatusCode::NO_CONTENT, Bytes::new()),
+            ]);
             let requests = transport.requests.clone();
-            let op = gcs_stream_operator(gcs_token_builder(), transport);
-            let writer = GcsWriter::new(
-                make_core(),
-                op.context().clone(),
-                "cancel-mp.bin",
-                OpWrite::default(),
-            );
-            writer.source_used.store(true, Ordering::Relaxed);
-            let parts = vec![oio::MultipartPart {
-                part_number: 1,
-                etag: "\"p1\"".into(),
-                checksum: None,
-                size: Some(4),
-            }];
-            {
-                let mut fut =
-                    std::pin::pin!(oio::MultipartWrite::complete_part(&writer, "u-1", &parts));
-                assert!(
-                    fut.as_mut()
-                        .poll(&mut TaskContext::from_waker(Waker::noop()))
-                        .is_pending()
-                );
-            }
-            assert!(
-                oio::MultipartWrite::complete_part(&writer, "u-1", &parts)
-                    .await
-                    .unwrap_err()
-                    .is_persistent()
-            );
-            assert_eq!(requests.lock().unwrap().len(), 1);
+            let op = gcs_stream_operator(gcs_token_builder(), transport)
+                .layer(WrapWriterLayer(WriterWrapMode::CancelClose));
+            let err = op
+                .write_with("cancel-mp.bin", (mp_reader, 0..total as u64))
+                .chunk(part_size)
+                .concurrent(1)
+                .await
+                .unwrap_err();
+            assert!(err.is_persistent(), "{err}");
+            let recorded = requests.lock().unwrap();
+            let commits = recorded
+                .iter()
+                .filter(|r| r.method == http::Method::POST && r.uri.contains("uploadId=u-cancel"))
+                .count();
+            assert_eq!(commits, 1);
         }
 
         // 5. Transient pre-dispatch signing failure still retries safely on write_once_source.

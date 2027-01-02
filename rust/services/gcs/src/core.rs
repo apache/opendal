@@ -569,15 +569,7 @@ impl GcsCore {
             url = url.push("ifGenerationNotMatch", &gcs_percent_encode_path(version));
         }
 
-        let metadata = InsertRequestMetadata {
-            crc32c: None,
-            storage_class: self.default_storage_class.as_deref(),
-            cache_control: op.cache_control(),
-            content_type: op.content_type(),
-            content_encoding: op.content_encoding(),
-            content_disposition: op.content_disposition(),
-            metadata: op.user_metadata(),
-        };
+        let metadata = self.gcs_insert_request_metadata(op, None);
         let body = serde_json::to_vec(&metadata).map_err(new_json_serialize_error)?;
 
         let mut req = Request::post(url.finish())
@@ -716,9 +708,10 @@ impl GcsCore {
         self.send(ctx, req).await
     }
 
-    fn gcs_insert_object_xml_request_with_path(
+    // It's for presign operation. Gcs only supports query sign over XML API.
+    pub fn gcs_insert_object_xml_request(
         &self,
-        encoded_path: &str,
+        path: &str,
         args: &OpWrite,
         body: Buffer,
     ) -> Result<Request<Buffer>> {
@@ -735,7 +728,9 @@ impl GcsCore {
             ));
         }
 
-        let url = format!("{}/{}/{}", self.endpoint, self.bucket, encoded_path);
+        let p = percent_encode_path(&build_absolute_path(&self.root, path));
+
+        let url = format!("{}/{}/{}", self.endpoint, self.bucket, p);
 
         let mut req = Request::put(&url);
         if let Some(project) = &self.user_project {
@@ -765,7 +760,7 @@ impl GcsCore {
         }
 
         if let Some(acl) = &self.predefined_acl {
-            req = req.header(X_GOOG_ACL, predefined_acl_to_xml_header(acl)?);
+            req = req.header(X_GOOG_ACL, parse_predefined_acl(acl)?);
         }
 
         if let Some(storage_class) = &self.default_storage_class {
@@ -790,29 +785,6 @@ impl GcsCore {
 
         let req = req.body(body).map_err(new_request_build_error)?;
 
-        Ok(req)
-    }
-
-    // It's for presign operation. Gcs only supports query sign over XML API.
-    pub fn gcs_insert_object_xml_request(
-        &self,
-        path: &str,
-        args: &OpWrite,
-        body: Buffer,
-    ) -> Result<Request<Buffer>> {
-        let p = percent_encode_path(&build_absolute_path(&self.root, path));
-        self.gcs_insert_object_xml_request_with_path(&p, args, body)
-    }
-
-    pub(crate) fn gcs_insert_object_xml_source_request(
-        &self,
-        path: &str,
-        size: u64,
-        args: &OpWrite,
-    ) -> Result<Request<Buffer>> {
-        let p = gcs_percent_encode_path(&build_absolute_path(&self.root, path));
-        let mut req = self.gcs_insert_object_xml_request_with_path(&p, args, Buffer::new())?;
-        req.headers_mut().insert(CONTENT_LENGTH, size.into());
         Ok(req)
     }
 
@@ -1251,7 +1223,7 @@ impl GcsCore {
         }
 
         if let Some(acl) = &self.predefined_acl {
-            builder = builder.header(X_GOOG_ACL, predefined_acl_to_xml_header(acl)?);
+            builder = builder.header(X_GOOG_ACL, parse_predefined_acl(acl)?);
         }
 
         if let Some(storage_class) = &self.default_storage_class {
@@ -1506,8 +1478,9 @@ impl GetObjectJsonResponse {
     }
 }
 
-// https://cloud.google.com/storage/docs/xml-api/reference-headers#xgoogacl
-fn predefined_acl_to_xml_header(predefined_acl: &str) -> Result<&'static str> {
+/// Validate the JSON ACL name and return its XML spelling.
+/// See <https://cloud.google.com/storage/docs/xml-api/reference-headers#xgoogacl>.
+pub(super) fn parse_predefined_acl(predefined_acl: &str) -> Result<&'static str> {
     match predefined_acl {
         "projectPrivate" => Ok("project-private"),
         "private" => Ok("private"),
@@ -1517,7 +1490,7 @@ fn predefined_acl_to_xml_header(predefined_acl: &str) -> Result<&'static str> {
         "authenticatedRead" => Ok("authenticated-read"),
         _ => Err(Error::new(
             ErrorKind::ConfigInvalid,
-            "Invalid predefined_acl for GCS XML writes",
+            "Invalid predefined_acl for GCS writes",
         )),
     }
 }
@@ -2222,22 +2195,26 @@ mod tests {
         ] {
             assert_eq!(request.unwrap().uri().path(), expected);
         }
+    }
 
-        // Streamed XML uploads encode slashes with GCS object-name encoding so
-        // HTTP clients never normalize dot-segments such as `album/../photo.jpg`.
-        let mut root_core = test_core();
-        let dot_req = root_core
-            .gcs_insert_object_xml_source_request("album/../photo.jpg", 4, &OpWrite::new())
-            .expect("xml source request must build");
-        assert_eq!(dot_req.uri().path(), "/test-bucket/album%2F..%2Fphoto.jpg");
-        root_core.root = "/finance/archive/".to_string();
-        let nested_req = root_core
-            .gcs_insert_object_xml_source_request(path, 4, &OpWrite::new())
-            .expect("nested xml source request must build");
-        assert_eq!(
-            nested_req.uri().path(),
-            "/test-bucket/finance%2Farchive%2Freports%2Fmonthly%20report.txt"
-        );
+    #[test]
+    fn test_resumable_object_names() {
+        let mut core = test_core();
+        for (root, path, encoded) in [
+            ("/", "album/../photo.jpg", "album%2F..%2Fphoto.jpg"),
+            (
+                "/finance/archive/",
+                "reports/monthly report.txt",
+                "finance%2Farchive%2Freports%2Fmonthly%20report.txt",
+            ),
+        ] {
+            core.root = root.to_string();
+            let req = core
+                .gcs_initiate_resumable_upload_request(path, &OpWrite::new(), "token")
+                .unwrap();
+            let name = format!("name={encoded}");
+            assert!(req.uri().query().unwrap().split('&').any(|arg| arg == name));
+        }
     }
 
     #[test]

@@ -35,7 +35,7 @@ runs:
       working-directory: bindings/dotnet
       run: |
         cargo build
-        dotnet build -f net10.0
+        dotnet build -f net11.0
     - name: Setup
       shell: bash
       run: |
@@ -52,7 +52,7 @@ runs:
             shell: bash
             working-directory: bindings/dotnet
             run: |
-              dotnet test -f net10.0 --no-build
+              dotnet test -f net11.0 --no-build
             env:
               OPENDAL_TEST: ${{ inputs.service }}
           - name: Reset setup environment before a retry

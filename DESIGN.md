@@ -23,6 +23,8 @@ OpenDAL separates storage access into explicit layers of ownership so each conce
 - `opendal::*` is the public API surface; `opendal::raw::*` is the internal extension seam for service and layer authors. Public APIs must never expose `raw` types directly.
 - Object storage workloads guide core representations and optimizations, while leaving room for file systems, key-value stores, and databases to execute the same operations cleanly.
 - Assign behavior to the narrowest boundary that owns it: shared storage semantics to core, provider protocols and limits to the service, reusable policy to a layer, and language conventions to the binding.
+- Fix root causes at the owning boundary rather than masking slow paths or semantic defects with caches, timeouts, arbitrary limits, caps, or bypass workarounds. Add protective bounds only for real external constraints once the underlying path is fast and correct.
+- Optimize hot data and scale paths toward hardware and protocol limits (bandwidth, CPU cycles, concurrency, allocations, and syscalls) instead of stopping at the first working implementation, and retain optimization complexity only when backed by measurements. Keep cold paths and bugfixes direct and simple.
 
 The Web registry shares package loading across aliases. Each load creates a new service instance and adapter so request state stays local. The Web transport keeps an abort guard with each request and its response body until EOF. Dropping either early aborts that request alone.
 

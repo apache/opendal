@@ -32,7 +32,7 @@ For example, OpenDAL performs additional error checks for AWS S3 complete multip
 
 OpenDAL SHOULD be a **fast** storage library.
 
-OpenDAL aims to minimize overhead and match or exceed the performance of each storage service’s SDK.
+OpenDAL aims to minimize overhead and match or exceed the performance of each storage service’s SDK. On hot paths and at scale, OpenDAL optimizes toward hardware and protocol limits—bandwidth, CPU cycles, concurrency, allocations, and syscalls—rather than settling for the first working implementation or masking slow paths with caches, timeouts, limits, or caps. Optimization complexity stays only when backed by measurements, while cold paths and bugfixes remain simple.
 
 For example, OpenDAL uses Capability to describe the capabilities of different services and adopts native features of those services whenever possible.
 

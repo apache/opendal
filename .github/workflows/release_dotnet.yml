@@ -99,7 +99,7 @@ jobs:
       - name: Setup dotnet toolchain
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: "10.0.x"
+          dotnet-version: "11.0.x"
 
       # Keep one directory per artifact: the Linux x64 and Linux arm64 builds
       # share the libopendal_dotnet.so file name, so merging them into a single
@@ -182,7 +182,7 @@ jobs:
       - name: Setup dotnet toolchain
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: "10.0.x"
+          dotnet-version: "11.0.x"
 
       - name: Download NuGet package
         uses: actions/download-artifact@v8

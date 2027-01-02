@@ -24,6 +24,9 @@ package org.apache.opendal;
  *
  * <p>If the executor is passed to construct operators, the executor must outlive the operators.</p>
  *
+ * <p>An executor does not give its operators their own HTTP connection pool: by default, operators for
+ * services such as S3 share HTTP connections across executors.</p>
+ *
  * <p>Worker threads use the class loader that defines OpenDAL as their context class loader.
  * Completion callbacks that change it must restore it before returning.</p>
  */

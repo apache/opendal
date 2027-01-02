@@ -10,7 +10,7 @@
 - [MonOrm](https://github.com/UniForgeStack/monorm): An async ORM for Python and TypeScript with one Rust core; its file-storage extension keeps file bytes in any OpenDAL service.
 - [mozilla/sccache](https://github.com/mozilla/sccache/): `sccache` is [`ccache`](https://github.com/ccache/ccache) with cloud storage
 - [Native Shell (nsh-opendal)](https://github.com/native-shell/nsh-opendal): Native Shell's module (`nshm`) for Apache OpenDAL, bringing unified cloud and object storage to Native Shell TSX and Rust apps.
-- [Noorle](https://noorle.com/): A managed runtime for AI agents; OpenDAL backs agents' files and memories on different storage providers.
+- [Noorle Platform](https://noorle.com/platform/): A managed AI agent platform where you set up agents in plain language and Noorle runs them; OpenDAL stores agents' files and conversation summaries.
 - [OctoBase](https://github.com/toeverything/OctoBase): the open-source database behind [AFFiNE](https://github.com/toeverything/affine), local-first, yet collaborative.
 - [Pants](https://github.com/pantsbuild/pants): A fast, scalable, user-friendly build system for codebases of all sizes.
 - [QuestDB](https://github.com/questdb/questdb): An open-source time-series database for high throughput ingestion and fast SQL queries with operational simplicity.

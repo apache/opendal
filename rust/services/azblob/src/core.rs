@@ -17,6 +17,8 @@
 
 use std::fmt::Debug;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -55,6 +57,13 @@ use opendal_reqsign::new_request_sign_error;
 // Checkpoints use UUID text. Azure uses standard Base64 of the 16 raw bytes.
 pub(crate) fn parse_block_id(id: &str) -> Result<Uuid> {
     Uuid::try_parse(id).map_err(|_| Error::new(ErrorKind::ConfigInvalid, "invalid Azure block ID"))
+}
+
+// Convert only temporary errors to persistent so permanent 4xx errors keep `is_permanent()`.
+#[inline]
+pub(crate) fn persist_if_temporary(err: Error) -> Error {
+    let stop = err.is_temporary();
+    err.with_persistent(stop)
 }
 
 fn encode_block_ids(blocks: &[(String, u64)]) -> Result<Vec<String>> {
@@ -549,9 +558,45 @@ impl AzblobCore {
         args: &OpWrite,
         body: Buffer,
     ) -> Result<Response<Buffer>> {
+        self.azblob_put_blob_guarded(ctx, path, size, args, body, &AtomicBool::new(false))
+            .await
+    }
+
+    pub(crate) async fn azblob_put_blob_guarded(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        size: Option<u64>,
+        args: &OpWrite,
+        body: Buffer,
+        commit_attempted: &AtomicBool,
+    ) -> Result<Response<Buffer>> {
+        if commit_attempted.load(Ordering::Relaxed) {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "azblob commit outcome is unknown; refusing to replay PutBlob",
+            )
+            .set_persistent());
+        }
         let req = self.azblob_put_blob_request(path, size, args, body)?;
         let req = self.sign(ctx, req).await?;
-        self.send(ctx, req).await
+        if commit_attempted.swap(true, Ordering::Relaxed) {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "azblob commit outcome is unknown; refusing to replay PutBlob",
+            )
+            .set_persistent());
+        }
+        // Once PutBlob is handed to the transport, a lost response, body read failure,
+        // or dropped future leaves the commit outcome unknown, so callers must not replay it.
+        let (parts, mut body) = ctx
+            .http_transport()
+            .fetch(req)
+            .await
+            .map_err(persist_if_temporary)?
+            .into_parts();
+        let body = body.to_buffer().await.map_err(persist_if_temporary)?;
+        Ok(Response::from_parts(parts, body))
     }
 
     /// For appendable object, it could be created by `put` an empty blob
@@ -963,16 +1008,49 @@ impl AzblobCore {
         blocks: &[(String, u64)],
         args: &OpWrite,
     ) -> Result<Response<Buffer>> {
+        self.azblob_complete_put_block_list_guarded(
+            ctx,
+            path,
+            blocks,
+            args,
+            &AtomicBool::new(false),
+        )
+        .await
+    }
+
+    pub(crate) async fn azblob_complete_put_block_list_guarded(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        blocks: &[(String, u64)],
+        args: &OpWrite,
+        commit_attempted: &AtomicBool,
+    ) -> Result<Response<Buffer>> {
+        if commit_attempted.load(Ordering::Relaxed) {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "azblob commit outcome is unknown; refusing to replay PutBlockList",
+            )
+            .set_persistent());
+        }
         let req = self.azblob_complete_put_block_list_request(path, blocks, args)?;
         let req = self.sign(ctx, req).await?;
-        let (parts, mut body) = ctx.http_transport().fetch(req).await?.into_parts();
-        let status = parts.status;
-        // A response body read failure after a 2xx commit must not be retried,
-        // because replaying PutBlockList could violate preconditions or duplicate versions.
-        let body = body
-            .to_buffer()
+        if commit_attempted.swap(true, Ordering::Relaxed) {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "azblob commit outcome is unknown; refusing to replay PutBlockList",
+            )
+            .set_persistent());
+        }
+        // Once PutBlockList is handed to the transport, a lost response, body read failure,
+        // or dropped future leaves the commit outcome unknown, so callers must not replay it.
+        let (parts, mut body) = ctx
+            .http_transport()
+            .fetch(req)
             .await
-            .map_err(|err| err.with_persistent(status.is_success()))?;
+            .map_err(persist_if_temporary)?
+            .into_parts();
+        let body = body.to_buffer().await.map_err(persist_if_temporary)?;
         Ok(Response::from_parts(parts, body))
     }
 

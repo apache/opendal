@@ -33,6 +33,7 @@ use super::core::constants::X_MS_VERSION_ID;
 use super::core::parse_block_id;
 use super::core::parse_error;
 use super::core::parse_error_with_code;
+use super::core::persist_if_temporary;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -48,6 +49,7 @@ pub struct AzblobWriter {
     path: String,
     conditions_checked: AtomicBool,
     source_used: AtomicBool,
+    commit_attempted: Arc<AtomicBool>,
 }
 
 impl AzblobWriter {
@@ -59,6 +61,7 @@ impl AzblobWriter {
             path,
             conditions_checked: AtomicBool::new(false),
             source_used: AtomicBool::new(false),
+            commit_attempted: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -123,32 +126,38 @@ impl AzblobWriter {
                 "azblob reader input does not support write checksums",
             ));
         }
+        if self.commit_attempted.load(Ordering::Relaxed) {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "azblob commit outcome is unknown; refusing to replay PutBlob",
+            )
+            .set_persistent());
+        }
         let req =
             self.core
                 .azblob_put_blob_request(&self.path, Some(0), &self.op, Buffer::new())?;
-        let committed = Arc::new(AtomicBool::new(false));
         let transport = HttpTransporter::new(PutTransport {
             inner: self.ctx.http_transport().clone(),
-            committed: committed.clone(),
+            commit_attempted: self.commit_attempted.clone(),
         });
         let result = self
             .core
             .send_source_with_transport(&transport, &self.ctx, req, Arc::new(()), 0..0)
             .await
             .and_then(|resp| self.finish_put_blob(resp, false));
-        if committed.load(Ordering::Relaxed) {
-            result.map_err(Error::set_persistent)
+        if self.commit_attempted.load(Ordering::Relaxed) {
+            result.map_err(persist_if_temporary)
         } else {
             result
         }
     }
 }
 
-// Record success before the transport collects the response body. A failed
-// body read must not replay a streamed PutBlob over a newer blob.
+// Track when a committing PutBlob is handed to the transport so a lost response,
+// failed body read, gateway error, or canceled close cannot replay PutBlob over a newer blob.
 struct PutTransport {
     inner: HttpTransporter,
-    committed: Arc<AtomicBool>,
+    commit_attempted: Arc<AtomicBool>,
 }
 
 impl HttpTransport for PutTransport {
@@ -157,11 +166,33 @@ impl HttpTransport for PutTransport {
     }
 
     async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
-        let resp = self.inner.fetch_stream(req).await?;
-        if resp.status().is_success() {
-            self.committed.store(true, Ordering::Relaxed);
+        if self.commit_attempted.swap(true, Ordering::Relaxed) {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "azblob commit outcome is unknown; refusing to replay PutBlob",
+            )
+            .set_persistent());
         }
-        Ok(resp)
+        match self.inner.fetch_stream(req).await {
+            Ok(resp) => {
+                // 307/308 did not commit the blob, so send_write_source may follow the redirect.
+                if matches!(
+                    resp.status(),
+                    StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
+                ) {
+                    self.commit_attempted.store(false, Ordering::Relaxed);
+                }
+                Ok(resp)
+            }
+            Err(err) => {
+                if err.kind() == ErrorKind::Unsupported {
+                    // Non-streaming transports reject fetch_stream locally without sending a request.
+                    self.commit_attempted.store(false, Ordering::Relaxed);
+                    return Err(err);
+                }
+                Err(persist_if_temporary(err))
+            }
+        }
     }
 }
 
@@ -357,12 +388,33 @@ impl oio::BlockWrite for AzblobWriter {
     }
 
     async fn write_once(&self, size: u64, body: Buffer) -> Result<Metadata> {
+        let request_crc64 = self.op.checksum().is_some();
         let resp = self
             .core
-            .azblob_put_blob(&self.ctx, &self.path, Some(size), &self.op, body)
+            .azblob_put_blob_guarded(
+                &self.ctx,
+                &self.path,
+                Some(size),
+                &self.op,
+                body,
+                &self.commit_attempted,
+            )
             .await?;
 
-        self.finish_put_blob(resp, self.op.checksum().is_some())
+        let result = self.finish_put_blob(resp, request_crc64);
+        match result {
+            Ok(meta) => Ok(meta),
+            Err(err)
+                if request_crc64
+                    && err.kind() == ErrorKind::ChecksumMismatch
+                    && err.is_temporary() =>
+            {
+                // Azure explicitly rejected the payload with 400 Crc64Mismatch before committing.
+                self.commit_attempted.store(false, Ordering::Relaxed);
+                Err(err)
+            }
+            Err(err) => Err(persist_if_temporary(err)),
+        }
     }
 
     async fn write_block(&self, block_id: &str, size: u64, body: Buffer) -> Result<()> {
@@ -447,17 +499,23 @@ impl oio::BlockWrite for AzblobWriter {
         }
         let resp = self
             .core
-            .azblob_complete_put_block_list(&self.ctx, &self.path, &non_empty, &self.op)
+            .azblob_complete_put_block_list_guarded(
+                &self.ctx,
+                &self.path,
+                &non_empty,
+                &self.op,
+                &self.commit_attempted,
+            )
             .await?;
 
         let meta = AzblobWriter::parse_metadata(resp.headers())?;
         let status = resp.status();
         match status {
             StatusCode::CREATED | StatusCode::OK => Ok(meta),
-            _ => Err(parse_error(
+            _ => Err(persist_if_temporary(parse_error(
                 self.error_context(ServiceOperation("PutBlockList")),
                 resp,
-            )),
+            ))),
         }
     }
 
@@ -1176,6 +1234,10 @@ mod tests {
         Response(Response<Bytes>),
         /// Return a 2xx header and then fail while reading the response body.
         BrokenBody(StatusCode),
+        /// Fail with a temporary transport error before response headers arrive.
+        LostHeaders,
+        /// Yield once so a caller can drop the in-flight future, then fail before headers arrive.
+        PendingThenLost,
     }
 
     struct FailingBodyStream;
@@ -1243,6 +1305,19 @@ mod tests {
                     .status(status)
                     .body(HttpBody::new(FailingBodyStream, None))
                     .unwrap()),
+                StreamReply::LostHeaders => Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "connection dropped before response headers",
+                )
+                .set_temporary()),
+                StreamReply::PendingThenLost => {
+                    tokio::task::yield_now().await;
+                    Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "connection dropped before response headers",
+                    )
+                    .set_temporary())
+                }
             }
         }
 
@@ -1270,6 +1345,19 @@ mod tests {
                     .status(status)
                     .body(HttpBody::new(FailingBodyStream, None))
                     .unwrap()),
+                StreamReply::LostHeaders => Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "connection dropped before response headers",
+                )
+                .set_temporary()),
+                StreamReply::PendingThenLost => {
+                    tokio::task::yield_now().await;
+                    Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "connection dropped before response headers",
+                    )
+                    .set_temporary())
+                }
             }
         }
     }
@@ -1418,11 +1506,12 @@ mod tests {
     #[tokio::test]
     async fn write_source_empty_range_uses_single_streamed_put_blob_and_respects_commit_safety()
     -> Result<()> {
-        // 503 before commit is retried; 201 followed by broken body is NOT retried.
+        // 307 redirect on empty PutBlob did not commit, so it follows to the redirect target.
         let transport = StreamTransport::new(vec![
             StreamReply::Response(
                 Response::builder()
-                    .status(StatusCode::SERVICE_UNAVAILABLE)
+                    .status(StatusCode::TEMPORARY_REDIRECT)
+                    .header(http::header::LOCATION, "/test/empty-redirected.bin")
                     .body(Bytes::new())
                     .unwrap(),
             ),
@@ -1453,10 +1542,11 @@ mod tests {
         {
             let recorded = requests.lock().unwrap();
             assert_eq!(recorded.len(), 2);
+            assert!(recorded[0].uri.ends_with("/test/empty.bin"));
+            assert!(recorded[1].uri.ends_with("/test/empty-redirected.bin"));
             for req in recorded.iter() {
                 assert!(req.streamed, "empty PutBlob must use fetch_stream");
                 assert_eq!(req.method, Method::PUT);
-                assert!(req.uri.ends_with("/test/empty.bin"));
                 assert!(!req.uri.contains("comp="));
                 assert_eq!(req.headers[X_MS_BLOB_TYPE], "BlockBlob");
                 assert_eq!(req.headers[http::header::CONTENT_LENGTH], "0");
@@ -1470,55 +1560,281 @@ mod tests {
             }
         }
 
-        // Response body failure after 201 Created on empty PutBlob must be persistent so RetryLayer stops.
-        let broken_transport =
-            StreamTransport::new(vec![StreamReply::BrokenBody(StatusCode::CREATED)]);
-        let broken_requests = broken_transport.requests.clone();
-        let broken_op =
-            stream_operator(default_stream_builder(), broken_transport).layer(retry_once());
-        let err = broken_op
-            .write_with("empty2.bin", (reader.clone(), 0..0))
-            .if_not_exists(true)
-            .await
-            .unwrap_err();
-        assert!(err.is_persistent(), "{err}");
-        assert_eq!(broken_requests.lock().unwrap().len(), 1);
+        // Empty PutBlob must not be replayed on lost headers, 201 broken body, or gateway 503.
+        for (label, replies, expected_reqs) in [
+            ("lost headers", vec![StreamReply::LostHeaders], 1),
+            (
+                "307 then lost headers",
+                vec![
+                    StreamReply::Response(
+                        Response::builder()
+                            .status(StatusCode::TEMPORARY_REDIRECT)
+                            .header(http::header::LOCATION, "/test/empty-hop2.bin")
+                            .body(Bytes::new())
+                            .unwrap(),
+                    ),
+                    StreamReply::LostHeaders,
+                ],
+                2,
+            ),
+            (
+                "201 broken body",
+                vec![StreamReply::BrokenBody(StatusCode::CREATED)],
+                1,
+            ),
+            (
+                "503 gateway error",
+                vec![StreamReply::Response(
+                    Response::builder()
+                        .status(StatusCode::SERVICE_UNAVAILABLE)
+                        .body(Bytes::new())
+                        .unwrap(),
+                )],
+                1,
+            ),
+        ] {
+            let transport = StreamTransport::new(replies);
+            let requests = transport.requests.clone();
+            let op = stream_operator(default_stream_builder(), transport).layer(retry_once());
+            let err = op
+                .write_with("empty-fail.bin", (reader.clone(), 0..0))
+                .if_not_exists(true)
+                .await
+                .unwrap_err();
+            assert!(err.is_persistent(), "{label}: {err}");
+            assert_eq!(requests.lock().unwrap().len(), expected_reqs, "{label}");
+        }
 
-        // Response body failure after 201 Created on PutBlockList must also be persistent so RetryLayer stops.
-        let broken_commit_transport = StreamTransport::new(vec![
-            StreamReply::Response(created().body(Bytes::new()).unwrap()),
-            StreamReply::BrokenBody(StatusCode::CREATED),
-        ]);
-        let broken_commit_requests = broken_commit_transport.requests.clone();
-        let broken_commit_op =
-            stream_operator(default_stream_builder(), broken_commit_transport).layer(retry_once());
-        let err = broken_commit_op
-            .write_with("commit-broken.bin", (reader, 0..4))
-            .if_not_exists(true)
-            .await
-            .unwrap_err();
-        assert!(err.is_persistent(), "{err}");
-        let recorded = broken_commit_requests.lock().unwrap();
-        assert_eq!(
-            recorded.len(),
-            2,
-            "PutBlockList must not be replayed after 201 body read failure"
-        );
-        assert!(recorded[1].uri.ends_with("?comp=blocklist"));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn write_source_retry_replays_failed_block_under_same_block_id() -> Result<()> {
-        for concurrent in [1, 3] {
-            let transport = StreamTransport::new(vec![
-                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+        // PutBlockList must not be replayed on lost headers, 201 broken body, or 503/504 errors.
+        for (label, commit_reply) in [
+            ("lost headers", StreamReply::LostHeaders),
+            (
+                "201 broken body",
+                StreamReply::BrokenBody(StatusCode::CREATED),
+            ),
+            (
+                "503 gateway error",
                 StreamReply::Response(
                     Response::builder()
                         .status(StatusCode::SERVICE_UNAVAILABLE)
                         .body(Bytes::new())
                         .unwrap(),
                 ),
+            ),
+            (
+                "504 gateway timeout",
+                StreamReply::Response(
+                    Response::builder()
+                        .status(StatusCode::GATEWAY_TIMEOUT)
+                        .body(Bytes::new())
+                        .unwrap(),
+                ),
+            ),
+        ] {
+            let commit_transport = StreamTransport::new(vec![
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+                commit_reply,
+            ]);
+            let commit_requests = commit_transport.requests.clone();
+            let commit_op =
+                stream_operator(default_stream_builder(), commit_transport).layer(retry_once());
+            let err = commit_op
+                .write_with("commit-fail.bin", (reader.clone(), 0..4))
+                .if_not_exists(true)
+                .await
+                .unwrap_err();
+            assert!(err.is_persistent(), "{label}: {err}");
+            let recorded = commit_requests.lock().unwrap();
+            assert_eq!(
+                recorded.len(),
+                2,
+                "PutBlockList must not be replayed on {label}"
+            );
+            assert!(recorded[1].uri.ends_with("?comp=blocklist"));
+        }
+
+        // Buffered write_once (PutBlob) also refuses replay after lost headers before 201.
+        let buffered_transport = StreamTransport::new(vec![StreamReply::LostHeaders]);
+        let buffered_requests = buffered_transport.requests.clone();
+        let buffered_op =
+            stream_operator(default_stream_builder(), buffered_transport).layer(retry_once());
+        let err = buffered_op
+            .write_with("buffered-lost.bin", "hello")
+            .if_not_exists(true)
+            .await
+            .unwrap_err();
+        assert!(err.is_persistent(), "{err}");
+        assert_eq!(buffered_requests.lock().unwrap().len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn write_source_commit_is_not_replayed_after_cancellation_and_allows_signing_retry()
+    -> Result<()> {
+        use std::future::Future;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::task::{Context as TaskContext, Waker};
+
+        let reader = memory_source("0123456789", 2).await?;
+        let source: Arc<dyn oio::ReadDyn> = Arc::new(SliceSource(b"0123456789"));
+
+        // 1. Canceled close() mid-PutBlockList must refuse a subsequent close() without replaying.
+        {
+            let transport = StreamTransport::new(vec![
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+                StreamReply::PendingThenLost,
+            ]);
+            let requests = transport.requests.clone();
+            let op = stream_operator(default_stream_builder(), transport);
+            let backend = default_stream_builder().build_backend()?;
+            let mut options = options::WriteOptions::default();
+            options.if_not_exists = true;
+            let (args, _) = OpWrite::from_options(&backend.capability(), options)?;
+            let mut writer = backend.write(op.context(), "cancel-list.bin", args)?;
+            oio::Write::write_source(&mut writer, source.clone(), 0..4).await?;
+            {
+                let mut closing = std::pin::pin!(oio::Write::close(&mut writer));
+                assert!(
+                    closing
+                        .as_mut()
+                        .poll(&mut TaskContext::from_waker(Waker::noop()))
+                        .is_pending()
+                );
+            }
+            let err = oio::Write::close(&mut writer).await.unwrap_err();
+            assert!(err.is_persistent(), "{err}");
+            let recorded = requests.lock().unwrap();
+            assert_eq!(recorded.len(), 2);
+            assert!(recorded[1].uri.ends_with("?comp=blocklist"));
+        }
+
+        // 2. Canceled close() mid-empty-PutBlob must refuse a subsequent close() without replaying.
+        {
+            let transport = StreamTransport::new(vec![StreamReply::PendingThenLost]);
+            let requests = transport.requests.clone();
+            let op = stream_operator(default_stream_builder(), transport);
+            let backend = default_stream_builder().build_backend()?;
+            let mut options = options::WriteOptions::default();
+            options.if_not_exists = true;
+            let (args, _) = OpWrite::from_options(&backend.capability(), options)?;
+            let mut writer = backend.write(op.context(), "cancel-empty.bin", args)?;
+            oio::Write::write_source(&mut writer, source, 0..0).await?;
+            {
+                let mut closing = std::pin::pin!(oio::Write::close(&mut writer));
+                assert!(
+                    closing
+                        .as_mut()
+                        .poll(&mut TaskContext::from_waker(Waker::noop()))
+                        .is_pending()
+                );
+            }
+            let err = oio::Write::close(&mut writer).await.unwrap_err();
+            assert!(err.is_persistent(), "{err}");
+            assert_eq!(requests.lock().unwrap().len(), 1);
+        }
+
+        // 3. Transient signing failure before sending PutBlockList or empty PutBlob still retries safely.
+        #[derive(Debug)]
+        struct FailOnceCreds {
+            calls: Arc<AtomicUsize>,
+        }
+
+        impl ProvideCredential for FailOnceCreds {
+            type Credential = Credential;
+
+            async fn provide_credential(
+                &self,
+                _: &Context,
+            ) -> reqsign_core::Result<Option<Self::Credential>> {
+                let attempt = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
+                if attempt == 1 {
+                    return Err(
+                        reqsign_core::Error::unexpected("transient credential error")
+                            .set_retryable(true),
+                    );
+                }
+                Ok(Some(Credential::BearerToken {
+                    token: format!("tok-{attempt}"),
+                    expires_in: None,
+                }))
+            }
+        }
+
+        // Empty PutBlob: transient signing error on attempt 1 retries and commits once.
+        {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let transport = StreamTransport::new(vec![StreamReply::Response(
+                created().body(Bytes::new()).unwrap(),
+            )]);
+            let requests = transport.requests.clone();
+            let builder = AzblobBuilder::default()
+                .container("test")
+                .endpoint("https://myaccount.blob.core.windows.net")
+                .credential_provider(FailOnceCreds {
+                    calls: calls.clone(),
+                });
+            let op = stream_operator(builder, transport).layer(retry_once());
+            op.write_with("sign-retry-empty.bin", (reader.clone(), 0..0))
+                .if_not_exists(true)
+                .await?;
+            assert_eq!(requests.lock().unwrap().len(), 1);
+            assert_eq!(calls.load(Ordering::Relaxed), 2);
+        }
+
+        // PutBlockList: transient signing error on attempt 1 retries close() and commits once.
+        {
+            let seed_op = test_operator(ScriptedTransport::new(vec![
+                created().body(Bytes::new()).unwrap(),
+            ]));
+            let mut seed_writer = seed_op.writer("sign-retry-blocklist.bin").await?;
+            seed_writer.write("abcd").await?;
+            seed_writer.write("e").await?;
+            let token = seed_writer.resume_token()?.unwrap();
+
+            let calls = Arc::new(AtomicUsize::new(0));
+            let transport = StreamTransport::new(vec![StreamReply::Response(
+                created().body(Bytes::new()).unwrap(),
+            )]);
+            let requests = transport.requests.clone();
+            let builder = AzblobBuilder::default()
+                .container("test")
+                .endpoint("https://myaccount.blob.core.windows.net")
+                .credential_provider(FailOnceCreds {
+                    calls: calls.clone(),
+                });
+            let op = stream_operator(builder, transport).layer(retry_once());
+            let mut writer = op
+                .writer_with("sign-retry-blocklist.bin")
+                .resume_token(token)
+                .if_not_exists(true)
+                .await?;
+            writer.close().await?;
+            let recorded = requests.lock().unwrap();
+            assert_eq!(recorded.len(), 1);
+            assert!(recorded[0].uri.ends_with("?comp=blocklist"));
+            assert_eq!(calls.load(Ordering::Relaxed), 2);
+        }
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn write_source_retry_replays_failed_block_under_same_block_id() -> Result<()> {
+        for (concurrent, failure) in [
+            (
+                1,
+                StreamReply::Response(
+                    Response::builder()
+                        .status(StatusCode::SERVICE_UNAVAILABLE)
+                        .body(Bytes::new())
+                        .unwrap(),
+                ),
+            ),
+            (3, StreamReply::LostHeaders),
+        ] {
+            let transport = StreamTransport::new(vec![
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+                failure,
                 StreamReply::Response(created().body(Bytes::new()).unwrap()),
                 StreamReply::Response(created().body(Bytes::new()).unwrap()),
                 StreamReply::Response(created().body(Bytes::new()).unwrap()),

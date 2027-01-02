@@ -88,8 +88,10 @@ namespace OpenDAL {
 
         /**
          * Write a PHP string to the given path, preserving every byte.
+         *
+         * Set `if_not_exists` to throw instead of overwriting an existing file.
          */
-        public function write(string $path, string $content): mixed {}
+        public function write(string $path, string $content, bool $if_not_exists = false): mixed {}
 
         /**
          * Write an array of bytes to the given path.

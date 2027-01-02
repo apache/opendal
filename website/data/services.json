@@ -3821,7 +3821,7 @@
           {
             "provider": "ceph-rgw",
             "signing_region": "`us-east-1`",
-            "write_verification": "Uses CRC32C and rejects CRC64NVME. Disable append on 19.2.9, 20.2.6 and 21.2.2."
+            "write_verification": "Uses CRC32C and rejects CRC64NVME. Append is disabled."
           },
           {
             "provider": "garage",

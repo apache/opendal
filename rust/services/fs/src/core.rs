@@ -242,24 +242,23 @@ impl FsCore {
 
         let to = self.ensure_write_abs_path(&self.root, to_trimmed).await?;
 
-        let from_for_copy = from.clone();
-        let to_for_copy = to.clone();
-        let size =
-            tokio::task::spawn_blocking(move || copy_regular_file(&from_for_copy, &to_for_copy))
-                .await
-                .map_err(|e| {
-                    Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e)
-                })?
-                .map_err(new_std_io_error)?;
+        // Run the copy and the metadata update in one blocking task. Dropping
+        // this future cannot stop a running blocking task, so cancellation
+        // never leaves the destination with a temporary mode.
+        tokio::task::spawn_blocking(move || {
+            let size = copy_regular_file(&from, &to).map_err(new_std_io_error)?;
 
-        // Copying truncates an existing destination in place, so stale user
-        // metadata from the previous file must be replaced explicitly.
-        #[cfg(unix)]
-        if let Some(user_metadata) = user_metadata {
-            Self::replace_user_metadata(&to, Some(&user_metadata))?;
-        }
+            // Copying truncates an existing destination in place, so stale user
+            // metadata from the previous file must be replaced explicitly.
+            #[cfg(unix)]
+            if let Some(user_metadata) = user_metadata {
+                replace_copied_user_metadata(&to, &user_metadata)?;
+            }
 
-        Ok(size)
+            Ok(size)
+        })
+        .await
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e))?
     }
 
     pub async fn fs_rename(&self, from: &str, to: &str, if_not_exists: bool) -> Result<()> {
@@ -455,6 +454,36 @@ fn copy_regular_file(from: &Path, to: &Path) -> std::io::Result<u64> {
     {
         std::fs::copy(from, to)
     }
+}
+
+/// Replace the user metadata of a copied file, which already has the source mode.
+///
+/// Changing a "user." xattr requires write permission, so a read-only file gets
+/// owner-write permission during the update. A file without user metadata to set
+/// or remove keeps its mode throughout.
+#[cfg(unix)]
+fn replace_copied_user_metadata(
+    path: &Path,
+    user_metadata: &HashMap<String, String>,
+) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let permissions = std::fs::metadata(path)
+        .map_err(new_std_io_error)?
+        .permissions();
+    let has_changes = !user_metadata.is_empty()
+        || xattr::list(path).is_ok_and(|mut attrs| {
+            attrs.any(|attr| attr.to_string_lossy().starts_with(XATTR_USER_PREFIX))
+        });
+    if permissions.mode() & 0o200 != 0 || !has_changes {
+        return FsCore::replace_user_metadata(path, Some(user_metadata));
+    }
+
+    let writable = std::fs::Permissions::from_mode(permissions.mode() | 0o200);
+    std::fs::set_permissions(path, writable).map_err(new_std_io_error)?;
+    let replaced = FsCore::replace_user_metadata(path, Some(user_metadata));
+    std::fs::set_permissions(path, permissions).map_err(new_std_io_error)?;
+    replaced
 }
 
 /// Prefix for user xattr namespace on Linux.
@@ -970,6 +999,117 @@ mod tests {
         op.copy(src, dst).await.unwrap();
 
         assert_eq!(FsCore::get_user_metadata(&dst_path).unwrap(), meta);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_copy_read_only_source_preserves_user_metadata_and_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        if !xattrs_supported(temp_dir.path()) {
+            return;
+        }
+        let op =
+            Operator::new(crate::Fs::default().root(temp_dir.path().to_str().unwrap())).unwrap();
+
+        op.write_with("src", "content")
+            .user_metadata([("key".to_string(), "value".to_string())])
+            .await
+            .unwrap();
+        let read_only = std::fs::Permissions::from_mode(0o444);
+        std::fs::set_permissions(temp_dir.path().join("src"), read_only).unwrap();
+
+        op.copy("src", "dst").await.unwrap();
+
+        assert_eq!(op.read("dst").await.unwrap().to_bytes(), "content");
+        let meta = op.stat("dst").await.unwrap();
+        assert_eq!(meta.user_metadata().unwrap().get("key"), Some("value"));
+        let mode = std::fs::metadata(temp_dir.path().join("dst"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o444);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_copy_read_only_source_clears_stale_user_metadata() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        if !xattrs_supported(temp_dir.path()) {
+            return;
+        }
+        let op =
+            Operator::new(crate::Fs::default().root(temp_dir.path().to_str().unwrap())).unwrap();
+
+        op.write("src", "content").await.unwrap();
+        let read_only = std::fs::Permissions::from_mode(0o444);
+        std::fs::set_permissions(temp_dir.path().join("src"), read_only).unwrap();
+        op.write_with("dst", "old")
+            .user_metadata([("stale".to_string(), "value".to_string())])
+            .await
+            .unwrap();
+
+        op.copy("src", "dst").await.unwrap();
+
+        let dst = temp_dir.path().join("dst");
+        assert!(FsCore::get_user_metadata(&dst).unwrap().is_empty());
+        let mode = std::fs::metadata(&dst).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o444);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_cancelled_copy_keeps_read_only_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::task::Poll;
+
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        if !xattrs_supported(temp_dir.path()) {
+            return;
+        }
+        let src = temp_dir.path().join("src");
+        let dst = temp_dir.path().join("dst");
+        let op =
+            Operator::new(crate::Fs::default().root(temp_dir.path().to_str().unwrap())).unwrap();
+        std::fs::write(&src, "content").unwrap();
+        // Many attributes keep the temporary mode observable for longer.
+        for i in 0..50 {
+            xattr::set(&src, format!("user.key{i}"), b"value").unwrap();
+        }
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+        let mode = || {
+            std::fs::metadata(&dst)
+                .ok()
+                .map(|meta| meta.permissions().mode() & 0o777)
+        };
+        for _ in 0..20 {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let mut copy = Box::pin(op.copy("src", "dst"));
+                std::future::poll_fn(|cx| {
+                    // Cancel as soon as the temporary mode is visible.
+                    if mode() == Some(0o644) {
+                        return Poll::Ready(());
+                    }
+                    cx.waker().wake_by_ref();
+                    copy.as_mut().poll(cx).map(|result| {
+                        result.unwrap();
+                    })
+                })
+                .await;
+            });
+            // Dropping the runtime waits for the running blocking task.
+            drop(runtime);
+
+            assert_eq!(mode(), Some(0o444));
+            std::fs::remove_file(&dst).unwrap();
+        }
     }
 
     #[cfg(unix)]

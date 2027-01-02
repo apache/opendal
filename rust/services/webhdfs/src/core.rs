@@ -30,6 +30,10 @@ use serde::Deserialize;
 use opendal_core::raw::*;
 use opendal_core::*;
 
+/// HttpFS rejects uploads with any other content type or none. HDFS does not store the type,
+/// so one set by the caller is not sent.
+const UPLOAD_CONTENT_TYPE: &str = "application/octet-stream";
+
 pub struct WebhdfsCore {
     pub info: ServiceInfo,
     pub capability: Capability,
@@ -98,7 +102,6 @@ impl WebhdfsCore {
         ctx: &OperationContext,
         path: &str,
         size: Option<u64>,
-        args: &OpWrite,
         body: Buffer,
     ) -> Result<Request<Buffer>> {
         let p = build_absolute_path(&self.root, path);
@@ -136,15 +139,12 @@ impl WebhdfsCore {
         let resp: LocationResponse =
             serde_json::from_reader(bs.reader()).map_err(new_json_deserialize_error)?;
 
-        let mut req = Request::put(&resp.location);
+        let mut req = Request::put(&resp.location).header(CONTENT_TYPE, UPLOAD_CONTENT_TYPE);
 
         if let Some(size) = size {
             req = req.header(CONTENT_LENGTH, size);
         };
 
-        if let Some(content_type) = args.content_type() {
-            req = req.header(CONTENT_TYPE, content_type);
-        };
         req.extension(Operation::Write)
             .extension(ServiceOperation("Create"))
             .body(body)
@@ -157,12 +157,9 @@ impl WebhdfsCore {
         ctx: &OperationContext,
         path: &str,
         size: Option<u64>,
-        args: &OpWrite,
         body: Buffer,
     ) -> Result<Response<Buffer>> {
-        let req = self
-            .webhdfs_create_request(ctx, path, size, args, body)
-            .await?;
+        let req = self.webhdfs_create_request(ctx, path, size, body).await?;
         ctx.http_transport().send(req).await
     }
 
@@ -240,11 +237,9 @@ impl WebhdfsCore {
     ) -> Result<Response<Buffer>> {
         let url = self.webhdfs_init_append(ctx, path).await?;
 
-        let mut req = Request::post(&url);
-
-        req = req.header(CONTENT_LENGTH, size.to_string());
-
-        let req = req
+        let req = Request::post(&url)
+            .header(CONTENT_LENGTH, size.to_string())
+            .header(CONTENT_TYPE, UPLOAD_CONTENT_TYPE)
             .extension(Operation::Write)
             .extension(ServiceOperation("Append"))
             .body(body)
@@ -843,14 +838,8 @@ mod tests {
         let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(transport));
 
         core.webhdfs_get_file_status(&ctx, "file.txt").await?;
-        core.webhdfs_create_object(
-            &ctx,
-            "file.txt",
-            Some(4),
-            &OpWrite::default(),
-            Buffer::from("data"),
-        )
-        .await?;
+        core.webhdfs_create_object(&ctx, "file.txt", Some(4), Buffer::from("data"))
+            .await?;
         core.webhdfs_append(&ctx, "file.txt", 4, Buffer::from("more"))
             .await?;
 

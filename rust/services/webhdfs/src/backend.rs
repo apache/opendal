@@ -352,12 +352,7 @@ impl Service for WebhdfsBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let w = WebhdfsWriter::new(
-            self.core.clone(),
-            ctx.clone(),
-            args.clone(),
-            path.to_string(),
-        );
+        let w = WebhdfsWriter::new(self.core.clone(), ctx.clone(), path.to_string());
 
         let w = if args.append() {
             WebhdfsWriters::Two(TwoWays::One(oio::AppendWriter::new(w)))

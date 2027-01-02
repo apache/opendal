@@ -186,18 +186,16 @@ pub struct WebhdfsWriter {
     core: Arc<WebhdfsCore>,
     ctx: OperationContext,
 
-    op: OpWrite,
     path: String,
     phase: Mutex<Phase>,
     failed_upload: FailedUpload,
 }
 
 impl WebhdfsWriter {
-    pub fn new(core: Arc<WebhdfsCore>, ctx: OperationContext, op: OpWrite, path: String) -> Self {
+    pub fn new(core: Arc<WebhdfsCore>, ctx: OperationContext, path: String) -> Self {
         WebhdfsWriter {
             core,
             ctx,
-            op,
             path,
             phase: Mutex::new(Phase::Staged),
             failed_upload: FailedUpload::default(),
@@ -231,7 +229,7 @@ impl WebhdfsWriter {
     async fn upload(&self, path: &str, size: u64, body: Buffer) -> Result<()> {
         let req = self
             .core
-            .webhdfs_create_request(&self.ctx, path, Some(size), &self.op, body)
+            .webhdfs_create_request(&self.ctx, path, Some(size), body)
             .await?;
 
         let upload = self.ctx.http_transport().send(req);
@@ -253,7 +251,7 @@ impl WebhdfsWriter {
             .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "inverted upload range"))?;
         let req = self
             .core
-            .webhdfs_create_request(&self.ctx, path, Some(size), &self.op, Buffer::new())
+            .webhdfs_create_request(&self.ctx, path, Some(size), Buffer::new())
             .await?;
         let uri = req.uri().clone();
         let build = |uri, _| {
@@ -568,7 +566,7 @@ impl oio::AppendWrite for WebhdfsWriter {
             StatusCode::NOT_FOUND => {
                 let resp = self
                     .core
-                    .webhdfs_create_object(&self.ctx, &self.path, None, &self.op, Buffer::new())
+                    .webhdfs_create_object(&self.ctx, &self.path, None, Buffer::new())
                     .await?;
 
                 let status = resp.status();
@@ -715,7 +713,7 @@ mod tests {
             disable_list_batch: false,
         });
         let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(transport));
-        WebhdfsWriter::new(core, ctx, OpWrite::default(), path.to_string())
+        WebhdfsWriter::new(core, ctx, path.to_string())
     }
 
     #[tokio::test]
@@ -1766,8 +1764,7 @@ mod tests {
             uploads: Mutex::default(),
             recorded: recorded.clone(),
         };
-        let mut writer = writer_with_transport("dest", transport);
-        writer.op = OpWrite::default().with_content_type(OCTET_STREAM)?;
+        let writer = writer_with_transport("dest", transport);
         let upload = || writer.upload_source("dest", Arc::new(SourceDown), 0..4);
         let first = upload().await.unwrap_err();
         assert!(!first.is_temporary(), "{first}");
@@ -1824,6 +1821,81 @@ mod tests {
         );
         assert_eq!(requests[0].replace("CREATE", "DELETE"), requests[2]);
         assert_eq!(requests[1].replace("CREATE", "DELETE"), requests[3]);
+        Ok(())
+    }
+
+    /// Answers like HttpFS, which rejects uploads without `Content-Type: application/octet-stream`.
+    #[derive(Clone, Default)]
+    struct HttpFsTransport(Arc<Mutex<Vec<String>>>);
+
+    impl HttpFsTransport {
+        fn respond(&self, parts: http::request::Parts, upload: String) -> Response<HttpBody> {
+            let query = parts.uri.query().unwrap();
+            let (status, body) = if query.contains("op=GETFILESTATUS") {
+                (StatusCode::NOT_FOUND, String::new())
+            } else if query.contains("noredirect=true") {
+                let query = query.replace("noredirect=true", "data=true");
+                let body = format!(r#"{{"Location":"http://httpfs/file?{query}"}}"#);
+                (StatusCode::OK, body)
+            } else {
+                let op = query.split('&').next().unwrap();
+                let upload = format!("{} {op} {upload}", parts.method);
+                self.0.lock().unwrap().push(upload);
+                let types = parts.headers.get_all(http::header::CONTENT_TYPE);
+                match types.iter().collect::<Vec<_>>()[..] {
+                    [v] if v == OCTET_STREAM => (StatusCode::OK, String::new()),
+                    _ => (StatusCode::BAD_REQUEST, String::new()),
+                }
+            };
+            let body = HttpBody::from_buffer(Buffer::from(body));
+            Response::builder().status(status).body(body).unwrap()
+        }
+    }
+
+    impl HttpTransport for HttpFsTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let (parts, body) = req.into_parts();
+            Ok(self.respond(parts, format!("{} bytes", body.len())))
+        }
+
+        async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+            let (parts, mut body) = req.into_parts();
+            let size = body.to_buffer().await?.len();
+            Ok(self.respond(parts, format!("{size} bytes streamed")))
+        }
+    }
+
+    #[tokio::test]
+    async fn uploads_have_the_content_type_that_httpfs_requires() -> Result<()> {
+        let write: &[&str] = &["PUT op=CREATE 4 bytes"];
+        let append: &[&str] = &["PUT op=CREATE 0 bytes", "POST op=APPEND 4 bytes"];
+        let stream: &[&str] = &["PUT op=CREATE 4 bytes streamed"];
+        let mut failed = Vec::new();
+        // HDFS does not store a content type, so the option must not break the upload.
+        for content_type in [None, Some(OCTET_STREAM), Some("text/plain")] {
+            for (name, expected) in [("write", write), ("append", append), ("stream", stream)] {
+                let transport = HttpFsTransport::default();
+                let ctx = OperationContext::new()
+                    .with_http_transport(HttpTransporter::new(transport.clone()));
+                let builder = crate::Webhdfs::default().endpoint("http://httpfs");
+                let op = Operator::new(builder)?.with_context(ctx);
+                let mut options = options::WriteOptions::default();
+                options.append = name == "append";
+                options.content_type = content_type.map(str::to_string);
+                let result = match name {
+                    "stream" => {
+                        let input = (source().await?, 0..4);
+                        op.write_options("file", input, options).await
+                    }
+                    _ => op.write_options("file", "data", options).await,
+                };
+                let uploads = transport.0.lock().unwrap().clone();
+                if result.is_err() || uploads != expected {
+                    failed.push((name, content_type, uploads));
+                }
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
         Ok(())
     }
 }

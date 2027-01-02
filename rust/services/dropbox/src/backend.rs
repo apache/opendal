@@ -166,6 +166,7 @@ impl Builder for DropboxBuilder {
                     .with_write(true)
                     .with_create_dir(true)
                     .with_delete(true)
+                    .with_delete_with_if_version_match(true)
                     .with_delete_with_recursive(true)
                     .with_list(true)
                     .with_list_with_recursive(true)
@@ -256,13 +257,21 @@ impl Service for DropboxBackend {
                     EntryMode::DIR => MetadataBuilder::dir(),
                     EntryMode::Unknown => MetadataBuilder::unknown(),
                 };
-                // Only set last_modified and size if entry_mode is FILE, because Dropbox API
-                // returns last_modified and size only for files.
+                // Only set file metadata fields when entry_mode is FILE, because Dropbox API
+                // returns them only for files.
                 // FYI: https://www.dropbox.com/developers/documentation/http/documentation#files-get_metadata
                 if entry_mode == EntryMode::FILE {
                     let date_utc_last_modified =
                         parse_timestamp(&decoded_response.client_modified)?;
                     metadata.last_modified(date_utc_last_modified);
+                    if let Some(content_hash) =
+                        decoded_response.content_hash.filter(|v| !v.is_empty())
+                    {
+                        metadata.etag(&content_hash);
+                    }
+                    if let Some(rev) = decoded_response.rev.filter(|v| !v.is_empty()) {
+                        metadata.version(&rev);
+                    }
                 }
                 Ok(RpStat::new(metadata.build()))
             }

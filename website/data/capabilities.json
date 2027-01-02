@@ -940,6 +940,7 @@
         "copy": true,
         "create_dir": true,
         "delete": true,
+        "delete_with_if_version_match": true,
         "delete_with_recursive": true,
         "dir_stat": true,
         "list": true,

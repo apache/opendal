@@ -24,6 +24,19 @@ the request, so `delete("file/")` deletes the file.
 Deleting `/` targets the configured root folder. If the root is the Dropbox
 account root, the operation returns `Unsupported` without sending a request.
 
+Conditional deletes (`if_version_match` and `if_not_changed`) send Dropbox's
+`parent_rev` field on `delete_v2`. Pass a Dropbox revision returned in
+`Metadata::version` (populated for files by `write`, `copy`, `stat`, and
+`read`). A stale revision, a missing path, a folder target, or a
+trailing-slash path returns `ConditionNotMatch` and leaves existing data
+untouched; a malformed revision string fails with an API error without
+deleting the file. Combining `recursive(true)` with `if_version_match` or
+`if_not_changed` returns `Unsupported`.
+
+Ordinary `list` results leave `Metadata::version` unset so passing listed
+`Entry` items directly to `delete_iter` or `delete_try_stream` continues to
+work without `delete_with_version`.
+
 ## Configuration
 
 Use [`crate::DropboxConfig`] for serializable configuration and this builder's

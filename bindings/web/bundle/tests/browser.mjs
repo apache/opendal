@@ -195,6 +195,9 @@ async function testTrap() {
       await new Response(empty.stream).arrayBuffer();
       if (readerFrees !== 2) throw new Error("Expected WebReader to be freed on zero-size read");
       // Direct adapter callers may open multiple streams before disposing.
+      const seed = await adapter.write("source");
+      await seed.write(Uint8Array.of(1));
+      await seed.close();
       const direct = await adapter.read("source");
       try {
         const first = await direct.open({ kind: "forward", offset: 0n });

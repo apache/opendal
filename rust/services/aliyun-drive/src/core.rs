@@ -565,7 +565,7 @@ impl AliyunDriveCore {
         let Some(upload_url) = output
             .part_info_list
             .take()
-            .map(|mut list| list.swap_remove(0))
+            .and_then(|list| list.into_iter().next())
             .map(|part_info| part_info.upload_url)
         else {
             return Err(Error::new(ErrorKind::Unexpected, "cannot find upload_url"));
@@ -839,5 +839,83 @@ mod tests {
         for token in ["test-access-token", "test-refresh-token"] {
             assert!(!debug.contains(token), "{debug}");
         }
+    }
+
+    struct MockAliyunTransport {
+        create_body: &'static str,
+        upload_url_body: &'static str,
+    }
+
+    impl HttpTransport for MockAliyunTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let path = req.uri().path();
+            let body = if path.ends_with("/getDriveInfo") {
+                r#"{"default_drive_id":"drive-1"}"#
+            } else if path.ends_with("/openFile/get_by_path") {
+                return Ok(Response::builder()
+                    .status(http::StatusCode::BAD_REQUEST)
+                    .body(HttpBody::new(
+                        futures::stream::iter([Ok(Buffer::from(
+                            r#"{"code":"NotFound.File","message":"not found"}"#,
+                        ))]),
+                        None,
+                    ))
+                    .unwrap());
+            } else if path.ends_with("/openFile/create") {
+                self.create_body
+            } else if path.ends_with("/openFile/getUploadUrl") {
+                self.upload_url_body
+            } else if path.ends_with("/openFile/delete") {
+                "{}"
+            } else {
+                panic!("unexpected request path: {path}");
+            };
+            let buf = Buffer::from(body);
+            let len = buf.len() as u64;
+            Ok(Response::builder()
+                .status(http::StatusCode::OK)
+                .body(HttpBody::new(futures::stream::iter([Ok(buf)]), Some(len)))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn test_write_missing_upload_id_returns_unexpected() -> Result<()> {
+        let op = Operator::new(crate::AliyunDrive::default().access_token("test-token"))?
+            .with_context(
+                OperationContext::new().with_http_transport(HttpTransporter::new(
+                    MockAliyunTransport {
+                        create_body: r#"{"file_id":"file-1"}"#,
+                        upload_url_body: r#"{"part_info_list":[]}"#,
+                    },
+                )),
+            );
+        let err = op
+            .write("a.txt", "hello")
+            .await
+            .expect_err("missing upload_id must return an error");
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.to_string().contains("cannot find upload_id"), "{err}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_get_upload_url_empty_part_info_list_returns_unexpected() -> Result<()> {
+        let op = Operator::new(crate::AliyunDrive::default().access_token("test-token"))?
+            .with_context(
+                OperationContext::new().with_http_transport(HttpTransporter::new(
+                    MockAliyunTransport {
+                        create_body: r#"{"file_id":"file-1","upload_id":"upload-1"}"#,
+                        upload_url_body: r#"{"part_info_list":[]}"#,
+                    },
+                )),
+            );
+        let err = op
+            .write("a.txt", "hello")
+            .await
+            .expect_err("empty part_info_list must return an error");
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.to_string().contains("cannot find upload_url"), "{err}");
+        Ok(())
     }
 }

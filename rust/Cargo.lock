@@ -4713,6 +4713,7 @@ version = "0.60.0"
 dependencies = [
  "asyncband 0.9.0",
  "bytes",
+ "futures",
  "http 1.6.0",
  "log",
  "opendal-core",

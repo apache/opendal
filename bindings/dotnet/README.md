@@ -18,18 +18,20 @@ version.
 
 ## Installation
 
-[Apache.OpenDAL](https://www.nuget.org/packages/Apache.OpenDAL) targets .NET 10
-and 11. It includes native libraries for Linux x64 and Arm64, macOS Arm64, and
-Windows x64. With the .NET 10 or 11 SDK, run
+[Apache.OpenDAL 0.4.0](https://www.nuget.org/packages/Apache.OpenDAL/0.4.0)
+targets .NET 8 and 10. It includes native libraries for Linux x64 and Arm64,
+macOS Arm64, and Windows x64. On Linux, it requires glibc 2.38 or newer on x64
+and glibc 2.39 or newer on Arm64. It does not support musl-based distributions
+such as Alpine. With the .NET 8 or 10 SDK, run
 
 ```shell
 dotnet new console -o S3Quickstart
 cd S3Quickstart
-dotnet add package Apache.OpenDAL
+dotnet add package Apache.OpenDAL --version 0.4.0
 ```
 
-On Linux, the package requires glibc 2.28 or newer, or a musl-based distribution such
-as Alpine.
+The next release, which is not published yet, targets .NET 10 and 11. On Linux, it
+requires glibc 2.28 or newer, or a musl-based distribution such as Alpine.
 
 ## Quickstart with S3
 

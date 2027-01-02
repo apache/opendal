@@ -117,6 +117,14 @@ attention and uphold project quality.
   disproportionate complexity as premise blockers; authors and maintainers
   should push back on over-defensive review findings rather than patching core
   to clear them.
+- **Root causes and hot-path discipline:** Fix performance bottlenecks and
+  semantic bugs at their root cause instead of masking them with caches,
+  timeouts, arbitrary limits, caps, or bypass workarounds. On hot data and
+  scale paths, evaluate changes against hardware and protocol limits
+  (bandwidth, CPU cycles, concurrency, allocations, and syscalls) rather than
+  stopping at the first working version, and require measurements before adding
+  optimization complexity—or before removing an existing measurement-backed
+  optimization. Keep cold paths and bugfixes direct and simple.
 - **High-signal comments:** Post review comments only for concrete defects,
   contract or capability mismatches, missing evidence, security risks, or
   maintainability regressions backed by specific code references. Omit filler,

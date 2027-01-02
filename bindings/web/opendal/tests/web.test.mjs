@@ -787,3 +787,138 @@ test("seeded range and chunk property test preserves byte fidelity and frees eve
     await op[Symbol.asyncDispose]();
   }
 });
+
+test("readStream cancels and unlocks opened streams when reader disposal fails", async (t) => {
+  const cases = [
+    ["unbounded forward", { kind: "forward", offset: 0n }, false],
+    ["bounded forward", { kind: "forward", offset: 0n, size: 3n }, false],
+    ["suffix", { kind: "suffix", length: 3n }, false],
+    ["bounded forward with rejecting cancel", { kind: "forward", offset: 0n, size: 3n }, true],
+  ];
+  for (const [name, range, cancelFails] of cases) {
+    await t.test(name, async () => {
+      const instance = await memory.instantiate({});
+      const adapter = await instance.createAdapter("memory", [], fetch);
+      const disposeError = new OpenDALError("Unexpected", "read", "reader dispose failed");
+      let cancelled = false;
+      let cancelReason;
+      const source = new ReadableStream({
+        pull(controller) {
+          controller.enqueue(Uint8Array.of(1, 2, 3));
+          controller.close();
+        },
+        cancel(reason) {
+          cancelled = true;
+          cancelReason = reason;
+          if (cancelFails) throw new Error("cancel failed");
+        },
+      });
+      let disposals = 0;
+      adapter.read = async () => ({
+        checkRange() {},
+        async open() {
+          return { stream: source };
+        },
+        async [Symbol.asyncDispose]() {
+          disposals++;
+          throw disposeError;
+        },
+      });
+      const op = new Operator(adapter, instance);
+      try {
+        await assert.rejects(
+          op.readStream("file", { range }),
+          (error) => error === disposeError,
+        );
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(disposals, 1);
+        assert.equal(cancelled, true);
+        assert.equal(cancelReason, disposeError);
+        assert.equal(source.locked, false);
+      } finally {
+        await op[Symbol.asyncDispose]();
+      }
+    });
+  }
+});
+
+test("seeded readStream lifecycle property test cancels and unlocks streams on every failed exit", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  let seed = 0x10837;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed;
+  };
+  const op = new Operator(adapter, instance);
+  try {
+    for (let i = 0; i < 64; i++) {
+      const controller = new AbortController();
+      const abortReason = new Error(`abort-${i}`);
+      const openError = new OpenDALError("NotFound", "read", `open-${i}`);
+      const disposeError = new OpenDALError("Unexpected", "read", `dispose-${i}`);
+      const rangeMode = rand() % 3;
+      const range =
+        rangeMode === 0
+          ? { kind: "forward", offset: 0n }
+          : rangeMode === 1
+            ? { kind: "forward", offset: 0n, size: 3n }
+            : { kind: "suffix", length: 3n };
+      const openOutcome = rand() % 3; // 0 = ok, 1 = throw, 2 = abort during open
+      const disposeFails = (rand() & 1) === 1;
+      const cancelFails = (rand() & 1) === 1;
+
+      let opened = false;
+      let cancelled = false;
+      let cancelReason;
+      let disposals = 0;
+      const source = new ReadableStream({
+        pull(ctrl) {
+          ctrl.enqueue(Uint8Array.of(1, 2, 3));
+          ctrl.close();
+        },
+        cancel(reason) {
+          cancelled = true;
+          cancelReason = reason;
+          if (cancelFails) throw new Error(`cancel-${i}`);
+        },
+      });
+      adapter.read = async () => ({
+        checkRange() {},
+        async open() {
+          if (openOutcome === 1) throw openError;
+          opened = true;
+          if (openOutcome === 2) controller.abort(abortReason);
+          return {
+            metadata: { mode: "file", contentLength: 3n, isDeleted: false },
+            stream: source,
+          };
+        },
+        async [Symbol.asyncDispose]() {
+          disposals++;
+          if (disposeFails) throw disposeError;
+        },
+      });
+
+      const promise = op.readStream("file", { range, signal: controller.signal });
+      if (openOutcome === 0 && !disposeFails) {
+        const { stream } = await promise;
+        assert.equal(cancelled, false);
+        assert.deepEqual(await Array.fromAsync(stream), [Uint8Array.of(1, 2, 3)]);
+      } else {
+        const expected =
+          openOutcome === 1 ? openError : openOutcome === 2 ? abortReason : disposeError;
+        await assert.rejects(promise, (error) => error === expected);
+        if (opened) {
+          assert.equal(cancelled, true);
+          assert.equal(cancelReason, expected);
+        }
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(disposals, 1);
+      assert.equal(source.locked, false);
+    }
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});

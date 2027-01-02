@@ -119,6 +119,22 @@ impl AzblobWriter {
         }
     }
 
+    // Explicit pre-commit rejections (`RateLimited`, or `400 Crc64Mismatch` on a
+    // checksummed `PutBlob`) prove Azure did not commit the blob, so clear
+    // `commit_attempted` and keep them temporary for `RetryLayer`. Ambiguous
+    // server or gateway errors keep `commit_attempted` set and become persistent.
+    fn finish_commit_error(&self, err: Error, allow_crc64_retry: bool) -> Error {
+        let confirmed_not_committed = err.is_temporary()
+            && (err.kind() == ErrorKind::RateLimited
+                || (allow_crc64_retry && err.kind() == ErrorKind::ChecksumMismatch));
+        if confirmed_not_committed {
+            self.commit_attempted.store(false, Ordering::Relaxed);
+            err
+        } else {
+            persist_if_temporary(err)
+        }
+    }
+
     async fn write_empty_source(&self) -> Result<Metadata> {
         if self.op.checksum().is_some() {
             return Err(Error::new(
@@ -140,15 +156,21 @@ impl AzblobWriter {
             inner: self.ctx.http_transport().clone(),
             commit_attempted: self.commit_attempted.clone(),
         });
-        let result = self
+        match self
             .core
             .send_source_with_transport(&transport, &self.ctx, req, Arc::new(()), 0..0)
             .await
-            .and_then(|resp| self.finish_put_blob(resp, false));
-        if self.commit_attempted.load(Ordering::Relaxed) {
-            result.map_err(persist_if_temporary)
-        } else {
-            result
+        {
+            Ok(resp) => self
+                .finish_put_blob(resp, false)
+                .map_err(|err| self.finish_commit_error(err, false)),
+            Err(err) => {
+                if self.commit_attempted.load(Ordering::Relaxed) {
+                    Err(persist_if_temporary(err))
+                } else {
+                    Err(err)
+                }
+            }
         }
     }
 }
@@ -401,20 +423,8 @@ impl oio::BlockWrite for AzblobWriter {
             )
             .await?;
 
-        let result = self.finish_put_blob(resp, request_crc64);
-        match result {
-            Ok(meta) => Ok(meta),
-            Err(err)
-                if request_crc64
-                    && err.kind() == ErrorKind::ChecksumMismatch
-                    && err.is_temporary() =>
-            {
-                // Azure explicitly rejected the payload with 400 Crc64Mismatch before committing.
-                self.commit_attempted.store(false, Ordering::Relaxed);
-                Err(err)
-            }
-            Err(err) => Err(persist_if_temporary(err)),
-        }
+        self.finish_put_blob(resp, request_crc64)
+            .map_err(|err| self.finish_commit_error(err, request_crc64))
     }
 
     async fn write_block(&self, block_id: &str, size: u64, body: Buffer) -> Result<()> {
@@ -512,10 +522,10 @@ impl oio::BlockWrite for AzblobWriter {
         let status = resp.status();
         match status {
             StatusCode::CREATED | StatusCode::OK => Ok(meta),
-            _ => Err(persist_if_temporary(parse_error(
-                self.error_context(ServiceOperation("PutBlockList")),
-                resp,
-            ))),
+            _ => Err(self.finish_commit_error(
+                parse_error(self.error_context(ServiceOperation("PutBlockList")), resp),
+                false,
+            )),
         }
     }
 
@@ -1665,6 +1675,108 @@ mod tests {
             .unwrap_err();
         assert!(err.is_persistent(), "{err}");
         assert_eq!(buffered_requests.lock().unwrap().len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn commits_retry_explicit_rate_limit_but_still_guard_subsequent_lost_headers()
+    -> Result<()> {
+        let rate_limited = || {
+            Response::builder()
+                .status(StatusCode::TOO_MANY_REQUESTS)
+                .header("x-ms-error-code", "ServerBusy")
+                .body(Bytes::new())
+                .unwrap()
+        };
+        let reader = memory_source("0123456789", 2).await?;
+
+        // 1. Ordinary buffered PutBlob retries a fully received HTTP 429 response.
+        {
+            let transport =
+                ScriptedTransport::new(vec![rate_limited(), created().body(Bytes::new()).unwrap()]);
+            let requests = transport.requests.clone();
+            let op = test_operator(transport).layer(retry_once());
+
+            op.write("file", "data").await?;
+            assert_eq!(requests.lock().unwrap().len(), 2);
+        }
+
+        // 2. Empty streamed PutBlob retries HTTP 429 and commits on the second attempt.
+        {
+            let transport = StreamTransport::new(vec![
+                StreamReply::Response(rate_limited()),
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+            ]);
+            let requests = transport.requests.clone();
+            let op = stream_operator(default_stream_builder(), transport).layer(retry_once());
+
+            op.write_with("empty-429.bin", (reader.clone(), 0..0))
+                .if_not_exists(true)
+                .await?;
+            let recorded = requests.lock().unwrap();
+            assert_eq!(recorded.len(), 2);
+            assert!(recorded.iter().all(|req| req.streamed));
+        }
+
+        // 3. PutBlockList retries HTTP 429 without re-staging the already uploaded block.
+        {
+            let transport = StreamTransport::new(vec![
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+                StreamReply::Response(rate_limited()),
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+            ]);
+            let requests = transport.requests.clone();
+            let op = stream_operator(default_stream_builder(), transport).layer(retry_once());
+
+            op.write_with("blocklist-429.bin", (reader.clone(), 0..4))
+                .if_not_exists(true)
+                .await?;
+            let recorded = requests.lock().unwrap();
+            assert_eq!(recorded.len(), 3);
+            assert!(recorded[0].uri.contains("?comp=block&blockid="));
+            assert!(recorded[1].uri.ends_with("?comp=blocklist"));
+            assert!(recorded[2].uri.ends_with("?comp=blocklist"));
+        }
+
+        // 4. After retrying HTTP 429, a lost response on the next attempt still stops persistently.
+        let retry_twice = || {
+            RetryLayer::new()
+                .with_min_delay(Duration::from_millis(1))
+                .with_max_times(2)
+        };
+        for (path, range, replies, expected_reqs) in [
+            (
+                "empty-429-then-lost.bin",
+                0..0,
+                vec![
+                    StreamReply::Response(rate_limited()),
+                    StreamReply::LostHeaders,
+                ],
+                2,
+            ),
+            (
+                "blocklist-429-then-lost.bin",
+                0..4,
+                vec![
+                    StreamReply::Response(created().body(Bytes::new()).unwrap()),
+                    StreamReply::Response(rate_limited()),
+                    StreamReply::LostHeaders,
+                ],
+                3,
+            ),
+        ] {
+            let transport = StreamTransport::new(replies);
+            let requests = transport.requests.clone();
+            let op = stream_operator(default_stream_builder(), transport).layer(retry_twice());
+            let err = op
+                .write_with(path, (reader.clone(), range))
+                .if_not_exists(true)
+                .await
+                .unwrap_err();
+            assert!(err.is_persistent(), "{path}: {err}");
+            assert_eq!(requests.lock().unwrap().len(), expected_reqs, "{path}");
+        }
+
         Ok(())
     }
 

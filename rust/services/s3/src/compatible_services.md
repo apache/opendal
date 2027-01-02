@@ -59,7 +59,7 @@ support. MinIO and SeaweedFS do not advertise file and directory coexistence.
 | Provider | Signing region | Write verification |
 | --- | --- | --- |
 | `minio` | `auto` | Older versions can omit the CRC64NVME receipt. |
-| `ceph-rgw` | `us-east-1` | Uses CRC32C and rejects CRC64NVME. Disable append. |
+| `ceph-rgw` | `us-east-1` | Uses CRC32C and rejects CRC64NVME. Disable append on 19.2.9, 20.2.6 and 21.2.2. |
 | `garage` | Required | CRC64NVME multipart verification requires Garage 2.5.0 or later. |
 | `rustfs` | `us-east-1` | Any and Fast require a matching part checksum. |
 | `seaweedfs` | `us-east-1` | Any and Fast select CRC64NVME. Disable append on the S3 gateway. |
@@ -85,7 +85,10 @@ only the last chunk. Set `write_can_append=false` with
 
 On the same releases, a delete with `if_match` or `if_not_changed` can succeed
 when the object does not exist. Do not treat success as proof that this call
-deleted the object.
+deleted the object. If a missing object must cause an error, set
+`delete_with_if_match=false` with the same layer. Every delete with `if_match`
+or `if_not_changed` then returns `ErrorKind::Unsupported` before sending a
+request, even if the object exists.
 
 Ceph RGW 19.2.9 also ignores `if_not_exists` and `if_match` when it completes a
 multipart upload, so a multipart write or copy can overwrite an existing object.
@@ -135,8 +138,9 @@ let op = op.layer(CapabilityOverrideLayer::from_overrides(
 # }
 ```
 
-On Ceph RGW, also set `restore_with_if_not_exists=false`. Restoring a selected
-version can use `CopyObject` and replace a live object despite the condition.
+On these Ceph RGW releases, also set `restore_with_if_not_exists=false`.
+Restoring a selected version can use `CopyObject` and replace a live object
+despite the condition.
 
 ### Replacing metadata on copy
 

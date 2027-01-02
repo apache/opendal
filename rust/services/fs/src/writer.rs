@@ -38,6 +38,10 @@ use super::direct_io::DirectIoAlignment;
 use opendal_core::raw::*;
 use opendal_core::*;
 
+/// Most filesystems limit a file name to 255 bytes, and a staged file name ends
+/// with a dot and 8 random characters.
+const MAX_STAGED_BASE_NAME_LENGTH: usize = 255 - 9;
+
 enum FsLazyState {
     Append(FsWriter<Option<tokio::fs::File>>),
     Position {
@@ -483,8 +487,11 @@ async fn prepare_write(core: &FsCore, path: &str, op: &OpWrite) -> Result<Prepar
         // concurrent writers cannot overwrite each other when closing.
         let append_in_place = op.append() && !op.if_not_exists();
         if !append_in_place {
+            // Leave room for the suffix that `build_tmp_path_of` appends.
+            let name = get_basename(path);
+            let name = &name[..name.floor_char_boundary(MAX_STAGED_BASE_NAME_LENGTH)];
             temp_path = Some(
-                core.ensure_write_abs_path(atomic_write_dir, &build_tmp_path_of(path))
+                core.ensure_write_abs_path(atomic_write_dir, &build_tmp_path_of(name))
                     .await?,
             );
         }

@@ -15,15 +15,20 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
+use http::Request;
+use http::Response;
 use http::StatusCode;
 use uuid::Uuid;
 
 use super::core::AzblobCore;
 use super::core::ErrorContext;
+use super::core::constants::AZBLOB_WRITE_MAX_BLOCK_SIZE;
+use super::core::constants::AZBLOB_WRITE_MAX_BLOCKS;
 use super::core::constants::X_MS_VERSION_ID;
 use super::core::parse_block_id;
 use super::core::parse_error;
@@ -42,6 +47,7 @@ pub struct AzblobWriter {
     op: OpWrite,
     path: String,
     conditions_checked: AtomicBool,
+    source_used: AtomicBool,
 }
 
 impl AzblobWriter {
@@ -52,6 +58,7 @@ impl AzblobWriter {
             op,
             path,
             conditions_checked: AtomicBool::new(false),
+            source_used: AtomicBool::new(false),
         }
     }
 
@@ -79,6 +86,82 @@ impl AzblobWriter {
         ErrorContext::new(service_operation)
             .with_caller_condition(self.op.is_conditional())
             .with_if_not_exists(self.op.if_not_exists())
+    }
+
+    fn finish_put_blob(&self, resp: Response<Buffer>, request_crc64: bool) -> Result<Metadata> {
+        let status = resp.status();
+
+        let mut meta = AzblobWriter::parse_metadata(resp.headers())?.into_builder();
+        let md5 = parse_content_md5(resp.headers())?;
+        if let Some(md5) = md5 {
+            meta.content_md5(md5);
+        }
+        match status {
+            StatusCode::CREATED | StatusCode::OK => Ok(meta.build()),
+            _ => Err(parse_error(
+                self.error_context(ServiceOperation("PutBlob"))
+                    .with_request_crc64(request_crc64),
+                resp,
+            )),
+        }
+    }
+
+    fn finish_put_block(&self, resp: Response<Buffer>, request_crc64: bool) -> Result<()> {
+        match resp.status() {
+            StatusCode::CREATED | StatusCode::OK => Ok(()),
+            _ => Err(parse_error(
+                ErrorContext::new(ServiceOperation("PutBlock")).with_request_crc64(request_crc64),
+                resp,
+            )),
+        }
+    }
+
+    async fn write_empty_source(&self) -> Result<Metadata> {
+        if self.op.checksum().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "azblob reader input does not support write checksums",
+            ));
+        }
+        let req =
+            self.core
+                .azblob_put_blob_request(&self.path, Some(0), &self.op, Buffer::new())?;
+        let committed = Arc::new(AtomicBool::new(false));
+        let transport = HttpTransporter::new(PutTransport {
+            inner: self.ctx.http_transport().clone(),
+            committed: committed.clone(),
+        });
+        let result = self
+            .core
+            .send_source_with_transport(&transport, &self.ctx, req, Arc::new(()), 0..0)
+            .await
+            .and_then(|resp| self.finish_put_blob(resp, false));
+        if committed.load(Ordering::Relaxed) {
+            result.map_err(Error::set_persistent)
+        } else {
+            result
+        }
+    }
+}
+
+// Record success before the transport collects the response body. A failed
+// body read must not replay a streamed PutBlob over a newer blob.
+struct PutTransport {
+    inner: HttpTransporter,
+    committed: Arc<AtomicBool>,
+}
+
+impl HttpTransport for PutTransport {
+    async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+        self.inner.fetch(req).await
+    }
+
+    async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+        let resp = self.inner.fetch_stream(req).await?;
+        if resp.status().is_success() {
+            self.committed.store(true, Ordering::Relaxed);
+        }
+        Ok(resp)
     }
 }
 
@@ -265,6 +348,12 @@ impl oio::BlockWrite for AzblobWriter {
 
     fn can_resume(&self) -> bool {
         self.core.capability.write_with_resume_token()
+            && self.op.source().is_none()
+            && !self.source_used.load(Ordering::Relaxed)
+    }
+
+    fn can_write_source(&self) -> bool {
+        self.op.checksum().is_none() && self.op.resume_token().is_none()
     }
 
     async fn write_once(&self, size: u64, body: Buffer) -> Result<Metadata> {
@@ -273,21 +362,7 @@ impl oio::BlockWrite for AzblobWriter {
             .azblob_put_blob(&self.ctx, &self.path, Some(size), &self.op, body)
             .await?;
 
-        let status = resp.status();
-
-        let mut meta = AzblobWriter::parse_metadata(resp.headers())?.into_builder();
-        let md5 = parse_content_md5(resp.headers())?;
-        if let Some(md5) = md5 {
-            meta.content_md5(md5);
-        }
-        match status {
-            StatusCode::CREATED | StatusCode::OK => Ok(meta.build()),
-            _ => Err(parse_error(
-                self.error_context(ServiceOperation("PutBlob"))
-                    .with_request_crc64(self.op.checksum().is_some()),
-                resp,
-            )),
-        }
+        self.finish_put_blob(resp, self.op.checksum().is_some())
     }
 
     async fn write_block(&self, block_id: &str, size: u64, body: Buffer) -> Result<()> {
@@ -303,21 +378,76 @@ impl oio::BlockWrite for AzblobWriter {
             )
             .await?;
 
-        let status = resp.status();
-        match status {
-            StatusCode::CREATED | StatusCode::OK => Ok(()),
-            _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("PutBlock"))
-                    .with_request_crc64(self.op.checksum().is_some()),
-                resp,
-            )),
+        self.finish_put_block(resp, self.op.checksum().is_some())
+    }
+
+    async fn write_block_source(
+        &self,
+        block_id: &str,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        if self.op.checksum().is_some() || self.op.resume_token().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "azblob reader input does not support resume_token or write checksums",
+            ));
         }
+        let size = range
+            .end
+            .checked_sub(range.start)
+            .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "inverted upload range"))?;
+        if size > AZBLOB_WRITE_MAX_BLOCK_SIZE {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "azblob block size exceeds 4000 MiB, set a smaller chunk size",
+            ));
+        }
+        let block_id = parse_block_id(block_id)?;
+        self.source_used.store(true, Ordering::Relaxed);
+        if size == 0 {
+            // Azure Blob Storage rejects zero-length Put Block requests.
+            return Ok(());
+        }
+        let resp = self
+            .core
+            .azblob_put_block_source(&self.ctx, &self.path, block_id, &self.op, reader, range)
+            .await?;
+
+        self.finish_put_block(resp, false)
     }
 
     async fn complete_block(&self, blocks: &[(String, u64)]) -> Result<Metadata> {
+        let non_empty: Cow<'_, [(String, u64)]> = if blocks.iter().any(|(_, size)| *size == 0) {
+            for (id, _) in blocks {
+                parse_block_id(id)?;
+            }
+            Cow::Owned(
+                blocks
+                    .iter()
+                    .filter(|(_, size)| *size > 0)
+                    .cloned()
+                    .collect(),
+            )
+        } else {
+            Cow::Borrowed(blocks)
+        };
+        if non_empty.len() as u64 > AZBLOB_WRITE_MAX_BLOCKS {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "azblob upload exceeds 50000 blocks, increase the chunk size",
+            ));
+        }
+        if non_empty.is_empty() && self.op.resume_token().is_none() {
+            return if self.source_used.load(Ordering::Relaxed) || self.op.source().is_some() {
+                self.write_empty_source().await
+            } else {
+                self.write_once(0, Buffer::new()).await
+            };
+        }
         let resp = self
             .core
-            .azblob_complete_put_block_list(&self.ctx, &self.path, blocks, &self.op)
+            .azblob_complete_put_block_list(&self.ctx, &self.path, &non_empty, &self.op)
             .await?;
 
         let meta = AzblobWriter::parse_metadata(resp.headers())?;
@@ -356,6 +486,10 @@ mod tests {
     use http::StatusCode;
     use http::header::IF_MATCH;
     use http::header::IF_NONE_MATCH;
+    use opendal_core::raw::OpWrite;
+    use opendal_core::raw::RpRead;
+    use opendal_core::raw::Service;
+    use opendal_core::raw::oio;
     use opendal_core::raw::percent_decode_path;
     use opendal_core::*;
     use opendal_executor_tokio::TokioExecutor;
@@ -365,7 +499,10 @@ mod tests {
     use reqsign_core::ProvideCredential;
     use reqsign_core::ProvideCredentialChain;
 
+    use super::AzblobWriter;
     use crate::backend::AzblobBuilder;
+    use crate::core::constants::AZBLOB_WRITE_MAX_BLOCK_SIZE;
+    use crate::core::constants::AZBLOB_WRITE_MAX_BLOCKS;
     use crate::core::constants::X_MS_BLOB_CONDITION_APPENDPOS;
     use crate::core::constants::X_MS_BLOB_TYPE;
     use crate::core::constants::X_MS_CONTENT_CRC64;
@@ -1024,5 +1161,959 @@ mod tests {
         assert_eq!(recorded[2].method, Method::PUT);
         assert!(recorded[2].uri.contains("comp=appendblock"));
         assert!(recorded[2].headers.get(IF_NONE_MATCH).is_none());
+    }
+
+    #[derive(Clone)]
+    struct RecordedStreamRequest {
+        streamed: bool,
+        method: Method,
+        uri: String,
+        headers: HeaderMap,
+        body: Bytes,
+    }
+
+    enum StreamReply {
+        Response(Response<Bytes>),
+        /// Return a 2xx header and then fail while reading the response body.
+        BrokenBody(StatusCode),
+    }
+
+    struct FailingBodyStream;
+
+    impl HttpBodyStream for FailingBodyStream {
+        fn poll_next(
+            &mut self,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<Buffer>>> {
+            std::task::Poll::Ready(Some(Err(Error::new(
+                ErrorKind::Unexpected,
+                "response body interrupted",
+            )
+            .set_temporary())))
+        }
+    }
+
+    #[derive(Clone)]
+    struct StreamTransport {
+        responses: Arc<Mutex<VecDeque<StreamReply>>>,
+        requests: Arc<Mutex<Vec<RecordedStreamRequest>>>,
+    }
+
+    impl StreamTransport {
+        fn new(responses: Vec<StreamReply>) -> Self {
+            Self {
+                responses: Arc::new(Mutex::new(VecDeque::from(responses))),
+                requests: Arc::new(Mutex::new(Vec::new())),
+            }
+        }
+    }
+
+    impl HttpTransport for StreamTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            if req.uri().host() == Some("login.example.invalid") {
+                return Ok(Response::builder()
+                    .status(StatusCode::OK)
+                    .body(HttpBody::from_buffer(Buffer::from(
+                        r#"{"access_token":"dummy-bearer","expires_in":3600}"#,
+                    )))
+                    .unwrap());
+            }
+            assert!(
+                !req.uri().to_string().contains("comp=block&"),
+                "PutBlock for streamed input must use fetch_stream"
+            );
+            self.requests.lock().unwrap().push(RecordedStreamRequest {
+                streamed: false,
+                method: req.method().clone(),
+                uri: req.uri().to_string(),
+                headers: req.headers().clone(),
+                body: req.body().to_bytes(),
+            });
+            let reply = self
+                .responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("unexpected buffered HTTP request");
+            match reply {
+                StreamReply::Response(resp) => {
+                    Ok(resp.map(|body| HttpBody::from_buffer(Buffer::from(body))))
+                }
+                StreamReply::BrokenBody(status) => Ok(Response::builder()
+                    .status(status)
+                    .body(HttpBody::new(FailingBodyStream, None))
+                    .unwrap()),
+            }
+        }
+
+        async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+            let (parts, mut body) = req.into_parts();
+            let content = body.to_buffer().await?.to_bytes();
+            self.requests.lock().unwrap().push(RecordedStreamRequest {
+                streamed: true,
+                method: parts.method.clone(),
+                uri: parts.uri.to_string(),
+                headers: parts.headers.clone(),
+                body: content,
+            });
+            let reply = self
+                .responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("unexpected streamed HTTP request");
+            match reply {
+                StreamReply::Response(resp) => {
+                    Ok(resp.map(|body| HttpBody::from_buffer(Buffer::from(body))))
+                }
+                StreamReply::BrokenBody(status) => Ok(Response::builder()
+                    .status(status)
+                    .body(HttpBody::new(FailingBodyStream, None))
+                    .unwrap()),
+            }
+        }
+    }
+
+    fn stream_operator(builder: AzblobBuilder, transport: StreamTransport) -> Operator {
+        Operator::new(builder)
+            .expect("azblob operator must build")
+            .with_context(
+                OperationContext::new()
+                    .with_http_transport(HttpTransporter::new(transport))
+                    .with_executor(Executor::with(TokioExecutor::default())),
+            )
+    }
+
+    fn default_stream_builder() -> AzblobBuilder {
+        AzblobBuilder::default()
+            .container("test")
+            .endpoint("https://myaccount.blob.core.windows.net")
+            .skip_signature()
+    }
+
+    async fn memory_source(content: &'static str, chunk: usize) -> Result<Reader> {
+        let op = Operator::new(services::Memory::default())?;
+        op.write("input", content).await?;
+        op.reader_with("input").chunk(chunk).await
+    }
+
+    struct SliceSource(&'static [u8]);
+
+    impl oio::Read for SliceSource {
+        async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+            let start = range.offset() as usize;
+            let len = range.size().unwrap_or(0) as usize;
+            let end = (start + len).min(self.0.len());
+            let slice = if start <= self.0.len() {
+                &self.0[start..end]
+            } else {
+                &[]
+            };
+            Ok((
+                RpRead::default(),
+                Box::new(HttpBody::from_buffer(Buffer::from(slice.to_vec()))),
+            ))
+        }
+
+        async fn read(&self, _: BytesRange) -> Result<(RpRead, Buffer)> {
+            panic!("streamed upload must call open")
+        }
+    }
+
+    #[tokio::test]
+    async fn write_source_streams_single_and_multi_blocks_with_metadata_and_conditions()
+    -> Result<()> {
+        for (chunk, concurrent, expected_blocks) in [
+            (None, 1, vec!["123456789"]),
+            (Some(4), 1, vec!["1234", "5678", "9"]),
+            (Some(4), 3, vec!["1234", "5678", "9"]),
+        ] {
+            let mut replies: Vec<StreamReply> = (0..expected_blocks.len())
+                .map(|_| StreamReply::Response(created().body(Bytes::new()).unwrap()))
+                .collect();
+            replies.push(StreamReply::Response(
+                created()
+                    .header("etag", "\"committed-etag\"")
+                    .header(X_MS_VERSION_ID, "ver-1")
+                    .body(Bytes::new())
+                    .unwrap(),
+            ));
+            let transport = StreamTransport::new(replies);
+            let requests = transport.requests.clone();
+            let op = stream_operator(default_stream_builder(), transport);
+            let reader = memory_source("0123456789", 2).await?;
+
+            let mut write = op
+                .write_with("dir/out.bin", (reader, 1..10))
+                .concurrent(concurrent)
+                .content_type("application/octet-stream")
+                .content_disposition("attachment; filename=\"out.bin\"")
+                .content_encoding("gzip")
+                .content_language("en-US")
+                .cache_control("max-age=60")
+                .user_metadata([("env".to_string(), "prod".to_string())])
+                .if_match("\"prev-etag\"")
+                .if_none_match("\"other-etag\"");
+            if let Some(chunk) = chunk {
+                write = write.chunk(chunk);
+            }
+            let meta = write.await?;
+            assert_eq!(meta.content_length(), 9);
+            assert_eq!(meta.etag(), Some("\"committed-etag\""));
+            assert_eq!(meta.version(), Some("ver-1"));
+
+            let recorded = requests.lock().unwrap();
+            assert_eq!(recorded.len(), expected_blocks.len() + 1);
+            let block_reqs = &recorded[..expected_blocks.len()];
+            let mut staged_by_id = std::collections::HashMap::new();
+            for req in block_reqs {
+                assert!(req.streamed, "PutBlock must use fetch_stream");
+                assert_eq!(req.method, Method::PUT);
+                assert_eq!(req.headers["x-ms-version"], "2022-11-02");
+                assert_eq!(
+                    req.headers[http::header::CONTENT_LENGTH],
+                    req.body.len().to_string()
+                );
+                assert_eq!(
+                    req.headers[http::header::CONTENT_TYPE],
+                    "application/octet-stream"
+                );
+                assert_eq!(req.headers["x-ms-blob-cache-control"], "max-age=60");
+                assert!(!req.headers.contains_key(X_MS_CONTENT_CRC64));
+                let encoded_id = req.uri.split_once("?comp=block&blockid=").unwrap().1;
+                let b64_id = percent_decode_path(encoded_id);
+                staged_by_id.insert(b64_id, String::from_utf8(req.body.to_vec()).unwrap());
+            }
+
+            let commit = &recorded[expected_blocks.len()];
+            assert!(!commit.streamed, "PutBlockList is buffered XML");
+            assert!(commit.uri.ends_with("/test/dir/out.bin?comp=blocklist"));
+            assert_eq!(commit.headers["x-ms-version"], "2022-11-02");
+            assert_eq!(
+                commit.headers["x-ms-blob-content-type"],
+                "application/octet-stream"
+            );
+            assert_eq!(
+                commit.headers["x-ms-blob-content-disposition"],
+                "attachment; filename=\"out.bin\""
+            );
+            assert_eq!(commit.headers["x-ms-blob-content-encoding"], "gzip");
+            assert_eq!(commit.headers["x-ms-blob-content-language"], "en-US");
+            assert_eq!(commit.headers["x-ms-blob-cache-control"], "max-age=60");
+            assert_eq!(commit.headers["x-ms-meta-env"], "prod");
+            assert_eq!(commit.headers[IF_MATCH], "\"prev-etag\"");
+            assert_eq!(commit.headers[IF_NONE_MATCH], "\"other-etag\"");
+            let xml = std::str::from_utf8(&commit.body).unwrap();
+            let parsed: crate::core::PutBlockListRequest = quick_xml::de::from_str(xml).unwrap();
+            let committed_bodies: Vec<&str> = parsed
+                .latest
+                .iter()
+                .map(|id| staged_by_id[id].as_str())
+                .collect();
+            assert_eq!(committed_bodies, expected_blocks);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn write_source_empty_range_uses_single_streamed_put_blob_and_respects_commit_safety()
+    -> Result<()> {
+        // 503 before commit is retried; 201 followed by broken body is NOT retried.
+        let transport = StreamTransport::new(vec![
+            StreamReply::Response(
+                Response::builder()
+                    .status(StatusCode::SERVICE_UNAVAILABLE)
+                    .body(Bytes::new())
+                    .unwrap(),
+            ),
+            StreamReply::Response(
+                created()
+                    .header("etag", "\"empty-etag\"")
+                    .header(X_MS_VERSION_ID, "ver-0")
+                    .body(Bytes::new())
+                    .unwrap(),
+            ),
+        ]);
+        let requests = transport.requests.clone();
+        let op = stream_operator(default_stream_builder(), transport).layer(retry_once());
+        let reader = memory_source("0123456789", 2).await?;
+
+        let meta = op
+            .write_with("empty.bin", (reader.clone(), 5..5))
+            .content_type("text/plain")
+            .content_language("fr")
+            .user_metadata([("k".to_string(), "v".to_string())])
+            .if_match("\"prev\"")
+            .if_none_match("\"other\"")
+            .await?;
+        assert_eq!(meta.content_length(), 0);
+        assert_eq!(meta.etag(), Some("\"empty-etag\""));
+        assert_eq!(meta.version(), Some("ver-0"));
+
+        {
+            let recorded = requests.lock().unwrap();
+            assert_eq!(recorded.len(), 2);
+            for req in recorded.iter() {
+                assert!(req.streamed, "empty PutBlob must use fetch_stream");
+                assert_eq!(req.method, Method::PUT);
+                assert!(req.uri.ends_with("/test/empty.bin"));
+                assert!(!req.uri.contains("comp="));
+                assert_eq!(req.headers[X_MS_BLOB_TYPE], "BlockBlob");
+                assert_eq!(req.headers[http::header::CONTENT_LENGTH], "0");
+                assert_eq!(req.headers["x-ms-version"], "2022-11-02");
+                assert_eq!(req.headers[http::header::CONTENT_TYPE], "text/plain");
+                assert_eq!(req.headers["x-ms-blob-content-language"], "fr");
+                assert_eq!(req.headers["x-ms-meta-k"], "v");
+                assert_eq!(req.headers[IF_MATCH], "\"prev\"");
+                assert_eq!(req.headers[IF_NONE_MATCH], "\"other\"");
+                assert!(req.body.is_empty());
+            }
+        }
+
+        // Response body failure after 201 Created on empty PutBlob must be persistent so RetryLayer stops.
+        let broken_transport =
+            StreamTransport::new(vec![StreamReply::BrokenBody(StatusCode::CREATED)]);
+        let broken_requests = broken_transport.requests.clone();
+        let broken_op =
+            stream_operator(default_stream_builder(), broken_transport).layer(retry_once());
+        let err = broken_op
+            .write_with("empty2.bin", (reader.clone(), 0..0))
+            .if_not_exists(true)
+            .await
+            .unwrap_err();
+        assert!(err.is_persistent(), "{err}");
+        assert_eq!(broken_requests.lock().unwrap().len(), 1);
+
+        // Response body failure after 201 Created on PutBlockList must also be persistent so RetryLayer stops.
+        let broken_commit_transport = StreamTransport::new(vec![
+            StreamReply::Response(created().body(Bytes::new()).unwrap()),
+            StreamReply::BrokenBody(StatusCode::CREATED),
+        ]);
+        let broken_commit_requests = broken_commit_transport.requests.clone();
+        let broken_commit_op =
+            stream_operator(default_stream_builder(), broken_commit_transport).layer(retry_once());
+        let err = broken_commit_op
+            .write_with("commit-broken.bin", (reader, 0..4))
+            .if_not_exists(true)
+            .await
+            .unwrap_err();
+        assert!(err.is_persistent(), "{err}");
+        let recorded = broken_commit_requests.lock().unwrap();
+        assert_eq!(
+            recorded.len(),
+            2,
+            "PutBlockList must not be replayed after 201 body read failure"
+        );
+        assert!(recorded[1].uri.ends_with("?comp=blocklist"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn write_source_retry_replays_failed_block_under_same_block_id() -> Result<()> {
+        for concurrent in [1, 3] {
+            let transport = StreamTransport::new(vec![
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+                StreamReply::Response(
+                    Response::builder()
+                        .status(StatusCode::SERVICE_UNAVAILABLE)
+                        .body(Bytes::new())
+                        .unwrap(),
+                ),
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+            ]);
+            let requests = transport.requests.clone();
+            let op = stream_operator(default_stream_builder(), transport).layer(retry_once());
+            let reader = memory_source("0123456789", 2).await?;
+
+            op.write_with("retry.bin", (reader, 1..10))
+                .chunk(4)
+                .concurrent(concurrent)
+                .await?;
+
+            let recorded = requests.lock().unwrap();
+            assert_eq!(recorded.len(), 5, "concurrent={concurrent}");
+            let block_reqs = &recorded[..4];
+            let failed_uri = &block_reqs[1].uri;
+            let retried: Vec<_> = block_reqs
+                .iter()
+                .filter(|req| &req.uri == failed_uri)
+                .collect();
+            assert_eq!(
+                retried.len(),
+                2,
+                "failed block must be retried under the same block ID (concurrent={concurrent})"
+            );
+            assert_eq!(retried[0].body, retried[1].body);
+            let commit = &recorded[4];
+            assert!(commit.uri.ends_with("?comp=blocklist"));
+            let mut staged_by_id = std::collections::HashMap::new();
+            for req in block_reqs {
+                let encoded_id = req.uri.split_once("?comp=block&blockid=").unwrap().1;
+                let b64_id = percent_decode_path(encoded_id);
+                staged_by_id.insert(b64_id, String::from_utf8(req.body.to_vec()).unwrap());
+            }
+            let xml = std::str::from_utf8(&commit.body).unwrap();
+            let parsed: crate::core::PutBlockListRequest = quick_xml::de::from_str(xml).unwrap();
+            let committed: Vec<&str> = parsed
+                .latest
+                .iter()
+                .map(|id| staged_by_id[id].as_str())
+                .collect();
+            assert_eq!(committed, vec!["1234", "5678", "9"]);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn write_source_redirects_resign_same_origin_and_drop_credentials_cross_origin()
+    -> Result<()> {
+        let key = BASE64_STANDARD.encode([7u8; 32]);
+        let shared_key_builder = || {
+            AzblobBuilder::default()
+                .container("test")
+                .endpoint("https://myaccount.blob.core.windows.net")
+                .account_name("myaccount")
+                .account_key(&key)
+        };
+
+        // 1. Same-origin 307/308 redirects re-sign with fresh SharedKey signature and replay range.
+        for status in [
+            StatusCode::TEMPORARY_REDIRECT,
+            StatusCode::PERMANENT_REDIRECT,
+        ] {
+            let transport = StreamTransport::new(vec![
+                StreamReply::Response(
+                    Response::builder()
+                        .status(status)
+                        .header(
+                            http::header::LOCATION,
+                            "/test/relocated.bin?comp=block&blockid=redirected",
+                        )
+                        .body(Bytes::new())
+                        .unwrap(),
+                ),
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+            ]);
+            let requests = transport.requests.clone();
+            let op = stream_operator(shared_key_builder(), transport);
+            let reader = memory_source("abcdef", 2).await?;
+            op.write("orig.bin", (reader, 1..5)).await?;
+
+            let recorded = requests.lock().unwrap();
+            assert_eq!(recorded.len(), 3);
+            assert!(recorded[0].uri.contains("/test/orig.bin?comp=block"));
+            assert!(
+                recorded[1]
+                    .uri
+                    .ends_with("/test/relocated.bin?comp=block&blockid=redirected")
+            );
+            assert_eq!(recorded[0].body, Bytes::from_static(b"bcde"));
+            assert_eq!(recorded[1].body, Bytes::from_static(b"bcde"));
+            let auth0 = recorded[0].headers[http::header::AUTHORIZATION]
+                .to_str()
+                .unwrap();
+            let auth1 = recorded[1].headers[http::header::AUTHORIZATION]
+                .to_str()
+                .unwrap();
+            assert!(auth0.starts_with("SharedKey myaccount:"));
+            assert!(auth1.starts_with("SharedKey myaccount:"));
+            assert_ne!(
+                auth0, auth1,
+                "same-origin redirect must recompute SharedKey signature for new URI"
+            );
+            assert_eq!(recorded[0].headers["x-ms-version"], "2022-11-02");
+            assert_eq!(recorded[1].headers["x-ms-version"], "2022-11-02");
+        }
+
+        // 2. Cross-origin redirect drops SharedKey Authorization and keeps credentials off even if redirected back.
+        let transport = StreamTransport::new(vec![
+            StreamReply::Response(
+                Response::builder()
+                    .status(StatusCode::TEMPORARY_REDIRECT)
+                    .header(http::header::LOCATION, "https://other.example/upload")
+                    .body(Bytes::new())
+                    .unwrap(),
+            ),
+            StreamReply::Response(
+                Response::builder()
+                    .status(StatusCode::PERMANENT_REDIRECT)
+                    .header(
+                        http::header::LOCATION,
+                        "https://myaccount.blob.core.windows.net/test/back",
+                    )
+                    .body(Bytes::new())
+                    .unwrap(),
+            ),
+            StreamReply::Response(created().body(Bytes::new()).unwrap()),
+            StreamReply::Response(created().body(Bytes::new()).unwrap()),
+        ]);
+        let requests = transport.requests.clone();
+        let op = stream_operator(shared_key_builder(), transport);
+        let reader = memory_source("abcdef", 2).await?;
+        op.write("cross.bin", (reader.clone(), 0..4)).await?;
+
+        {
+            let recorded = requests.lock().unwrap();
+            assert_eq!(recorded.len(), 4);
+            assert!(
+                recorded[0]
+                    .headers
+                    .contains_key(http::header::AUTHORIZATION)
+            );
+            assert!(
+                !recorded[1]
+                    .headers
+                    .contains_key(http::header::AUTHORIZATION)
+            );
+            assert!(
+                !recorded[2]
+                    .headers
+                    .contains_key(http::header::AUTHORIZATION)
+            );
+            assert_eq!(recorded[1].uri, "https://other.example/upload");
+            assert_eq!(recorded[1].body, Bytes::from_static(b"abcd"));
+            assert_eq!(recorded[2].body, Bytes::from_static(b"abcd"));
+        }
+
+        // 3. SAS token redirects: same-origin clean Location appends SAS once,
+        // same-origin pre-signed Location does not duplicate SAS, and cross-origin omits SAS.
+        for (location, expect_sas_count) in [
+            ("/test/clean.bin?comp=block&blockid=x", 1usize),
+            (
+                "/test/presigned.bin?comp=block&blockid=x&sv=2022-11-02&sig=redirected",
+                1usize,
+            ),
+            ("https://other.example/sas-upload", 0usize),
+        ] {
+            let sas_transport = StreamTransport::new(vec![
+                StreamReply::Response(
+                    Response::builder()
+                        .status(StatusCode::TEMPORARY_REDIRECT)
+                        .header(http::header::LOCATION, location)
+                        .body(Bytes::new())
+                        .unwrap(),
+                ),
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+            ]);
+            let sas_requests = sas_transport.requests.clone();
+            let sas_op = stream_operator(
+                AzblobBuilder::default()
+                    .container("test")
+                    .endpoint("https://myaccount.blob.core.windows.net")
+                    .sas_token("sv=2022-11-02&sig=secret"),
+                sas_transport,
+            );
+            sas_op.write("sas.bin", (reader.clone(), 0..3)).await?;
+            let sas_recorded = sas_requests.lock().unwrap();
+            assert!(sas_recorded[0].uri.contains("sig=secret"));
+            assert_eq!(
+                sas_recorded[1].uri.matches("sig=").count(),
+                expect_sas_count,
+                "location={location}, uri={}",
+                sas_recorded[1].uri
+            );
+            if location.contains("sig=redirected") {
+                assert!(sas_recorded[1].uri.contains("sig=redirected"));
+                assert!(!sas_recorded[1].uri.contains("sig=secret"));
+            }
+        }
+
+        // 4. Bearer token is retained on same-origin redirect and dropped on cross-origin redirect.
+        let bearer_transport = StreamTransport::new(vec![
+            StreamReply::Response(
+                Response::builder()
+                    .status(StatusCode::TEMPORARY_REDIRECT)
+                    .header(
+                        http::header::LOCATION,
+                        "/test/bearer-same.bin?comp=block&blockid=x",
+                    )
+                    .body(Bytes::new())
+                    .unwrap(),
+            ),
+            StreamReply::Response(
+                Response::builder()
+                    .status(StatusCode::PERMANENT_REDIRECT)
+                    .header(http::header::LOCATION, "https://other.example/bearer-cross")
+                    .body(Bytes::new())
+                    .unwrap(),
+            ),
+            StreamReply::Response(created().body(Bytes::new()).unwrap()),
+            StreamReply::Response(created().body(Bytes::new()).unwrap()),
+        ]);
+        let bearer_requests = bearer_transport.requests.clone();
+        let bearer_op = stream_operator(
+            AzblobBuilder::default()
+                .container("test")
+                .endpoint("https://myaccount.blob.core.windows.net")
+                .tenant_id("dummy-tenant")
+                .client_id("dummy-client")
+                .client_secret("dummy-secret")
+                .authority_host("https://login.example.invalid"),
+            bearer_transport,
+        );
+        bearer_op.write("bearer.bin", (reader, 0..3)).await?;
+        let bearer_recorded = bearer_requests.lock().unwrap();
+        assert_eq!(bearer_recorded.len(), 4);
+        assert_eq!(
+            bearer_recorded[0].headers[http::header::AUTHORIZATION],
+            "Bearer dummy-bearer"
+        );
+        assert_eq!(
+            bearer_recorded[1].headers[http::header::AUTHORIZATION],
+            "Bearer dummy-bearer"
+        );
+        assert!(
+            !bearer_recorded[2]
+                .headers
+                .contains_key(http::header::AUTHORIZATION)
+        );
+        assert_eq!(
+            bearer_recorded[3].headers[http::header::AUTHORIZATION],
+            "Bearer dummy-bearer"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn write_source_rejects_cross_origin_redirect_with_sensitive_sse_headers() -> Result<()> {
+        let sse_builder = || {
+            default_stream_builder()
+                .encryption_key(&BASE64_STANDARD.encode([9u8; 32]))
+                .encryption_key_sha256(&BASE64_STANDARD.encode([10u8; 32]))
+                .encryption_algorithm("AES256")
+        };
+        let reader = memory_source("abcdef", 2).await?;
+
+        // Non-empty and empty ranges must both reject cross-origin redirect with SSE headers.
+        for range in [0..4, 2..2] {
+            let transport = StreamTransport::new(vec![StreamReply::Response(
+                Response::builder()
+                    .status(StatusCode::TEMPORARY_REDIRECT)
+                    .header(http::header::LOCATION, "https://other.example/leak")
+                    .body(Bytes::new())
+                    .unwrap(),
+            )]);
+            let requests = transport.requests.clone();
+            let op = stream_operator(sse_builder(), transport);
+            let err = op
+                .write("secret.bin", (reader.clone(), range))
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+            let recorded = requests.lock().unwrap();
+            assert_eq!(
+                recorded.len(),
+                1,
+                "must not send second hop to other origin"
+            );
+            assert!(recorded[0].headers.contains_key("x-ms-encryption-key"));
+        }
+
+        // Same-origin redirect with SSE headers succeeds and retains them.
+        let transport = StreamTransport::new(vec![
+            StreamReply::Response(
+                Response::builder()
+                    .status(StatusCode::TEMPORARY_REDIRECT)
+                    .header(
+                        http::header::LOCATION,
+                        "https://myaccount.blob.core.windows.net/test/same-origin?comp=block&blockid=x",
+                    )
+                    .body(Bytes::new())
+                    .unwrap(),
+            ),
+            StreamReply::Response(created().body(Bytes::new()).unwrap()),
+            StreamReply::Response(created().body(Bytes::new()).unwrap()),
+        ]);
+        let requests = transport.requests.clone();
+        let op = stream_operator(sse_builder(), transport);
+        op.write("secret-same.bin", (reader, 0..4)).await?;
+        let recorded = requests.lock().unwrap();
+        assert_eq!(recorded.len(), 3);
+        assert!(recorded[1].headers.contains_key("x-ms-encryption-key"));
+        assert!(recorded[2].headers.contains_key("x-ms-encryption-key"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn write_source_mid_stream_failure_never_commits_block_list() -> Result<()> {
+        struct ShortStreamSource;
+
+        impl oio::Read for ShortStreamSource {
+            async fn open(
+                &self,
+                range: BytesRange,
+            ) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+                let bytes = if range.offset() == 0 {
+                    b"012345".to_vec()
+                } else {
+                    // Yield only 2 bytes for a 6-byte block, then hit EOF early.
+                    b"67".to_vec()
+                };
+                Ok((
+                    RpRead::default(),
+                    Box::new(HttpBody::from_buffer(Buffer::from(bytes))),
+                ))
+            }
+
+            async fn read(&self, _: BytesRange) -> Result<(RpRead, Buffer)> {
+                panic!("streamed upload must call open")
+            }
+        }
+
+        // 1. Source whose range exceeds its length fails with RangeNotSatisfied before PutBlockList.
+        let transport = StreamTransport::new(vec![StreamReply::Response(
+            created().body(Bytes::new()).unwrap(),
+        )]);
+        let requests = transport.requests.clone();
+        let op = stream_operator(default_stream_builder(), transport);
+        let reader = memory_source("0123456789", 2).await?;
+
+        let err = op
+            .write_with("oob.bin", (reader, 0..12))
+            .chunk(6)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+        assert!(err.is_permanent());
+        assert!(
+            !requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|req| req.uri.contains("comp=blocklist")),
+            "PutBlockList must not be sent after source failure"
+        );
+
+        // 2. Source that yields fewer bytes than the declared block range fails mid-stream before PutBlockList.
+        let transport = StreamTransport::new(vec![StreamReply::Response(
+            created().body(Bytes::new()).unwrap(),
+        )]);
+        let requests = transport.requests.clone();
+        let op = stream_operator(default_stream_builder(), transport);
+        let backend = default_stream_builder().build_backend()?;
+        let mut writer = backend.write(op.context(), "short.bin", OpWrite::default())?;
+        let short_source: Arc<dyn oio::ReadDyn> = Arc::new(ShortStreamSource);
+        oio::Write::write_source(&mut writer, short_source.clone(), 0..6).await?;
+        let err = oio::Write::write_source(&mut writer, short_source, 6..12)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_permanent());
+        assert!(
+            oio::Write::close(&mut writer).await.is_err(),
+            "closing after a failed inline block must fail"
+        );
+        oio::Write::abort(&mut writer).await?;
+        let recorded = requests.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert!(
+            !recorded
+                .iter()
+                .any(|req| req.uri.contains("comp=blocklist")),
+            "PutBlockList must not be sent after mid-stream early EOF"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn write_source_rejects_unsupported_options_limits_and_non_streaming_transport()
+    -> Result<()> {
+        let reader = memory_source("0123456789", 2).await?;
+
+        // Non-streaming transport (ScriptedTransport does not implement fetch_stream) fails with Unsupported.
+        for range in [0..4, 0..0] {
+            let op = test_operator(ScriptedTransport::new(vec![]));
+            let err = op
+                .write("no-stream.bin", (reader.clone(), range))
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        }
+
+        let transport = StreamTransport::new(vec![]);
+        let requests = transport.requests.clone();
+        let op = stream_operator(default_stream_builder(), transport);
+
+        // append and checksum fail before any HTTP request.
+        assert_eq!(
+            op.write_with("a.bin", (reader.clone(), 0..4))
+                .append(true)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(
+            op.write_with("a.bin", (reader.clone(), 0..4))
+                .checksum(WriteChecksum::Any)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
+
+        // Block count > 50,000 fails before I/O.
+        assert_eq!(
+            op.write_with("too-many.bin", (reader.clone(), 0..50_001))
+                .chunk(1)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::ConfigInvalid
+        );
+
+        // Single block > 4,000 MiB (without chunk or with chunk > 4,000 MiB) fails before I/O.
+        assert_eq!(
+            op.write_with(
+                "too-large.bin",
+                (reader.clone(), 0..(AZBLOB_WRITE_MAX_BLOCK_SIZE + 1))
+            )
+            .await
+            .unwrap_err()
+            .kind(),
+            ErrorKind::ConfigInvalid
+        );
+        if let Ok(oversized_chunk) = usize::try_from(AZBLOB_WRITE_MAX_BLOCK_SIZE + 1) {
+            assert_eq!(
+                op.write_with(
+                    "too-large-chunk.bin",
+                    (reader.clone(), 0..(AZBLOB_WRITE_MAX_BLOCK_SIZE + 1))
+                )
+                .chunk(oversized_chunk)
+                .await
+                .unwrap_err()
+                .kind(),
+                ErrorKind::ConfigInvalid
+            );
+
+            // An explicit chunk > 4,000 MiB is allowed when total range size <= 4,000 MiB.
+            let small_transport = StreamTransport::new(vec![
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+                StreamReply::Response(created().body(Bytes::new()).unwrap()),
+            ]);
+            let small_op = stream_operator(default_stream_builder(), small_transport);
+            small_op
+                .write_with("small-big-chunk.bin", (reader.clone(), 0..4))
+                .chunk(oversized_chunk)
+                .await?;
+        }
+
+        // Direct BlockWriter with checksum or resume_token rejects write_source before scheduling.
+        let backend = default_stream_builder().build_backend()?;
+        let source: Arc<dyn oio::ReadDyn> = Arc::new(SliceSource(b"0123456789"));
+        let mut checksum_opts = options::WriteOptions::default();
+        checksum_opts.checksum = Some(WriteChecksum::Fast);
+        let (checksum_args, _) = OpWrite::from_options(&backend.capability(), checksum_opts)?;
+        let mut writer = backend.write(op.context(), "raw-crc", checksum_args)?;
+        assert_eq!(
+            oio::Write::write_source(&mut writer, source.clone(), 0..4)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
+
+        let token_op = test_operator(ScriptedTransport::new(vec![
+            created().body(Bytes::new()).unwrap(),
+        ]));
+        let mut token_writer = token_op.writer("seed").await?;
+        token_writer.write("abcd").await?;
+        token_writer.write("e").await?;
+        let token = token_writer.resume_token()?.unwrap();
+        let mut resume_opts = options::WriteOptions::default();
+        resume_opts.resume_token = Some(token);
+        let (resume_args, _) = OpWrite::from_options(&backend.capability(), resume_opts)?;
+        let mut writer = backend.write(op.context(), "raw-resume", resume_args)?;
+        assert_eq!(
+            oio::Write::write_source(&mut writer, source.clone(), 0..4)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
+
+        // Direct write_source with a block exceeding 4,000 MiB returns ConfigInvalid before I/O.
+        let mut writer = backend.write(op.context(), "raw-big", OpWrite::default())?;
+        assert_eq!(
+            oio::Write::write_source(&mut writer, source, 0..(AZBLOB_WRITE_MAX_BLOCK_SIZE + 1))
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::ConfigInvalid
+        );
+
+        assert!(requests.lock().unwrap().is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn direct_write_source_filters_zero_length_blocks_and_validates_block_ids() -> Result<()>
+    {
+        let transport = StreamTransport::new(vec![
+            StreamReply::Response(created().body(Bytes::new()).unwrap()),
+            StreamReply::Response(created().body(Bytes::new()).unwrap()),
+        ]);
+        let requests = transport.requests.clone();
+        let op = stream_operator(default_stream_builder(), transport);
+        let backend = default_stream_builder().build_backend()?;
+        let source: Arc<dyn oio::ReadDyn> = Arc::new(SliceSource(b"abcdef"));
+
+        let mut writer = backend.write(op.context(), "mixed.bin", OpWrite::default())?;
+        oio::Write::write_source(&mut writer, source.clone(), 1..5).await?;
+        assert_eq!(
+            oio::Write::resume_token(&writer).unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+        oio::Write::write_source(&mut writer, source.clone(), 5..5).await?;
+        assert_eq!(
+            oio::Write::resume_token(&writer).unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+        oio::Write::close(&mut writer).await?;
+
+        {
+            let recorded = requests.lock().unwrap();
+            assert_eq!(recorded.len(), 2);
+            assert!(recorded[0].streamed);
+            assert_eq!(recorded[0].body, Bytes::from_static(b"bcde"));
+            let xml = std::str::from_utf8(&recorded[1].body).unwrap();
+            let parsed: crate::core::PutBlockListRequest = quick_xml::de::from_str(xml).unwrap();
+            assert_eq!(parsed.latest.len(), 1);
+        }
+
+        // Empty-only write_source must also refuse resume_token instead of emitting a zero-byte checkpoint.
+        let mut empty_writer = backend.write(op.context(), "empty-raw.bin", OpWrite::default())?;
+        oio::Write::write_source(&mut empty_writer, source, 0..0).await?;
+        assert_eq!(
+            oio::Write::resume_token(&empty_writer).unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+        oio::Write::abort(&mut empty_writer).await?;
+
+        // Invalid block ID on a zero-size block must still fail with ConfigInvalid.
+        let raw_writer = AzblobWriter::new(
+            backend.core.clone(),
+            op.context().clone(),
+            OpWrite::default(),
+            "bad.bin".to_string(),
+        );
+        let err = oio::BlockWrite::complete_block(&raw_writer, &[("not-a-uuid".to_string(), 0)])
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        // Committing more than 50,000 non-empty blocks must fail before sending PutBlockList.
+        let too_many: Vec<(String, u64)> = (0..=AZBLOB_WRITE_MAX_BLOCKS)
+            .map(|_| (oio::BlockWrite::new_block_id(&raw_writer), 1))
+            .collect();
+        let err = oio::BlockWrite::complete_block(&raw_writer, &too_many)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        Ok(())
     }
 }

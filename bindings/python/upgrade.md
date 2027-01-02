@@ -1,5 +1,18 @@
 # Unreleased
 
+## Unicode operation paths
+
+Pass `str` or `os.PathLike[str]` to synchronous and asynchronous operations.
+Byte paths raise `TypeError` and lone surrogates raise `UnicodeEncodeError`.
+For local files with non-UTF-8 names, use native filesystem tools to rename
+or copy them to UTF-8 names before accessing them through OpenDAL.
+
+Older versions could replace invalid bytes with U+FFFD (`�`) or change a
+valid name through the local filesystem encoding. List existing objects and
+check their contents before copying or renaming them to the intended names.
+Use the exact listed path, including any literal `�`. Multiple inputs may
+have mapped to the same object. Upgrading does not restore overwritten data.
+
 ## File writes on exceptional exit
 
 Previously, leaving `with` or `async with` after an exception could commit

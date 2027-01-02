@@ -57,6 +57,12 @@ jobs:
           - os: ubuntu-24.04-arm
             classifier: linux-aarch_64
             artifact: libopendal_dotnet.so
+          - os: ubuntu-latest
+            classifier: linux-x86_64-musl
+            artifact: libopendal_dotnet.so
+          - os: ubuntu-24.04-arm
+            classifier: linux-aarch_64-musl
+            artifact: libopendal_dotnet.so
           - os: windows-latest
             classifier: windows-x86_64
             artifact: opendal_dotnet.dll
@@ -100,8 +106,13 @@ jobs:
           dotnet build examples/GettingStarted -f net11.0
           app=examples/GettingStarted/bin/Debug/net11.0/GettingStarted.dll
 
-          docker run --rm -v "$PWD":/work:ro -v "$DOTNET_ROOT":/dotnet:ro -w /work \
-            -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 almalinux:8 /dotnet/dotnet "$app"
+          if [[ "${{ matrix.classifier }}" == *-musl ]]; then
+            docker run --rm -v "$PWD":/work:ro -w /work \
+              mcr.microsoft.com/dotnet/runtime:11.0-alpine dotnet "$app"
+          else
+            docker run --rm -v "$PWD":/work:ro -v "$DOTNET_ROOT":/dotnet:ro -w /work \
+              -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 almalinux:8 /dotnet/dotnet "$app"
+          fi
 
       - name: Upload native artifact
         uses: actions/upload-artifact@v7
@@ -126,9 +137,9 @@ jobs:
         with:
           dotnet-version: "11.0.x"
 
-      # Keep one directory per artifact: the Linux x64 and Linux arm64 builds
-      # share the libopendal_dotnet.so file name, so merging them into a single
-      # directory would drop one of the two libraries.
+      # Keep one directory per artifact: the Linux builds share the
+      # libopendal_dotnet.so file name, so merging them into a single directory
+      # would keep only one of the libraries.
       - name: Download native artifacts
         uses: actions/download-artifact@v8
         with:
@@ -141,11 +152,15 @@ jobs:
           mkdir -p OpenDAL/runtimes/win-x64/native
           mkdir -p OpenDAL/runtimes/linux-x64/native
           mkdir -p OpenDAL/runtimes/linux-arm64/native
+          mkdir -p OpenDAL/runtimes/linux-musl-x64/native
+          mkdir -p OpenDAL/runtimes/linux-musl-arm64/native
           mkdir -p OpenDAL/runtimes/osx-arm64/native
 
           cp target/release-assets/native-windows-x86_64/opendal_dotnet.dll OpenDAL/runtimes/win-x64/native/
           cp target/release-assets/native-linux-x86_64/libopendal_dotnet.so OpenDAL/runtimes/linux-x64/native/
           cp target/release-assets/native-linux-aarch_64/libopendal_dotnet.so OpenDAL/runtimes/linux-arm64/native/
+          cp target/release-assets/native-linux-x86_64-musl/libopendal_dotnet.so OpenDAL/runtimes/linux-musl-x64/native/
+          cp target/release-assets/native-linux-aarch_64-musl/libopendal_dotnet.so OpenDAL/runtimes/linux-musl-arm64/native/
           cp target/release-assets/native-osx-aarch_64/libopendal_dotnet.dylib OpenDAL/runtimes/osx-arm64/native/
 
       - name: Determine version suffix

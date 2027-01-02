@@ -18,6 +18,7 @@
 
 from argparse import ArgumentDefaultsHelpFormatter, ArgumentParser
 from pathlib import Path
+import os
 import shutil
 import subprocess
 
@@ -29,6 +30,10 @@ def classifier_to_target(classifier: str) -> str:
         return "x86_64-unknown-linux-gnu"
     if classifier == "linux-aarch_64":
         return "aarch64-unknown-linux-gnu"
+    if classifier == "linux-x86_64-musl":
+        return "x86_64-unknown-linux-musl"
+    if classifier == "linux-aarch_64-musl":
+        return "aarch64-unknown-linux-musl"
     if classifier == "windows-x86_64":
         return "x86_64-pc-windows-msvc"
     raise Exception(f"Unsupported classifier: {classifier}")
@@ -37,7 +42,7 @@ def classifier_to_target(classifier: str) -> str:
 def get_cargo_artifact_name(classifier: str) -> str:
     if classifier == "osx-aarch_64":
         return "libopendal_dotnet.dylib"
-    if classifier == "linux-x86_64" or classifier == "linux-aarch_64":
+    if classifier.startswith("linux-"):
         return "libopendal_dotnet.so"
     if classifier == "windows-x86_64":
         return "opendal_dotnet.dll"
@@ -56,10 +61,17 @@ if __name__ == "__main__":
     print("$ " + subprocess.list2cmdline(command))
     subprocess.run(command, cwd=basedir, check=True)
 
+    env = os.environ.copy()
     if target.endswith("-linux-gnu"):
         # Linking against the build machine's glibc would make its version the
         # minimum for users.
         cmd = ["cargo", "zigbuild", "--target", f"{target}.2.28"]
+    elif target.endswith("-linux-musl"):
+        cmd = ["cargo", "zigbuild", "--target", target]
+        # Rust links musl statically by default and then cannot build a cdylib.
+        env["RUSTFLAGS"] = (
+            f"{env.get('RUSTFLAGS', '')} -C target-feature=-crt-static".strip()
+        )
     else:
         cmd = ["cargo", "build", "--target", target]
     cmd += ["--color=always", "--release"]
@@ -69,7 +81,7 @@ if __name__ == "__main__":
     cmd += ["--target-dir", output]
 
     print("$ " + subprocess.list2cmdline(cmd))
-    subprocess.run(cmd, cwd=basedir, check=True)
+    subprocess.run(cmd, cwd=basedir, env=env, check=True)
 
     artifact = get_cargo_artifact_name(args.classifier)
     src = output / target / "release" / artifact

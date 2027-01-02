@@ -28,7 +28,8 @@ cd S3Quickstart
 dotnet add package Apache.OpenDAL
 ```
 
-On Linux, the package requires glibc 2.28 or newer.
+On Linux, the package requires glibc 2.28 or newer, or a musl-based distribution such
+as Alpine.
 
 ## Quickstart with S3
 

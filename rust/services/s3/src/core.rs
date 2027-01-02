@@ -2657,6 +2657,79 @@ pub(crate) fn deserialize_xml<T: serde::de::DeserializeOwned>(body: &Buffer) -> 
         .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))
 }
 
+/// Error codes that object requests can return, from the AWS documentation and
+/// the compatible services handled in [`parse_s3_error_code`].
+///
+/// <https://docs.aws.amazon.com/AmazonS3/latest/API/API_Error.html>
+const KNOWN_S3_ERROR_CODES: &[&str] = &[
+    "412 Precondition Failed",
+    "AccessDenied",
+    "AccountProblem",
+    "AllAccessDisabled",
+    "AuthorizationHeaderMalformed",
+    "BadDigest",
+    "ConditionalRequestConflict",
+    "EntityTooLarge",
+    "EntityTooSmall",
+    "ExceedAccountQPSLimit",
+    "ExceedAccountRateLimit",
+    "ExceedBucketQPSLimit",
+    "ExceedBucketRateLimit",
+    "ExpiredToken",
+    "IncompleteBody",
+    "InternalError",
+    "InvalidAccessKeyId",
+    "InvalidArgument",
+    "InvalidBucketName",
+    "InvalidBucketState",
+    "InvalidDigest",
+    "InvalidEncryptionAlgorithmError",
+    "InvalidObjectState",
+    "InvalidPart",
+    "InvalidPartOrder",
+    "InvalidPayer",
+    "InvalidRange",
+    "InvalidRequest",
+    "InvalidSecurity",
+    "InvalidToken",
+    "InvalidURI",
+    "KeyTooLongError",
+    "MalformedXML",
+    "MaxMessageLengthExceeded",
+    "MethodNotAllowed",
+    "MissingContentLength",
+    "MissingRequestBodyError",
+    "MissingSecurityHeader",
+    "NoSuchBucket",
+    "NoSuchKey",
+    "NoSuchUpload",
+    "NoSuchVersion",
+    "NotImplemented",
+    "NotSignedUp",
+    "OperationAborted",
+    "PermanentRedirect",
+    "PreconditionFailed",
+    "Redirect",
+    "RequestTimeTooSkewed",
+    "RequestTimeout",
+    "ServiceUnavailable",
+    "SignatureDoesNotMatch",
+    "SlowDown",
+    "TemporaryRedirect",
+    "TokenRefreshRequired",
+    "TooManyRequests",
+    "UnexpectedContent",
+    "XAmzContentChecksumMismatch",
+];
+
+/// Returns the static copy of a known error code, never text from the response.
+fn known_s3_error_code(code: &str) -> Option<&'static str> {
+    KNOWN_S3_ERROR_CODES
+        .iter()
+        .copied()
+        .find(|known| *known == code)
+}
+
 /// Parse error response into Error.
 pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     let (parts, body) = resp.into_parts();
@@ -2692,27 +2765,28 @@ pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         }
     }
 
-    // Listing errors may echo cursor values in XML or in a non-XML body.
-    // Multipart errors can echo the session ID in the message or resource.
-    let message = if matches!(
-        ctx.service_operation.0,
-        "UploadPart"
-            | "UploadPartCopy"
-            | "CompleteMultipartUpload"
-            | "AbortMultipartUpload"
-            | "CreateMultipartUpload"
-    ) {
-        match s3_err.as_ref().map(|err| err.code.as_str()) {
-            Some("NoSuchUpload") => "NoSuchUpload",
-            Some("BadDigest") => "BadDigest",
-            Some("XAmzContentChecksumMismatch") => "XAmzContentChecksumMismatch",
-            _ => "S3 multipart request failed",
+    let message = match ctx.service_operation.0 {
+        // This request fails before an upload ID exists, so an S3 error is safe to show.
+        "CreateMultipartUpload"
+            if s3_err
+                .as_ref()
+                .is_some_and(|s3_err| !s3_err.code.is_empty()) =>
+        {
+            message
         }
-        .to_owned()
-    } else if ctx.redact_message {
-        "S3 listing failed".to_owned()
-    } else {
-        message
+        // Errors can echo the upload ID in any field, so only a known code is shown.
+        "CreateMultipartUpload"
+        | "UploadPart"
+        | "UploadPartCopy"
+        | "CompleteMultipartUpload"
+        | "AbortMultipartUpload" => s3_err
+            .as_ref()
+            .and_then(|s3_err| known_s3_error_code(&s3_err.code))
+            .unwrap_or("S3 multipart request failed")
+            .to_owned(),
+        // Listing errors may echo cursor values in XML or in a non-XML body.
+        _ if ctx.redact_message => "S3 listing failed".to_owned(),
+        _ => message,
     };
     let mut err =
         Error::new(kind, message).with_context("service_operation", ctx.service_operation.0);
@@ -2810,24 +2884,64 @@ mod error_tests {
 
     #[test]
     fn multipart_errors_only_expose_known_codes() {
-        for (code, message) in [
-            ("BadDigest", "BadDigest"),
-            ("XAmzContentChecksumMismatch", "XAmzContentChecksumMismatch"),
-            ("NoSuchUpload", "NoSuchUpload"),
-            ("BadDigest-secret", "S3 multipart request failed"),
-            ("SlowDown", "S3 multipart request failed"),
+        for operation in [
+            "UploadPart",
+            "UploadPartCopy",
+            "CompleteMultipartUpload",
+            "AbortMultipartUpload",
         ] {
-            let body = format!(
-                "<Error><Code>{code}</Code><Message>secret</Message>\
-                 <Resource>/key?uploadId=secret</Resource></Error>"
-            );
+            for (code, message) in [
+                ("AccessDenied", "AccessDenied"),
+                ("BadDigest", "BadDigest"),
+                ("ExpiredToken", "ExpiredToken"),
+                ("InvalidAccessKeyId", "InvalidAccessKeyId"),
+                ("NoSuchUpload", "NoSuchUpload"),
+                ("SignatureDoesNotMatch", "SignatureDoesNotMatch"),
+                ("SlowDown", "SlowDown"),
+                ("XAmzContentChecksumMismatch", "XAmzContentChecksumMismatch"),
+                ("BadDigest-secret", "S3 multipart request failed"),
+                ("", "S3 multipart request failed"),
+            ] {
+                let body = format!(
+                    "<Error><Code>{code}</Code><Message>secret</Message>\
+                     <Resource>/key?uploadId=secret</Resource></Error>"
+                );
+                let resp = Response::builder()
+                    .status(400)
+                    .body(Buffer::from(body))
+                    .unwrap();
+                let err = parse_error(ErrorContext::new(ServiceOperation(operation)), resp);
+                assert_eq!(err.message(), message, "{operation} {code}");
+                assert_eq!(err.is_temporary(), code == "SlowDown", "{operation} {code}");
+            }
+        }
+    }
+
+    #[test]
+    fn create_multipart_upload_errors_expose_s3_errors_but_not_raw_bodies() {
+        for (body, message) in [
+            (
+                "<Error><Code>InvalidAccessKeyId</Code><Message>The key does not exist.</Message>\
+                 <AWSAccessKeyId>secret</AWSAccessKeyId><RequestId>id</RequestId></Error>",
+                r#"S3Error { code: "InvalidAccessKeyId", message: "The key does not exist.", resource: "", request_id: "id" }"#,
+            ),
+            ("proxy secret", "S3 multipart request failed"),
+            (
+                "<html><body>proxy secret</body></html>",
+                "S3 multipart request failed",
+            ),
+        ] {
             let resp = Response::builder()
-                .status(400)
+                .status(403)
                 .body(Buffer::from(body))
                 .unwrap();
-            let err = parse_error(ErrorContext::new(ServiceOperation("UploadPart")), resp);
-            assert_eq!(err.message(), message, "{code}");
-            assert_eq!(err.is_temporary(), code == "SlowDown", "{code}");
+            let err = parse_error(
+                ErrorContext::new(ServiceOperation("CreateMultipartUpload")),
+                resp,
+            );
+            assert_eq!(err.message(), message);
+            assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+            assert!(!err.is_temporary());
         }
     }
 

@@ -1110,12 +1110,12 @@ fn minio_reports_s3_scheme() {
 
 #[test]
 fn provider_capabilities_and_identity() {
-    for (provider, checksum, coexist) in [
-        ("oss", false, true),
-        ("custom", false, true),
-        ("minio", true, false),
-        ("seaweedfs", true, false),
-        ("ceph-rgw", true, true),
+    for (provider, checksum, coexist, append) in [
+        ("oss", false, true, true),
+        ("custom", false, true, true),
+        ("minio", true, false, true),
+        ("seaweedfs", true, false, true),
+        ("ceph-rgw", true, true, false),
     ] {
         let op = Operator::new(
             S3::default()
@@ -1128,6 +1128,7 @@ fn provider_capabilities_and_identity() {
         assert_eq!(op.info().scheme(), "s3");
         assert_eq!(op.info().capability().write_with_checksum(), checksum);
         assert_eq!(op.info().hints().file_and_dir_coexist(), coexist);
+        assert_eq!(op.info().capability().write_can_append(), append);
     }
     for value in ["typo", "", "akamai", "r2"] {
         let err = registry()

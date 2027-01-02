@@ -1178,6 +1178,8 @@ impl S3Builder {
         // RGW 21.2.2 ignores x-amz-copy-source-if-match on UploadPartCopy.
         let s3_can_copy_from =
             checksum_algorithm.is_none() && config.provider.as_deref() != Some("ceph-rgw");
+        // RGW ignores x-amz-write-offset-bytes and replaces the object.
+        let s3_can_append = config.provider.as_deref() != Some("ceph-rgw");
         let s3_can_checksum = if is_s3_express {
             scheme == S3_SCHEME && !config.skip_signature
         } else {
@@ -1207,7 +1209,7 @@ impl S3Builder {
             .with_write_can_empty(true)
             .with_write_can_multi(s3_write_can_multi)
             .with_write_with_resume_token(s3_write_can_multi)
-            .with_write_can_append(true)
+            .with_write_can_append(s3_can_append)
             .with_write_can_copy_from(s3_can_copy_from)
             .with_write_with_if_match(true)
             .with_write_with_if_not_exists(true)

@@ -59,7 +59,7 @@ support. MinIO and SeaweedFS do not advertise file and directory coexistence.
 | Provider | Signing region | Write verification |
 | --- | --- | --- |
 | `minio` | `auto` | Older versions can omit the CRC64NVME receipt. |
-| `ceph-rgw` | `us-east-1` | Uses CRC32C and rejects CRC64NVME. Disable append on 19.2.9, 20.2.6 and 21.2.2. |
+| `ceph-rgw` | `us-east-1` | Uses CRC32C and rejects CRC64NVME. Append is disabled. |
 | `garage` | Required | CRC64NVME multipart verification requires Garage 2.5.0 or later. |
 | `rustfs` | `us-east-1` | Any and Fast require a matching part checksum. |
 | `seaweedfs` | `us-east-1` | Any and Fast select CRC64NVME. Disable append on the S3 gateway. |
@@ -79,9 +79,10 @@ This does not affect `Operator::copy`.
 
 Ceph RGW 19.2.9, 20.2.6 and 21.2.2 ignore the append offset. An append can
 succeed but replace the object, and an append sent in several requests can leave
-only the last chunk. Set `write_can_append=false` with
-[`CapabilityOverrideLayer`](opendal_core::layers::CapabilityOverrideLayer) to return
-[`ErrorKind::Unsupported`](opendal_core::ErrorKind::Unsupported) instead.
+only the last chunk. With `provider=ceph-rgw`, OpenDAL disables append by default
+and returns [`ErrorKind::Unsupported`](opendal_core::ErrorKind::Unsupported). If you
+connect to Ceph RGW without this provider, set `write_can_append=false` with
+[`CapabilityOverrideLayer`](opendal_core::layers::CapabilityOverrideLayer).
 
 On the same releases, a delete with `if_match` or `if_not_changed` can succeed
 when the object does not exist. Do not treat success as proof that this call

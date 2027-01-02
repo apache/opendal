@@ -1772,7 +1772,7 @@
         "stat_with_if_unmodified_since": true,
         "stat_with_version": "General-purpose S3 buckets except Garage",
         "write": true,
-        "write_can_append": true,
+        "write_can_append": "When `provider` is not `ceph-rgw`",
         "write_can_copy_from": "When `checksum_algorithm` is not set and `provider` is not `ceph-rgw`",
         "write_can_empty": true,
         "write_can_multi": "When `checksum_algorithm` is not `md5`",

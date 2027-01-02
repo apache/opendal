@@ -59,7 +59,7 @@ support. MinIO and SeaweedFS do not advertise file and directory coexistence.
 | Provider | Signing region | Write verification |
 | --- | --- | --- |
 | `minio` | `auto` | Older versions can omit the CRC64NVME receipt. |
-| `ceph-rgw` | `us-east-1` | Uses CRC32C and rejects CRC64NVME. |
+| `ceph-rgw` | `us-east-1` | Uses CRC32C and rejects CRC64NVME. Disable append on 19.2.9, 20.2.6 and 21.2.2. |
 | `garage` | Required | CRC64NVME multipart verification requires Garage 2.5.0 or later. |
 | `rustfs` | `us-east-1` | Any and Fast require a matching part checksum. |
 | `seaweedfs` | `us-east-1` | Any and Fast select CRC64NVME. Disable append on the S3 gateway. |
@@ -76,6 +76,25 @@ Ceph RGW 21.2.2 can accept a stale source ETag on `UploadPartCopy` and commit
 bytes from a replacement object. A ranged `GetObject` enforces `If-Match`,
 so OpenDAL leaves `write_can_copy_from` disabled for this provider.
 This does not affect `Operator::copy`.
+
+Ceph RGW 19.2.9, 20.2.6 and 21.2.2 ignore the append offset. An append can
+succeed but replace the object, and an append sent in several requests can leave
+only the last chunk. Set `write_can_append=false` with
+[`CapabilityOverrideLayer`](opendal_core::layers::CapabilityOverrideLayer) to return
+[`ErrorKind::Unsupported`](opendal_core::ErrorKind::Unsupported) instead.
+
+On the same releases, a delete with `if_match` or `if_not_changed` can succeed
+when the object does not exist. Do not treat success as proof that this call
+deleted the object. If a missing object must cause an error, set
+`delete_with_if_match=false` with the same layer. Every delete with `if_match`
+or `if_not_changed` then returns `ErrorKind::Unsupported` before sending a
+request, even if the object exists.
+
+Ceph RGW 19.2.9 also ignores `if_not_exists` and `if_match` when it completes a
+multipart upload, so a multipart write or copy can overwrite an existing object.
+RGW 20.2.6 and 21.2.2 enforce both. On 19.2.9, also set
+`write_with_if_not_exists=false,write_with_if_match=false`. This also disables
+these conditions on single-request writes, where RGW 19.2.9 enforces them.
 
 RustFS and Swift accept only Any and Fast on ordinary signed writes and reject
 checksum intents on presigned writes. Both verify CRC32C per part and omit the
@@ -101,6 +120,7 @@ existence or ETag condition on these releases:
 
 - MinIO Community Edition `RELEASE.2024-09-22T00-33-43Z`
 - Silo `RELEASE.2026-09-16T00-00-00Z`
+- Ceph RGW 19.2.9, 20.2.6 and 21.2.2
 
 For an operator connected to one of these releases, disable both destination
 copy capabilities. With this override, `copy_with` and `copier_with` return
@@ -117,6 +137,10 @@ let op = op.layer(CapabilityOverrideLayer::from_overrides(
 # Ok(op)
 # }
 ```
+
+On these Ceph RGW releases, also set `restore_with_if_not_exists=false`.
+Restoring a selected version can use `CopyObject` and replace a live object
+despite the condition.
 
 ### Replacing metadata on copy
 

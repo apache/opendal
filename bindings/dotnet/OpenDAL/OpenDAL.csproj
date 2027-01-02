@@ -33,7 +33,7 @@
         <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
         <PackageReadmeFile>README.md</PackageReadmeFile>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-        <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+        <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
     </PropertyGroup>
@@ -59,6 +59,12 @@
         <None Include="runtimes\linux-arm64\native\libopendal_dotnet.so"
             Pack="true"
             PackagePath="runtimes/linux-arm64/native/" />
+        <None Include="runtimes\linux-musl-x64\native\libopendal_dotnet.so"
+            Pack="true"
+            PackagePath="runtimes/linux-musl-x64/native/" />
+        <None Include="runtimes\linux-musl-arm64\native\libopendal_dotnet.so"
+            Pack="true"
+            PackagePath="runtimes/linux-musl-arm64/native/" />
         <None Include="runtimes\osx-arm64\native\libopendal_dotnet.dylib"
             Pack="true"
             PackagePath="runtimes/osx-arm64/native/" />

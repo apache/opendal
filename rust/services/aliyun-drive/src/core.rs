@@ -18,6 +18,7 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use asyncband::mutex::Mutex;
 use bytes::Buf;
@@ -56,6 +57,28 @@ pub enum DriveType {
 pub(super) enum AliyunDriveAuth {
     Refresh(String, String, String, Option<String>, i64),
     Access(String),
+}
+
+const DOWNLOAD_LINK_EXPIRY_MARGIN: Duration = Duration::from_secs(30);
+
+pub(crate) struct AliyunDriveDownload {
+    pub(crate) url: String,
+    pub(crate) expires_at: Option<Timestamp>,
+}
+
+impl Debug for AliyunDriveDownload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AliyunDriveDownload")
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AliyunDriveDownload {
+    pub(crate) fn is_fresh(&self) -> bool {
+        self.expires_at
+            .is_none_or(|exp| exp > Timestamp::now() + DOWNLOAD_LINK_EXPIRY_MARGIN)
+    }
 }
 
 // Keep the refresh cache across transport changes and preserve the token endpoint's OpenDAL errors.
@@ -306,7 +329,11 @@ impl AliyunDriveCore {
         Ok(res.into_body())
     }
 
-    async fn get_download_url(&self, ctx: &OperationContext, file_id: &str) -> Result<String> {
+    pub(crate) async fn get_download_url(
+        &self,
+        ctx: &OperationContext,
+        file_id: &str,
+    ) -> Result<AliyunDriveDownload> {
         let (token, drive_id) = self.get_token_and_drive(ctx).await?;
         let body = serde_json::to_vec(&FileRequest {
             drive_id: &drive_id,
@@ -333,18 +360,24 @@ impl AliyunDriveCore {
         let res = res.into_body();
 
         let output: GetDownloadUrlResponse =
-            serde_json::from_reader(res.reader()).map_err(new_json_serialize_error)?;
+            serde_json::from_reader(res.reader()).map_err(new_json_deserialize_error)?;
+        let expires_at = output
+            .expiration
+            .as_deref()
+            .and_then(|expiration| parse_timestamp(expiration).ok());
 
-        Ok(output.url)
+        Ok(AliyunDriveDownload {
+            url: output.url,
+            expires_at,
+        })
     }
 
-    pub async fn download(
+    pub(crate) async fn download_url(
         &self,
         ctx: &OperationContext,
-        file_id: &str,
+        download_url: &str,
         range: BytesRange,
     ) -> Result<Response<HttpBody>> {
-        let download_url = self.get_download_url(ctx, file_id).await?;
         let req = Request::get(download_url)
             .extension(Operation::Read)
             .extension(ServiceOperation("DownloadFile"))
@@ -683,6 +716,7 @@ pub struct AliyunDriveFile {
 #[derive(Deserialize)]
 pub struct GetDownloadUrlResponse {
     pub url: String,
+    pub expiration: Option<String>,
 }
 
 #[derive(Serialize)]

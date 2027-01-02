@@ -213,18 +213,25 @@ pub fn get_parent(path: &str) -> &str {
 
 // Sets the size of random generated postfix for random file names
 const RANDOM_TMP_PATH_POSTFIX_LENGTH: usize = 8;
+// The postfix and the dot before it
+const TMP_PATH_SUFFIX_LENGTH: usize = RANDOM_TMP_PATH_POSTFIX_LENGTH + 1;
+// Most filesystems limit a file name to 255 bytes
+const MAX_FILE_NAME_LENGTH: usize = 255;
 // Allowed characters for choices in a random-generated char
 const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const CHARS_LENGTH: u64 = CHARS.len() as u64;
 
 /// Build a temporary path of a file path.
 ///
-/// `build_tmp_path_of` appends a dot following a random generated postfix.
+/// `build_tmp_path_of` appends a dot following a random generated postfix. It
+/// shortens a long file name so that the result still fits the common 255-byte
+/// file name limit.
 /// Don't use it with a path to a folder.
 #[inline]
 pub fn build_tmp_path_of(path: &str) -> String {
     let name = get_basename(path);
-    let mut buf = String::with_capacity(name.len() + RANDOM_TMP_PATH_POSTFIX_LENGTH);
+    let name = &name[..name.floor_char_boundary(MAX_FILE_NAME_LENGTH - TMP_PATH_SUFFIX_LENGTH)];
+    let mut buf = String::with_capacity(name.len() + TMP_PATH_SUFFIX_LENGTH);
     buf.push_str(name);
     buf.push('.');
 

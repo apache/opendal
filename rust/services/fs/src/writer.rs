@@ -1283,6 +1283,26 @@ mod tests {
         assert!(staging_is_empty(&staging));
     }
 
+    #[tokio::test]
+    async fn test_staged_write_supports_longest_file_names() {
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        let root = temp_dir.path().join("root");
+        let staging = temp_dir.path().join("staging");
+        let op = Operator::new(
+            crate::Fs::default()
+                .root(root.to_str().unwrap())
+                .atomic_write_dir(staging.to_str().unwrap()),
+        )
+        .unwrap();
+
+        // The second name has a multi-byte character across the cut position.
+        for name in ["a".repeat(255), format!("a{}", "é".repeat(127))] {
+            op.write(&name, "content").await.unwrap();
+            assert_eq!(op.read(&name).await.unwrap().to_bytes(), "content");
+        }
+        assert_eq!(std::fs::read_dir(&staging).unwrap().count(), 0);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn test_staged_write_applies_user_metadata_before_commit() {

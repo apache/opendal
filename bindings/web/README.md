@@ -129,7 +129,7 @@ state. Check persistent storage before retrying mutations.
 
 ## Build a custom browser package
 
-From `bindings/web`, use Node.js 22, the same Rust and wasm-bindgen tools as
+From `bindings/web`, use Node.js 24, the same Rust and wasm-bindgen tools as
 for OPFS, and a new or empty output directory.
 
 ```sh

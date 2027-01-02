@@ -633,3 +633,157 @@ test("concurrent operator disposals observe the same failure", async () => {
   assert.equal(instanceDisposals, 1);
   await op[Symbol.asyncDispose]();
 });
+
+test("readStream disposes ReaderHandle on every exit path and preserves original errors", async (t) => {
+  const cases = [
+    ["normal open", { mode: "ok" }],
+    ["zero forward size", { mode: "zero", range: { kind: "forward", offset: 0n, size: 0n } }],
+    ["zero suffix length", { mode: "zero", range: { kind: "suffix", length: 0n } }],
+    ["abort after service.read", { mode: "abort-after-read" }],
+    ["checkRange throws", { mode: "check-throw", range: { kind: "forward", offset: 0n, size: 1n } }],
+    ["open throws", { mode: "open-throw" }],
+    ["open returns after abort", { mode: "abort-during-open" }],
+    ["dispose error surfaces on success", { mode: "dispose-throw-on-ok" }],
+    ["dispose error does not mask read error", { mode: "dispose-throw-on-err" }],
+  ];
+  for (const [name, spec] of cases) {
+    await t.test(name, async () => {
+      const instance = await memory.instantiate({});
+      const adapter = await instance.createAdapter("memory", [], fetch);
+      const controller = new AbortController();
+      const abortReason = new Error("read cancelled");
+      const readError = new OpenDALError("NotFound", "read", "missing");
+      const disposeError = new OpenDALError("Unexpected", "read", "free failed");
+      let disposals = 0;
+
+      adapter.read = async () => {
+        if (spec.mode === "abort-after-read") controller.abort(abortReason);
+        return {
+          checkRange() {
+            if (spec.mode === "check-throw") throw readError;
+          },
+          async open() {
+            if (spec.mode === "open-throw" || spec.mode === "dispose-throw-on-err") throw readError;
+            if (spec.mode === "abort-during-open") controller.abort(abortReason);
+            return { stream: new Blob([Uint8Array.of(1, 2, 3)]).stream() };
+          },
+          async [Symbol.asyncDispose]() {
+            disposals++;
+            if (spec.mode === "dispose-throw-on-ok" || spec.mode === "dispose-throw-on-err") {
+              throw disposeError;
+            }
+          },
+        };
+      };
+
+      const op = new Operator(adapter, instance);
+      try {
+        const promise = op.readStream("file", {
+          range: spec.range,
+          signal: controller.signal,
+        });
+        if (spec.mode === "ok" || spec.mode === "zero") {
+          const { stream } = await promise;
+          await new Response(stream).arrayBuffer();
+        } else if (spec.mode === "abort-after-read" || spec.mode === "abort-during-open") {
+          await assert.rejects(promise, (err) => err === abortReason);
+        } else if (spec.mode === "dispose-throw-on-ok") {
+          await assert.rejects(promise, (err) => err === disposeError);
+        } else {
+          await assert.rejects(promise, (err) => err === readError);
+        }
+        assert.equal(disposals, 1);
+      } finally {
+        await op[Symbol.asyncDispose]();
+      }
+    });
+  }
+});
+
+test("seeded range and chunk property test preserves byte fidelity and frees every reader", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  let opened = 0;
+  let disposed = 0;
+  let seed = 0x10459;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed;
+  };
+
+  let activeChunks = [];
+  let activeMeta;
+  adapter.read = async () => {
+    opened++;
+    return {
+      checkRange() {},
+      async open() {
+        const chunks = activeChunks;
+        return {
+          metadata: activeMeta,
+          stream: new ReadableStream({
+            start(controller) {
+              for (const chunk of chunks) controller.enqueue(chunk);
+              controller.close();
+            },
+          }),
+        };
+      },
+      async [Symbol.asyncDispose]() {
+        disposed++;
+      },
+    };
+  };
+
+  const op = new Operator(adapter, instance);
+  try {
+    for (let i = 0; i < 64; i++) {
+      const fileLen = rand() % 33;
+      const payload = Uint8Array.from({ length: fileLen }, (_, idx) => (idx + i) & 0xff);
+      const isSuffix = (rand() & 1) === 1;
+      const requested = BigInt(rand() % 40);
+      const offset = isSuffix ? 0n : BigInt(rand() % (fileLen + 2));
+      const range = isSuffix
+        ? { kind: "suffix", length: requested }
+        : { kind: "forward", offset, size: requested };
+
+      const mode = rand() % 3; // 0 = exact, 1 = short, 2 = oversized
+      const baseSlice = isSuffix
+        ? payload.slice(Math.max(0, fileLen - Number(requested)))
+        : payload.slice(Number(offset), Number(offset) + Number(requested));
+      let delivered = baseSlice;
+      if (mode === 1 && delivered.length > 0) {
+        delivered = delivered.slice(0, delivered.length - 1);
+      } else if (mode === 2) {
+        delivered = Uint8Array.of(...delivered, 0xaa);
+      }
+
+      // Split delivered bytes into randomized chunks (including 0-byte chunks).
+      activeChunks = [];
+      let pos = 0;
+      while (pos < delivered.length) {
+        const take = rand() % 5;
+        activeChunks.push(delivered.slice(pos, pos + take));
+        pos += take;
+      }
+      activeMeta = { mode: "file", contentLength: BigInt(fileLen), isDeleted: false };
+
+      const { stream } = await op.readStream("file", { range });
+      const expectedExact = isSuffix
+        ? BigInt(Math.min(fileLen, Number(requested)))
+        : requested;
+      const expectOk =
+        requested === 0n || BigInt(delivered.length) === expectedExact;
+
+      if (expectOk) {
+        const actual = new Uint8Array(await new Response(stream).arrayBuffer());
+        assert.deepEqual(actual, requested === 0n ? new Uint8Array() : delivered);
+      } else {
+        await assert.rejects(Array.fromAsync(stream), { kind: "Unexpected" });
+      }
+      assert.equal(disposed, opened);
+    }
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});

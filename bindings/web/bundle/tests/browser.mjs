@@ -152,7 +152,7 @@ async function expectTrap(operation, invoke) {
 // Run last because every adapter in the Memory bundle shares its Wasm instance.
 async function testTrap() {
   const { default: memory } = await import("../../dist/memory/index.js");
-  const { WebWriter } = await import("../../dist/memory/pkg/opendal.js");
+  const { WebReader, WebWriter } = await import("../../dist/memory/pkg/opendal.js");
   const registry = new OperatorRegistry();
   registry.register(memory);
   const op = await registry.load("memory://");
@@ -179,7 +179,39 @@ async function testTrap() {
     }
 
     await op.write("source", new Uint8Array([1]), { maxSingleWriteBytes: 1n });
-    const { stream } = await op.readStream("source");
+    let readerFrees = 0;
+    const freeReader = WebReader.prototype.free;
+    WebReader.prototype.free = function (...args) {
+      readerFrees++;
+      return freeReader.apply(this, args);
+    };
+    let stream;
+    try {
+      ({ stream } = await op.readStream("source"));
+      if (readerFrees !== 1) throw new Error("Expected WebReader to be freed after open");
+      const empty = await op.readStream("source", {
+        range: { kind: "forward", offset: 0n, size: 0n },
+      });
+      await new Response(empty.stream).arrayBuffer();
+      if (readerFrees !== 2) throw new Error("Expected WebReader to be freed on zero-size read");
+      // Direct adapter callers may open multiple streams before disposing.
+      const seed = await adapter.write("source");
+      await seed.write(Uint8Array.of(1));
+      await seed.close();
+      const direct = await adapter.read("source");
+      try {
+        const first = await direct.open({ kind: "forward", offset: 0n });
+        const second = await direct.open({ kind: "forward", offset: 0n });
+        if (readerFrees !== 2) throw new Error("WebReader freed before direct dispose");
+        await first.stream.cancel();
+        await second.stream.cancel();
+      } finally {
+        await direct[Symbol.asyncDispose]();
+      }
+      if (readerFrees !== 3) throw new Error("Expected direct WebReader dispose to free once");
+    } finally {
+      WebReader.prototype.free = freeReader;
+    }
     const pending = await sibling.write("held");
     await pending.write(new Uint8Array([37]));
     const deletion = await sibling.delete();

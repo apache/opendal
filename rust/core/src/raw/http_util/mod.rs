@@ -65,4 +65,4 @@ pub use multipart::Part;
 pub use multipart::RelatedPart;
 
 mod upload;
-pub use upload::send_write_source;
+pub use upload::{send_write_source, send_write_source_once};

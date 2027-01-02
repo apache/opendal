@@ -140,6 +140,38 @@ async fn source_body(
     }
 }
 
+/// Send one exact range in a single HTTP request without chasing redirects.
+///
+/// Returns the response and whether the transport consumed the complete
+/// request body through EOF. Protocols that use HTTP 308 without `Location`
+/// as a chunk acknowledgment (such as GCS resumable uploads) can call this
+/// directly while retaining exact-length validation and source error fidelity.
+pub async fn send_write_source_once(
+    transport: &HttpTransporter,
+    req: Request<Buffer>,
+    reader: Arc<dyn oio::ReadDyn>,
+    range: Range<u64>,
+) -> Result<(Response<Buffer>, bool)> {
+    let size = range
+        .end
+        .checked_sub(range.start)
+        .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "inverted upload range"))?;
+    // Some clients turn a body failure into a retryable network error.
+    // Preserve the original error and detect premature success responses.
+    let progress = Arc::new(Mutex::new(Ok(size == 0)));
+    let body = source_body(&reader, range, size, progress.clone()).await?;
+    let result = transport.send_stream(req.map(|_| body)).await;
+    let complete = std::mem::replace(&mut *progress.lock().unwrap(), Ok(false))?;
+    let response = result?;
+    if response.status().is_success() && !complete {
+        return Err(Error::new(
+            ErrorKind::Unexpected,
+            "upload succeeded before consuming the entire request body",
+        ));
+    }
+    Ok((response, complete))
+}
+
 /// Send one exact range. Build each hop afresh so URI-bound conditions and
 /// signatures never carry over. Once an origin changes, credentials stay off.
 pub async fn send_write_source<F: Future<Output = Result<Request<Buffer>>> + MaybeSend>(
@@ -149,26 +181,15 @@ pub async fn send_write_source<F: Future<Output = Result<Request<Buffer>>> + May
     mut uri: Uri,
     build: impl Fn(Uri, bool) -> F,
 ) -> Result<Response<Buffer>> {
-    let size = range
+    range
         .end
         .checked_sub(range.start)
         .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "inverted upload range"))?;
     let mut credentials = true;
     for _ in 0..=10 {
         let req = build(uri.clone(), credentials).await?;
-        // Some clients turn a body failure into a retryable network error.
-        // Preserve the original error and detect premature success responses.
-        let progress = Arc::new(Mutex::new(Ok(size == 0)));
-        let body = source_body(&reader, range.clone(), size, progress.clone()).await?;
-        let result = transport.send_stream(req.map(|_| body)).await;
-        let complete = std::mem::replace(&mut *progress.lock().unwrap(), Ok(false))?;
-        let response = result?;
-        if response.status().is_success() && !complete {
-            return Err(Error::new(
-                ErrorKind::Unexpected,
-                "upload succeeded before consuming the entire request body",
-            ));
-        }
+        let (response, _) =
+            send_write_source_once(transport, req, reader.clone(), range.clone()).await?;
         if !matches!(
             response.status(),
             StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
@@ -459,6 +480,57 @@ mod tests {
             .unwrap_err();
             assert_eq!(err.kind(), kind);
             assert!(err.is_permanent());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn send_write_source_once_returns_308_and_completion_flag() -> Result<()> {
+        struct ResumeTransport(bool);
+        impl HttpTransport for ResumeTransport {
+            async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
+                panic!("must stream")
+            }
+            async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+                let mut body = req.into_body();
+                if self.0 {
+                    assert_eq!(body.to_buffer().await?.to_bytes(), "abcd");
+                } else {
+                    assert_eq!(body.read().await?.to_bytes(), "ab");
+                }
+                Ok(Response::builder()
+                    .status(StatusCode::PERMANENT_REDIRECT)
+                    .header(http::header::RANGE, "bytes=0-3")
+                    .body(HttpBody::empty())
+                    .unwrap())
+            }
+        }
+
+        struct ChunkedSource;
+        impl oio::StreamRead for ChunkedSource {
+            async fn open(
+                &self,
+                range: BytesRange,
+            ) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+                assert_eq!(range, BytesRange::from(0..4));
+                let chunks = [Ok(Buffer::from("ab")), Ok(Buffer::from("cd"))].into_iter();
+                Ok((RpRead::default(), Box::new(HttpBody::new(chunks, Some(4)))))
+            }
+        }
+
+        let reader: Arc<dyn oio::ReadDyn> = Arc::new(oio::StreamReader::new(ChunkedSource));
+        for consume_all in [true, false] {
+            let (resp, complete) = send_write_source_once(
+                &HttpTransporter::new(ResumeTransport(consume_all)),
+                Request::put("https://storage.googleapis.com/upload")
+                    .body(Buffer::new())
+                    .unwrap(),
+                reader.clone(),
+                0..4,
+            )
+            .await?;
+            assert_eq!(resp.status(), StatusCode::PERMANENT_REDIRECT);
+            assert_eq!(complete, consume_all);
         }
         Ok(())
     }

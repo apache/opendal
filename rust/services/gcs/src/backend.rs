@@ -213,9 +213,11 @@ impl GcsBuilder {
     /// - `projectPrivate`
     /// - `publicRead`
     ///
-    /// Presigning a PUT or initiating an XML multipart upload returns
-    /// [`ErrorKind::ConfigInvalid`] for any other nonempty value. JSON API
-    /// requests pass the configured value to GCS for validation.
+    /// Presigning a PUT, initiating an XML multipart upload, or performing an
+    /// unconditional single-shot streamed write with metadata or
+    /// `default_storage_class` returns [`ErrorKind::ConfigInvalid`] for any
+    /// other nonempty value. JSON API requests pass the configured value to GCS
+    /// for validation.
     pub fn predefined_acl(mut self, acl: &str) -> Self {
         if !acl.is_empty() {
             self.config.predefined_acl = Some(acl.to_string())
@@ -548,6 +550,38 @@ impl Service for GcsBackend {
         let conditional = args.if_not_exists()
             || args.if_version_match().is_some()
             || args.if_version_not_match().is_some();
+        if let Some((size, chunk)) = args.source() {
+            if args.append() || args.checksum().is_some() || args.resume_token().is_some() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "GCS reader input does not support append, resume_token, or write checksums",
+                )
+                .with_operation(Operation::Write));
+            }
+            if size > constants::GCS_MAX_OBJECT_SIZE {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "GCS upload exceeds the maximum object size",
+                )
+                .with_operation(Operation::Write));
+            }
+            if !conditional {
+                if chunk == 0 {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "GCS write chunk size must be greater than zero",
+                    )
+                    .with_operation(Operation::Write));
+                }
+                if size.div_ceil(chunk) > constants::GCS_MAX_MULTIPART_PARTS {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "GCS upload exceeds 10000 parts, increase the chunk size",
+                    )
+                    .with_operation(Operation::Write));
+                }
+            }
+        }
         let output: GcsWriters = if conditional || args.checksum().is_some() {
             TwoWays::Two(ResumableWriter::new(
                 self.core.clone(),

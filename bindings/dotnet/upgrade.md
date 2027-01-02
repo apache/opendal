@@ -1,5 +1,13 @@
 # Unreleased
 
+## Remove .NET 8 and 9 support
+
+The package now targets `net10.0` and `net11.0`, because .NET 8 and 9 reached their end
+of support on November 10, 2026. Projects that target `net9.0` used the `net8.0`
+assembly and are affected too. Set `TargetFramework` to `net10.0` or later in every
+project that references `Apache.OpenDAL`. Projects that must stay on .NET 8 or 9 can
+keep using version 0.4.0.
+
 ## Committing a write stream
 
 Only `Complete` and `CompleteAsync` commit an `OperatorOutputStream`. `Dispose`,

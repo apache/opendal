@@ -12,13 +12,18 @@ Read and write objects from .NET with synchronous methods or cancellable async t
 
 [Apache.OpenDAL 0.4.0](https://www.nuget.org/packages/Apache.OpenDAL/0.4.0)
 targets .NET 8 and 10. It includes native libraries for Linux x64 and Arm64,
-macOS Arm64, and Windows x64. With the .NET 8 or 10 SDK, run
+macOS Arm64, and Windows x64. On Linux, it requires glibc 2.38 or newer on x64
+and glibc 2.39 or newer on Arm64. It does not support musl-based distributions
+such as Alpine. With the .NET 8 or 10 SDK, run
 
 ```shell
 dotnet new console -o S3Quickstart
 cd S3Quickstart
 dotnet add package Apache.OpenDAL --version 0.4.0
 ```
+
+The next release, which is not published yet, targets .NET 10 and 11. On Linux, it
+requires glibc 2.28 or newer, or a musl-based distribution such as Alpine.
 
 ## Write and read an S3 object
 
@@ -111,7 +116,8 @@ at least one supported `context.http.*` option when you construct it, for exampl
 
 ## Build from source
 
-Install the .NET 10 SDK, Rust, and the Protocol Buffers compiler (`protoc`).
+Install the .NET 11 SDK, the .NET 10 runtime, Rust, and the Protocol Buffers
+compiler (`protoc`).
 From `bindings/dotnet/`, run
 
 ```bash

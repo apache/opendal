@@ -80,8 +80,8 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: |
-            8.0.x
             10.0.x
+            11.0.x
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
         with:
@@ -109,8 +109,8 @@ jobs:
         working-directory: "bindings/dotnet"
         shell: bash
         run: |
-          dotnet run --project examples/GettingStarted -f net8.0
           dotnet run --project examples/GettingStarted -f net10.0
+          dotnet run --project examples/GettingStarted -f net11.0
 
       # Run last, so that the steps above use the library without the feature.
       - name: Test native panics

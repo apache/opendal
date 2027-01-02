@@ -108,6 +108,10 @@ impl<W: OneShotWrite> oio::Write for OneShotWriter<W> {
                 ErrorKind::Unsupported,
                 "one-shot writer already has input",
             )),
+            State::Open(None) if range.start > range.end => Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "inverted write source range",
+            )),
             State::Open(None) => {
                 self.state = State::Open(Some(OneShotInput::Source(reader, range)));
                 Ok(())
@@ -197,5 +201,66 @@ mod tests {
         assert!(err.message().contains("Operator::write"));
         assert!(err.message().contains("Writer::write"));
         assert!(err.message().contains(".chunk(size)"));
+    }
+
+    #[tokio::test]
+    async fn write_source_rejects_inverted_range_without_poisoning() -> Result<()> {
+        struct Record;
+        impl OneShotWrite for Record {
+            async fn write_once(&self, bs: Buffer) -> Result<Metadata> {
+                Ok(MetadataBuilder::file(bs.len() as u64).build())
+            }
+        }
+
+        let mut writer = OneShotWriter::new(Record);
+        let mut ranges = vec![
+            std::ops::Range { start: 5, end: 2 },
+            std::ops::Range { start: 1, end: 0 },
+            std::ops::Range {
+                start: u64::MAX,
+                end: 0,
+            },
+            std::ops::Range {
+                start: u64::MAX,
+                end: u64::MAX - 1,
+            },
+        ];
+        let mut seed: u64 = 0x10841;
+        for _ in 0..32 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let a = seed;
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let b = seed;
+            if a != b {
+                ranges.push(std::ops::Range {
+                    start: a.max(b),
+                    end: a.min(b),
+                });
+            }
+        }
+
+        for range in ranges {
+            let err = writer.write_source(Arc::new(()), range).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        }
+
+        // Writer must remain open and usable after rejecting invalid ranges.
+        writer.write(Buffer::from("ok")).await?;
+
+        // Existing-input and terminal-state checks take precedence over range validation.
+        let err = writer
+            .write_source(Arc::new(()), std::ops::Range { start: 5, end: 2 })
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+
+        assert_eq!(writer.close().await?.content_length(), 2);
+
+        let err = writer
+            .write_source(Arc::new(()), std::ops::Range { start: 5, end: 2 })
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        Ok(())
     }
 }

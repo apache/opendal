@@ -15,18 +15,19 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::path::PathBuf;
-
 use opendal::{self as ocore, BytesRange};
 use pyo3::Borrowed;
 use pyo3::Bound;
+use pyo3::FromPyObject;
 use pyo3::PyAny;
 use pyo3::PyErr;
 use pyo3::PyResult;
 use pyo3::buffer::PyBuffer;
 use pyo3::conversion::FromPyObjectOwned;
 use pyo3::exceptions::PyTypeError;
+use pyo3::exceptions::PyUnicodeEncodeError;
 use pyo3::exceptions::PyValueError;
+use pyo3::type_hint_union;
 use pyo3::types::PyAnyMethods;
 use pyo3::types::PyDict;
 use pyo3::types::PyDictMethods;
@@ -40,6 +41,32 @@ use crate::errors::RangeNotSatisfied;
 
 mod generated;
 pub use generated::*;
+
+/// OpenDAL paths are Unicode keys, independent of Python's filesystem encoding.
+pub struct OperationPath(pub String);
+
+impl FromPyObject<'_, '_> for OperationPath {
+    type Error = PyErr;
+
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        String::INPUT_TYPE,
+        pyo3::type_hint_subscript!(
+            pyo3::type_hint_identifier!("os", "PathLike"),
+            String::INPUT_TYPE
+        )
+    );
+
+    fn extract(value: Borrowed<'_, '_, PyAny>) -> PyResult<Self> {
+        if value.is_instance_of::<PyString>() {
+            return value.extract().map(Self);
+        }
+        let py = value.py();
+        py.import("os")?
+            .call_method1(pyo3::intern!(py, "fspath"), (value,))?
+            .extract()
+            .map(Self)
+    }
+}
 
 fn map_exception(name: &str, err: PyErr) -> PyErr {
     PyErr::new::<PyTypeError, _>(format!("Unable to convert key: {name}. Error: {err}"))
@@ -161,7 +188,7 @@ impl ComposeSourceOptions {
     /// Extract a `ComposeSource` dict: its required `path` and its options.
     /// Rejects unknown keys, so a misspelled option fails instead of being
     /// dropped.
-    pub fn from_source(dict: &pyo3::Bound<'_, PyDict>) -> PyResult<(PathBuf, Self)> {
+    pub fn from_source(dict: &pyo3::Bound<'_, PyDict>) -> PyResult<(OperationPath, Self)> {
         for key in dict.keys() {
             let name = key
                 .extract::<String>()
@@ -175,8 +202,14 @@ impl ComposeSourceOptions {
         let path = dict
             .get_item("path")?
             .ok_or_else(|| PyTypeError::new_err("compose() got a source without a 'path' key"))?
-            .extract::<PathBuf>()
-            .map_err(|err| map_exception("path", err))?;
+            .extract::<OperationPath>()
+            .map_err(|err| {
+                if err.is_instance_of::<PyUnicodeEncodeError>(dict.py()) {
+                    err
+                } else {
+                    map_exception("path", err)
+                }
+            })?;
         Ok((path, dict.extract()?))
     }
 }

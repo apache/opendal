@@ -17,7 +17,6 @@
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use pyo3::IntoPyObjectExt;
@@ -170,12 +169,12 @@ fn extract_delete_entries(
             let is_pair = entry.is_exact_instance_of::<PyTuple>()
                 || (entry.is_instance_of::<PyTuple>() && !type_defines_fspath(&entry.get_type())?);
             let (path, opts) = if is_pair {
-                let (path, opts): (PathBuf, Bound<'_, PyDict>) = entry.extract()?;
+                let (path, opts): (OperationPath, Bound<'_, PyDict>) = entry.extract()?;
                 (path, DeleteOptions::from_entry(&opts)?.into())
             } else {
-                (entry.extract::<PathBuf>()?, Default::default())
+                (entry.extract::<OperationPath>()?, Default::default())
             };
-            Ok((path.to_string_lossy().into_owned(), opts))
+            Ok((path.0, opts))
         })
         .collect()
 }
@@ -205,9 +204,9 @@ fn extract_compose_sources(
                 let (path, opts) = ComposeSourceOptions::from_source(source.cast::<PyDict>()?)?;
                 (path, opts.into())
             } else {
-                (source.extract::<PathBuf>()?, Default::default())
+                (source.extract::<OperationPath>()?, Default::default())
             };
-            Ok((path.to_string_lossy().into_owned(), opts))
+            Ok((path.0, opts))
         })
         .collect()
 }
@@ -850,14 +849,14 @@ impl Operator {
     pub fn open(
         &self,
         py: Python<'_>,
-        path: PathBuf,
+        path: OperationPath,
         mode: String,
         abort_on_error: bool,
         kwargs: Option<&Bound<PyDict>>,
     ) -> PyResult<File> {
         let mode = OpenMode::parse(&mode, abort_on_error)?;
         let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
 
         if matches!(mode, OpenMode::Read) {
             let reader_opts = kwargs
@@ -979,7 +978,7 @@ impl Operator {
     pub fn read<'p>(
         &'p self,
         py: Python<'p>,
-        path: PathBuf,
+        path: OperationPath,
         version: Option<String>,
         concurrent: Option<usize>,
         chunk: Option<usize>,
@@ -998,7 +997,7 @@ impl Operator {
         cache_control: Option<String>,
         content_disposition: Option<String>,
     ) -> PyResult<Bound<'p, PyAny>> {
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = ReadOptions {
             version,
             concurrent,
@@ -1131,7 +1130,7 @@ impl Operator {
     pub fn write(
         &self,
         py: Python<'_>,
-        path: PathBuf,
+        path: OperationPath,
         bs: &Bound<PyAny>,
         append: Option<bool>,
         chunk: Option<usize>,
@@ -1151,7 +1150,7 @@ impl Operator {
         expires: Option<Duration>,
         checksum: Option<&Bound<PyAny>>,
     ) -> PyResult<()> {
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let bs = py_bytes_like_into_buffer(bs)?;
         let opts = WriteOptions {
             append,
@@ -1230,7 +1229,7 @@ impl Operator {
     pub fn stat(
         &self,
         py: Python<'_>,
-        path: PathBuf,
+        path: OperationPath,
         version: Option<String>,
         if_match: Option<String>,
         if_none_match: Option<String>,
@@ -1243,7 +1242,7 @@ impl Operator {
         content_disposition: Option<String>,
         checksum: bool,
     ) -> PyResult<Metadata> {
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = StatOptions {
             version,
             if_match,
@@ -1336,8 +1335,8 @@ impl Operator {
     pub fn copy(
         &self,
         py: Python<'_>,
-        source: PathBuf,
-        target: PathBuf,
+        source: OperationPath,
+        target: OperationPath,
         if_not_exists: Option<bool>,
         if_match: Option<String>,
         if_none_match: Option<String>,
@@ -1356,8 +1355,8 @@ impl Operator {
         concurrent: Option<usize>,
         chunk: Option<usize>,
     ) -> PyResult<()> {
-        let source = source.to_string_lossy().to_string();
-        let target = target.to_string_lossy().to_string();
+        let source = source.0;
+        let target = target.0;
         let opts = CopyOptions {
             if_not_exists,
             if_match,
@@ -1526,7 +1525,7 @@ impl Operator {
         &self,
         py: Python<'_>,
         sources: &Bound<'_, PyAny>,
-        target: PathBuf,
+        target: OperationPath,
         cache_control: Option<String>,
         content_type: Option<String>,
         content_disposition: Option<String>,
@@ -1541,7 +1540,7 @@ impl Operator {
         concurrent: Option<usize>,
     ) -> PyResult<Metadata> {
         let sources = extract_compose_sources(sources)?;
-        let target = target.to_string_lossy().to_string();
+        let target = target.0;
         let opts = ComposeOptions {
             cache_control,
             content_type,
@@ -1580,12 +1579,12 @@ impl Operator {
     pub fn rename(
         &self,
         py: Python<'_>,
-        source: PathBuf,
-        target: PathBuf,
+        source: OperationPath,
+        target: OperationPath,
         if_not_exists: Option<bool>,
     ) -> PyResult<()> {
-        let source = source.to_string_lossy().to_string();
-        let target = target.to_string_lossy().to_string();
+        let source = source.0;
+        let target = target.0;
         check_runtime_process()?;
         let this = self.core.clone();
         let opts = RenameOptions { if_not_exists };
@@ -1604,8 +1603,8 @@ impl Operator {
     /// ----------
     /// path : str
     ///     The path to the directory.
-    pub fn create_dir(&self, py: Python<'_>, path: PathBuf) -> PyResult<()> {
-        let path = path.to_string_lossy().to_string();
+    pub fn create_dir(&self, py: Python<'_>, path: OperationPath) -> PyResult<()> {
+        let path = path.0;
         check_runtime_process()?;
         let this = self.core.clone();
         py.detach(move || this.create_dir(&path))
@@ -1652,7 +1651,7 @@ impl Operator {
     pub fn delete(
         &self,
         py: Python<'_>,
-        path: PathBuf,
+        path: OperationPath,
         version: Option<String>,
         recursive: Option<bool>,
         if_match: Option<String>,
@@ -1661,7 +1660,7 @@ impl Operator {
         if_version_not_match: Option<String>,
         if_not_changed: Option<PyRef<'_, Metadata>>,
     ) -> PyResult<()> {
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = DeleteOptions {
             version,
             recursive,
@@ -1752,11 +1751,11 @@ impl Operator {
     pub fn restore(
         &self,
         py: Python<'_>,
-        path: PathBuf,
+        path: OperationPath,
         version: Option<String>,
         if_not_exists: Option<bool>,
     ) -> PyResult<()> {
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = RestoreOptions {
             version,
             if_not_exists,
@@ -1778,8 +1777,8 @@ impl Operator {
     /// -------
     /// bool
     ///     True if the path exists, False otherwise.
-    pub fn exists(&self, py: Python<'_>, path: PathBuf) -> PyResult<bool> {
-        let path = path.to_string_lossy().to_string();
+    pub fn exists(&self, py: Python<'_>, path: OperationPath) -> PyResult<bool> {
+        let path = path.0;
         check_runtime_process()?;
         let this = self.core.clone();
         py.detach(move || this.exists(&path)).map_err(format_pyerr)
@@ -1823,7 +1822,7 @@ impl Operator {
     pub fn list(
         &self,
         py: Python<'_>,
-        path: PathBuf,
+        path: OperationPath,
         limit: Option<usize>,
         start_after: Option<String>,
         recursive: Option<bool>,
@@ -1831,7 +1830,7 @@ impl Operator {
         deleted: Option<bool>,
         glob: Option<String>,
     ) -> PyResult<BlockingLister> {
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
 
         let opts = ListOptions {
             limit,
@@ -1884,7 +1883,7 @@ impl Operator {
     pub fn scan(
         &self,
         py: Python<'_>,
-        path: PathBuf,
+        path: OperationPath,
         limit: Option<usize>,
         start_after: Option<String>,
         versions: Option<bool>,
@@ -1944,7 +1943,7 @@ impl Operator {
     pub fn presign_stat(
         &self,
         py: Python<'_>,
-        path: PathBuf,
+        path: OperationPath,
         expire_second: u64,
         version: Option<String>,
         if_match: Option<String>,
@@ -1956,7 +1955,7 @@ impl Operator {
         content_disposition: Option<String>,
     ) -> PyResult<PresignedRequest> {
         let op: ocore::Operator = self.core.clone().into();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = StatOptions {
             version,
             if_match,
@@ -2042,7 +2041,7 @@ impl Operator {
     pub fn presign_read(
         &self,
         py: Python<'_>,
-        path: PathBuf,
+        path: OperationPath,
         expire_second: u64,
         version: Option<String>,
         if_match: Option<String>,
@@ -2057,7 +2056,7 @@ impl Operator {
         if_version_match: Option<String>,
     ) -> PyResult<PresignedRequest> {
         let op: ocore::Operator = self.core.clone().into();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = ReadOptions {
             version,
             if_match,
@@ -2155,7 +2154,7 @@ impl Operator {
     pub fn presign_write(
         &self,
         py: Python<'_>,
-        path: PathBuf,
+        path: OperationPath,
         expire_second: u64,
         content_type: Option<String>,
         content_disposition: Option<String>,
@@ -2171,7 +2170,7 @@ impl Operator {
         checksum: Option<&Bound<PyAny>>,
     ) -> PyResult<PresignedRequest> {
         let op: ocore::Operator = self.core.clone().into();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = WriteOptions {
             content_type,
             content_disposition,
@@ -2220,12 +2219,12 @@ impl Operator {
     pub fn presign_delete(
         &self,
         py: Python<'_>,
-        path: PathBuf,
+        path: OperationPath,
         expire_second: u64,
         version: Option<String>,
     ) -> PyResult<PresignedRequest> {
         let op: ocore::Operator = self.core.clone().into();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = DeleteOptions {
             version,
             ..Default::default()
@@ -2589,14 +2588,14 @@ impl AsyncOperator {
     pub fn open<'p>(
         &'p self,
         py: Python<'p>,
-        path: PathBuf,
+        path: OperationPath,
         mode: String,
         abort_on_error: bool,
         kwargs: Option<&Bound<PyDict>>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let mode = OpenMode::parse(&mode, abort_on_error)?;
         let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
 
         if matches!(mode, OpenMode::Read) {
             let reader_opts = kwargs
@@ -2721,7 +2720,7 @@ impl AsyncOperator {
     pub fn read<'p>(
         &'p self,
         py: Python<'p>,
-        path: PathBuf,
+        path: OperationPath,
         version: Option<String>,
         concurrent: Option<usize>,
         chunk: Option<usize>,
@@ -2741,7 +2740,7 @@ impl AsyncOperator {
         content_disposition: Option<String>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = ReadOptions {
             version,
             concurrent,
@@ -2878,7 +2877,7 @@ impl AsyncOperator {
     pub fn write<'p>(
         &'p self,
         py: Python<'p>,
-        path: PathBuf,
+        path: OperationPath,
         bs: &Bound<PyAny>,
         append: Option<bool>,
         chunk: Option<usize>,
@@ -2919,7 +2918,7 @@ impl AsyncOperator {
         };
         let this = self.core.clone();
         let bs = py_bytes_like_into_buffer(bs)?;
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         future_into_py(py, async move {
             this.write_options(&path, bs, opts.into())
                 .await
@@ -2978,7 +2977,7 @@ impl AsyncOperator {
     pub fn stat<'p>(
         &'p self,
         py: Python<'p>,
-        path: PathBuf,
+        path: OperationPath,
         version: Option<String>,
         if_match: Option<String>,
         if_none_match: Option<String>,
@@ -2992,7 +2991,7 @@ impl AsyncOperator {
         checksum: bool,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = StatOptions {
             version,
             if_match,
@@ -3095,8 +3094,8 @@ impl AsyncOperator {
     pub fn copy<'p>(
         &'p self,
         py: Python<'p>,
-        source: PathBuf,
-        target: PathBuf,
+        source: OperationPath,
+        target: OperationPath,
         if_not_exists: Option<bool>,
         if_match: Option<String>,
         if_none_match: Option<String>,
@@ -3116,8 +3115,8 @@ impl AsyncOperator {
         chunk: Option<usize>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        let source = source.to_string_lossy().to_string();
-        let target = target.to_string_lossy().to_string();
+        let source = source.0;
+        let target = target.0;
         let opts = CopyOptions {
             if_not_exists,
             if_match,
@@ -3229,7 +3228,7 @@ impl AsyncOperator {
         &'p self,
         py: Python<'p>,
         sources: &Bound<'_, PyAny>,
-        target: PathBuf,
+        target: OperationPath,
         cache_control: Option<String>,
         content_type: Option<String>,
         content_disposition: Option<String>,
@@ -3244,7 +3243,7 @@ impl AsyncOperator {
         concurrent: Option<usize>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let sources = extract_compose_sources(sources)?;
-        let target = target.to_string_lossy().to_string();
+        let target = target.0;
         let opts = ComposeOptions {
             cache_control,
             content_type,
@@ -3290,13 +3289,13 @@ impl AsyncOperator {
     pub fn rename<'p>(
         &'p self,
         py: Python<'p>,
-        source: PathBuf,
-        target: PathBuf,
+        source: OperationPath,
+        target: OperationPath,
         if_not_exists: Option<bool>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        let source = source.to_string_lossy().to_string();
-        let target = target.to_string_lossy().to_string();
+        let source = source.0;
+        let target = target.0;
         let opts = RenameOptions { if_not_exists };
         future_into_py(py, async move {
             this.rename_options(&source, &target, opts.into())
@@ -3343,9 +3342,13 @@ impl AsyncOperator {
     /// coroutine
     ///     An awaitable that completes when the directory is created.
     #[pyo3(signature = (path) -> "collections.abc.Awaitable[None]")]
-    pub fn create_dir<'p>(&'p self, py: Python<'p>, path: PathBuf) -> PyResult<Bound<'p, PyAny>> {
+    pub fn create_dir<'p>(
+        &'p self,
+        py: Python<'p>,
+        path: OperationPath,
+    ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         future_into_py(py, async move {
             this.create_dir(&path).await.map_err(format_pyerr)?;
             Ok(None::<()>)
@@ -3397,7 +3400,7 @@ impl AsyncOperator {
     pub fn delete<'p>(
         &'p self,
         py: Python<'p>,
-        path: PathBuf,
+        path: OperationPath,
         version: Option<String>,
         recursive: Option<bool>,
         if_match: Option<String>,
@@ -3407,7 +3410,7 @@ impl AsyncOperator {
         if_not_changed: Option<PyRef<'_, Metadata>>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = DeleteOptions {
             version,
             recursive,
@@ -3512,12 +3515,12 @@ impl AsyncOperator {
     pub fn restore<'p>(
         &'p self,
         py: Python<'p>,
-        path: PathBuf,
+        path: OperationPath,
         version: Option<String>,
         if_not_exists: Option<bool>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = RestoreOptions {
             version,
             if_not_exists,
@@ -3542,9 +3545,9 @@ impl AsyncOperator {
     /// coroutine
     ///     An awaitable that returns True if the path exists, False otherwise.
     #[pyo3(signature = (path) -> "collections.abc.Awaitable[bool]")]
-    pub fn exists<'p>(&'p self, py: Python<'p>, path: PathBuf) -> PyResult<Bound<'p, PyAny>> {
+    pub fn exists<'p>(&'p self, py: Python<'p>, path: OperationPath) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         future_into_py(
             py,
             async move { this.exists(&path).await.map_err(format_pyerr) },
@@ -3589,7 +3592,7 @@ impl AsyncOperator {
     pub fn list<'p>(
         &'p self,
         py: Python<'p>,
-        path: PathBuf,
+        path: OperationPath,
         limit: Option<usize>,
         start_after: Option<String>,
         recursive: Option<bool>,
@@ -3598,7 +3601,7 @@ impl AsyncOperator {
         glob: Option<String>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = ListOptions {
             limit,
             start_after,
@@ -3651,7 +3654,7 @@ impl AsyncOperator {
     pub fn scan<'p>(
         &'p self,
         py: Python<'p>,
-        path: PathBuf,
+        path: OperationPath,
         limit: Option<usize>,
         start_after: Option<String>,
         versions: Option<bool>,
@@ -3711,7 +3714,7 @@ impl AsyncOperator {
     pub fn presign_stat<'p>(
         &'p self,
         py: Python<'p>,
-        path: PathBuf,
+        path: OperationPath,
         expire_second: u64,
         version: Option<String>,
         if_match: Option<String>,
@@ -3723,7 +3726,7 @@ impl AsyncOperator {
         content_disposition: Option<String>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = StatOptions {
             version,
             if_match,
@@ -3806,7 +3809,7 @@ impl AsyncOperator {
     pub fn presign_read<'p>(
         &'p self,
         py: Python<'p>,
-        path: PathBuf,
+        path: OperationPath,
         expire_second: u64,
         version: Option<String>,
         if_match: Option<String>,
@@ -3821,7 +3824,7 @@ impl AsyncOperator {
         if_version_match: Option<String>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = ReadOptions {
             version,
             if_match,
@@ -3917,7 +3920,7 @@ impl AsyncOperator {
     pub fn presign_write<'p>(
         &'p self,
         py: Python<'p>,
-        path: PathBuf,
+        path: OperationPath,
         expire_second: u64,
         content_type: Option<String>,
         content_disposition: Option<String>,
@@ -3933,7 +3936,7 @@ impl AsyncOperator {
         checksum: Option<&Bound<PyAny>>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = WriteOptions {
             content_type,
             content_disposition,
@@ -3979,12 +3982,12 @@ impl AsyncOperator {
     pub fn presign_delete<'p>(
         &'p self,
         py: Python<'p>,
-        path: PathBuf,
+        path: OperationPath,
         expire_second: u64,
         version: Option<String>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
+        let path = path.0;
         let opts = DeleteOptions {
             version,
             ..Default::default()

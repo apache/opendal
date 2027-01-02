@@ -58,6 +58,14 @@ Or install from [conda-forge](https://anaconda.org/conda-forge/opendal):
 conda install conda-forge::opendal
 ```
 
+## Operation paths
+
+Pass a `str` or an `os.PathLike` that returns a `str` to `Operator` and
+`AsyncOperator` methods. OpenDAL uses the Unicode text directly, independent
+of Python's filesystem encoding. This also applies to the `fs` service.
+Byte paths raise `TypeError`. Strings containing lone surrogates raise
+`UnicodeEncodeError` before the operation reaches storage.
+
 ## Local Usage
 Developer must set two required arguments to work with files locally:
 - `scheme`: which should be specified as `fs`

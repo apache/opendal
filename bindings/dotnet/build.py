@@ -51,14 +51,18 @@ if __name__ == "__main__":
     parser.add_argument("--classifier", type=str, required=True)
     args = parser.parse_args()
 
-    cmd = ["cargo", "build", "--color=always", "--release"]
-
     target = classifier_to_target(args.classifier)
-    if target:
-        command = ["rustup", "target", "add", target]
-        print("$ " + subprocess.list2cmdline(command))
-        subprocess.run(command, cwd=basedir, check=True)
-        cmd += ["--target", target]
+    command = ["rustup", "target", "add", target]
+    print("$ " + subprocess.list2cmdline(command))
+    subprocess.run(command, cwd=basedir, check=True)
+
+    if target.endswith("-linux-gnu"):
+        # Linking against the build machine's glibc would make its version the
+        # minimum for users.
+        cmd = ["cargo", "zigbuild", "--target", f"{target}.2.28"]
+    else:
+        cmd = ["cargo", "build", "--target", target]
+    cmd += ["--color=always", "--release"]
 
     output = basedir / "target" / "bindings"
     Path(output).mkdir(exist_ok=True, parents=True)

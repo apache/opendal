@@ -75,8 +75,33 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Setup dotnet toolchain
+        if: runner.os == 'Linux'
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "11.0.x"
+
+      - name: Install the Linux cross-linking tools
+        if: runner.os == 'Linux'
+        run: python -m pip install cargo-zigbuild
+
       - name: Build native library
         run: python build.py --classifier ${{ matrix.classifier }}
+
+      # AlmaLinux 8 has glibc 2.28, the oldest version that the library supports.
+      - name: Smoke test the Linux library
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p target/debug
+          cp target/native/${{ matrix.classifier }}/${{ matrix.artifact }} target/debug/
+          dotnet build examples/GettingStarted -f net11.0
+          app=examples/GettingStarted/bin/Debug/net11.0/GettingStarted.dll
+
+          docker run --rm -v "$PWD":/work:ro -v "$DOTNET_ROOT":/dotnet:ro -w /work \
+            -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 almalinux:8 /dotnet/dotnet "$app"
 
       - name: Upload native artifact
         uses: actions/upload-artifact@v7

@@ -58,10 +58,21 @@ impl oio::StreamRead for DropboxReader {
 
         let status = resp.status();
         let (rp, stream) = match status {
-            StatusCode::OK | StatusCode::PARTIAL_CONTENT => (
-                RpRead::new(parse_into_metadata(path, resp.headers())?),
-                resp.into_body(),
-            ),
+            StatusCode::OK | StatusCode::PARTIAL_CONTENT => {
+                let mut metadata = parse_into_metadata(path, resp.headers())?.into_builder();
+                if let Some(api_result) = resp.headers().get("dropbox-api-result") {
+                    let decoded: DropboxMetadataResponse =
+                        serde_json::from_slice(api_result.as_bytes())
+                            .map_err(new_json_deserialize_error)?;
+                    if let Some(content_hash) = decoded.content_hash.filter(|v| !v.is_empty()) {
+                        metadata.etag(&content_hash);
+                    }
+                    if let Some(rev) = decoded.rev.filter(|v| !v.is_empty()) {
+                        metadata.version(&rev);
+                    }
+                }
+                (RpRead::new(metadata.build()), resp.into_body())
+            }
             _ => {
                 let (part, mut body) = resp.into_parts();
                 let buf = body.to_buffer().await?;

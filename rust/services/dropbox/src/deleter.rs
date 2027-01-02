@@ -36,24 +36,45 @@ impl DropboxDeleter {
 }
 
 impl oio::OneShotDelete for DropboxDeleter {
-    async fn delete_once(&self, path: String, _: OpDelete) -> Result<()> {
+    async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
         if path == "/" {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "Dropbox cannot delete the configured root",
             ));
         }
+        if args.recursive() && args.is_conditional() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "Dropbox does not support recursive conditional delete",
+            ));
+        }
 
-        let resp = self.core.dropbox_delete(&self.ctx, &path).await?;
+        let parent_rev = args.if_version_match();
+        if path.ends_with('/') && parent_rev.is_some() {
+            return Err(Error::new(
+                ErrorKind::ConditionNotMatch,
+                "Dropbox folders do not have a revision to match",
+            ));
+        }
+        let resp = self
+            .core
+            .dropbox_delete(&self.ctx, &path, parent_rev)
+            .await?;
 
         let status = resp.status();
 
         match status {
             StatusCode::OK => Ok(()),
             _ => {
-                let err = parse_error(ErrorContext::new(ServiceOperation("DeleteFile")), resp);
+                let has_version_match = parent_rev.is_some();
+                let err = parse_error(
+                    ErrorContext::new(ServiceOperation("DeleteFile"))
+                        .with_delete_match_condition(has_version_match),
+                    resp,
+                );
                 match err.kind() {
-                    ErrorKind::NotFound => Ok(()),
+                    ErrorKind::NotFound if !has_version_match => Ok(()),
                     _ => Err(err),
                 }
             }

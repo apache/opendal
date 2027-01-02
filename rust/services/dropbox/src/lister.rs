@@ -238,6 +238,12 @@ impl oio::PageList for DropboxLister {
             if entry_mode == EntryMode::FILE {
                 let date_utc_last_modified = parse_timestamp(&entry.client_modified)?;
                 meta.last_modified(date_utc_last_modified);
+                if let Some(content_hash) = entry.content_hash.filter(|v| !v.is_empty()) {
+                    meta.etag(&content_hash);
+                }
+                if let Some(rev) = entry.rev.filter(|v| !v.is_empty()) {
+                    meta.version(&rev);
+                }
             }
 
             entries.push(oio::Entry::with(path, meta.build()));
@@ -327,7 +333,7 @@ mod tests {
         let body = r#"{
             "entries": [
                 {".tag": "folder", "name": "sub", "path_display": "/dir/sub"},
-                {".tag": "file", "name": "a.txt", "path_display": "/dir/a.txt", "client_modified": "2020-01-01T00:00:00Z", "size": 3},
+                {".tag": "file", "name": "a.txt", "path_display": "/dir/a.txt", "client_modified": "2020-01-01T00:00:00Z", "size": 3, "rev": "0123456789abcdef", "content_hash": "hash-a"},
                 {".tag": "file", "name": "nested.txt", "path_display": "/dir/sub/nested.txt", "client_modified": "2020-01-01T00:00:00Z", "size": 4}
             ],
             "cursor": "cur",
@@ -336,6 +342,13 @@ mod tests {
         let (op, requests) = operator_with_responses("/", vec![(StatusCode::OK, body)])?;
 
         let entries = op.list_with("dir/").recursive(true).await?;
+        let file_a = entries
+            .iter()
+            .find(|e| e.path() == "dir/a.txt")
+            .expect("dir/a.txt entry must exist");
+        assert_eq!(file_a.metadata().version(), Some("0123456789abcdef"));
+        assert_eq!(file_a.metadata().etag(), Some("hash-a"));
+
         let mut actual: Vec<(String, EntryMode, u64)> = entries
             .into_iter()
             .map(|e| {

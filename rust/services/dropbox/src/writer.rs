@@ -49,11 +49,11 @@ impl DropboxWriter {
             metadata.set_file(size);
         }
 
-        if let Some(content_hash) = decoded_response.content_hash {
+        if let Some(content_hash) = decoded_response.content_hash.filter(|v| !v.is_empty()) {
             metadata.etag(&content_hash);
         }
 
-        if let Some(rev) = decoded_response.rev {
+        if let Some(rev) = decoded_response.rev.filter(|v| !v.is_empty()) {
             metadata.version(&rev);
         }
 

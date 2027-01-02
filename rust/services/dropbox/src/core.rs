@@ -194,10 +194,12 @@ impl DropboxCore {
         &self,
         ctx: &OperationContext,
         path: &str,
+        parent_rev: Option<&str>,
     ) -> Result<Response<Buffer>> {
         let url = "https://api.dropboxapi.com/2/files/delete_v2".to_string();
         let args = DropboxDeleteArgs {
             path: self.build_path(path),
+            parent_rev: parent_rev.map(str::to_string),
         };
 
         let bs = Bytes::from(serde_json::to_string(&args).map_err(new_json_serialize_error)?);
@@ -457,6 +459,8 @@ impl Default for DropboxUploadArgs {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct DropboxDeleteArgs {
     path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_rev: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -579,11 +583,23 @@ pub struct DropboxErrorResponse {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ErrorContext {
     service_operation: ServiceOperation,
+    delete_match_condition: bool,
 }
 
 impl ErrorContext {
     pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
-        Self { service_operation }
+        Self {
+            service_operation,
+            delete_match_condition: false,
+        }
+    }
+
+    pub(crate) const fn with_delete_match_condition(
+        mut self,
+        delete_match_condition: bool,
+    ) -> Self {
+        self.delete_match_condition = delete_match_condition;
+        self
     }
 }
 
@@ -608,8 +624,25 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         .unwrap_or_else(|_| (String::from_utf8_lossy(&bs).into_owned(), None));
 
     if let Some(dropbox_err) = dropbox_err {
-        (kind, retryable) =
-            parse_dropbox_error_summary(&dropbox_err.error_summary).unwrap_or((kind, retryable));
+        let summary = dropbox_err.error_summary.as_str();
+        let is_delete_precondition_mismatch = parts.status == StatusCode::CONFLICT
+            && ctx.delete_match_condition
+            && [
+                "path_write/conflict/file",
+                "path_lookup/not_found",
+                "path_lookup/not_file",
+            ]
+            .iter()
+            .any(|tag| {
+                summary
+                    .strip_prefix(tag)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            });
+        (kind, retryable) = if is_delete_precondition_mismatch {
+            (ErrorKind::ConditionNotMatch, false)
+        } else {
+            parse_dropbox_error_summary(summary).unwrap_or((kind, retryable))
+        };
     }
 
     let mut err = Error::new(kind, message);
@@ -930,6 +963,332 @@ mod tests {
                     .with_http_transport(HttpTransporter::new(CreateDirConflictTransport)),
             );
         op.create_dir("p/").await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn delete_with_if_version_match_sends_parent_rev_and_classifies_errors() -> Result<()> {
+        use std::collections::VecDeque;
+
+        struct ScriptedDeleteTransport {
+            responses: Arc<Mutex<VecDeque<(StatusCode, String)>>>,
+            requests: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+        }
+
+        impl HttpTransport for ScriptedDeleteTransport {
+            async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+                let path = req.uri().path().to_string();
+                let payload: serde_json::Value =
+                    serde_json::from_slice(&req.body().to_bytes()).unwrap();
+                self.requests.lock().unwrap().push((path, payload));
+                let (status, body) = self
+                    .responses
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("unexpected Dropbox request");
+                Ok(Response::builder()
+                    .status(status)
+                    .header(CONTENT_LENGTH, body.len())
+                    .body(HttpBody::from_buffer(Buffer::from(body)))
+                    .unwrap())
+            }
+        }
+
+        let responses = Arc::new(Mutex::new(VecDeque::from([
+            // 1. Unconditional delete omits parent_rev and treats path_lookup/not_found as Ok.
+            (
+                StatusCode::CONFLICT,
+                r#"{"error_summary":"path_lookup/not_found/"}"#.to_string(),
+            ),
+            // 2. Conditional delete with matching rev succeeds.
+            (StatusCode::OK, r#"{"metadata":{".tag":"file"}}"#.to_string()),
+            // 3. Stale rev returns ConditionNotMatch.
+            (
+                StatusCode::CONFLICT,
+                r#"{"error_summary":"path_write/conflict/file/","error":{".tag":"path_write","path_write":{".tag":"conflict","conflict":{".tag":"file"}}}}"#.to_string(),
+            ),
+            // 4. Missing target on conditional delete returns ConditionNotMatch.
+            (
+                StatusCode::CONFLICT,
+                r#"{"error_summary":"path_lookup/not_found/"}"#.to_string(),
+            ),
+            // 5. Folder target on conditional delete returns ConditionNotMatch.
+            (
+                StatusCode::CONFLICT,
+                r#"{"error_summary":"path_lookup/not_file/"}"#.to_string(),
+            ),
+            // 6. Unrelated write error stays Unexpected (not ConditionNotMatch).
+            (
+                StatusCode::CONFLICT,
+                r#"{"error_summary":"path_write/no_write_permission/"}"#.to_string(),
+            ),
+            // 7. Prefix boundary: path_write/conflict/file_ancestor stays Unexpected.
+            (
+                StatusCode::CONFLICT,
+                r#"{"error_summary":"path_write/conflict/file_ancestor/"}"#.to_string(),
+            ),
+            // 8. Rate limit stays temporary RateLimited.
+            (
+                StatusCode::CONFLICT,
+                r#"{"error_summary":"too_many_write_operations/"}"#.to_string(),
+            ),
+            // 9. Malformed parent_rev HTTP 400 stays permanent Unexpected.
+            (
+                StatusCode::BAD_REQUEST,
+                r#"Error in call to API function "files/delete_v2": parent_rev is not well-formed: bad"#.to_string(),
+            ),
+            // 10-11. Unconditional deletes never map conflict/not_file tags to ConditionNotMatch.
+            (
+                StatusCode::CONFLICT,
+                r#"{"error_summary":"path_write/conflict/file/"}"#.to_string(),
+            ),
+            (
+                StatusCode::CONFLICT,
+                r#"{"error_summary":"path_lookup/not_file/"}"#.to_string(),
+            ),
+            // 12-14. Non-409 responses on conditional delete keep HTTP status classification.
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                r#"{"error_summary":"path_write/conflict/file/"}"#.to_string(),
+            ),
+            (StatusCode::TOO_MANY_REQUESTS, "rate limited".to_string()),
+            (StatusCode::FORBIDDEN, "forbidden".to_string()),
+        ])));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let op = Operator::new(Dropbox::default().root("/").access_token("fixture-access"))?
+            .with_context(
+                OperationContext::new().with_http_transport(HttpTransporter::new(
+                    ScriptedDeleteTransport {
+                        responses,
+                        requests: requests.clone(),
+                    },
+                )),
+            );
+
+        op.delete("missing.txt").await?;
+        op.delete_with("target.txt")
+            .if_version_match("0123456789abcdef")
+            .await?;
+
+        for path in ["target.txt", "target.txt", "dir"] {
+            let err = op
+                .delete_with(path)
+                .if_version_match("0123456789abcdef")
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+            assert!(err.is_permanent());
+        }
+
+        for _ in 0..2 {
+            let err = op
+                .delete_with("target.txt")
+                .if_version_match("0123456789abcdef")
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+            assert!(err.is_permanent());
+        }
+
+        let err = op
+            .delete_with("target.txt")
+            .if_version_match("0123456789abcdef")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::RateLimited);
+        assert!(err.is_temporary());
+
+        let err = op
+            .delete_with("target.txt")
+            .if_version_match("bad")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_permanent());
+
+        for _ in 0..2 {
+            let err = op.delete("target.txt").await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+            assert!(err.is_permanent());
+        }
+
+        let err = op
+            .delete_with("target.txt")
+            .if_version_match("0123456789abcdef")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_temporary());
+
+        let err = op
+            .delete_with("target.txt")
+            .if_version_match("0123456789abcdef")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::RateLimited);
+        assert!(err.is_temporary());
+
+        let err = op
+            .delete_with("target.txt")
+            .if_version_match("0123456789abcdef")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        assert!(err.is_permanent());
+
+        // Trailing-slash conditional delete must reject before sending a request
+        // so stripping `/` cannot delete a live file at the same name.
+        let err = op
+            .delete_with("target.txt/")
+            .if_version_match("0123456789abcdef")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+        assert!(err.is_permanent());
+
+        // Root and recursive conditional deletes must fail with Unsupported without sending a request.
+        let err = op
+            .delete_with("/")
+            .if_version_match("0123456789abcdef")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+
+        let err = op
+            .delete_with("dir/")
+            .recursive(true)
+            .if_version_match("0123456789abcdef")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+
+        let recorded = requests.lock().unwrap();
+        assert_eq!(recorded.len(), 14);
+        assert_eq!(recorded[0].0, "/2/files/delete_v2");
+        assert_eq!(recorded[0].1, serde_json::json!({ "path": "/missing.txt" }));
+        assert_eq!(recorded[1].0, "/2/files/delete_v2");
+        assert_eq!(
+            recorded[1].1,
+            serde_json::json!({ "path": "/target.txt", "parent_rev": "0123456789abcdef" })
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stat_and_read_populate_version_and_etag_for_if_not_changed_delete() -> Result<()> {
+        struct MetadataAndDeleteTransport {
+            delete_payloads: Arc<Mutex<Vec<serde_json::Value>>>,
+        }
+
+        impl HttpTransport for MetadataAndDeleteTransport {
+            async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+                match req.uri().path() {
+                    "/2/files/get_metadata" => {
+                        let req_json: serde_json::Value =
+                            serde_json::from_slice(&req.body().to_bytes()).unwrap();
+                        let body = if req_json["path"] == "/dir" {
+                            r#"{".tag": "folder", "name": "dir"}"#
+                        } else {
+                            r#"{
+                                ".tag": "file",
+                                "name": "target.txt",
+                                "client_modified": "2026-01-01T00:00:00Z",
+                                "size": 5,
+                                "rev": "0123456789abcdef",
+                                "content_hash": "hash-target"
+                            }"#
+                        };
+                        Ok(Response::builder()
+                            .status(StatusCode::OK)
+                            .header(CONTENT_LENGTH, body.len())
+                            .body(HttpBody::from_buffer(Buffer::from(body)))
+                            .unwrap())
+                    }
+                    "/2/files/download" => {
+                        let api_result = r#"{"name":"target.txt","size":5,"rev":"0123456789abcdef","content_hash":"hash-target"}"#;
+                        Ok(Response::builder()
+                            .status(StatusCode::OK)
+                            .header(CONTENT_LENGTH, 5)
+                            .header("etag", "\"http-etag\"")
+                            .header("dropbox-api-result", api_result)
+                            .body(HttpBody::from_buffer(Buffer::from("hello")))
+                            .unwrap())
+                    }
+                    "/2/files/delete_v2" => {
+                        let payload: serde_json::Value =
+                            serde_json::from_slice(&req.body().to_bytes()).unwrap();
+                        self.delete_payloads.lock().unwrap().push(payload);
+                        let body = r#"{"metadata":{".tag":"file"}}"#;
+                        Ok(Response::builder()
+                            .status(StatusCode::OK)
+                            .header(CONTENT_LENGTH, body.len())
+                            .body(HttpBody::from_buffer(Buffer::from(body)))
+                            .unwrap())
+                    }
+                    path => panic!("unexpected Dropbox request to {path}"),
+                }
+            }
+        }
+
+        let delete_payloads = Arc::new(Mutex::new(Vec::new()));
+        let op = Operator::new(Dropbox::default().root("/").access_token("fixture-access"))?
+            .with_context(
+                OperationContext::new().with_http_transport(HttpTransporter::new(
+                    MetadataAndDeleteTransport {
+                        delete_payloads: delete_payloads.clone(),
+                    },
+                )),
+            );
+
+        let dir_meta = op.stat("dir/").await?;
+        assert!(dir_meta.is_dir());
+        assert_eq!(dir_meta.version(), None);
+        assert_eq!(dir_meta.etag(), None);
+
+        let stat_meta = op.stat("target.txt").await?;
+        assert_eq!(stat_meta.version(), Some("0123456789abcdef"));
+        assert_eq!(stat_meta.etag(), Some("hash-target"));
+
+        op.delete_with("target.txt")
+            .if_not_changed(&stat_meta)
+            .await?;
+
+        let err = op
+            .delete_with("dir")
+            .recursive(true)
+            .if_not_changed(&stat_meta)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+
+        let reader = op.reader("target.txt").await?;
+        let data = reader.read(..).await?;
+        assert_eq!(data.to_bytes().as_ref(), b"hello");
+        let read_meta = reader
+            .metadata()
+            .expect("reader metadata must be populated");
+        assert_eq!(read_meta.version(), Some("0123456789abcdef"));
+        assert_eq!(read_meta.etag(), Some("hash-target"));
+
+        op.delete_with("target.txt")
+            .if_not_changed(read_meta)
+            .await?;
+
+        let payloads = delete_payloads.lock().unwrap();
+        assert_eq!(
+            payloads.as_slice(),
+            &[
+                serde_json::json!({
+                    "path": "/target.txt",
+                    "parent_rev": "0123456789abcdef"
+                }),
+                serde_json::json!({
+                    "path": "/target.txt",
+                    "parent_rev": "0123456789abcdef"
+                }),
+            ]
+        );
         Ok(())
     }
 }

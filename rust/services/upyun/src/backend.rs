@@ -148,6 +148,7 @@ impl Builder for UpyunBuilder {
                     .with_read(true)
                     .with_read_with_suffix(true)
                     .with_write(true)
+                    .with_write_with_user_metadata(true)
                     .with_write_can_empty(true)
                     .with_write_can_multi(true)
                     // https://help.upyun.com/knowledge-base/rest_api/#e5b9b6e8a18ce5bc8fe696ade782b9e7bbade4bca0

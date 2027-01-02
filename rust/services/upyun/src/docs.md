@@ -6,6 +6,7 @@ Depending on its configuration and the backing system, this service can expose:
 - [x] stat
 - [x] read
 - [x] write
+  - [x] write_with_user_metadata
 - [x] delete
 - [x] list
 - [x] copy

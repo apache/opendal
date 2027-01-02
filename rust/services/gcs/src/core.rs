@@ -19,6 +19,8 @@ use std::collections::HashMap;
 use std::fmt::Debug;
 use std::fmt::Write;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -55,6 +57,8 @@ use opendal_reqsign::new_request_sign_error;
 pub mod constants {
     pub const X_GOOG_GENERATION: &str = "x-goog-generation";
     pub const X_GOOG_HASH: &str = "x-goog-hash";
+    pub const GCS_MAX_OBJECT_SIZE: u64 = 5 * 1024_u64.pow(4);
+    pub const GCS_MAX_MULTIPART_PARTS: u64 = 10_000;
     pub const GCS_REWRITE_MIN_CHUNK_SIZE: u64 = 1024 * 1024;
     pub const GCS_REWRITE_MAX_CHUNK_SIZE: u64 =
         i64::MAX as u64 / GCS_REWRITE_MIN_CHUNK_SIZE * GCS_REWRITE_MIN_CHUNK_SIZE;
@@ -178,6 +182,95 @@ impl GcsCore {
         req: Request<Buffer>,
     ) -> Result<Response<Buffer>> {
         ctx.http_transport().send(req).await
+    }
+
+    pub(crate) async fn send_commit_guarded(
+        &self,
+        ctx: &OperationContext,
+        req: Request<Buffer>,
+        commit_attempted: &AtomicBool,
+        op_name: &str,
+    ) -> Result<Response<Buffer>> {
+        if commit_attempted.load(Ordering::Relaxed) {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                format!("GCS commit outcome is unknown; refusing to replay {op_name}"),
+            )
+            .set_persistent());
+        }
+        let req = self.sign(ctx, req).await?;
+        if commit_attempted.swap(true, Ordering::Relaxed) {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                format!("GCS commit outcome is unknown; refusing to replay {op_name}"),
+            )
+            .set_persistent());
+        }
+        // Once the commit request is handed to the transport, a lost response,
+        // body read failure, or dropped future leaves the commit outcome unknown,
+        // unless the connection was refused before reaching the server.
+        let resp = match ctx.http_transport().fetch(req).await {
+            Ok(resp) => resp,
+            Err(err) if is_connection_refused(&err) => {
+                commit_attempted.store(false, Ordering::Relaxed);
+                return Err(err);
+            }
+            Err(err) => return Err(persist_if_temporary(err)),
+        };
+        let (parts, mut body) = resp.into_parts();
+        if parts.status == StatusCode::TOO_MANY_REQUESTS {
+            // An explicit HTTP 429 status header proves GCS rejected the request before committing.
+            commit_attempted.store(false, Ordering::Relaxed);
+            let body = body.to_buffer().await?;
+            return Ok(Response::from_parts(parts, body));
+        }
+        let body = body.to_buffer().await.map_err(persist_if_temporary)?;
+        Ok(Response::from_parts(parts, body))
+    }
+
+    pub(crate) async fn send_source(
+        &self,
+        ctx: &OperationContext,
+        req: Request<Buffer>,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: std::ops::Range<u64>,
+    ) -> Result<Response<Buffer>> {
+        self.send_source_with_transport(ctx.http_transport(), ctx, req, reader, range)
+            .await
+    }
+
+    pub(crate) async fn send_source_with_transport(
+        &self,
+        transport: &HttpTransporter,
+        ctx: &OperationContext,
+        req: Request<Buffer>,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: std::ops::Range<u64>,
+    ) -> Result<Response<Buffer>> {
+        let uri = req.uri().clone();
+        send_write_source(transport, reader, range, uri, |uri, credentials| {
+            let (mut parts, body) = req.clone().into_parts();
+            async move {
+                parts.uri = uri;
+                if !credentials {
+                    if parts.headers.values().any(http::HeaderValue::is_sensitive) {
+                        return Err(Error::new(
+                            ErrorKind::Unsupported,
+                            "cannot redirect sensitive GCS headers across origins",
+                        ));
+                    }
+                } else if !self.skip_signature {
+                    self.signer(ctx)
+                        .sign(&mut parts, None)
+                        .await
+                        .map_err(|err| new_request_sign_error(err.into()))?;
+                    // Always remove host header, let users' client set it based on HTTP version.
+                    parts.headers.remove(HOST);
+                }
+                Ok(Request::from_parts(parts, body))
+            }
+        })
+        .await
     }
 }
 
@@ -328,6 +421,22 @@ impl GcsCore {
         ctx.http_transport().fetch(req).await
     }
 
+    pub(crate) fn gcs_insert_request_metadata<'a>(
+        &'a self,
+        op: &'a OpWrite,
+        crc32c: Option<[u8; 4]>,
+    ) -> InsertRequestMetadata<'a> {
+        InsertRequestMetadata {
+            crc32c: crc32c.map(|value| BASE64_STANDARD.encode(value)),
+            storage_class: self.default_storage_class.as_deref(),
+            cache_control: op.cache_control(),
+            content_type: op.content_type(),
+            content_encoding: op.content_encoding(),
+            content_disposition: op.content_disposition(),
+            metadata: op.user_metadata(),
+        }
+    }
+
     pub fn gcs_insert_object_request(
         &self,
         path: &str,
@@ -346,15 +455,7 @@ impl GcsCore {
 
         let p = build_absolute_path(&self.root, path);
 
-        let request_metadata = InsertRequestMetadata {
-            crc32c: crc32c.map(|value| BASE64_STANDARD.encode(value)),
-            storage_class: self.default_storage_class.as_deref(),
-            cache_control: op.cache_control(),
-            content_type: op.content_type(),
-            content_encoding: op.content_encoding(),
-            content_disposition: op.content_disposition(),
-            metadata: op.user_metadata(),
-        };
+        let request_metadata = self.gcs_insert_request_metadata(op, crc32c);
 
         let mut url = format!(
             "{}/upload/storage/v1/b/{}/o?uploadType={}&name={}",
@@ -468,15 +569,7 @@ impl GcsCore {
             url = url.push("ifGenerationNotMatch", &gcs_percent_encode_path(version));
         }
 
-        let metadata = InsertRequestMetadata {
-            crc32c: None,
-            storage_class: self.default_storage_class.as_deref(),
-            cache_control: op.cache_control(),
-            content_type: op.content_type(),
-            content_encoding: op.content_encoding(),
-            content_disposition: op.content_disposition(),
-            metadata: op.user_metadata(),
-        };
+        let metadata = self.gcs_insert_request_metadata(op, None);
         let body = serde_json::to_vec(&metadata).map_err(new_json_serialize_error)?;
 
         let mut req = Request::post(url.finish())
@@ -505,6 +598,40 @@ impl GcsCore {
         self.send(ctx, req).await
     }
 
+    pub(crate) fn gcs_upload_resumable_chunk_request(
+        &self,
+        session_uri: &str,
+        offset: u64,
+        size: u64,
+        body: Buffer,
+        total: Option<u64>,
+        crc32c: Option<[u8; 4]>,
+    ) -> Result<Request<Buffer>> {
+        let mut content_range = BytesContentRange::default();
+        if size > 0 {
+            let end = offset.checked_add(size).ok_or_else(|| {
+                Error::new(ErrorKind::ConfigInvalid, "GCS resumable offset overflow")
+            })?;
+            content_range = content_range.with_range(offset, end - 1);
+        }
+        if let Some(total) = total {
+            content_range = content_range.with_size(total);
+        }
+        let mut req = Request::put(session_uri)
+            .header(CONTENT_LENGTH, size)
+            .header(CONTENT_RANGE, content_range.to_header()?);
+        if let Some(crc32c) = crc32c {
+            req = req.header(
+                X_GOOG_HASH,
+                format!("crc32c={}", BASE64_STANDARD.encode(crc32c)),
+            );
+        }
+        req.extension(Operation::Write)
+            .extension(ServiceOperation("UploadResumableChunk"))
+            .body(body)
+            .map_err(new_request_build_error)
+    }
+
     pub async fn gcs_upload_resumable_chunk(
         &self,
         ctx: &OperationContext,
@@ -514,29 +641,40 @@ impl GcsCore {
         total: Option<u64>,
         crc32c: Option<[u8; 4]>,
     ) -> Result<Response<Buffer>> {
-        let end = offset + body.len() as u64;
-        let mut content_range = BytesContentRange::default();
-        if !body.is_empty() {
-            content_range = content_range.with_range(offset, end - 1);
-        }
-        if let Some(total) = total {
-            content_range = content_range.with_size(total);
-        }
-        let mut req = Request::put(session_uri)
-            .header(CONTENT_LENGTH, body.len())
-            .header(CONTENT_RANGE, content_range.to_header()?);
-        if let Some(crc32c) = crc32c {
-            req = req.header(
-                X_GOOG_HASH,
-                format!("crc32c={}", BASE64_STANDARD.encode(crc32c)),
-            );
-        }
-        let req = req
-            .extension(Operation::Write)
-            .extension(ServiceOperation("UploadResumableChunk"))
-            .body(body)
-            .map_err(new_request_build_error)?;
+        let size = body.len() as u64;
+        let req = self.gcs_upload_resumable_chunk_request(
+            session_uri,
+            offset,
+            size,
+            body,
+            total,
+            crc32c,
+        )?;
         self.send(ctx, req).await
+    }
+
+    pub(crate) async fn gcs_upload_resumable_chunk_source(
+        &self,
+        ctx: &OperationContext,
+        session_uri: &str,
+        offset: u64,
+        total: Option<u64>,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: std::ops::Range<u64>,
+    ) -> Result<(Response<Buffer>, bool)> {
+        let size = range
+            .end
+            .checked_sub(range.start)
+            .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "inverted upload range"))?;
+        let req = self.gcs_upload_resumable_chunk_request(
+            session_uri,
+            offset,
+            size,
+            Buffer::new(),
+            total,
+            None,
+        )?;
+        send_write_source_once(ctx.http_transport(), req, reader, range).await
     }
 
     pub async fn gcs_query_resumable_upload(
@@ -622,7 +760,7 @@ impl GcsCore {
         }
 
         if let Some(acl) = &self.predefined_acl {
-            req = req.header(X_GOOG_ACL, predefined_acl_to_xml_header(acl)?);
+            req = req.header(X_GOOG_ACL, parse_predefined_acl(acl)?);
         }
 
         if let Some(storage_class) = &self.default_storage_class {
@@ -1085,7 +1223,11 @@ impl GcsCore {
         }
 
         if let Some(acl) = &self.predefined_acl {
-            builder = builder.header(X_GOOG_ACL, predefined_acl_to_xml_header(acl)?);
+            builder = builder.header(X_GOOG_ACL, parse_predefined_acl(acl)?);
+        }
+
+        if let Some(storage_class) = &self.default_storage_class {
+            builder = builder.header(X_GOOG_STORAGE_CLASS, storage_class);
         }
 
         let req = builder
@@ -1096,15 +1238,14 @@ impl GcsCore {
         self.send(ctx, req).await
     }
 
-    pub async fn gcs_upload_part(
+    pub(crate) fn gcs_upload_part_request(
         &self,
-        ctx: &OperationContext,
         path: &str,
         upload_id: &str,
         part_number: usize,
         size: u64,
         body: Buffer,
-    ) -> Result<Response<Buffer>> {
+    ) -> Result<Request<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
         let url = format!(
@@ -1123,23 +1264,50 @@ impl GcsCore {
 
         req = req.header(CONTENT_LENGTH, size);
 
-        let req = req
-            .extension(Operation::Write)
-            .extension(ServiceOperation("UploadPart"));
-
-        let req = req.body(body).map_err(new_request_build_error)?;
-
-        let req = self.sign(ctx, req).await?;
-        self.send(ctx, req).await
+        req.extension(Operation::Write)
+            .extension(ServiceOperation("UploadPart"))
+            .body(body)
+            .map_err(new_request_build_error)
     }
 
-    pub async fn gcs_complete_multipart_upload(
+    pub async fn gcs_upload_part(
         &self,
         ctx: &OperationContext,
         path: &str,
         upload_id: &str,
-        parts: Vec<CompleteMultipartUploadRequestPart>,
+        part_number: usize,
+        size: u64,
+        body: Buffer,
     ) -> Result<Response<Buffer>> {
+        let req = self.gcs_upload_part_request(path, upload_id, part_number, size, body)?;
+        let req = self.sign(ctx, req).await?;
+        self.send(ctx, req).await
+    }
+
+    pub(crate) async fn gcs_upload_part_source(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        upload_id: &str,
+        part_number: usize,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: std::ops::Range<u64>,
+    ) -> Result<Response<Buffer>> {
+        let size = range
+            .end
+            .checked_sub(range.start)
+            .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "inverted upload range"))?;
+        let req =
+            self.gcs_upload_part_request(path, upload_id, part_number, size, Buffer::new())?;
+        self.send_source(ctx, req, reader, range).await
+    }
+
+    fn gcs_complete_multipart_upload_request(
+        &self,
+        path: &str,
+        upload_id: &str,
+        parts: Vec<CompleteMultipartUploadRequestPart>,
+    ) -> Result<Request<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
         let url = format!(
@@ -1166,12 +1334,33 @@ impl GcsCore {
             .extension(Operation::Write)
             .extension(ServiceOperation("CompleteMultipartUpload"));
 
-        let req = req
-            .body(Buffer::from(Bytes::from(content)))
-            .map_err(new_request_build_error)?;
+        req.body(Buffer::from(Bytes::from(content)))
+            .map_err(new_request_build_error)
+    }
 
+    pub async fn gcs_complete_multipart_upload(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        upload_id: &str,
+        parts: Vec<CompleteMultipartUploadRequestPart>,
+    ) -> Result<Response<Buffer>> {
+        let req = self.gcs_complete_multipart_upload_request(path, upload_id, parts)?;
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
+    }
+
+    pub(crate) async fn gcs_complete_multipart_upload_guarded(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        upload_id: &str,
+        parts: Vec<CompleteMultipartUploadRequestPart>,
+        commit_attempted: &AtomicBool,
+    ) -> Result<Response<Buffer>> {
+        let req = self.gcs_complete_multipart_upload_request(path, upload_id, parts)?;
+        self.send_commit_guarded(ctx, req, commit_attempted, "CompleteMultipartUpload")
+            .await
     }
 
     pub async fn gcs_abort_multipart_upload(
@@ -1209,6 +1398,29 @@ impl GcsCore {
 
         meta.into_metadata(path)
     }
+}
+
+// Convert only temporary errors to persistent so permanent 4xx errors keep `is_permanent()`.
+#[inline]
+pub(crate) fn persist_if_temporary(err: Error) -> Error {
+    let stop = err.is_temporary();
+    err.with_persistent(stop)
+}
+
+/// Whether connecting to the server was refused, so that it never saw the request.
+///
+/// Other transport errors, such as a reset or a timeout, can follow a received request.
+pub(crate) fn is_connection_refused(err: &Error) -> bool {
+    let mut source = std::error::Error::source(err);
+    while let Some(err) = source {
+        if let Some(err) = err.downcast_ref::<std::io::Error>()
+            && err.kind() == std::io::ErrorKind::ConnectionRefused
+        {
+            return true;
+        }
+        source = err.source();
+    }
+    false
 }
 
 pub(super) fn parse_crc32c(encoded: &str) -> Option<Checksum> {
@@ -1266,8 +1478,9 @@ impl GetObjectJsonResponse {
     }
 }
 
-// https://cloud.google.com/storage/docs/xml-api/reference-headers#xgoogacl
-fn predefined_acl_to_xml_header(predefined_acl: &str) -> Result<&'static str> {
+/// Validate the JSON ACL name and return its XML spelling.
+/// See <https://cloud.google.com/storage/docs/xml-api/reference-headers#xgoogacl>.
+pub(super) fn parse_predefined_acl(predefined_acl: &str) -> Result<&'static str> {
     match predefined_acl {
         "projectPrivate" => Ok("project-private"),
         "private" => Ok("private"),
@@ -1277,7 +1490,7 @@ fn predefined_acl_to_xml_header(predefined_acl: &str) -> Result<&'static str> {
         "authenticatedRead" => Ok("authenticated-read"),
         _ => Err(Error::new(
             ErrorKind::ConfigInvalid,
-            "Invalid predefined_acl for GCS XML writes",
+            "Invalid predefined_acl for GCS writes",
         )),
     }
 }
@@ -1981,6 +2194,26 @@ mod tests {
             core.gcs_insert_object_xml_request(path, &OpWrite::new(), Buffer::new()),
         ] {
             assert_eq!(request.unwrap().uri().path(), expected);
+        }
+    }
+
+    #[test]
+    fn test_resumable_object_names() {
+        let mut core = test_core();
+        for (root, path, encoded) in [
+            ("/", "album/../photo.jpg", "album%2F..%2Fphoto.jpg"),
+            (
+                "/finance/archive/",
+                "reports/monthly report.txt",
+                "finance%2Farchive%2Freports%2Fmonthly%20report.txt",
+            ),
+        ] {
+            core.root = root.to_string();
+            let req = core
+                .gcs_initiate_resumable_upload_request(path, &OpWrite::new(), "token")
+                .unwrap();
+            let name = format!("name={encoded}");
+            assert!(req.uri().query().unwrap().split('&').any(|arg| arg == name));
         }
     }
 

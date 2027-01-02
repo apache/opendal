@@ -143,6 +143,7 @@ export class Operator implements AsyncDisposable {
     }
     const reader = await service.read(path, undefined, signal);
     let failed = false;
+    let stream: ReadableStream<Uint8Array> | undefined;
     try {
       signal?.throwIfAborted();
       const size = range.kind === "forward" ? range.size : range.length;
@@ -158,9 +159,11 @@ export class Operator implements AsyncDisposable {
       }
       if (size !== undefined) reader.checkRange(range);
       const result = await reader.open(range, signal);
+      stream = result.stream;
       if (signal?.aborted) {
         // Report cancellation promptly even if cleanup fails or takes time.
-        void result.stream.cancel(signal.reason).catch(() => {});
+        void stream.cancel(signal.reason).catch(() => {});
+        stream = undefined;
         signal.throwIfAborted();
       }
       if (size === undefined) return result;
@@ -174,16 +177,21 @@ export class Operator implements AsyncDisposable {
         if (length < limit) limit = length;
         exact = true;
       }
-      return { ...result, stream: checkedStream(result.stream, limit, exact) };
+      stream = checkedStream(result.stream, limit, exact);
+      return { ...result, stream };
     } catch (error) {
       failed = true;
+      void stream?.cancel(error).catch(() => {});
       throw error;
     } finally {
       try {
         await reader[Symbol.asyncDispose]?.();
       } catch (error) {
         // Keep the original read failure when reader cleanup also fails.
-        if (!failed) throw error;
+        if (!failed) {
+          void stream?.cancel(error).catch(() => {});
+          throw error;
+        }
       }
     }
   }

@@ -58,6 +58,46 @@ headers along with the URL.
 
 See [Use Requester Pays](https://cloud.google.com/storage/docs/using-requester-pays).
 
+## Streaming writes
+
+Pass `(reader, start..end)` as [`opendal_core::WriteInput`] to `Operator::write`
+or `Operator::write_with` to stream an exact range without buffering each chunk
+in memory. Reader writes require a native target and an HTTP transport that
+implements `fetch_stream`; otherwise, the write returns `Unsupported`.
+
+Unconditional writes up to the effective `chunk` size (5 MiB by default, up to
+5 GiB), including empty ranges, use the JSON API. Without object metadata or
+`default_storage_class`, the writer streams one `uploadType=media` request.
+With either option, it opens a resumable session and streams the data in
+chunks of up to 8 MiB. Both paths return a JSON ETag that the caller can
+pass to `if_match` on reads and stats.
+
+Larger unconditional ranges use GCS XML multipart uploads (up to 10,000 parts).
+The `concurrent` option controls how many parts stream in parallel.
+
+Conditional writes (`if_not_exists`, `if_version_match`, `if_version_not_match`)
+stream through the GCS JSON API: `if_not_exists` and `if_version_match` ranges up
+to 8 MiB without metadata headers or `default_storage_class` use a single
+idempotent `uploadType=media` insert, while `if_version_not_match`, larger
+conditional writes, and conditional writes carrying metadata headers or
+`default_storage_class` stream sequentially in 8 MiB resumable upload chunks
+(`chunk` and `concurrent` are ignored).
+
+Streamed writes reject `append`, `resume_token`, and write checksums before I/O.
+Keep the source unchanged until the write completes. Retries and HTTP 307 or 308
+redirects on XML and media uploads reopen the affected range; after a
+cross-origin redirect, GCS omits credentials for the rest of the redirect chain
+and rejects redirects carrying sensitive headers. Streamed unconditional
+single-shot commits (`InsertObject`) and multipart commits
+(`CompleteMultipartUpload`) still retry pre-dispatch failures (such as signing
+errors and refused connections), pre-EOF source failures, redirects, and
+explicit pre-commit HTTP 429 (`RateLimited`) rejections, while commits with an
+unknown outcome (such as a lost response before headers arrive, a failed
+response body read, a gateway 5xx error, or a canceled close) are marked
+persistent and are not replayed by `RetryLayer`. Resumable uploads check
+session status after a lost final reply. Conditional media uploads use
+`X-Goog-Gcs-Idempotency-Token` for retries.
+
 ## CRC32C checksums
 
 The authenticated default JSON endpoint verifies CRC32C before committing writes.

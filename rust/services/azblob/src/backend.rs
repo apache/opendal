@@ -43,6 +43,8 @@ use super::core::AzblobCore;
 use super::core::ErrorContext;
 use super::core::constants::AZBLOB_COPY_MAX_BLOCK_SIZE;
 use super::core::constants::AZBLOB_COPY_MIN_BLOCK_SIZE;
+use super::core::constants::AZBLOB_WRITE_MAX_BLOCK_SIZE;
+use super::core::constants::AZBLOB_WRITE_MAX_BLOCKS;
 use super::core::parse_blob_metadata;
 use super::core::parse_error;
 use super::deleter::AzblobDeleter;
@@ -730,6 +732,36 @@ impl Service for AzblobBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
+        if let Some((size, chunk)) = args.source() {
+            if args.append() || args.checksum().is_some() || args.resume_token().is_some() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "azblob reader input does not support append, resume_token, or write checksums",
+                )
+                .with_operation(Operation::Write));
+            }
+            if chunk == 0 {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "azblob write chunk size must be greater than zero",
+                )
+                .with_operation(Operation::Write));
+            }
+            if size.div_ceil(chunk) > AZBLOB_WRITE_MAX_BLOCKS {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "azblob upload exceeds 50000 blocks, increase the chunk size",
+                )
+                .with_operation(Operation::Write));
+            }
+            if size > 0 && chunk.min(size) > AZBLOB_WRITE_MAX_BLOCK_SIZE {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "azblob block size exceeds 4000 MiB, set a smaller chunk size",
+                )
+                .with_operation(Operation::Write));
+            }
+        }
         if let Some(checksum) = args.checksum()
             && (!self.core.capability.write_with_checksum()
                 || !matches!(checksum, WriteChecksum::Any | WriteChecksum::Fast))

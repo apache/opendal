@@ -104,6 +104,11 @@ WebHDFS with `atomic_write_dir` streams each `chunk` to its own temporary file,
 up to `concurrent` at once, and then combines them. Without `atomic_write_dir`,
 it uses one upload and ignores `chunk` and `concurrent`.
 
+Azure Blob Storage (`azblob`) stages each non-empty `chunk` as an uncommitted
+block (up to 4,000 MiB per block and 50,000 blocks per blob), up to `concurrent`
+at once, and commits them with `PutBlockList`. Without `chunk`, a non-empty
+range is staged as one block. Empty ranges use a single empty `PutBlob`.
+
 The write side retains stream buffers per active request. Account separately
 for source prefetch, read concurrency, and layers that cache whole objects.
 Use separate concurrency limit pools so uploads waiting for reads cannot

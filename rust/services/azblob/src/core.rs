@@ -17,6 +17,8 @@
 
 use std::fmt::Debug;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -57,6 +59,13 @@ pub(crate) fn parse_block_id(id: &str) -> Result<Uuid> {
     Uuid::try_parse(id).map_err(|_| Error::new(ErrorKind::ConfigInvalid, "invalid Azure block ID"))
 }
 
+// Convert only temporary errors to persistent so permanent 4xx errors keep `is_permanent()`.
+#[inline]
+pub(crate) fn persist_if_temporary(err: Error) -> Error {
+    let stop = err.is_temporary();
+    err.with_persistent(stop)
+}
+
 fn encode_block_ids(blocks: &[(String, u64)]) -> Result<Vec<String>> {
     blocks
         .iter()
@@ -66,11 +75,14 @@ fn encode_block_ids(blocks: &[(String, u64)]) -> Result<Vec<String>> {
 
 pub mod constants {
     pub const AZBLOB_COPY_MIN_BLOCK_SIZE: usize = 1;
-    // Put Block From URL supports blocks up to 4,000 MiB with API version
-    // 2020-04-08 and later.
+    // Put Block and Put Block From URL support blocks up to 4,000 MiB with API
+    // version 2019-12-12 and later, and Put Block List accepts up to 50,000 blocks.
     //
+    // ref: <https://learn.microsoft.com/en-us/rest/api/storageservices/put-block>
     // ref: <https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-from-url>
     pub const AZBLOB_COPY_MAX_BLOCK_SIZE: usize = 4000 * 1024 * 1024;
+    pub const AZBLOB_WRITE_MAX_BLOCK_SIZE: u64 = 4000 * 1024 * 1024;
+    pub const AZBLOB_WRITE_MAX_BLOCKS: u64 = 50_000;
 
     // Indicates the Blob Storage version that was used to execute the request
     pub const X_MS_VERSION: &str = "x-ms-version";
@@ -100,6 +112,15 @@ fn format_crc64(body: &Buffer) -> String {
 
     // Azure Blob encodes the CRC64 as eight little-endian bytes.
     BASE64_STANDARD.encode(digest.finalize().to_le_bytes())
+}
+
+fn has_sas_signature(uri: &http::Uri) -> bool {
+    uri.query().is_some_and(|query| {
+        query.split('&').any(|pair| {
+            pair.split_once('=')
+                .is_some_and(|(key, _)| key.eq_ignore_ascii_case("sig"))
+        })
+    })
 }
 
 pub struct AzblobCore {
@@ -303,6 +324,56 @@ impl AzblobCore {
         ctx.http_transport().send(req).await
     }
 
+    pub(crate) async fn send_source(
+        &self,
+        ctx: &OperationContext,
+        req: Request<Buffer>,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: std::ops::Range<u64>,
+    ) -> Result<Response<Buffer>> {
+        self.send_source_with_transport(ctx.http_transport(), ctx, req, reader, range)
+            .await
+    }
+
+    pub(crate) async fn send_source_with_transport(
+        &self,
+        transport: &HttpTransporter,
+        ctx: &OperationContext,
+        req: Request<Buffer>,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: std::ops::Range<u64>,
+    ) -> Result<Response<Buffer>> {
+        let uri = req.uri().clone();
+        send_write_source(transport, reader, range, uri, |uri, credentials| {
+            let (mut parts, body) = req.clone().into_parts();
+            async move {
+                parts.uri = uri;
+                parts.headers.insert(
+                    HeaderName::from_static(constants::X_MS_VERSION),
+                    HeaderValue::from_static("2022-11-02"),
+                );
+                if !credentials {
+                    // Do not forward customer keys or silently weaken encryption across origins.
+                    if parts.headers.values().any(http::HeaderValue::is_sensitive) {
+                        return Err(Error::new(
+                            ErrorKind::Unsupported,
+                            "cannot redirect sensitive azblob headers across origins",
+                        ));
+                    }
+                } else if !self.skip_signature && !has_sas_signature(&parts.uri) {
+                    // Skip re-signing when a same-origin redirect Location already carries a
+                    // SAS signature so we neither duplicate SAS query params nor mix auth modes.
+                    self.signer(ctx)
+                        .sign(&mut parts, None)
+                        .await
+                        .map_err(|e| new_request_sign_error(e.into()))?;
+                }
+                Ok(Request::from_parts(parts, body))
+            }
+        })
+        .await
+    }
+
     pub fn insert_sse_headers(&self, mut req: http::request::Builder) -> http::request::Builder {
         if let Some(v) = &self.encryption_key {
             let mut v = v.clone();
@@ -487,9 +558,45 @@ impl AzblobCore {
         args: &OpWrite,
         body: Buffer,
     ) -> Result<Response<Buffer>> {
+        self.azblob_put_blob_guarded(ctx, path, size, args, body, &AtomicBool::new(false))
+            .await
+    }
+
+    pub(crate) async fn azblob_put_blob_guarded(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        size: Option<u64>,
+        args: &OpWrite,
+        body: Buffer,
+        commit_attempted: &AtomicBool,
+    ) -> Result<Response<Buffer>> {
+        if commit_attempted.load(Ordering::Relaxed) {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "azblob commit outcome is unknown; refusing to replay PutBlob",
+            )
+            .set_persistent());
+        }
         let req = self.azblob_put_blob_request(path, size, args, body)?;
         let req = self.sign(ctx, req).await?;
-        self.send(ctx, req).await
+        if commit_attempted.swap(true, Ordering::Relaxed) {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "azblob commit outcome is unknown; refusing to replay PutBlob",
+            )
+            .set_persistent());
+        }
+        // Once PutBlob is handed to the transport, a lost response, body read failure,
+        // or dropped future leaves the commit outcome unknown, so callers must not replay it.
+        let (parts, mut body) = ctx
+            .http_transport()
+            .fetch(req)
+            .await
+            .map_err(persist_if_temporary)?
+            .into_parts();
+        let body = body.to_buffer().await.map_err(persist_if_temporary)?;
+        Ok(Response::from_parts(parts, body))
     }
 
     /// For appendable object, it could be created by `put` an empty blob
@@ -696,6 +803,35 @@ impl AzblobCore {
         self.send(ctx, req).await
     }
 
+    pub(crate) async fn azblob_put_block_source(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        block_id: Uuid,
+        args: &OpWrite,
+        reader: Arc<dyn oio::ReadDyn>,
+        range: std::ops::Range<u64>,
+    ) -> Result<Response<Buffer>> {
+        if args.checksum().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "azblob reader input does not support write checksums",
+            ));
+        }
+        let size = range
+            .end
+            .checked_sub(range.start)
+            .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "inverted upload range"))?;
+        if size == 0 || size > constants::AZBLOB_WRITE_MAX_BLOCK_SIZE {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "azblob Put Block requires a block size between 1 byte and 4000 MiB",
+            ));
+        }
+        let req = self.azblob_put_block_request(path, block_id, Some(size), args, Buffer::new())?;
+        self.send_source(ctx, req, reader, range).await
+    }
+
     pub fn azblob_put_block_from_url_request(
         &self,
         source: &str,
@@ -872,9 +1008,50 @@ impl AzblobCore {
         blocks: &[(String, u64)],
         args: &OpWrite,
     ) -> Result<Response<Buffer>> {
+        self.azblob_complete_put_block_list_guarded(
+            ctx,
+            path,
+            blocks,
+            args,
+            &AtomicBool::new(false),
+        )
+        .await
+    }
+
+    pub(crate) async fn azblob_complete_put_block_list_guarded(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        blocks: &[(String, u64)],
+        args: &OpWrite,
+        commit_attempted: &AtomicBool,
+    ) -> Result<Response<Buffer>> {
+        if commit_attempted.load(Ordering::Relaxed) {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "azblob commit outcome is unknown; refusing to replay PutBlockList",
+            )
+            .set_persistent());
+        }
         let req = self.azblob_complete_put_block_list_request(path, blocks, args)?;
         let req = self.sign(ctx, req).await?;
-        self.send(ctx, req).await
+        if commit_attempted.swap(true, Ordering::Relaxed) {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "azblob commit outcome is unknown; refusing to replay PutBlockList",
+            )
+            .set_persistent());
+        }
+        // Once PutBlockList is handed to the transport, a lost response, body read failure,
+        // or dropped future leaves the commit outcome unknown, so callers must not replay it.
+        let (parts, mut body) = ctx
+            .http_transport()
+            .fetch(req)
+            .await
+            .map_err(persist_if_temporary)?
+            .into_parts();
+        let body = body.to_buffer().await.map_err(persist_if_temporary)?;
+        Ok(Response::from_parts(parts, body))
     }
 
     fn azblob_complete_copy_block_list_request(

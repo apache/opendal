@@ -234,15 +234,14 @@ impl oio::PageList for DropboxLister {
                 EntryMode::Unknown => MetadataBuilder::unknown(),
             };
 
-            // The behavior here aligns with Dropbox's stat function.
+            // Keep `version` unset on listed entries: Dropbox does not support
+            // `delete_with_version`, and `IntoDeleteInput` for `Entry` forwards
+            // `Metadata::version` into `DeleteOptions::version`.
             if entry_mode == EntryMode::FILE {
                 let date_utc_last_modified = parse_timestamp(&entry.client_modified)?;
                 meta.last_modified(date_utc_last_modified);
                 if let Some(content_hash) = entry.content_hash.filter(|v| !v.is_empty()) {
                     meta.etag(&content_hash);
-                }
-                if let Some(rev) = entry.rev.filter(|v| !v.is_empty()) {
-                    meta.version(&rev);
                 }
             }
 
@@ -339,15 +338,24 @@ mod tests {
             "cursor": "cur",
             "has_more": false
         }"#;
-        let (op, requests) = operator_with_responses("/", vec![(StatusCode::OK, body)])?;
+        let (op, requests) = operator_with_responses(
+            "/",
+            vec![
+                (StatusCode::OK, body),
+                (StatusCode::OK, r#"{"metadata":{".tag":"file"}}"#),
+            ],
+        )?;
 
         let entries = op.list_with("dir/").recursive(true).await?;
         let file_a = entries
             .iter()
             .find(|e| e.path() == "dir/a.txt")
-            .expect("dir/a.txt entry must exist");
-        assert_eq!(file_a.metadata().version(), Some("0123456789abcdef"));
+            .expect("dir/a.txt entry must exist")
+            .clone();
+        assert_eq!(file_a.metadata().version(), None);
         assert_eq!(file_a.metadata().etag(), Some("hash-a"));
+
+        op.delete_iter([file_a]).await?;
 
         let mut actual: Vec<(String, EntryMode, u64)> = entries
             .into_iter()
@@ -372,11 +380,14 @@ mod tests {
         );
 
         let requests = requests.lock().unwrap();
-        assert_eq!(requests.len(), 1);
+        assert_eq!(requests.len(), 2);
         assert_eq!(requests[0].0, "/2/files/list_folder");
         let req_json: serde_json::Value = serde_json::from_str(&requests[0].1).unwrap();
         assert_eq!(req_json["path"], "/dir");
         assert_eq!(req_json["recursive"], true);
+        assert_eq!(requests[1].0, "/2/files/delete_v2");
+        let del_json: serde_json::Value = serde_json::from_str(&requests[1].1).unwrap();
+        assert_eq!(del_json, serde_json::json!({ "path": "/dir/a.txt" }));
         Ok(())
     }
 

@@ -74,10 +74,14 @@ function readable(source: WebStream, remaining: bigint | undefined, readSignal?:
         const chunk = await call("read", () => source.pull(cancel.signal));
         if (cancel.signal.aborted) return;
         if (chunk) {
+          if (remaining !== undefined) {
+            remaining -= BigInt(chunk.byteLength);
+            if (remaining < 0n) {
+              throw new OpenDALError("Unexpected", "read", "reader got too much data");
+            }
+          }
           controller.enqueue(chunk);
-          if (remaining === undefined) return;
-          remaining -= BigInt(chunk.byteLength);
-          if (remaining !== 0n) return;
+          if (remaining === undefined || remaining !== 0n) return;
 
           // Rust checks completion on the next poll. Only probe at the range
           // boundary so reads never prefetch another requested chunk.
@@ -135,6 +139,14 @@ const bundle: ServicePackage = {
           stat: async (path, _, signal) => call("stat", () => op.stat(path, signal)),
           async read(path, _, signal) {
             const reader = await call("read", () => op.read(path, signal));
+            let pendingOpens = 0;
+            let disposeRequested = false;
+            let freed = false;
+            function release() {
+              if (!disposeRequested || freed || pendingOpens > 0 || trapped) return;
+              freed = true;
+              call("read", () => reader.free());
+            }
             return {
               checkRange(range) {
                 check("read");
@@ -143,12 +155,25 @@ const bundle: ServicePackage = {
                 }
               },
               async open(range, signal) {
-                // The caller can stop propagation on its own signal during open or pull.
-                const readSignal = signal && AbortSignal.any([signal]);
-                const offset = range.kind === "forward" ? range.offset : undefined;
-                const size = range.kind === "forward" ? range.size : range.length;
-                const source = await call("read", () => reader.open(offset, size, readSignal));
-                return { stream: readable(source, size, readSignal) };
+                if (disposeRequested || freed) {
+                  throw new OpenDALError("Unexpected", "read", "Reader disposed");
+                }
+                pendingOpens++;
+                try {
+                  // The caller can stop propagation on its own signal during open or pull.
+                  const readSignal = signal && AbortSignal.any([signal]);
+                  const offset = range.kind === "forward" ? range.offset : undefined;
+                  const size = range.kind === "forward" ? range.size : range.length;
+                  const source = await call("read", () => reader.open(offset, size, readSignal));
+                  return { stream: readable(source, size, readSignal) };
+                } finally {
+                  pendingOpens--;
+                  release();
+                }
+              },
+              async [Symbol.asyncDispose]() {
+                disposeRequested = true;
+                release();
               },
             };
           },

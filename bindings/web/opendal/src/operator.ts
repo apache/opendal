@@ -142,37 +142,50 @@ export class Operator implements AsyncDisposable {
       throw new OpenDALError("Unsupported", "read", "Suffix reads are unsupported");
     }
     const reader = await service.read(path, undefined, signal);
-    signal?.throwIfAborted();
-    const size = range.kind === "forward" ? range.size : range.length;
-    if (size === 0n) {
-      return {
-        size: 0n,
-        stream: new ReadableStream({
-          start(controller) {
-            controller.close();
-          },
-        }),
-      };
-    }
-    if (size !== undefined) reader.checkRange(range);
-    const result = await reader.open(range, signal);
-    if (signal?.aborted) {
-      // Report cancellation promptly even if cleanup fails or takes time.
-      void result.stream.cancel(signal.reason).catch(() => {});
-      signal.throwIfAborted();
-    }
-    if (size === undefined) return result;
+    let failed = false;
+    try {
+      signal?.throwIfAborted();
+      const size = range.kind === "forward" ? range.size : range.length;
+      if (size === 0n) {
+        return {
+          size: 0n,
+          stream: new ReadableStream({
+            start(controller) {
+              controller.close();
+            },
+          }),
+        };
+      }
+      if (size !== undefined) reader.checkRange(range);
+      const result = await reader.open(range, signal);
+      if (signal?.aborted) {
+        // Report cancellation promptly even if cleanup fails or takes time.
+        void result.stream.cancel(signal.reason).catch(() => {});
+        signal.throwIfAborted();
+      }
+      if (size === undefined) return result;
 
-    // Only this response's file metadata describes the full object. The
-    // response size can refer to a partial range, even for a truncated read.
-    let limit = size;
-    let exact = range.kind === "forward";
-    if (range.kind === "suffix" && result.metadata?.mode === "file") {
-      const length = result.metadata.contentLength;
-      if (length < limit) limit = length;
-      exact = true;
+      // Only this response's file metadata describes the full object. The
+      // response size can refer to a partial range, even for a truncated read.
+      let limit = size;
+      let exact = range.kind === "forward";
+      if (range.kind === "suffix" && result.metadata?.mode === "file") {
+        const length = result.metadata.contentLength;
+        if (length < limit) limit = length;
+        exact = true;
+      }
+      return { ...result, stream: checkedStream(result.stream, limit, exact) };
+    } catch (error) {
+      failed = true;
+      throw error;
+    } finally {
+      try {
+        await reader[Symbol.asyncDispose]?.();
+      } catch (error) {
+        // Keep the original read failure when reader cleanup also fails.
+        if (!failed) throw error;
+      }
     }
-    return { ...result, stream: checkedStream(result.stream, limit, exact) };
   }
 
   async write(

@@ -68,6 +68,7 @@ export interface ReadOpenResult {
 export interface ReaderHandle {
   checkRange(range: BytesRange): void;
   open(range: BytesRange, signal?: AbortSignal): Promise<ReadOpenResult>;
+  [Symbol.asyncDispose]?(): Promise<void>;
 }
 
 export interface WriterHandle {

@@ -918,8 +918,12 @@ impl oio::Write for CompleteWriter {
         reader: Arc<dyn oio::ReadDyn>,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
-        let len = range.end - range.start;
-        self.writer()?.write_source(reader, range).await?;
+        let writer = self.writer()?;
+        let len = range
+            .end
+            .checked_sub(range.start)
+            .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "inverted write source range"))?;
+        writer.write_source(reader, range).await?;
         self.size += len;
         Ok(())
     }
@@ -1242,6 +1246,58 @@ mod tests {
 
         writer.abort().await.unwrap();
         assert!(writer.close().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_writer_write_source_rejects_inverted_range() -> Result<()> {
+        let mut writer = CompleteWriter::new(
+            Box::new(MockWriter::new(MetadataBuilder::unknown().build())),
+            false,
+            0,
+        );
+        writer.write(Buffer::from("ab")).await?;
+
+        let mut ranges = vec![
+            std::ops::Range { start: 5, end: 2 },
+            std::ops::Range { start: 1, end: 0 },
+            std::ops::Range {
+                start: u64::MAX,
+                end: 0,
+            },
+            std::ops::Range {
+                start: u64::MAX,
+                end: u64::MAX - 1,
+            },
+        ];
+        let mut seed: u64 = 0x10841;
+        for _ in 0..32 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let a = seed;
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let b = seed;
+            if a != b {
+                ranges.push(std::ops::Range {
+                    start: a.max(b),
+                    end: a.min(b),
+                });
+            }
+        }
+
+        for range in ranges {
+            let err = writer.write_source(Arc::new(()), range).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        }
+
+        // Rejected ranges must not mutate tracked size or poison the writer.
+        assert_eq!(writer.close().await?.content_length(), 2);
+
+        // Terminal-state check takes precedence over range validation.
+        let err = writer
+            .write_source(Arc::new(()), std::ops::Range { start: 5, end: 2 })
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        Ok(())
     }
 
     #[tokio::test]
